@@ -138,6 +138,7 @@ export function ChangesPanel({ cwd }: { cwd: string }) {
   // In the tree the directory is the row above, so a tree row passes its indent and drops the path.
   function row(entry: DiffFileEntry, scope: DiffScope, indented: boolean, indent?: React.CSSProperties) {
     const meta = STATUS_META[entry.status]
+    const deleted = entry.status === 'deleted'
     const { name, directory } = splitPath(entry.path)
     const isActive = changesActive && visiblePath === entry.path
     return (
@@ -149,7 +150,7 @@ export function ChangesPanel({ cwd }: { cwd: string }) {
         data-sidebar-selected={isActive || undefined}
         style={indent}
         // A deleted file has nothing left on disk for the mention to point at.
-        {...(entry.status === 'deleted' ? {} : fileDragProps({ cwd, path: entry.path, isDirectory: false }))}
+        {...(deleted ? {} : fileDragProps({ cwd, path: entry.path, isDirectory: false }))}
         onClick={() => void openChangesTab(cwd, entry.path, scope)}
         className={cn(
           'relative flex w-full items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs',
@@ -169,10 +170,10 @@ export function ChangesPanel({ cwd }: { cwd: string }) {
         </span>
         <FileTypeIcon path={entry.path} className="size-3.5 shrink-0 text-muted-foreground" />
         {indent ? (
-          <span className="min-w-0 flex-1 truncate">{name}</span>
+          <span className={cn('min-w-0 flex-1 truncate', deleted && 'line-through')}>{name}</span>
         ) : (
           <>
-            <span className="max-w-1/2 shrink-0 truncate">{name}</span>
+            <span className={cn('max-w-1/2 shrink-0 truncate', deleted && 'line-through')}>{name}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
           </>
         )}

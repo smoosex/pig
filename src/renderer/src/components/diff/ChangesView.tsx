@@ -412,7 +412,9 @@ export function ChangesView({ cwd }: { cwd: string }) {
                   {meta.letter}
                 </span>
                 <FileTypeIcon path={entry.path} className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="shrink-0 truncate font-medium">{name}</span>
+                <span className={cn('shrink-0 truncate font-medium', entry.status === 'deleted' && 'line-through')}>
+                  {name}
+                </span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="rtl">
                   {directory}
                 </span>

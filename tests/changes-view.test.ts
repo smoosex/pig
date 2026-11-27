@@ -135,6 +135,7 @@ async function runFixture(): Promise<void> {
   // Component copy comes from the dictionary: pin it to the wording the assertions below spell out.
   useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
   const { ChangesView } = await import('../src/renderer/src/components/diff/ChangesView')
+  const { ChangesPanel } = await import('../src/renderer/src/components/diff/ChangesPanel')
   const { buildSections } = await import('../src/renderer/src/components/diff/sections')
   const { patchKey, rememberScrollTop, useDiffStore } = await import('../src/renderer/src/stores/diff')
 
@@ -585,9 +586,65 @@ async function runFixture(): Promise<void> {
   )
   patchOverride = null
 
+  // Deleted files strike through only the filename across the diff tab header and both panel layouts.
+  const deletedEntry = { path: 'src/removed.ts', status: 'deleted' as const, additions: 0, deletions: 12 }
   await act(async () => {
+    useDiffStore.setState((state) => {
+      const current = state.worktrees[CWD]!
+      const currentDiff = current.diff!
+      return {
+        worktrees: {
+          ...state.worktrees,
+          [CWD]: {
+            ...current,
+            diff: {
+              ...currentDiff,
+              unstaged: [...currentDiff.unstaged, deletedEntry],
+              all: [...currentDiff.all, deletedEntry]
+            }
+          }
+        }
+      }
+    })
+  })
+  await pump()
+
+  const spanByText = (parent: Element | null, text: string) =>
+    [...(parent?.querySelectorAll('span') ?? [])].find((node) => node.textContent === text)
+
+  const deletedHeader = container.querySelector('section[id="diff-section:src/removed.ts"] > button')
+  assert.equal(spanByText(deletedHeader, 'removed.ts')?.classList.contains('line-through'), true)
+  assert.equal(spanByText(deletedHeader, 'src')?.classList.contains('line-through'), false)
+  const modifiedHeader = container.querySelector('section[id="diff-section:src/work.ts"] > button')
+  assert.equal(spanByText(modifiedHeader, 'work.ts')?.classList.contains('line-through'), false)
+
+  const panelContainer = document.createElement('div')
+  document.body.append(panelContainer)
+  const panelRoot = createRoot(panelContainer)
+  await act(async () => {
+    panelRoot.render(createElement(ChangesPanel, { cwd: CWD }))
+  })
+  await pump()
+
+  const deletedRow = panelContainer.querySelector('button[title="src/removed.ts"]')
+  assert.equal(spanByText(deletedRow, 'removed.ts')?.classList.contains('line-through'), true)
+  assert.equal(spanByText(deletedRow, 'src')?.classList.contains('line-through'), false)
+  const modifiedRow = panelContainer.querySelector('button[title="src/work.ts"]')
+  assert.equal(spanByText(modifiedRow, 'work.ts')?.classList.contains('line-through'), false)
+
+  await click(panelContainer.querySelector('button[aria-pressed]') ?? undefined)
+  const deletedTreeRow = panelContainer.querySelector('button[title="src/removed.ts"]')
+  assert.equal(spanByText(deletedTreeRow, 'removed.ts')?.classList.contains('line-through'), true)
+  const folderRow = panelContainer.querySelector('button[title="src"]')
+  assert.equal(spanByText(folderRow, 'src')?.classList.contains('line-through'), false)
+  const modifiedTreeRow = panelContainer.querySelector('button[title="src/work.ts"]')
+  assert.equal(spanByText(modifiedTreeRow, 'work.ts')?.classList.contains('line-through'), false)
+
+  await act(async () => {
+    panelRoot.unmount()
     root.unmount()
   })
+  panelContainer.remove()
 }
 
 if (process.argv[2] === '--changes-view-fixture') {
