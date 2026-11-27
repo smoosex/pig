@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { BrowserWindow } from 'electron'
-import { SessionManager, type AgentSession } from '@earendil-works/pi-coding-agent'
+import { SessionManager, type AgentSession, type AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import { isThinkingLevel, type SessionControls, type ThinkingLevel } from '../../shared/api'
 import type { FileMention } from '../../shared/file-mentions'
 import { isInlinePastedTextAttachments, utf8ByteLength } from '../../shared/pasted-text'
@@ -25,6 +25,7 @@ import {
   type BotPreferencesPatch,
   type BotSnapshot,
   type BotState,
+  type BotStreamingReply,
   type BotSurface,
   type BotTask,
   type BotTextAttachment,
@@ -80,7 +81,7 @@ import { BotNoticeQueue } from './notice-queue'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
 import { BotDispatcher, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
-import { projectTimelineItemToPeek, stripHiddenBotTags } from './projection'
+import { projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from './projection'
 import { awaitCompactionBeforePrompt } from '../features/memory/proactive-compaction'
 import { extractIssueMentionNumbers } from '../../shared/kanban'
 import { kanban } from '../kanban/service'
@@ -124,6 +125,10 @@ export class BotService {
   private activeTurnIssues = new Set<number>()
   private lastEmittedControlsKey: string | undefined = undefined
   private notificationLifetime = new AbortController()
+  private streamingReplyIds = new Map<string, { id: string; createdAt: number }>()
+  private activeStreamingReply: BotStreamingReply | null = null
+  private queuedStreamingReply: BotStreamingReply | null = null
+  private pendingStreamFlush: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private readonly botDir = pigPath('bot'),
@@ -192,8 +197,14 @@ export class BotService {
         await this.agentSession?.abort()
       },
       appendTimeline: (item) => this.appendTimelineAndBroadcast(item),
-      onStreamingChanged: (streaming) => {
-        this.emit({ type: 'streaming_changed', streaming })
+      onStreamingChanged: (streaming, activityPhase) => {
+        if (!streaming) {
+          this.clearStreamingReplies(true)
+        }
+        this.emit({ type: 'streaming_changed', streaming, activityPhase })
+      },
+      onActivityChanged: (activityPhase) => {
+        this.emit({ type: 'activity_changed', activityPhase })
       },
       onUserIdle: () => {
         this.noticeQueue.notifyUserIdle()
@@ -369,6 +380,19 @@ export class BotService {
             unwatch()
           }
         },
+        consumeStreamingReplyId: (toolCallId) => {
+          const entry = this.streamingReplyIds.get(toolCallId)
+          this.streamingReplyIds.delete(toolCallId)
+          if (this.pendingStreamFlush && this.queuedStreamingReply?.toolCallId === toolCallId) {
+            clearTimeout(this.pendingStreamFlush)
+            this.pendingStreamFlush = null
+            this.queuedStreamingReply = null
+          }
+          if (this.activeStreamingReply?.toolCallId === toolCallId) {
+            this.activeStreamingReply = null
+          }
+          return entry?.id
+        },
         onSendMessage: async (item) => {
           await this.appendTimelineAndBroadcast(item)
         },
@@ -422,9 +446,7 @@ export class BotService {
 
         this.sessionUnsub?.()
         this.sessionUnsub = session.subscribe((event) => {
-          if (event.type === 'tool_execution_start') {
-            this.dispatcher.markToolActivity(event.toolName)
-          }
+          this.handleBotSessionEvent(session!, event)
         })
 
         this.agentSession = session
@@ -444,6 +466,147 @@ export class BotService {
     })
 
     return this.sessionInitPromise
+  }
+
+  private pushStreamingReply(next: BotStreamingReply, immediate = false): void {
+    const prev = this.queuedStreamingReply ?? this.activeStreamingReply
+    if (
+      prev &&
+      prev.id === next.id &&
+      prev.content === next.content &&
+      prev.messageType === next.messageType &&
+      JSON.stringify(prev.taskIds ?? null) === JSON.stringify(next.taskIds ?? null)
+    ) {
+      return
+    }
+    if (!this.activeStreamingReply || this.activeStreamingReply.id !== next.id || immediate) {
+      if (this.pendingStreamFlush) {
+        clearTimeout(this.pendingStreamFlush)
+        this.pendingStreamFlush = null
+      }
+      this.queuedStreamingReply = null
+      this.activeStreamingReply = next
+      this.emit({ type: 'reply_stream', reply: next })
+      return
+    }
+    this.queuedStreamingReply = next
+    if (!this.pendingStreamFlush) {
+      this.pendingStreamFlush = setTimeout(() => {
+        this.pendingStreamFlush = null
+        const pending = this.queuedStreamingReply
+        this.queuedStreamingReply = null
+        if (pending && this.dispatcher.isTurnActive()) {
+          this.activeStreamingReply = pending
+          this.emit({ type: 'reply_stream', reply: pending })
+        }
+      }, 16)
+    }
+  }
+
+  private clearSingleStreamingReply(toolCallId: string, emitNull: boolean): void {
+    const entry = this.streamingReplyIds.get(toolCallId)
+    this.streamingReplyIds.delete(toolCallId)
+    if (this.queuedStreamingReply?.toolCallId === toolCallId) {
+      if (this.pendingStreamFlush) {
+        clearTimeout(this.pendingStreamFlush)
+        this.pendingStreamFlush = null
+      }
+      this.queuedStreamingReply = null
+    }
+    if (entry && this.activeStreamingReply?.id === entry.id) {
+      this.activeStreamingReply = null
+      if (emitNull) {
+        this.emit({ type: 'reply_stream', reply: null })
+      }
+    }
+  }
+
+  private clearStreamingReplies(emitNull: boolean): void {
+    if (this.pendingStreamFlush) {
+      clearTimeout(this.pendingStreamFlush)
+      this.pendingStreamFlush = null
+    }
+    this.queuedStreamingReply = null
+    this.streamingReplyIds.clear()
+    if (this.activeStreamingReply !== null) {
+      this.activeStreamingReply = null
+      if (emitNull) {
+        this.emit({ type: 'reply_stream', reply: null })
+      }
+    }
+  }
+
+  private handleBotSessionEvent(session: AgentSession, event: AgentSessionEvent): void {
+    if (event.type === 'message_update' && event.message.role === 'assistant') {
+      const aEvent = event.assistantMessageEvent
+      if (
+        aEvent.type === 'thinking_start' ||
+        aEvent.type === 'thinking_delta' ||
+        aEvent.type === 'text_start' ||
+        aEvent.type === 'text_delta'
+      ) {
+        if (!this.activeStreamingReply) {
+          this.dispatcher.markThinkingActivity()
+        }
+        return
+      }
+      if (
+        aEvent.type === 'toolcall_start' ||
+        aEvent.type === 'toolcall_delta' ||
+        aEvent.type === 'toolcall_end'
+      ) {
+        const block = aEvent.type === 'toolcall_end' ? aEvent.toolCall : event.message.content[aEvent.contentIndex]
+        if (!block || block.type !== 'toolCall') return
+        if (block.name === 'send_message') {
+          if (!this.dispatcher.isTurnActive()) return
+          const args = (block.arguments ?? {}) as Record<string, unknown>
+          const rawContent = typeof args.content === 'string' ? args.content : ''
+          const content = stripStreamingBotTags(rawContent)
+          if (!content) return
+          let entry = this.streamingReplyIds.get(block.id)
+          if (!entry) {
+            entry = { id: randomUUID(), createdAt: Date.now() }
+            this.streamingReplyIds.set(block.id, entry)
+          }
+          const messageType = args.type === 'delivery' || args.type === 'attachment' ? args.type : 'text'
+          const taskIds = Array.isArray(args.taskIds)
+            ? args.taskIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+            : undefined
+          this.dispatcher.markStreamingReplyVisible()
+          this.pushStreamingReply(
+            {
+              id: entry.id,
+              toolCallId: block.id,
+              messageType,
+              content,
+              ...(taskIds?.length ? { taskIds } : {}),
+              createdAt: entry.createdAt
+            },
+            aEvent.type === 'toolcall_end'
+          )
+          return
+        }
+        if (aEvent.type === 'toolcall_start') {
+          const def = session.getToolDefinition(block.name)
+          this.dispatcher.markToolPreparation(block.name, def?.annotations, def?.namespace?.name)
+        }
+      }
+      return
+    }
+    if (event.type === 'tool_execution_start') {
+      const def = session.getToolDefinition(event.toolName)
+      this.dispatcher.markToolActivity(event.toolName, def?.annotations, def?.namespace?.name)
+      return
+    }
+    if (event.type === 'tool_execution_end') {
+      if (event.toolName === 'send_message' && event.isError) {
+        this.clearSingleStreamingReply(event.toolCallId, true)
+      }
+      return
+    }
+    if (event.type === 'agent_end') {
+      this.clearStreamingReplies(true)
+    }
   }
 
   private async sendToBotSession(req: BotPromptRequest): Promise<void> {
@@ -916,6 +1079,8 @@ export class BotService {
         timeline,
         tasks,
         streaming: this.dispatcher.isStreaming(),
+        activityPhase: this.dispatcher.getActivityPhase(),
+        streamingReply: this.activeStreamingReply,
         unreadCount: this.unreadCount,
         approvals,
         controls,
@@ -1125,6 +1290,7 @@ export class BotService {
 
     this.sessionUnsub?.()
     this.sessionUnsub = null
+    this.clearStreamingReplies(true)
     if (this.agentSession) {
       try { await this.agentSession.abort() } catch {}
       try { this.agentSession.dispose() } catch {}
@@ -1261,6 +1427,7 @@ export class BotService {
     this.approvalRoutes.clear()
     this.sessionUnsub?.()
     this.sessionUnsub = null
+    this.clearStreamingReplies(true)
     if (this.agentSession) {
       try { await this.agentSession.abort() } catch {}
       try { this.agentSession.dispose() } catch {}

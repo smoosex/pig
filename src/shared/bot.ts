@@ -225,6 +225,25 @@ export type BotTimelineItem =
 
 export type BotSurface = 'workspace' | 'bot'
 
+export type BotActivityPhase =
+  | 'waiting'
+  | 'thinking'
+  | 'tool_read'
+  | 'tool_web'
+  | 'tool_memory'
+  | 'tool_delegate'
+  | 'tool_write'
+
+export interface BotStreamingReply {
+  /** Stable ID shared with the persisted `BotTimelineItem` when `send_message` commits. */
+  id: string
+  toolCallId: string
+  messageType: 'text' | 'delivery' | 'attachment'
+  content: string
+  taskIds?: string[]
+  createdAt: number
+}
+
 export interface BotArchivedSession {
   sessionId: string
   archivedAt: number
@@ -275,6 +294,8 @@ export interface BotSnapshot {
   timeline: BotTimelineItem[]
   tasks: BotTask[]
   streaming: boolean
+  activityPhase?: BotActivityPhase
+  streamingReply?: BotStreamingReply | null
   unreadCount: number
   approvals: BotMirroredApproval[]
   controls: SessionControls | null
@@ -284,7 +305,9 @@ export interface BotSnapshot {
 export type BotEvent = { cursor?: number } & (
   | { type: 'timeline_item'; item: BotTimelineItem }
   | { type: 'timeline_replaced'; timeline: BotTimelineItem[] }
-  | { type: 'streaming_changed'; streaming: boolean }
+  | { type: 'streaming_changed'; streaming: boolean; activityPhase?: BotActivityPhase }
+  | { type: 'activity_changed'; activityPhase: BotActivityPhase }
+  | { type: 'reply_stream'; reply: BotStreamingReply | null }
   | { type: 'task_updated'; task: BotTask }
   | { type: 'tasks_replaced'; tasks: BotTask[] }
   | { type: 'approvals_changed'; approvals: BotMirroredApproval[] }

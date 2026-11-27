@@ -971,19 +971,80 @@ async function fixture() {
   })
   assert.equal(exportBtn.disabled, true, 'disables export button when Bot timeline is empty')
 
-  // Streaming thinking row reuses workspace rotating humorous WaitLine phrases instead of static statusThinking.
-  const { WaitLine, WAIT_LINE_KEYS } = await import('../src/renderer/src/components/turn/WaitLine')
+  // Streaming thinking row reuses workspace rotating humorous WaitLine phrases initially,
+  // switches phrase pools on thinking / tool phases, and hands off smoothly to live streaming replies.
+  const { WaitLine, WAIT_LINE_KEYS, BOT_ACTIVITY_LINE_KEYS } = await import('../src/renderer/src/components/turn/WaitLine')
   const { t } = await import('../src/renderer/src/lib/i18n')
   const expectedPhrases = new Set(WAIT_LINE_KEYS.map((key) => t(key)))
+  const thinkingPhrases = new Set(BOT_ACTIVITY_LINE_KEYS.thinking.map((key) => t(key)))
+  const webToolPhrases = new Set(BOT_ACTIVITY_LINE_KEYS.tool_web.map((key) => t(key)))
+  const delegateToolPhrases = new Set(BOT_ACTIVITY_LINE_KEYS.tool_delegate.map((key) => t(key)))
   await act(async () => {
     useBotStore.setState({
       streaming: true,
+      activityPhase: 'waiting',
+      streamingReply: null,
       timeline: [{ id: 'u-wait', kind: 'user', text: 'think', createdAt: 4000 }]
     })
   })
   const botWaitEl = pageHost.querySelector<HTMLElement>('[data-wait-line]')
   assert.ok(botWaitEl, 'renders rotating WaitLine inside BotPage streaming hint')
-  assert.ok(expectedPhrases.has(botWaitEl.textContent ?? ''), 'displays one of the workspace humorous waiting lines')
+  assert.equal(botWaitEl.dataset.waitPhase, 'waiting')
+  assert.ok(expectedPhrases.has(botWaitEl.textContent ?? ''), 'displays one of the workspace humorous waiting lines initially')
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({ type: 'activity_changed', activityPhase: 'thinking' })
+  })
+  assert.equal(botWaitEl.dataset.waitPhase, 'thinking')
+  assert.ok(thinkingPhrases.has(botWaitEl.textContent ?? ''), 'switches to humorous thinking phrases during reasoning')
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({ type: 'activity_changed', activityPhase: 'tool_web' })
+  })
+  assert.equal(botWaitEl.dataset.waitPhase, 'tool_web')
+  assert.ok(webToolPhrases.has(botWaitEl.textContent ?? ''), 'switches to web-scouting phrases for open-world tools')
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({ type: 'activity_changed', activityPhase: 'tool_delegate' })
+  })
+  assert.equal(botWaitEl.dataset.waitPhase, 'tool_delegate')
+  assert.ok(delegateToolPhrases.has(botWaitEl.textContent ?? ''), 'switches to workspace-dispatch phrases for delegation tools')
+
+  // Streaming send_message reply renders live Markdown and atomically hands off to the committed timeline item
+  await act(async () => {
+    useBotStore.getState().applyEvent({
+      type: 'reply_stream',
+      reply: {
+        id: 'stream-reply-1',
+        toolCallId: 'call-send-1',
+        messageType: 'text',
+        content: '正在实时流式回复第一段…',
+        createdAt: 4100
+      }
+    })
+  })
+  assert.equal(pageHost.querySelector('[data-wait-line]'), null, 'hides WaitLine row once live reply stream appears')
+  const liveReplyEl = pageHost.querySelector<HTMLElement>('[data-bot-streaming-reply]')
+  assert.ok(liveReplyEl, 'renders live streaming assistant reply bubble')
+  assert.ok(liveReplyEl.textContent?.includes('正在实时流式回复第一段…'))
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({
+      type: 'timeline_item',
+      item: {
+        id: 'stream-reply-1',
+        kind: 'assistant',
+        messageType: 'text',
+        content: '正在实时流式回复第一段，已完成！',
+        createdAt: 4100
+      }
+    })
+    useBotStore.getState().applyEvent({ type: 'streaming_changed', streaming: false, activityPhase: 'waiting' })
+  })
+  assert.equal(useBotStore.getState().streamingReply, null, 'clears streamingReply atomically when matching timeline_item lands')
+  assert.equal(pageHost.querySelector('[data-bot-streaming-reply]'), null)
+  assert.equal(pageHost.querySelectorAll('[data-bot-assistant-bubble]').length, 1, 'renders single committed assistant bubble without duplication')
+  assert.ok(pageHost.querySelector('[data-bot-assistant-bubble]')?.textContent?.includes('正在实时流式回复第一段，已完成！'))
 
   const waitHost = document.createElement('div')
   document.body.append(waitHost)

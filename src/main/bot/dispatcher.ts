@@ -8,9 +8,16 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { PromptStreamingBehavior } from '../../shared/api'
-import type { BotImageAttachment, BotNotice, BotTextAttachment, BotTimelineItem } from '../../shared/bot'
+import type {
+  BotActivityPhase,
+  BotImageAttachment,
+  BotNotice,
+  BotTextAttachment,
+  BotTimelineItem
+} from '../../shared/bot'
 import { isFileMentionAt, isFileMentionShape, rangesAreDisjoint, type FileMention } from '../../shared/file-mentions'
 import { isInlinePastedTextAttachments, utf8ByteLength } from '../../shared/pasted-text'
+import { classifyBotToolPhase, type BotToolHintAttributes } from './projection'
 import { BOT_REPROMPT_NO_MESSAGE, formatNoticesPrompt } from './prompt'
 
 export interface BotPromptRequest {
@@ -24,7 +31,8 @@ export interface BotDispatcherDeps {
   sendPrompt: (req: BotPromptRequest) => Promise<void>
   abortCurrent: () => Promise<void>
   appendTimeline: (item: BotTimelineItem) => Promise<void>
-  onStreamingChanged: (streaming: boolean) => void
+  onStreamingChanged: (streaming: boolean, activityPhase: BotActivityPhase) => void
+  onActivityChanged?: (activityPhase: BotActivityPhase) => void
   onUserIdle: () => void
   onDeliveryState?: (taskId: string, runId: string, state: 'delivered' | 'fallback' | 'failed', noticeId?: string, error?: string) => Promise<void>
 }
@@ -79,6 +87,7 @@ function formatUserInputText(
 export class BotDispatcher {
   private activeTurn: ActiveTurn | null = null
   private visibleStreaming = false
+  private activityPhase: BotActivityPhase = 'waiting'
   private turnSeq = 0
   private pendingPreemptInputs: Array<{
     text: string
@@ -90,10 +99,35 @@ export class BotDispatcher {
 
   constructor(private readonly deps: BotDispatcherDeps) {}
 
-  private setVisibleStreaming(next: boolean): void {
-    if (this.visibleStreaming === next) return
-    this.visibleStreaming = next
-    this.deps.onStreamingChanged(next)
+  private setActivityPhase(next: BotActivityPhase): void {
+    if (this.activityPhase === next) return
+    this.activityPhase = next
+    if (this.visibleStreaming) {
+      this.deps.onActivityChanged?.(next)
+    }
+  }
+
+  private setVisibleStreaming(next: boolean, phase?: BotActivityPhase): void {
+    if (!next) {
+      if (!this.visibleStreaming) {
+        this.activityPhase = 'waiting'
+        return
+      }
+      this.visibleStreaming = false
+      this.activityPhase = 'waiting'
+      this.deps.onStreamingChanged(false, 'waiting')
+      return
+    }
+    if (!this.visibleStreaming) {
+      this.visibleStreaming = true
+      this.activityPhase = phase ?? 'waiting'
+      this.deps.onStreamingChanged(true, this.activityPhase)
+      return
+    }
+    if (phase !== undefined && this.activityPhase !== phase) {
+      this.activityPhase = phase
+      this.deps.onActivityChanged?.(phase)
+    }
   }
 
   isUserBusy(): boolean {
@@ -102,6 +136,34 @@ export class BotDispatcher {
 
   isStreaming(): boolean {
     return this.visibleStreaming
+  }
+
+  getActivityPhase(): BotActivityPhase {
+    return this.activityPhase
+  }
+
+  isTurnActive(): boolean {
+    return Boolean(this.activeTurn && !this.activeTurn.preempted)
+  }
+
+  /** Marks that a `send_message` call has streamed user-visible text, preventing burst-preemption from wiping it. */
+  markStreamingReplyVisible(): void {
+    if (!this.activeTurn || this.activeTurn.preempted) return
+    this.activeTurn.hasSideEffect = true
+  }
+
+  /** Called when the model emits reasoning (`thinking_*` or hidden pre-reply text) while visibly active. */
+  markThinkingActivity(): void {
+    if (!this.activeTurn || this.activeTurn.preempted || !this.visibleStreaming) return
+    this.setActivityPhase('thinking')
+  }
+
+  /** Called as soon as a non-`send_message` tool call begins streaming its arguments (`toolcall_start`). */
+  markToolPreparation(toolName: string, annotations?: BotToolHintAttributes, namespace?: string): void {
+    if (!this.activeTurn || this.activeTurn.preempted || toolName === 'send_message') return
+    if (this.visibleStreaming) {
+      this.setActivityPhase(classifyBotToolPhase(toolName, annotations, namespace))
+    }
   }
 
   /** Called by Bot tools whenever a visible message, delegation, or write tool executes. */
@@ -133,12 +195,17 @@ export class BotDispatcher {
 
   /**
    * Called when the Bot main session begins executing a tool. Re-shows the thinking indicator only
-   * if the model genuinely starts substantive post-reply tool work (not send_message or fast-ack delegation).
+   * if the model genuinely starts substantive post-reply tool work (not send_message or fast-ack delegation),
+   * and updates the categorized tool phase according to the tool's attributes.
    */
-  markToolActivity(toolName: string): void {
-    if (!this.activeTurn || this.activeTurn.preempted) return
-    if (toolName === 'send_message' || toolName === 'bot_start_task' || toolName === 'bot_followup_task') return
-    this.setVisibleStreaming(true)
+  markToolActivity(toolName: string, annotations?: BotToolHintAttributes, namespace?: string): void {
+    if (!this.activeTurn || this.activeTurn.preempted || toolName === 'send_message') return
+    const phase = classifyBotToolPhase(toolName, annotations, namespace)
+    if (toolName === 'bot_start_task' || toolName === 'bot_followup_task') {
+      if (this.visibleStreaming) this.setActivityPhase(phase)
+      return
+    }
+    this.setVisibleStreaming(true, phase)
   }
 
   /**
@@ -210,7 +277,7 @@ export class BotDispatcher {
       if (this.activeTurn.kind === 'user' && this.activeTurn.hasSideEffect) {
         // Side effect already landed: steer seamlessly without duplicating tool calls or bubbles.
         this.activeTurn.repliedSinceLastInput = false
-        this.setVisibleStreaming(true)
+        this.setVisibleStreaming(true, 'waiting')
         void this.deps.sendPrompt({
           text: promptText,
           images: input.images,
@@ -294,7 +361,7 @@ export class BotDispatcher {
           preempted: false
         }
         this.activeTurn = turn
-        this.setVisibleStreaming(true)
+        this.setVisibleStreaming(true, 'waiting')
         const mergedText = currentTexts.filter(Boolean).join('\n\n')
 
         let runError: string | null = null
@@ -325,7 +392,7 @@ export class BotDispatcher {
 
         // Layer 2 safeguard: at most 1 internal reprompt if model finished without sending a visible reply.
         if (!runError && !turn.repliedSinceLastInput) {
-          this.setVisibleStreaming(true)
+          this.setVisibleStreaming(true, 'waiting')
           try {
             await this.deps.sendPrompt({ text: BOT_REPROMPT_NO_MESSAGE })
           } catch (error) {

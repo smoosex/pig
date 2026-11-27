@@ -34,6 +34,7 @@ import {
   isBotTaskActive,
   type BotAttachmentItem,
   type BotAvatarId,
+  type BotStreamingReply,
   type BotTask,
   type BotTimelineItem
 } from '../../../../shared/bot'
@@ -172,6 +173,8 @@ export function BotPage({
   const timeline = useBotStore((s) => s.timeline)
   const tasks = useBotStore((s) => s.tasks)
   const streaming = useBotStore((s) => s.streaming)
+  const activityPhase = useBotStore((s) => s.activityPhase)
+  const streamingReply = useBotStore((s) => s.streamingReply)
   const approvals = useBotStore((s) => s.approvals)
   const drawerOpen = useBotStore((s) => s.drawerOpen)
   const closeBot = useBotStore((s) => s.closeBot)
@@ -359,7 +362,9 @@ export function BotPage({
     return [t('bot.empty.suggestionChat')]
   }, [projects, t])
 
-  const isEmpty = timeline.length === 0 && !streaming && !activeApprovalPrompt
+  const visibleStreamingReply =
+    streamingReply && !timeline.some((item) => item.id === streamingReply.id) ? streamingReply : null
+  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReply && !activeApprovalPrompt
   const tasksButtonLabel = activeTaskCount > 0
     ? `${t('bot.tasksButtonAll')} · ${t('bot.tasksButton', { count: activeTaskCount })}`
     : t('bot.tasksButtonAll')
@@ -522,7 +527,18 @@ export function BotPage({
                         />
                       ))}
 
-                      {(streaming || (!activeApprovalPrompt && resumedApprovalTask)) ? (
+                      {visibleStreamingReply ? (
+                        <BotStreamingAssistantRow
+                          key={visibleStreamingReply.id}
+                          reply={visibleStreamingReply}
+                          avatar={avatar}
+                          grouped={timeline.length > 0 && timeline[timeline.length - 1].kind === 'assistant'}
+                          tasksById={tasksById}
+                          onOpenAttachmentFile={handleOpenAttachmentFile}
+                        />
+                      ) : null}
+
+                      {!visibleStreamingReply && (streaming || (!activeApprovalPrompt && resumedApprovalTask)) ? (
                         <MessageScrollerItem
                           messageId="bot-working-hint"
                           data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
@@ -530,7 +546,11 @@ export function BotPage({
                         >
                           <BotAvatar type={avatar} size={24} state="working" interactive={false} className="shrink-0" />
                           <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
-                            {streaming ? <WaitLine streaming /> : t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })}
+                            {streaming ? (
+                              <WaitLine streaming phase={activityPhase} />
+                            ) : (
+                              t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })
+                            )}
                           </span>
                         </MessageScrollerItem>
                       ) : null}
@@ -597,6 +617,59 @@ function BotFollowNewSend({ timeline }: { timeline: BotTimelineItem[] }) {
     previousUserId.current = lastUserId
   }, [lastUserId, scroller])
   return null
+}
+
+function BotStreamingAssistantRow({
+  reply,
+  avatar,
+  grouped,
+  tasksById,
+  onOpenAttachmentFile
+}: {
+  reply: BotStreamingReply
+  avatar: BotAvatarId
+  grouped: boolean
+  tasksById: Map<string, BotTask>
+  onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
+}) {
+  const referencedTasks = [...new Set(reply.taskIds ?? [])]
+    .map((id) => tasksById.get(id))
+    .filter((task): task is BotTask => task !== undefined)
+  const preferredCwds = referencedTasks.flatMap((task) =>
+    task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
+  )
+  const singleTaskSessionId =
+    referencedTasks.length === 1
+      ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
+      : null
+
+  return (
+    <MessageScrollerItem
+      messageId={reply.id}
+      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5', grouped ? '-mt-2' : '')}
+    >
+      {!grouped ? (
+        <div data-bot-assistant-header className="flex items-center">
+          <BotAvatar type={avatar} size={24} state="working" interactive={false} />
+        </div>
+      ) : null}
+
+      <div data-bot-assistant-bubble data-bot-streaming-reply className="w-full min-w-0 space-y-2">
+        <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
+          <FileMentionProvider
+            value={{
+              cwd: preferredCwds[0] ?? null,
+              sessionId: singleTaskSessionId,
+              preferredCwds,
+              onOpenWorkspaceFile: onOpenAttachmentFile
+            }}
+          >
+            <MarkdownText text={reply.content} streaming />
+          </FileMentionProvider>
+        </div>
+      </div>
+    </MessageScrollerItem>
+  )
 }
 
 function BotTimelineRow({

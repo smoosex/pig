@@ -57,6 +57,7 @@ export interface BotToolsHost {
   }) => Promise<{ cwd: string; name: string; status: 'dialog_opened' }>
   inspectTaskSession: (task: BotTask) => Promise<{ recentMessages: Array<{ role: string; text: string }>; diffSummary?: string }>
   confirmAction: (title: string, message: string, ctx?: ExtensionContext, signal?: AbortSignal) => Promise<boolean>
+  consumeStreamingReplyId?: (toolCallId: string) => string | undefined
   onSendMessage: (item: Extract<BotTimelineItem, { kind: 'assistant' }>) => Promise<void>
   onSideEffect: (toolName: string) => void
   onTaskDelegated?: (taskId: string, issueNumbers?: number[]) => void
@@ -225,7 +226,7 @@ export function createBotExtension(host: BotToolsHost) {
       promptSnippet: SEND_MESSAGE_PROMPT_SNIPPET,
       promptGuidelines: SEND_MESSAGE_PROMPT_GUIDELINES,
       parameters: sendMessageSchema,
-      async execute(_id, rawParams) {
+      async execute(toolCallId, rawParams) {
         const params = assertValid(sendMessageSchema, rawParams, 'send_message')
         const content = stripHiddenBotTags(params.content)
         if (!content) throw new Error('send_message content cannot be empty')
@@ -249,7 +250,7 @@ export function createBotExtension(host: BotToolsHost) {
         }
 
         const item: Extract<BotTimelineItem, { kind: 'assistant' }> = {
-          id: randomUUID(),
+          id: host.consumeStreamingReplyId?.(toolCallId) ?? randomUUID(),
           kind: 'assistant',
           messageType: params.type,
           content,

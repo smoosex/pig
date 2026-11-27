@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { BotDispatcher, type BotPromptRequest } from '../src/main/bot/dispatcher'
-import { stripHiddenBotTags, projectTimelineItemToPeek } from '../src/main/bot/projection'
-import type { BotNotice, BotTimelineItem } from '../src/shared/bot'
+import { classifyBotToolPhase, projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from '../src/main/bot/projection'
+import type { BotActivityPhase, BotNotice, BotTimelineItem } from '../src/shared/bot'
 
 function deferred<T = void>() {
   let resolve!: (v: T | PromiseLike<T>) => void
@@ -445,5 +445,58 @@ describe('BotDispatcher', () => {
     expect(prompts).toHaveLength(1)
     expect(prompts[0].text).toBe(`[Referenced projects: /repo/pig]\n${text}`)
     expect(prompts[0].textAttachments).toBeUndefined()
+  })
+
+  test('classifies tool attributes into activity phases, transitions waiting -> thinking -> tool_*, and steers once reply streams visibly', async () => {
+    expect(classifyBotToolPhase('memory_read', { readOnlyHint: true }, 'memory')).toBe('tool_memory')
+    expect(classifyBotToolPhase('persona_soul', { readOnlyHint: false }, 'persona')).toBe('tool_memory')
+    expect(classifyBotToolPhase('bot_start_task')).toBe('tool_delegate')
+    expect(classifyBotToolPhase('web_search', { readOnlyHint: true, openWorldHint: true })).toBe('tool_web')
+    expect(classifyBotToolPhase('mcp__docs__search', { readOnlyHint: true, openWorldHint: true }, 'mcp__docs')).toBe('tool_web')
+    expect(classifyBotToolPhase('bot_list_projects', { readOnlyHint: true, openWorldHint: false })).toBe('tool_read')
+    expect(classifyBotToolPhase('kanban_update', { readOnlyHint: false, destructiveHint: false })).toBe('tool_write')
+
+    expect(stripStreamingBotTags('你好 **老大** ')).toBe('你好 **老大** ')
+    expect(stripStreamingBotTags('<system_reminder>secret</system_reminder>收到啦 <system_rem')).toBe('收到啦 ')
+    expect(stripStreamingBotTags('正常内容 <host_notice>未闭合隐藏块')).toBe('正常内容 ')
+
+    const phases: BotActivityPhase[] = []
+    const prompts: BotPromptRequest[] = []
+    let abortCount = 0
+    const hold = deferred()
+
+    let dispatcher!: BotDispatcher
+    dispatcher = new BotDispatcher({
+      sendPrompt: async (req) => {
+        prompts.push(req)
+        if (!req.streamingBehavior) {
+          expect(dispatcher.getActivityPhase()).toBe('waiting')
+          dispatcher.markThinkingActivity()
+          dispatcher.markToolPreparation('web_search', { readOnlyHint: true, openWorldHint: true })
+          dispatcher.markThinkingActivity()
+          dispatcher.markToolActivity('bot_start_task')
+          dispatcher.markStreamingReplyVisible()
+          await hold.promise
+          dispatcher.markSideEffect('send_message')
+          // Post-reply wind-down thinking must not resurrect visible streaming or phases
+          dispatcher.markThinkingActivity()
+        }
+      },
+      abortCurrent: async () => { abortCount++ },
+      appendTimeline: async () => {},
+      onStreamingChanged: (_streaming, phase) => { phases.push(phase) },
+      onActivityChanged: (phase) => { phases.push(phase) },
+      onUserIdle: () => {}
+    })
+
+    await dispatcher.handleUserMessage({ text: '查下资料顺便开干' })
+    // Follow-up while send_message is already visibly streaming must steer rather than aborting mid-reply
+    await dispatcher.handleUserMessage({ text: '补充一句要求' })
+    hold.resolve()
+    await dispatcher.waitForIdle()
+
+    expect(abortCount).toBe(0)
+    expect(prompts.some((p) => p.streamingBehavior === 'steer' && p.text.includes('补充一句要求'))).toBe(true)
+    expect(phases).toEqual(['waiting', 'thinking', 'tool_web', 'thinking', 'tool_delegate', 'waiting', 'waiting'])
   })
 })

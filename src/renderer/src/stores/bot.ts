@@ -7,6 +7,7 @@ import type { SessionControls, ThinkingLevel } from '../../../shared/api'
 import type { PermissionMode } from '../../../shared/permissions'
 import {
   isBotTaskActive,
+  type BotActivityPhase,
   type BotEvent,
   type BotImageAttachment,
   type BotMirroredApproval,
@@ -14,6 +15,7 @@ import {
   type BotPreferencesPatch,
   type BotSnapshot,
   type BotState,
+  type BotStreamingReply,
   type BotTask,
   type BotTextAttachment,
   type BotTimelineItem
@@ -56,6 +58,8 @@ export interface BotStoreState {
   timeline: BotTimelineItem[]
   tasks: BotTask[]
   streaming: boolean
+  activityPhase: BotActivityPhase
+  streamingReply: BotStreamingReply | null
   unreadCount: number
   approvals: BotMirroredApproval[]
   controls: SessionControls | null
@@ -139,6 +143,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   timeline: [],
   tasks: [],
   streaming: false,
+  activityPhase: 'waiting',
+  streamingReply: null,
   unreadCount: 0,
   approvals: [],
   controls: null,
@@ -191,6 +197,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         timeline: snapshot.timeline,
         tasks: snapshot.tasks,
         streaming: snapshot.streaming,
+        activityPhase: snapshot.activityPhase ?? 'waiting',
+        streamingReply: snapshot.streamingReply ?? null,
         unreadCount: open ? 0 : snapshot.unreadCount,
         approvals: snapshot.approvals,
         controls: snapshot.controls,
@@ -205,15 +213,32 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
       switch (event.type) {
         case 'timeline_item': {
           const isAssistantOrFallback = event.item.kind !== 'user'
+          const nextStreamingReply =
+            event.item.kind === 'assistant' && prev.streamingReply?.id === event.item.id
+              ? null
+              : prev.streamingReply
           return {
             timeline: upsertTimeline(prev.timeline, event.item),
+            streamingReply: nextStreamingReply,
             unreadCount: !prev.open && isAssistantOrFallback && !prev.timeline.some((item) => item.id === event.item.id) ? prev.unreadCount + 1 : prev.unreadCount
           }
         }
         case 'timeline_replaced':
-          return { timeline: event.timeline }
+          return { timeline: event.timeline, streamingReply: null, activityPhase: 'waiting' }
         case 'streaming_changed':
-          return { streaming: event.streaming }
+          return {
+            streaming: event.streaming,
+            activityPhase: event.streaming ? (event.activityPhase ?? 'waiting') : 'waiting',
+            ...(event.streaming ? {} : { streamingReply: null })
+          }
+        case 'activity_changed':
+          return { activityPhase: event.activityPhase }
+        case 'reply_stream': {
+          if (event.reply && prev.timeline.some((item) => item.id === event.reply!.id)) {
+            return { streamingReply: null }
+          }
+          return { streamingReply: event.reply }
+        }
         case 'task_updated': {
           const stopping = { ...prev.stoppingTaskIds }
           if (!isBotTaskActive(event.task.status)) delete stopping[event.task.taskId]
