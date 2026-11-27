@@ -207,6 +207,8 @@ export const zh = {
     copyAll: '复制全文',
     zoomIn: '放大',
     zoomOut: '缩小',
+    zoomFit: '适合',
+    close: '关闭',
     image: '图片',
     file: '文件',
     retry: '重试',

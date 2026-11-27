@@ -205,6 +205,8 @@ export const en: Messages = {
     copyAll: 'Copy all',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
+    zoomFit: 'Fit',
+    close: 'Close',
     image: 'Image',
     file: 'File',
     retry: 'Retry',

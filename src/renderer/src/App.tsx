@@ -222,7 +222,10 @@ export const PaneViewContent = memo(function PaneViewContent({
   }
 
   return (
-    <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      data-image-preview-surface
+      className="relative flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
       {paneTab?.kind === 'browser' ? (
         <BrowserTabContent tab={paneTab} active={isActive} surfaceVisible={surfaceVisible} />
       ) : paneTab?.kind === 'terminal' ? (
@@ -999,6 +1002,7 @@ export default function App() {
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
                 <div
                   data-content-inner
+                  data-image-preview-surface
                   className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                 >
                   {sidebarTab === 'kanban' ? (

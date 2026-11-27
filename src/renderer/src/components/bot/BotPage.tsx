@@ -472,6 +472,7 @@ export function BotPage({
       {/* Main single-axis content surface matching Workspace glass/solid vibrancy */}
       <div
         data-content-surface
+        data-image-preview-surface
         className="relative m-2 mt-0 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-glass-content-background bg-(image:--glass-content-sheen) shadow-glass-content ring-1 ring-glass-content-border solid:bg-chat-background solid:bg-none solid:shadow-md solid:ring-0"
       >
         <BotLiveTaskBar onOpenSession={navigation.onOpenSession} />

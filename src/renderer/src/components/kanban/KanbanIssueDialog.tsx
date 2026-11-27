@@ -441,6 +441,7 @@ export function KanbanIssueDialog({
     <>
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
         <DialogContent
+          data-image-preview-surface
           showCloseButton={false}
           onPaste={handlePaste}
           onDragOver={(e) => {
@@ -1047,10 +1048,9 @@ export function KanbanIssueDialog({
               ) : null}
             </div>
           </div>
+          <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} />
         </DialogContent>
       </Dialog>
-
-      <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} />
 
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <AlertDialogContent>

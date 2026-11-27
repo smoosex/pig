@@ -543,6 +543,13 @@ html[data-surface-style='glass']:has([data-slot='dialog-overlay'][data-state='op
   filter: blur(8px);
 }
 
+/* In-pane image preview replaces conversation children visually without unmounting scroll/editor state
+   or adding a window-level modal backdrop layer. */
+[data-image-preview-surface]:has(> [data-image-preview-overlay]) > :not([data-image-preview-overlay]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* Progressive per-region optical focus at startup: `[data-content-surface]` (the outer card skeleton
    frame) stays crisp and stationary while the real contents inside each skeleton zone sharpen in
    staggered waves as the canvas placeholder bars dissolve. */
