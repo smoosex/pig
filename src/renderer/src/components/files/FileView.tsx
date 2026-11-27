@@ -14,8 +14,9 @@
  * preview resolves relative links and images against the file's own directory, the way a repository
  * browser reads a README, and renders the sanitized HTML READMEs use for layout.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
+import { extractFileLinesSnippet, type CodeAnnotation } from '../../../../shared/code-annotations'
 import type { Translate } from '../../../../shared/i18n'
 import { formatPastedTextSize } from '../../../../shared/pasted-text'
 import { worktreeFileUrl, worktreeImageMimeType } from '../../../../shared/worktree-files'
@@ -23,14 +24,36 @@ import {
   Editor,
   type EditorChangeEvent,
   type EditorFactory,
+  type EditorOptions,
   type FileEditCompleteEvent
 } from '@pierre/diffs/edit'
-import { EditProvider, File as FileCode, Virtualizer } from '@pierre/diffs/react'
+import {
+  EditProvider,
+  File as FileCode,
+  Virtualizer,
+  type FileOptions,
+  type SelectedLineRange
+} from '@pierre/diffs/react'
 import { api } from '../../ipc/api'
+import {
+  clearMarkdownPreviewHighlights,
+  resolveClickedGutterAnnotationIcon,
+  syncFileShadowAnnotations,
+  syncMarkdownPreviewHighlights,
+  type MarkdownHighlightHit
+} from '../annotations/code-annotation-markers'
+import {
+  FloatingAnnotationPopover,
+  measureShadowSelectionRect,
+  type FloatingAnnotationState
+} from '../annotations/FloatingAnnotationPopover'
+import { createFileSelectionActionElement } from '../annotations/selection-action'
 import { splitPath } from '../diff/file-entry'
 import { FileImagePreview, type ImageDimensions } from './FileImagePreview'
 import { FileTypeIcon } from './FileTypeIcon'
 import { fileCodeOptions } from '../diff/diff-options'
+import { selectWorktreeAnnotations, useCodeAnnotationsStore } from '../../stores/code-annotations'
+import { useDiffStore } from '../../stores/diff'
 import {
   fileKey,
   isDirty,
@@ -54,7 +77,7 @@ import {
 } from '../ui/dropdown-menu'
 import { Separator } from '../ui/separator'
 import { useFileLineReveal } from './useFileLineReveal'
-import { ChevronDown, Code, Eye, SquareArrowOutUpRight } from 'lucide-react'
+import { ChevronDown, Code, Eye, MessageSquareText, SquareArrowOutUpRight } from 'lucide-react'
 import { MarkdownText } from '../MarkdownText'
 import { cn } from '../../lib/utils'
 import { isComposingKey, isShortcutRecording, matchesShortcut } from '../../lib/shortcuts'
@@ -69,6 +92,47 @@ function svgDraftUrl(text: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`
 }
 
+function normalizeMarkdownLine(line: string): string {
+  return line
+    .replace(/^\s*(?:>+|\*|-|\+|\d+\.|#+)\s*/, '')
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function locateSnippetLines(contents: string, snippet: string): { startLine: number; endLine: number } {
+  const index = contents.indexOf(snippet)
+  if (index >= 0) {
+    const startLine = contents.slice(0, index).split(/\r?\n/).length
+    const span = snippet.split(/\r?\n/).length
+    return { startLine, endLine: startLine + Math.max(0, span - 1) }
+  }
+  const sourceLines = contents.split(/\r?\n/).map(normalizeMarkdownLine)
+  const targetLines = snippet
+    .split(/\r?\n/)
+    .map(normalizeMarkdownLine)
+    .filter(Boolean)
+  if (targetLines.length > 0) {
+    const first = targetLines[0]!
+    const last = targetLines.at(-1)!
+    const startIdx = sourceLines.findIndex((line) => line.length > 0 && line.includes(first))
+    if (startIdx >= 0) {
+      let endIdx = startIdx
+      if (targetLines.length > 1) {
+        const searchLimit = Math.min(sourceLines.length - 1, startIdx + targetLines.length * 3)
+        for (let i = startIdx + 1; i <= searchLimit; i += 1) {
+          if (sourceLines[i]!.includes(last)) {
+            endIdx = i
+            break
+          }
+        }
+      }
+      return { startLine: startIdx + 1, endLine: Math.max(startIdx + 1, endIdx + 1) }
+    }
+  }
+  return { startLine: 1, endLine: Math.max(1, snippet.split(/\r?\n/).length) }
+}
+
 const createEditor: EditorFactory<undefined, undefined> = (type, options, editStateKey) =>
   new Editor(type, options, editStateKey)
 
@@ -78,25 +142,44 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
   const setDraft = useFilesStore((state) => state.setDraft)
   const saveDocument = useFilesStore((state) => state.saveDocument)
   const reloadDocument = useFilesStore((state) => state.reloadDocument)
+  const worktreeAnnotations = useCodeAnnotationsStore((state) =>
+    selectWorktreeAnnotations(state, cwd)
+  )
+  const fileAnnotations = useMemo(
+    () => worktreeAnnotations.filter((item) => item.source === 'file' && item.path === path),
+    [path, worktreeAnnotations]
+  )
+  const allPathAnnotationsCount = useMemo(
+    () => worktreeAnnotations.filter((item) => item.path === path).length,
+    [path, worktreeAnnotations]
+  )
   const t = useT()
   const dark = useDarkMode()
   // The menu's answer arrives after it closes, so it is the pane that has to say anything about it. The
   // header is not remounted when the tab switches to another file, so the message is dropped on the way.
   const [actionError, setActionError] = useState<string | null>(null)
+  const [previewFloating, setPreviewFloating] = useState<FloatingAnnotationState | null>(null)
+  const markdownHitsRef = useRef<MarkdownHighlightHit[]>([])
 
   useEffect(() => {
     watchWorktreeFiles()
     void openDocument(cwd, path)
   }, [cwd, path, openDocument])
 
-  useEffect(() => setActionError(null), [cwd, path])
+  useEffect(() => {
+    setActionError(null)
+    setPreviewFloating(null)
+  }, [cwd, path])
 
   // View mode and scroll offsets live in the files store so switching tabs (or refreshing on disk)
   // preserves the reader's exact place until the file tab itself is closed.
   const key = fileKey(cwd, path)
   const sourceChosen = useFilesStore((state) => Boolean(state.sourceViews[key]))
   const setShowSource = useFilesStore((state) => state.setShowSource)
-  const showSource = (source: boolean) => setShowSource(cwd, path, source)
+  const showSource = (source: boolean) => {
+    setPreviewFloating(null)
+    setShowSource(cwd, path, source)
+  }
   const revealPending = useFilesStore((state) => state.reveal?.cwd === cwd && state.reveal?.path === path)
   useEffect(() => {
     if (revealPending) setShowSource(cwd, path, true)
@@ -119,9 +202,11 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
       const preview = previewRef.current
       if (!preview) return
       const ids = new Set([slug, `user-content-${slug}`])
-      const target = [...preview.querySelectorAll<HTMLElement>('[id]')].find((element) => ids.has(element.id)) ??
-        [...preview.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')]
-          .find((heading) => headingSlug(heading.textContent ?? '') === slug.toLowerCase())
+      const target =
+        [...preview.querySelectorAll<HTMLElement>('[id]')].find((element) => ids.has(element.id)) ??
+        [...preview.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')].find(
+          (heading) => headingSlug(heading.textContent ?? '') === slug.toLowerCase()
+        )
       target?.scrollIntoView({ block: 'start' })
     }
     return {
@@ -179,7 +264,9 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
   const imageMeta = showingImage
     ? [
         activeDimensions ? `${activeDimensions.width} × ${activeDimensions.height}` : null,
-        document?.bytes !== null && document?.bytes !== undefined ? formatPastedTextSize(document.bytes) : null
+        document?.bytes !== null && document?.bytes !== undefined
+          ? formatPastedTextSize(document.bytes)
+          : null
       ]
         .filter(Boolean)
         .join(' · ')
@@ -201,6 +288,17 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
     const timer = window.setTimeout(() => setEditorWarmKey(key), 0)
     return () => window.clearTimeout(timer)
   }, [dirty, document?.preview, document?.status, editorWarmKey, key, previewing])
+
+  // Sync W3C CSS Custom Highlights on rendered Markdown preview whenever text or saved annotations change.
+  useLayoutEffect(() => {
+    if (!markdown || !previewing) {
+      markdownHitsRef.current = []
+      clearMarkdownPreviewHighlights()
+      return
+    }
+    markdownHitsRef.current = syncMarkdownPreviewHighlights(previewRef.current, fileAnnotations)
+    return () => clearMarkdownPreviewHighlights()
+  }, [document?.text, fileAnnotations, markdown, previewing])
 
   // Restore and track Markdown preview scroll position across tab switches, preview toggles, and disk updates.
   useLayoutEffect(() => {
@@ -246,6 +344,71 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
     }
   }, [markdown, previewing, key, document?.revision])
 
+  const handleMarkdownPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !document) return
+    const target = event.target
+    if (target instanceof Element && target.closest('a, button, textarea, input, [role="menuitem"]')) {
+      return
+    }
+    const preview = previewRef.current
+    const selection = window.getSelection()
+    if (!preview || !selection) return
+    if (selection.rangeCount === 0 || selection.isCollapsed) {
+      // Single click on highlighted annotated Markdown text opens the floating inspector.
+      const x = event.clientX
+      const y = event.clientY
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        const matched = markdownHitsRef.current.filter(({ range }) =>
+          [...range.getClientRects()].some(
+            (r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2
+          )
+        )
+        if (matched.length > 0) {
+          const box = matched[0]!.range.getBoundingClientRect()
+          setPreviewFloating({
+            stage: 'inspect',
+            cwd,
+            annotationIds: matched.map((m) => m.annotation.id),
+            anchorRect: { left: x - 16, top: box.top || y, width: 32, height: box.height || 18 }
+          })
+        }
+      }
+      return
+    }
+    const range = selection.getRangeAt(0)
+    if (!preview.contains(range.commonAncestorContainer)) return
+    const snippet = selection.toString().trim()
+    if (!snippet) return
+    const { startLine, endLine } = locateSnippetLines(document.text, snippet)
+    const clonedRange = range.cloneRange()
+    const readRect = () => {
+      const box = clonedRange.getBoundingClientRect()
+      if (box.width > 0 || box.height > 0) {
+        return { left: box.left, top: box.top, width: box.width, height: box.height }
+      }
+      return {
+        left: Number.isFinite(event.clientX) ? event.clientX : 64,
+        top: Number.isFinite(event.clientY) ? event.clientY : 64,
+        width: 1,
+        height: 1
+      }
+    }
+    setPreviewFloating({
+      stage: 'trigger',
+      anchorRect: readRect(),
+      resolveAnchorRect: readRect,
+      selectionSource: 'text',
+      draft: {
+        cwd,
+        path,
+        source: 'file',
+        startLine,
+        endLine,
+        snippet
+      }
+    })
+  }
+
   return (
     <div
       className="glass-code-surface flex min-h-0 flex-1 flex-col"
@@ -264,6 +427,25 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
           <span className="min-w-0 truncate text-xs text-muted-foreground">{directory}</span>
         ) : null}
         <span className="flex-1" />
+        {allPathAnnotationsCount > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-file-annotation-badge
+            aria-label={t('annotations.fileCountAria', { count: allPathAnnotationsCount })}
+            title={t('annotations.fileCountAria', { count: allPathAnnotationsCount })}
+            className="gap-1 rounded-full px-2 text-warning hover:text-warning solid:hover:text-warning"
+            onClick={() => {
+              const diffStore = useDiffStore.getState()
+              diffStore.setReviewOpen(true)
+              diffStore.setPanelTab(cwd, 'annotations')
+            }}
+          >
+            <MessageSquareText className="size-3.5" />
+            <span className="tabular-nums">{allPathAnnotationsCount}</span>
+          </Button>
+        ) : null}
         {imageMeta ? (
           <span data-file-image-meta className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {imageMeta}
@@ -393,9 +575,32 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
         // measure and paint from scratch when the source comes back, which shows as a flash.
         <div className="relative flex min-h-0 flex-1 flex-col">
           {markdown && previewing ? (
-            <div ref={previewRef} data-markdown-preview className="absolute inset-0 overflow-y-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <MarkdownText className="mx-auto max-w-3xl text-sm" text={document.text} allowHtml overrides={previewComponents} />
-            </div>
+            <>
+              <div
+                ref={previewRef}
+                data-markdown-preview
+                onPointerUp={handleMarkdownPointerUp}
+                className="absolute inset-0 z-10 overflow-y-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                <MarkdownText
+                  className="mx-auto max-w-3xl text-sm"
+                  text={document.text}
+                  allowHtml
+                  overrides={previewComponents}
+                />
+              </div>
+              <FloatingAnnotationPopover
+                state={previewFloating}
+                onOpenComposer={() =>
+                  setPreviewFloating((current) =>
+                    current && current.stage === 'trigger'
+                      ? { ...current, stage: 'composer' }
+                      : current
+                  )
+                }
+                onClose={() => setPreviewFloating(null)}
+              />
+            </>
           ) : svgText && previewing ? (
             <FileImagePreview
               key={`preview:${key}`}
@@ -410,6 +615,7 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
           {mountEditor ? (
             <FileSurface
               key={key}
+              cwd={cwd}
               surfaceKey={key}
               path={path}
               contents={document.text}
@@ -417,6 +623,9 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
               dark={dark}
               hidden={previewing}
               revealPending={Boolean(revealPending)}
+              annotateSelectionLabel={t('annotations.annotateSelection')}
+              markedLabel={t('annotations.markedLabel')}
+              annotations={fileAnnotations}
               editorOptions={reveal.editorOptions}
               onDetach={reveal.onDetach}
               onEditChange={(text) => {
@@ -465,6 +674,7 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
  * `savedFileScroll` restores the exact `scrollTop` / `scrollLeft` once virtualized content settles.
  */
 function FileSurface({
+  cwd,
   surfaceKey,
   path,
   contents,
@@ -472,10 +682,14 @@ function FileSurface({
   dark,
   hidden,
   revealPending,
+  annotateSelectionLabel,
+  markedLabel,
+  annotations,
   editorOptions,
   onDetach,
   onEditChange
 }: {
+  cwd: string
   surfaceKey: string
   path: string
   contents: string
@@ -483,14 +697,114 @@ function FileSurface({
   dark: boolean
   hidden: boolean
   revealPending: boolean
+  annotateSelectionLabel: string
+  markedLabel: string
+  annotations: readonly CodeAnnotation[]
   editorOptions: { onAttach: (editor: Editor<'file', undefined, undefined>) => void }
   onDetach: () => void
   onEditChange: (text: string) => void
 }) {
   // Recompute `file` only when `revision` changes (disk refresh / reload), never on user keystrokes.
   const file = useMemo(() => ({ name: path, contents }), [path, revision])
-  const options = useMemo(() => fileCodeOptions(dark), [dark])
+  const contentsRef = useRef(contents)
+  contentsRef.current = contents
+  const labelRef = useRef(annotateSelectionLabel)
+  labelRef.current = annotateSelectionLabel
+  const markedLabelRef = useRef(markedLabel)
+  markedLabelRef.current = markedLabel
+  const annotationsRef = useRef(annotations)
+  annotationsRef.current = annotations
   const hostRef = useRef<HTMLDivElement>(null)
+  const lastPointerRef = useRef({ x: 64, y: 64 })
+
+  const [floating, setFloating] = useState<{
+    state: FloatingAnnotationState
+    selectedLines: SelectedLineRange | null
+  } | null>(null)
+  const closeFloating = useCallback(() => setFloating(null), [])
+
+  useEffect(() => {
+    setFloating(null)
+  }, [cwd, path, hidden])
+
+  useLayoutEffect(() => {
+    syncFileShadowAnnotations(hostRef.current, annotations, markedLabel)
+  }, [annotations, markedLabel, revision])
+
+  const options = useMemo<FileOptions<undefined, undefined>>(
+    () => ({
+      ...fileCodeOptions(dark),
+      enableLineSelection: true,
+      onLineSelectionEnd: (range: SelectedLineRange | null) => {
+        if (!range) {
+          setFloating(null)
+          return
+        }
+        const startLine = Math.min(range.start, range.end)
+        const endLine = Math.max(range.start, range.end)
+        const pointerSnapshot = { ...lastPointerRef.current }
+        const resolveAnchorRect = () =>
+          measureShadowSelectionRect(hostRef.current, pointerSnapshot)
+        setFloating({
+          selectedLines: { start: startLine, end: endLine },
+          state: {
+            stage: 'trigger',
+            anchorRect: resolveAnchorRect(),
+            resolveAnchorRect,
+            selectionSource: 'lines',
+            draft: {
+              cwd,
+              path,
+              source: 'file',
+              startLine,
+              endLine,
+              snippet: extractFileLinesSnippet(contentsRef.current, startLine, endLine)
+            }
+          }
+        })
+      },
+      onPostRender: (_node, _instance, phase) => {
+        if (phase === 'unmount') return
+        syncFileShadowAnnotations(
+          hostRef.current,
+          annotationsRef.current,
+          markedLabelRef.current
+        )
+      }
+    }),
+    [cwd, dark, path]
+  )
+
+  const mergedEditorOptions = useMemo<EditorOptions<'file', undefined, undefined>>(
+    () => ({
+      ...editorOptions,
+      enabledSelectionAction: true,
+      renderSelectionAction: (context) =>
+        createFileSelectionActionElement(
+          context,
+          labelRef.current,
+          ({ startLine, endLine, snippet, anchorRect }) => {
+            setFloating({
+              selectedLines: { start: startLine, end: endLine },
+              state: {
+                stage: 'composer',
+                anchorRect,
+                draft: {
+                  cwd,
+                  path,
+                  source: 'file',
+                  startLine,
+                  endLine,
+                  snippet: extractFileLinesSnippet(contentsRef.current, startLine, endLine, snippet)
+                }
+              }
+            })
+          }
+        )
+    }),
+    [cwd, editorOptions, path]
+  )
+
   const revealRef = useRef(revealPending)
   revealRef.current = revealPending
 
@@ -555,22 +869,64 @@ function FileSurface({
 
   return (
     <EditProvider createEditor={createEditor}>
-      <div ref={hostRef} className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={hostRef}
+        className="flex min-h-0 flex-1 flex-col"
+        onPointerDownCapture={(event) => {
+          if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+            lastPointerRef.current = { x: event.clientX, y: event.clientY }
+          }
+          const hit = resolveClickedGutterAnnotationIcon(event.nativeEvent, annotations)
+          if (!hit) return
+          event.preventDefault()
+          event.stopPropagation()
+          setFloating({
+            selectedLines: null,
+            state: {
+              stage: 'inspect',
+              cwd,
+              annotationIds: hit.annotations.map((ann) => ann.id),
+              anchorRect: hit.anchorRect
+            }
+          })
+        }}
+      >
         {/* No block gap around the code: the opaque gutter would otherwise stop short of the header and the
             card edge, with the glass backplate showing through above and below it. */}
-        <Virtualizer className={cn('min-h-0 flex-1 overflow-auto [--diffs-gap-block:0px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', hidden && 'invisible')}>
+        <Virtualizer
+          className={cn(
+            'min-h-0 flex-1 overflow-auto [--diffs-gap-block:0px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            hidden && 'invisible'
+          )}
+        >
           <FileCode
             file={file}
             options={options}
-            editorOptions={editorOptions}
+            editorOptions={mergedEditorOptions}
             editStateKey={`${surfaceKey}:${revision}`}
             edit
+            selectedLines={floating?.selectedLines ?? null}
             onEditChange={(event: EditorChangeEvent<'file', undefined, undefined>) =>
               onEditChange(event.file.contents)
             }
-            onEditComplete={(_event: FileEditCompleteEvent<undefined, undefined>) => 'accept' as const}
+            onEditComplete={(_event: FileEditCompleteEvent<undefined, undefined>) =>
+              'accept' as const
+            }
           />
         </Virtualizer>
+        {!hidden ? (
+          <FloatingAnnotationPopover
+            state={floating?.state ?? null}
+            onOpenComposer={() =>
+              setFloating((current) =>
+                current && current.state.stage === 'trigger'
+                  ? { ...current, state: { ...current.state, stage: 'composer' } }
+                  : current
+              )
+            }
+            onClose={closeFloating}
+          />
+        ) : null}
       </div>
     </EditProvider>
   )

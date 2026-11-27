@@ -1,10 +1,33 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { FileDiff, Virtualizer, type FileDiffMetadata, type FileDiffOptions } from '@pierre/diffs/react'
+import {
+  FileDiff,
+  Virtualizer,
+  type FileDiffMetadata,
+  type FileDiffOptions,
+  type SelectedLineRange
+} from '@pierre/diffs/react'
+import type { DiffScope } from '../../ipc/api'
 import { useDarkMode } from '../../lib/useDarkMode'
 import { useT } from '../../hooks/useT'
+import { selectWorktreeAnnotations, useCodeAnnotationsStore } from '../../stores/code-annotations'
 import { useSessionsStore } from '../../stores/sessions'
 import { useFilesStore } from '../../stores/files'
+import {
+  resolveClickedGutterAnnotationIcon,
+  syncDiffShadowAnnotations
+} from '../annotations/code-annotation-markers'
+import {
+  FloatingAnnotationPopover,
+  measureShadowSelectionRect,
+  type FloatingAnnotationState,
+  type RectLike
+} from '../annotations/FloatingAnnotationPopover'
+import {
+  extractDiffSnippet,
+  normalizeDiffRange,
+  readDiffTextSelection
+} from '../annotations/diff-snippet'
 import { Button } from '../ui/button'
 import type { DiffStyle } from '../../stores/diff'
 import { fileDiffOptions } from './diff-options'
@@ -20,34 +43,218 @@ import { fileDiffOptions } from './diff-options'
  * hovered row, and following one asks for the file tab and the line the row stands for. Only the
  * additions side is followed — a deletion's number belongs to the file as it was, which a tab cannot
  * show — so the affordance is dropped rather than pointed at a line that is not there.
+ *
+ * Selecting line numbers or dragging text shows a floating trigger pill above the diff; clicking the
+ * pill opens a floating Popover composer, while saved annotations mark their covered diff lines and
+ * render a clickable end-of-line pill without inserting embedded rows into the diff grid.
  */
 export default function DiffBody({
   cwd,
   path,
+  scope,
   fileDiff,
   style,
   scroll
 }: {
   cwd: string
   path: string
+  scope?: DiffScope
   fileDiff: FileDiffMetadata
   style: DiffStyle
   /** A long diff scrolls inside its own region instead of stretching the changes list. */
   scroll: boolean
 }) {
   const dark = useDarkMode()
+  const t = useT()
+  const hostRef = useRef<HTMLDivElement>(null)
+  const lastPointerRef = useRef({ x: 64, y: 64 })
   const follow = useLineFollow(cwd, path)
-  const options = useMemo<FileDiffOptions<undefined, undefined>>(
-    () => ({ ...fileDiffOptions(dark, style), ...follow.options }),
-    [dark, style, follow.options]
+  const worktreeAnnotations = useCodeAnnotationsStore((state) =>
+    selectWorktreeAnnotations(state, cwd)
   )
-  const utility = follow.renderGutterUtility
+  const pathDiffAnnotations = useMemo(
+    () =>
+      worktreeAnnotations.filter((item) => item.source === 'diff' && item.path === path),
+    [path, worktreeAnnotations]
+  )
+  const annotationsRef = useRef(pathDiffAnnotations)
+  annotationsRef.current = pathDiffAnnotations
+  const fallbackLabel = t('annotations.markedLabel')
+  const fallbackLabelRef = useRef(fallbackLabel)
+  fallbackLabelRef.current = fallbackLabel
+  const fileDiffRef = useRef(fileDiff)
+  fileDiffRef.current = fileDiff
 
-  if (!scroll) return <FileDiff fileDiff={fileDiff} options={options} renderGutterUtility={utility} />
+  const [floating, setFloating] = useState<{
+    state: FloatingAnnotationState
+    selectedLines: SelectedLineRange | null
+  } | null>(null)
+
+  useEffect(() => {
+    setFloating(null)
+  }, [cwd, path, scope])
+
+  useLayoutEffect(() => {
+    syncDiffShadowAnnotations(
+      hostRef.current,
+      fileDiff,
+      pathDiffAnnotations,
+      fallbackLabel
+    )
+  }, [fallbackLabel, fileDiff, pathDiffAnnotations, style])
+
+  const closeFloating = useCallback(() => setFloating(null), [])
+
+  const showTriggerForRange = useCallback(
+    (
+      range: SelectedLineRange | null,
+      options?: {
+        selectedText?: string
+        anchorRect?: RectLike
+        selectionSource?: 'lines' | 'text'
+      }
+    ) => {
+      if (!range) {
+        setFloating(null)
+        return
+      }
+      const normalized = normalizeDiffRange(fileDiff, range)
+      const snippet = extractDiffSnippet(fileDiff, range, options?.selectedText)
+      const pointerSnapshot = { ...lastPointerRef.current }
+      const resolveAnchorRect = () =>
+        measureShadowSelectionRect(hostRef.current, pointerSnapshot)
+      const initialRect = options?.anchorRect ?? resolveAnchorRect()
+      setFloating({
+        selectedLines: normalized.selectedLines,
+        state: {
+          stage: 'trigger',
+          anchorRect: initialRect,
+          resolveAnchorRect: options?.anchorRect ? undefined : resolveAnchorRect,
+          selectionSource: options?.selectionSource ?? 'lines',
+          draft: {
+            cwd,
+            path,
+            source: 'diff',
+            side: normalized.endSide,
+            startSide: normalized.startSide,
+            startLine: normalized.startLine,
+            endLine: normalized.endLine,
+            ...(scope ? { diffScope: scope } : {}),
+            snippet
+          }
+        }
+      })
+    },
+    [cwd, fileDiff, path, scope]
+  )
+
+  const options = useMemo<FileDiffOptions<undefined, undefined>>(
+    () => ({
+      ...fileDiffOptions(dark, style),
+      ...follow.options,
+      enableLineSelection: true,
+      onLineSelectionEnd: (range) => showTriggerForRange(range, { selectionSource: 'lines' }),
+      onPostRender: (_node, _instance, phase) => {
+        if (phase === 'unmount') return
+        syncDiffShadowAnnotations(
+          hostRef.current,
+          fileDiffRef.current,
+          annotationsRef.current,
+          fallbackLabelRef.current
+        )
+      }
+    }),
+    [dark, style, follow.options, showTriggerForRange]
+  )
+
+  const recordPointer = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY }
+    }
+  }, [])
+
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      recordPointer(event)
+      if (event.button !== 0) return
+      const target = event.target
+      if (target instanceof Element && target.closest('button, textarea, input, [role="menuitem"]')) {
+        return
+      }
+      const host = hostRef.current
+      if (!host) return
+      const selected = readDiffTextSelection(host)
+      if (!selected) return
+      const sel = window.getSelection()
+      const domRect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null
+      const anchorRect: RectLike | undefined =
+        domRect && (domRect.width > 0 || domRect.height > 0)
+          ? { left: domRect.left, top: domRect.top, width: domRect.width, height: domRect.height }
+          : undefined
+      showTriggerForRange(selected.range, {
+        selectedText: selected.selectedText,
+        anchorRect,
+        selectionSource: 'text'
+      })
+    },
+    [recordPointer, showTriggerForRange]
+  )
+
+  const handlePointerDownCapture = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      recordPointer(event)
+      const hit = resolveClickedGutterAnnotationIcon(event.nativeEvent, pathDiffAnnotations)
+      if (!hit) return
+      event.preventDefault()
+      event.stopPropagation()
+      setFloating({
+        selectedLines: null,
+        state: {
+          stage: 'inspect',
+          cwd,
+          annotationIds: hit.annotations.map((ann) => ann.id),
+          anchorRect: hit.anchorRect
+        }
+      })
+    },
+    [cwd, pathDiffAnnotations, recordPointer]
+  )
+
+  const utility = follow.renderGutterUtility
+  const diffNode = (
+    <FileDiff
+      fileDiff={fileDiff}
+      options={options}
+      selectedLines={floating?.selectedLines ?? null}
+      renderGutterUtility={utility}
+    />
+  )
+
   return (
-    <Virtualizer className="max-h-[70vh] overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <FileDiff fileDiff={fileDiff} options={options} renderGutterUtility={utility} />
-    </Virtualizer>
+    <div
+      ref={hostRef}
+      onPointerDownCapture={handlePointerDownCapture}
+      onPointerUp={handlePointerUp}
+    >
+      {scroll ? (
+        <Virtualizer className="max-h-[70vh] overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {diffNode}
+        </Virtualizer>
+      ) : (
+        diffNode
+      )}
+      <FloatingAnnotationPopover
+        state={floating?.state ?? null}
+        onOpenComposer={() =>
+          setFloating((current) =>
+            current && current.state.stage === 'trigger'
+              ? { ...current, state: { ...current.state, stage: 'composer' } }
+              : current
+          )
+        }
+        onClose={closeFloating}
+      />
+    </div>
   )
 }
 
@@ -72,7 +279,9 @@ function useLineFollow(cwd: string, path: string) {
   const revealLine = useFilesStore((state) => state.revealLine)
   const [hovered, setHovered] = useState(false)
 
-  const options = useMemo<Pick<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onLineEnter' | 'onLineLeave'>>(
+  const options = useMemo<
+    Pick<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onLineEnter' | 'onLineLeave'>
+  >(
     () => ({
       enableGutterUtility: true,
       onLineEnter: () => setHovered(true),

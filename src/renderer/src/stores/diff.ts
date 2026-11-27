@@ -15,6 +15,7 @@ import {
 import { t } from '../lib/i18n'
 import { failureMessage } from '../lib/ipc-error'
 import type { MessageKey, Translate } from '../../../shared/i18n'
+import { useCodeAnnotationsStore } from './code-annotations'
 
 export interface WorktreeDiffState {
   status: 'loading' | 'ready' | 'error'
@@ -34,7 +35,7 @@ export interface WorktreePatchState {
 export type DiffStyle = 'unified' | 'split'
 
 /** The right column shows one of these per worktree; the choice is not persisted, the column is not data. */
-export type PanelTab = 'files' | 'changes'
+export type PanelTab = 'files' | 'changes' | 'annotations'
 
 /** What each scope is called: the tab title, the toolbar control and the two panel groups share it. */
 const SCOPE_KEYS: Record<DiffScope, MessageKey> = {
@@ -324,6 +325,7 @@ export const useDiffStore = create<DiffStore>((set, get) => ({
   },
 
   forgetWorktree: (cwd) => {
+    useCodeAnnotationsStore.getState().forgetWorktree(cwd)
     disposeWorktreeWatch(cwd)
     scans.delete(cwd)
     dropUntrackedClaims(cwd)

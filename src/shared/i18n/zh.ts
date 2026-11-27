@@ -659,11 +659,37 @@ export const zh = {
     empty: '输入开发环境网址以打开预览，例如 localhost:3000。'
   },
   panel: {
-    filterFiles: '筛选文件', filterChanges: '筛选变更文件',
+    filterFiles: '筛选文件', filterChanges: '筛选变更文件', filterAnnotations: '筛选标注',
     viewAria: '侧边栏视图',
     files: '文件',
     changes: '变更',
+    annotations: '标注',
     newFileAria: '在工作区新建文件'
+  },
+  annotations: {
+    annotateSelection: '添加标注',
+    markedLabel: '已标注',
+    fileCountAria: '{count} 条标注，点击在侧边栏查看',
+    commentPlaceholder: '给 Agent 的评论或问题（可选）',
+    add: '添加标注',
+    save: '保存',
+    cancel: '取消',
+    askAgent: '询问 Agent',
+    sendToAgent: '发送给 Agent',
+    sendToAgentCount: '发送给 Agent ({count})',
+    sendOne: '发送给 Agent',
+    editComment: '编辑评论',
+    remove: '删除标注',
+    clear: '清空',
+    clearAll: '清空全部标注',
+    noComment: '（无评论）',
+    openSessions: '已打开的会话',
+    newSession: '新建对话',
+    attachmentTitle: '代码标注',
+    emptyTitle: '暂无标注',
+    emptyDescription: '在文件或变更中选中行号或代码即可添加标注，单独或批量发送给 Agent。',
+    sessionClosed: '目标会话已关闭，请重新选择会话。',
+    createSessionFailed: '无法创建新对话。'
   },
   shortcuts: {
     title: '快捷键',

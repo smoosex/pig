@@ -191,7 +191,7 @@ async function runFixture(name: string): Promise<void> {
     assert.match(text, /已暂存/)
     assert.match(text, /未提交/)
     const header = container.querySelector('aside header')!
-    assert.equal(header.textContent, '文件变更3', 'the switcher carries the count of changed files, not lines')
+    assert.equal(header.textContent, '文件变更3标注', 'the switcher carries the count of changed files, not lines')
     assert.deepEqual(rowTexts(), ['Astaged.tssrc+3-0', 'Mwork.tssrc+2-1', 'Unew.tssrc+4-0'])
 
     // The panel's rows keep the left column's rhythm: inset, rounded, 2px of air between them.

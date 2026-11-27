@@ -15,6 +15,7 @@ import { create } from 'zustand'
 import { api, type FileReadResult, type FileStamp, type FileTreeEntry } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import { isUnder, renamedPath } from '../lib/worktree-paths'
+import { useCodeAnnotationsStore } from './code-annotations'
 
 export interface DirectoryState {
   status: 'loading' | 'ready' | 'error'
@@ -455,6 +456,7 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
    * that no longer exists.
    */
   moveDocument: (cwd, from, to) => {
+    useCodeAnnotationsStore.getState().moveDocument(cwd, from, to)
     set((state) => {
       const moved: Record<string, FileDocument> = {}
       const movedSources: Record<string, boolean> = {}
@@ -514,6 +516,7 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
 
   /** Drops what this store holds for a row that is gone, and everything that was under it. */
   forgetDocument: (cwd, path) => {
+    useCodeAnnotationsStore.getState().forgetDocument(cwd, path)
     const key = fileKey(cwd, path)
     reads.delete(key)
     for (const existing of [...fileScrollOffsets.keys()]) {
@@ -554,6 +557,7 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
   },
 
   forgetWorktree: (cwd) => {
+    useCodeAnnotationsStore.getState().forgetWorktree(cwd)
     for (const key of [...reads.keys()]) {
       if (key.endsWith(`\u0000${cwd}`)) reads.delete(key)
     }

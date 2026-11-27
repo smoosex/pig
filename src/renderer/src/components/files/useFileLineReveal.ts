@@ -16,15 +16,15 @@ function readable(document: FileDocument | undefined): boolean {
  * the mounted surface in place while explicit reloads unmount it during `loading`; clearing the cached
  * editor when `onDetach` runs ensures a reveal arriving mid-reload waits for the replacement editor.
  */
-export function useFileLineReveal(
+export function useFileLineReveal<LAnnotation = undefined>(
   cwd: string,
   path: string,
   document: FileDocument | undefined
 ): {
-  editorOptions: { onAttach: (editor: Editor<'file', undefined, undefined>) => void }
+  editorOptions: { onAttach: (editor: Editor<'file', LAnnotation, undefined>) => void }
   onDetach: () => void
 } {
-  const [editor, setEditor] = useState<Editor<'file', undefined, undefined> | null>(null)
+  const [editor, setEditor] = useState<Editor<'file', LAnnotation, undefined> | null>(null)
   // Only this tab's request is of any interest here, and a selector that answers null for everyone
   // else's keeps a follow in one worktree from re-rendering every other open file tab.
   const reveal = useFilesStore((state) =>
@@ -33,7 +33,7 @@ export function useFileLineReveal(
   const clearReveal = useFilesStore((state) => state.clearReveal)
 
   const onAttach = useCallback(
-    (next: Editor<'file', undefined, undefined>) => setEditor(next),
+    (next: Editor<'file', LAnnotation, undefined>) => setEditor(next),
     []
   )
   const onDetach = useCallback(() => setEditor(null), [])

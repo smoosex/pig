@@ -662,11 +662,37 @@ export const en: Messages = {
     empty: 'Enter a development URL to preview, for example localhost:3000.'
   },
   panel: {
-    filterFiles: 'Filter files', filterChanges: 'Filter changed files',
+    filterFiles: 'Filter files', filterChanges: 'Filter changed files', filterAnnotations: 'Filter annotations',
     viewAria: 'Sidebar view',
     files: 'Files',
     changes: 'Changes',
+    annotations: 'Annotations',
     newFileAria: 'New file in the worktree'
+  },
+  annotations: {
+    annotateSelection: 'Annotate',
+    markedLabel: 'Annotated',
+    fileCountAria: '{count} annotations — view in sidebar',
+    commentPlaceholder: 'Comment or question for the agent (optional)',
+    add: 'Add annotation',
+    save: 'Save',
+    cancel: 'Cancel',
+    askAgent: 'Ask Agent',
+    sendToAgent: 'Send to Agent',
+    sendToAgentCount: 'Send to Agent ({count})',
+    sendOne: 'Send to Agent',
+    editComment: 'Edit comment',
+    remove: 'Remove annotation',
+    clear: 'Clear',
+    clearAll: 'Clear all annotations',
+    noComment: '(No comment)',
+    openSessions: 'Open sessions',
+    newSession: 'New chat',
+    attachmentTitle: 'Code annotations',
+    emptyTitle: 'No annotations yet',
+    emptyDescription: 'Select line numbers or text in a file or diff to add annotations and send them to the agent.',
+    sessionClosed: 'The target session was closed. Choose another session.',
+    createSessionFailed: 'Could not create a new chat.'
   },
   shortcuts: {
     title: 'Shortcuts',

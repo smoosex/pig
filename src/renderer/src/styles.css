@@ -624,4 +624,11 @@ body {
     background-color: var(--selection-background);
     color: var(--selection-foreground);
   }
+
+  ::highlight(pig-code-annotation) {
+    background-color: color-mix(in lab, var(--warning) 22%, transparent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in lab, var(--warning) 60%, transparent);
+    text-underline-offset: 2px;
+  }
 }

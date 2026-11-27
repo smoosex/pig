@@ -17,8 +17,17 @@
  * back.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, Rows3 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
+  MessageSquareText,
+  Rows3
+} from 'lucide-react'
 import type { DiffFileEntry, DiffScope } from '../../ipc/api'
+import { selectWorktreeAnnotations, useCodeAnnotationsStore } from '../../stores/code-annotations'
 import {
   scopeLabel,
   patchKey,
@@ -90,6 +99,14 @@ export function ChangesView({ cwd }: { cwd: string }) {
   const untracked = useDiffStore((s) => s.untracked[cwd]) ?? NOTHING_UNTRACKED
   const loadUntrackedFile = useDiffStore((s) => s.loadUntrackedFile)
   const setVisiblePath = useDiffStore((s) => s.setVisiblePath)
+  const worktreeAnnotations = useCodeAnnotationsStore((s) => selectWorktreeAnnotations(s, cwd))
+  const annotationCountsByPath = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of worktreeAnnotations) {
+      counts.set(item.path, (counts.get(item.path) ?? 0) + 1)
+    }
+    return counts
+  }, [worktreeAnnotations])
   const list = useRef<HTMLDivElement | null>(null)
   /** A reveal from the review column has already placed this canvas, so no restore may fight it. */
   const revealed = useRef(false)
@@ -394,6 +411,7 @@ export function ChangesView({ cwd }: { cwd: string }) {
           const { name, directory } = splitPath(entry.path)
           const open = expanded[entry.path] === true
           const lines = (entry.additions ?? 0) + (entry.deletions ?? 0)
+          const fileAnnotationCount = annotationCountsByPath.get(entry.path) ?? 0
           return (
             <section
               key={`${scopeKey}\u0000${entry.path}`}
@@ -418,6 +436,15 @@ export function ChangesView({ cwd }: { cwd: string }) {
                 <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="rtl">
                   {directory}
                 </span>
+                {fileAnnotationCount > 0 ? (
+                  <span
+                    data-diff-card-annotation-count={entry.path}
+                    className="inline-flex shrink-0 items-center gap-1 text-warning tabular-nums"
+                  >
+                    <MessageSquareText className="size-3" aria-hidden />
+                    {fileAnnotationCount}
+                  </span>
+                ) : null}
                 {entry.additions === null ? null : (
                   <span className="shrink-0 tabular-nums text-success">+{entry.additions}</span>
                 )}
@@ -429,6 +456,7 @@ export function ChangesView({ cwd }: { cwd: string }) {
                 <div className="border-t border-glass-border solid:border-border">
                   <SectionBody
                     cwd={cwd}
+                    scope={scope}
                     section={section}
                     load={loadUntrackedFile}
                     scroll={lines > SECTION_SCROLL_LINES}
@@ -451,11 +479,13 @@ export function ChangesView({ cwd }: { cwd: string }) {
  */
 function SectionBody({
   cwd,
+  scope,
   section,
   load,
   scroll
 }: {
   cwd: string
+  scope: DiffScope
   section: DiffSection
   load: (cwd: string, path: string) => Promise<void>
   scroll: boolean
@@ -496,7 +526,14 @@ function SectionBody({
       {drawing ? (
         near ? (
           <Suspense fallback={<Notice>{t('diff.rendering')}</Notice>}>
-            <DiffBody fileDiff={drawing} style={diffStyle} scroll={scroll} cwd={cwd} path={entry.path} />
+            <DiffBody
+              fileDiff={drawing}
+              style={diffStyle}
+              scroll={scroll}
+              cwd={cwd}
+              path={entry.path}
+              scope={scope}
+            />
           </Suspense>
         ) : (
           <Notice>{t('diff.preparing')}</Notice>
