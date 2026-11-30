@@ -18,8 +18,13 @@ async function fixture(): Promise<void> {
   const { createRoot } = await import('react-dom/client')
 
   mock.module('bot-avatars', () => ({
-    BotAvatar: ({ paused, state }: { paused?: boolean; state?: string }) =>
-      h('canvas', { 'data-bot-avatar-mock': '', 'data-paused': String(Boolean(paused)), 'data-state': state ?? 'default' })
+    BotAvatar: ({ paused, pose, state }: { paused?: boolean; pose?: object; state?: string }) =>
+      h('canvas', {
+        'data-bot-avatar-mock': '',
+        'data-paused': String(Boolean(paused)),
+        'data-rest-pose': String(Boolean(pose)),
+        'data-state': state ?? 'default'
+      })
   }))
   mock.module('thinking-orbs', () => ({
     ThinkingOrb: ({ paused, state }: { paused?: boolean; state?: string }) =>
@@ -56,11 +61,34 @@ async function fixture(): Promise<void> {
     const orbBtn = () => host.querySelector<HTMLElement>('[data-bot-orb-button]')!
     const runningOrb = () => host.querySelector<HTMLElement>('[data-thinking-orb-mock]')!
 
-    // Idle BotOrbButton stays paused at rest; SessionRunningOrb animates while window is focused.
+    // Idle BotOrbButton stays paused at rest in its neutral pose; SessionRunningOrb animates while window is focused.
     assert.equal(avatar().dataset.paused, 'true', 'idle BotOrbButton pauses its canvas loop at rest')
+    assert.equal(avatar().dataset.restPose, 'true', 'paused BotOrbButton pins neutral rest pose instead of freezing mid-frame')
     assert.equal(runningOrb().dataset.paused, 'false', 'SessionRunningOrb animates while window is focused')
 
-    // Hovering BotOrbButton resumes the avatar animation; leaving pauses it again.
+    // Popping up a BotPeekBubble message keeps BotOrbButton unpaused without mid-frame freeze until dismissed + settled.
+    await act(async () => {
+      useBotStore.setState({
+        unreadCount: 1,
+        peek: {
+          message: { id: 'm1', kind: 'message', text: 'Done!', createdAt: 1000 },
+          extraCount: 0
+        }
+      })
+    })
+    assert.equal(avatar().dataset.paused, 'false', 'message peek popup keeps BotOrbButton animating')
+    assert.equal(avatar().dataset.restPose, 'false', 'animating BotOrbButton clears rest pose override')
+    await act(async () => {
+      useBotStore.setState({ peek: null })
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1600))
+    })
+    assert.equal(avatar().dataset.paused, 'true', 'BotOrbButton pauses again after peek closes and landing settles')
+    assert.equal(avatar().dataset.restPose, 'true', 're-paused BotOrbButton returns cleanly to rest pose')
+
+    // Hovering BotOrbButton resumes the avatar animation; leaving settles then pauses back to rest pose.
     await act(async () => {
       orbBtn().dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true }))
     })
@@ -68,7 +96,10 @@ async function fixture(): Promise<void> {
     await act(async () => {
       orbBtn().dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true }))
     })
-    assert.equal(avatar().dataset.paused, 'true', 'leaving idle BotOrbButton pauses the avatar again')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1600))
+    })
+    assert.equal(avatar().dataset.paused, 'true', 'leaving idle BotOrbButton pauses the avatar after settling')
 
     // Active streaming unpauses BotOrbButton, then window blur pauses BOTH BotOrbButton and SessionRunningOrb.
     await act(async () => { useBotStore.setState({ streaming: true }) })

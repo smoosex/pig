@@ -14,6 +14,9 @@ import { cn } from '../../lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ShortcutKbd } from '../ShortcutKbd'
 
+const IDLE_POSE = {} as const
+const SETTLE_MS = 1_500
+
 export function BotOrbButton({
   registerAnchor = true,
   className
@@ -29,10 +32,13 @@ export function BotOrbButton({
   const approvals = useBotStore((s) => s.approvals)
   const unreadCount = useBotStore((s) => s.unreadCount)
   const streaming = useBotStore((s) => s.streaming)
+  const messagePeekOpen = useBotStore((s) => !s.open && s.peek !== null && s.peek.message.kind !== 'approval')
+  const approvalPeekId = useBotStore((s) => (!s.open && s.peek?.message.kind === 'approval' ? s.peek.message.id : null))
   const toggleBot = useBotStore((s) => s.toggleBot)
 
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const [bouncing, setBouncing] = useState(false)
+  const [settling, setSettling] = useState(false)
   const [hovered, setHovered] = useState(false)
   const windowActive = useWindowActive()
   const prevUnreadRef = useRef(unreadCount)
@@ -63,9 +69,45 @@ export function BotOrbButton({
             : 'idle'
 
   const avatarState = statusKind === 'running' || streaming ? 'working' : 'default'
+  const liveDemand = avatarState === 'working' || hovered || bouncing || messagePeekOpen
+  const prevLiveDemandRef = useRef(liveDemand)
+  const prevApprovalPeekRef = useRef(approvalPeekId)
+  const settleTimerRef = useRef<number | null>(null)
+  const startingSettle =
+    (prevLiveDemandRef.current && !liveDemand) ||
+    (approvalPeekId !== null && approvalPeekId !== prevApprovalPeekRef.current)
+
+  useEffect(() => {
+    const shouldStart =
+      (prevLiveDemandRef.current && !liveDemand) ||
+      (approvalPeekId !== null && approvalPeekId !== prevApprovalPeekRef.current)
+    prevLiveDemandRef.current = liveDemand
+    prevApprovalPeekRef.current = approvalPeekId
+    if (liveDemand) {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
+      setSettling(false)
+      return
+    }
+    if (!shouldStart) return
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+    setSettling(true)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      setSettling(false)
+    }, SETTLE_MS)
+  }, [liveDemand, approvalPeekId])
+
+  useEffect(() => () => {
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+  }, [])
+
   // Idle 2D fabric canvas runs at 60–120fps and forces full glass window recompositing;
-  // pause at rest and whenever the window loses focus, animating on hover, bounce, or active work.
-  const avatarPaused = !registerAnchor || !windowActive || (avatarState === 'default' && !hovered && !bouncing)
+  // pause at rest and on window blur, keeping it alive across peek popups + landing settle,
+  // and pass `IDLE_POSE` while paused so it never freezes mid-hop or mid-blink.
+  const avatarPaused = !registerAnchor || !windowActive || (!liveDemand && !settling && !startingSettle)
 
   const ariaLabel =
     approvalCount > 0 ? t('bot.orbAriaApproval', { count: approvalCount })
@@ -110,6 +152,7 @@ export function BotOrbButton({
             size={22}
             state={avatarState}
             paused={avatarPaused}
+            pose={avatarPaused ? IDLE_POSE : undefined}
             aria-hidden="true"
             className="pointer-events-none"
           />
