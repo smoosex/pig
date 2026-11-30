@@ -66,6 +66,8 @@ export function useConversationScroll({
   const windowChanging = useRef(false)
   const lastScrollTop = useRef<number | null>(null)
   const pendingWindow = useRef<TurnAnchor | null>(null)
+  const awaitingOlderPage = useRef(false)
+  const jumpingScroll = useRef(false)
   const restorePages = useRef(0)
   const stableAnchor = useRef<TurnAnchor | null>(null)
   const [historyStart, setHistoryStart] = useState(() => Math.max(0, historical.length - INITIAL_TURNS))
@@ -207,9 +209,12 @@ export function useConversationScroll({
     const viewport = event.currentTarget
     const previousScrollTop = lastScrollTop.current
     lastScrollTop.current = viewport.scrollTop
+    const fromJump = jumpingScroll.current
+    jumpingScroll.current = false
     if (windowChanging.current) return
     if (scroller.getScrollState().following) {
       // A follower always tracks the newest turns, even after the window was trimmed.
+      awaitingOlderPage.current = false
       setHistoryStart(Math.max(0, historical.length - INITIAL_TURNS))
       return
     }
@@ -218,10 +223,12 @@ export function useConversationScroll({
       if (next !== visibleStart) changeWindow(next)
       // Only a reader moving up asks for older turns; sitting near the top must not chain-load.
       else if (hasMoreHistory && (previousScrollTop == null || viewport.scrollTop < previousScrollTop)) {
+        if (!fromJump) awaitingOlderPage.current = true
         onLoadOlder?.()
       }
       return
     }
+    awaitingOlderPage.current = false
     if (
       visibleEnd < historical.length &&
       viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - EDGE_LOAD_THRESHOLD
@@ -229,14 +236,6 @@ export function useConversationScroll({
       changeWindow(visibleStart + LOAD_MORE_TURNS)
     }
   }, [capture, changeWindow, hasMoreHistory, historical.length, onLoadOlder, scroller, syncReadingTurn, visibleEnd, visibleStart])
-
-  // Older turns are prepended: the mounted slide has to shift with them, and the reading position
-  // has to survive the resize, which the compensation below takes care of.
-  useLayoutEffect(() => {
-    const prepended = loadedStart.current - windowStart
-    loadedStart.current = windowStart
-    if (prepended > 0) setHistoryStart((start) => start + prepended)
-  }, [windowStart])
 
   useLayoutEffect(() => {
     if (!windowChanging.current) return
@@ -247,6 +246,43 @@ export function useConversationScroll({
     stableAnchor.current = pending
     reanchor()
   }, [reanchor, visibleEnd, visibleStart])
+
+  // Older turns are prepended: shift the mounted slide with them. When the reader is already
+  // parked at the top waiting for those turns, immediately mount one slide above and re-anchor
+  // so `scrollTop > 0` leaves room to keep scrolling upward without hitting a wall.
+  useLayoutEffect(() => {
+    const prepended = loadedStart.current - windowStart
+    loadedStart.current = windowStart
+    if (prepended <= 0) return
+    const viewport = viewportRef.current
+    const shouldMountAbove = awaitingOlderPage.current
+    awaitingOlderPage.current = false
+    const parkedAtTop =
+      shouldMountAbove &&
+      active &&
+      visibleStart === 0 &&
+      !windowChanging.current &&
+      !pendingRestore.current &&
+      !jumpRequest &&
+      !scroller.getScrollState().following &&
+      viewport !== null &&
+      viewport.scrollTop <= EDGE_LOAD_THRESHOLD
+    if (parkedAtTop) {
+      const nextStart = Math.max(0, prepended - LOAD_MORE_TURNS)
+      if (nextStart === visibleStart) {
+        // The final small page is already mounted at index 0 alongside the anchor row.
+        reanchor()
+        capture()
+        syncReadingTurn()
+        return
+      }
+      windowChanging.current = true
+      pendingWindow.current = stableAnchor.current
+      setHistoryStart(nextStart)
+      return
+    }
+    setHistoryStart((start) => start + prepended)
+  }, [active, capture, jumpRequest, reanchor, scroller, syncReadingTurn, visibleStart, windowStart])
 
   useLayoutEffect(() => {
     if (!active || live.length <= previousLiveCount.current) {
@@ -349,8 +385,11 @@ export function useConversationScroll({
       changeWindow(Math.max(0, jumpRequest.index - LOAD_MORE_TURNS))
       return
     }
+    jumpingScroll.current = true
     if (scroller.scrollToMessage(renderKeyForTurn(target, jumpRequest.index), { scrollMargin: TURN_ALIGN })) {
       setJumpRequest(null)
+    } else {
+      jumpingScroll.current = false
     }
   }, [allTurns, changeWindow, historical.length, jumpRequest, scroller, visibleEnd, visibleStart])
 
@@ -359,6 +398,23 @@ export function useConversationScroll({
     const next = Math.max(0, visibleStart - LOAD_MORE_TURNS)
     if (next !== visibleStart) changeWindow(next)
   }, [changeWindow, visibleStart])
+
+  /**
+   * Upward wheel/key gestures at `scrollTop === 0` do not fire `scroll` events because `scrollTop`
+   * cannot decrease past 0; handle them here so a reader at the top edge is never stuck.
+   */
+  const requestOlderAtTop = useCallback(() => {
+    const viewport = viewportRef.current
+    if (!viewport || windowChanging.current || scroller.getScrollState().following) return
+    if (viewport.scrollTop > EDGE_LOAD_THRESHOLD) return
+    const next = Math.max(0, visibleStart - LOAD_MORE_TURNS)
+    if (next !== visibleStart) {
+      changeWindow(next)
+    } else if (hasMoreHistory) {
+      awaitingOlderPage.current = true
+      onLoadOlder?.()
+    }
+  }, [changeWindow, hasMoreHistory, onLoadOlder, scroller, visibleStart])
 
   const registerTurn = useCallback((key: string, element: HTMLDivElement | null) => {
     if (element) turnRefs.current.set(key, element)
@@ -383,6 +439,7 @@ export function useConversationScroll({
     contentRef,
     visibleTurns,
     loadEarlier,
+    requestOlderAtTop,
     hasMoreAbove: visibleStart > 0,
     hasMoreBelow: visibleEnd < historical.length,
     readingTurn,

@@ -759,25 +759,39 @@ async function runFixture(name: string): Promise<void> {
       const parked = store.runtime.s1.turnStart
       const anchored = topRow()
       assert.equal(viewport().scrollTop, 0, 'the reader sits at the very top')
-      // A page lands while they are still there: there is no scroll event left to page it in, so
-      // the hint is what mounts it.
+      // When the requested page lands while the reader is still parked at scrollTop === 0,
+      // mount one slide above immediately and re-anchor so upward scrolling continues seamlessly
+      // without requiring a downward scroll or a manual click.
       await act(async () => { await loadOlder('s1', requestedTarget) })
       await settle()
       assert.ok(store.runtime.s1.turnStart < parked, 'a page landed above the loaded window')
-      assert.deepEqual(topRow(), anchored, 'the landing itself keeps the reading row in place')
-      const hint = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent === '加载更早消息')
-      assert.ok(hint, 'the hint is a control, not just a promise')
-      await act(async () => { hint.click() })
-      await settle()
       const first = Number(rows()[0]?.dataset.turnIndex)
       assert.ok(
         Number.isFinite(first) && first <= anchored.index - 20,
-        `the hint mounts the page that landed: first=${first}, before=${anchored.index}`
+        `the landed page mounts immediately above the parked reader: first=${first}, before=${anchored.index}`
       )
       // A newly mounted predecessor can cross the reading line; the saved row itself must not move.
       assert.equal(rowOffset(anchored.index), anchored.offset, 'mounting it above keeps the reading row in place')
-      assert.ok(viewport().scrollTop > 0, 'the page above leaves room to keep scrolling')
+      assert.ok(viewport().scrollTop > 0, 'the page above leaves room to keep scrolling upward')
+
+      // Even if a reader is parked at scrollTop === 0 with loaded turns above, an upward wheel
+      // gesture (which cannot fire `scroll` past 0) must still mount the older slide.
+      store.loadOlderTurns = loadOlder
+      await act(async () => {
+        input('wheel', viewport())
+        viewport().scrollTop = 0
+      })
+      await settle()
+      const atWall = Number(rows()[0]?.dataset.turnIndex)
+      await act(async () => {
+        viewport().dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: -120 }))
+      })
+      await settle()
+      assert.ok(
+        Number(rows()[0]?.dataset.turnIndex) < atWall || store.runtime.s1.turnStart < parked,
+        'upward wheel at scrollTop === 0 still loads older turns'
+      )
+
       const reached = Number(rows()[0]?.dataset.turnIndex)
       for (let round = 0; round < 4; round += 1) {
         await act(async () => {

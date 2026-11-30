@@ -109,7 +109,7 @@ export function ConversationViewport({
   const loadTurnProcess = useSessionsStore((s) => s.loadTurnProcess)
   const loadOlderTurns = useSessionsStore((s) => s.loadOlderTurns)
   const onLoadOlder = useCallback((target?: number) => { void loadOlderTurns(sessionId, target) }, [loadOlderTurns, sessionId])
-  const { viewportRef, contentRef, visibleTurns, loadEarlier, hasMoreAbove, hasMoreBelow, readingTurn, subscribeReadingPosition, onScroll, registerTurn, jumpToTurn } = useConversationScroll({
+  const { viewportRef, contentRef, visibleTurns, loadEarlier, requestOlderAtTop, hasMoreAbove, hasMoreBelow, readingTurn, subscribeReadingPosition, onScroll, registerTurn, jumpToTurn } = useConversationScroll({
     active, historical, live, windowStart, windowPending: !indexTrusted, hasMoreHistory: windowStart > 0, onLoadOlder, initialScrollState, onSave
   })
   // A jump target cannot always reach the reading line (the last turns have nothing below them), so
@@ -190,10 +190,19 @@ export function ConversationViewport({
         preserveScrollOnPrepend={false}
         className="[--chat-edge-fade:1rem] mask-[linear-gradient(to_bottom,rgb(0_0_0/0.0),rgb(0_0_0)_var(--chat-edge-fade),rgb(0_0_0)_calc(100%-var(--chat-edge-fade)),rgb(0_0_0/0.0))]"
         onScroll={onScroll}
-        onWheel={unpin}
+        onWheel={(event) => {
+          unpin()
+          if (event.deltaY < 0 && !loadingOlder) requestOlderAtTop()
+        }}
         onTouchMove={unpin}
         onKeyDown={(event) => {
           if (SCROLL_KEYS.has(event.key)) unpin()
+          if (
+            !loadingOlder &&
+            (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home')
+          ) {
+            requestOlderAtTop()
+          }
         }}
         onClickCapture={(event) => {
           if ((event.target as HTMLElement).closest('[data-slot="collapsible-trigger"]')) {
