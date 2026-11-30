@@ -758,7 +758,6 @@ export interface AppSettings extends ThemePrefs {
   shortcuts: ShortcutOverrides
   completionNotifications: boolean
   approvalNotifications: boolean
-  beamBorderEnabled: boolean
   /** The stored choice: a locale, or `system` to follow the OS language. */
   localeSetting: LocaleSetting
   /** The OS language resolved against the shipped locales, for the `system` option's label. */
@@ -1213,7 +1212,6 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   setShortcuts: (patch: ShortcutPatch) => Promise<SettingsReply<{ shortcuts: ShortcutOverrides }>>
   setCompletionNotifications: (enabled: boolean) => Promise<SettingsReply<{ completionNotifications: boolean }>>
   setApprovalNotifications: (enabled: boolean) => Promise<SettingsReply<{ approvalNotifications: boolean }>>
-  setBeamBorderEnabled: (enabled: boolean) => Promise<SettingsReply<{ beamBorderEnabled: boolean }>>
   setLocaleSetting: (
     locale: LocaleSetting
   ) => Promise<SettingsReply<{ localeSetting: LocaleSetting; systemLocale: Locale }>>

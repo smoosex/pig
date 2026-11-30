@@ -15,7 +15,6 @@ export interface PigSettings extends ThemePrefs {
   shortcuts: ShortcutOverrides
   completionNotifications: boolean
   approvalNotifications: boolean
-  beamBorderEnabled: boolean
   locale: LocaleSetting
 }
 
@@ -24,7 +23,6 @@ const defaults: PigSettings = {
   shortcuts: {},
   completionNotifications: true,
   approvalNotifications: true,
-  beamBorderEnabled: true,
   locale: 'system',
   appearance: 'system',
   surfaceStyle: parseSurfaceStyle(undefined, supportsGlass),
@@ -54,7 +52,6 @@ function normalize(data: Partial<PigSettings> | null | undefined): PigSettings {
     shortcuts: parseShortcutOverrides(data?.shortcuts, process.platform === 'darwin'),
     completionNotifications: data?.completionNotifications !== false,
     approvalNotifications: data?.approvalNotifications !== false,
-    beamBorderEnabled: data?.beamBorderEnabled !== false,
     locale: parseLocaleSetting(data?.locale),
     appearance: parseAppearance(data?.appearance),
     surfaceStyle: parseSurfaceStyle(data?.surfaceStyle, supportsGlass),

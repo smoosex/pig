@@ -135,9 +135,7 @@ export function Composer({
             ref={boxRef}
             data-tab-reference-target
             hidden={approval !== undefined}
-            visible={visible}
             bashMode={bashMode}
-            streaming={isStreaming}
             dragOver={dragKind !== null}
             onDragOver={(event) => {
               const native = event.nativeEvent

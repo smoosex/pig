@@ -676,7 +676,6 @@ export function BotComposer({
             ref={boxRef}
             data-bot-composer
             className={className}
-            streaming={streaming}
             dragOver={dragKind !== null}
             onDragOver={(event) => {
               const native = event.nativeEvent

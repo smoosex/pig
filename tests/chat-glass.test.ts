@@ -43,7 +43,7 @@ async function fixture(scenario: string): Promise<void> {
     openTabs: tabs, activeTabId: 'chat', currentProjectCwd: null,
     runtime: { chat: emptyRuntime(), project: emptyRuntime() }, loadChats: async () => {}
   })
-  settings.setState({ locale: 'en', localeSetting: 'en', loaded: true, beamBorderEnabled: false, load: async () => {} })
+  settings.setState({ locale: 'en', localeSetting: 'en', loaded: true, load: async () => {} })
   const { applyDocumentTheme } = await import('../src/renderer/src/lib/theme')
   const theme = (surfaceStyle: 'glass' | 'solid', appearance: 'light' | 'dark', palette: 'pig' | 'everforest') => {
     const prefs = { surfaceStyle, appearance, lightTheme: palette, darkTheme: palette }

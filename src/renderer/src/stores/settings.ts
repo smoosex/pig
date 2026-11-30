@@ -29,7 +29,6 @@ interface SettingsStore extends AppSettings {
   setShortcuts: (patch: ShortcutPatch) => Promise<void>
   setCompletionNotifications: (enabled: boolean) => Promise<void>
   setApprovalNotifications: (enabled: boolean) => Promise<void>
-  setBeamBorderEnabled: (enabled: boolean) => Promise<void>
   setLocale: (locale: LocaleSetting) => Promise<void>
   setTheme: (patch: Partial<ThemePrefs>) => Promise<void>
   setDefaultModel: (provider: string, id: string) => Promise<void>
@@ -42,7 +41,6 @@ const empty: AppSettings = {
   shortcuts: {},
   completionNotifications: true,
   approvalNotifications: true,
-  beamBorderEnabled: true,
   localeSetting: 'system',
   // Until the first load the only hint is the locale of the last run, which the mirror holds.
   systemLocale: storedLocale(),
@@ -229,12 +227,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
       save({ approvalNotifications: enabled }, async () => {
         const next = await api.setApprovalNotifications(enabled)
         return { approvalNotifications: next.approvalNotifications, settingsRevision: next.settingsRevision }
-      }),
-
-    setBeamBorderEnabled: (enabled) =>
-      save({ beamBorderEnabled: enabled }, async () => {
-        const next = await api.setBeamBorderEnabled(enabled)
-        return { beamBorderEnabled: next.beamBorderEnabled, settingsRevision: next.settingsRevision }
       }),
 
     setLocale: (locale) =>

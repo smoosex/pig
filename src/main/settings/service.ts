@@ -246,7 +246,7 @@ export class SettingsService {
       ])
       return {
         ...theme(pig), sendShortcut: pig.sendShortcut, shortcuts: pig.shortcuts,
-        completionNotifications: pig.completionNotifications, approvalNotifications: pig.approvalNotifications, beamBorderEnabled: pig.beamBorderEnabled,
+        completionNotifications: pig.completionNotifications, approvalNotifications: pig.approvalNotifications,
         localeSetting: pig.locale, systemLocale: systemLocale(), defaultModel: defaults.model,
         defaultThinkingLevel: defaults.thinkingLevel, thinkingLevels: defaults.thinkingLevels,
         defaultSettingsError: defaults.error, settingsRevision: this.uiRevision
@@ -414,15 +414,6 @@ export class SettingsService {
       const { result, event } = await this.mutate(group, patch)
       if (!result.ok) throw new Error(result.error)
       return { ...event.values, settingsRevision: event.revision }
-    })
-  }
-
-  async setBeamBorder(enabled: boolean): Promise<SettingsReply<{ beamBorderEnabled: boolean }>> {
-    if (typeof enabled !== 'boolean') throw new Error('Expected a boolean beam border setting')
-    return this.serial(async () => {
-      const next = await updatePigSettings(() => ({ beamBorderEnabled: enabled }))
-      const event = this.publish({ beamBorderEnabled: next.beamBorderEnabled })
-      return { beamBorderEnabled: next.beamBorderEnabled, settingsRevision: event.revision }
     })
   }
 }

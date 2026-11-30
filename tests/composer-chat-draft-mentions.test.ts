@@ -53,7 +53,6 @@ async function fixture(): Promise<void> {
   mock.module('../src/renderer/src/components/composer/ApprovalPrompt', () => ({
     ApprovalPrompt: () => null, useApprovalPrompt: () => undefined
   }))
-  mock.module('../src/renderer/src/components/composer/useComposerAppearance', () => ({ useComposerAppearance: () => ({}) }))
   const { Composer } = await import('../src/renderer/src/components/Composer')
   type ComposerProps = NonNullable<Parameters<typeof Composer>[0]>
   const container = document.createElement('div')

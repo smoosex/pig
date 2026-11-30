@@ -593,7 +593,7 @@ async function fixture(name: string): Promise<void> {
       ])
       assert.deepEqual(await loadPigSettings(), {
         appearance: 'dark', surfaceStyle: 'solid', sendShortcut: 'shift-enter', shortcuts: {}, locale: 'system',
-        completionNotifications: true, approvalNotifications: true, beamBorderEnabled: true, lightTheme: 'everforest', darkTheme: 'everforest'
+        completionNotifications: true, approvalNotifications: true, lightTheme: 'everforest', darkTheme: 'everforest'
       })
       const updating = updatePigSettings(() => ({ appearance: 'light' }))
       assert.equal((await loadPigSettings()).appearance, 'light')
@@ -606,8 +606,6 @@ async function fixture(name: string): Promise<void> {
       assert.equal((await updatePigSettings(() => ({ appearance: 'system' }))).sendShortcut, 'shift-enter')
       assert.equal((await updatePigSettings(() => ({ completionNotifications: false }))).completionNotifications, false)
       assert.equal((await loadPigSettings()).completionNotifications, false)
-      assert.equal((await updatePigSettings(() => ({ beamBorderEnabled: false }))).beamBorderEnabled, false)
-      assert.equal((await loadPigSettings()).beamBorderEnabled, false)
     } finally {
       if (previous === undefined) delete process.env.PIG_DIR
       else process.env.PIG_DIR = previous

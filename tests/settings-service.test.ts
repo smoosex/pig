@@ -353,13 +353,12 @@ async function fixture(name: string) {
       await writeFile(settingsFile, '{"version":1,')
       await assert.rejects(service.get('theme'))
       await assert.rejects(service.updateUi('notifications', { completionNotifications: false }))
-      await assert.rejects(service.setBeamBorder(false))
       assert.equal(await readFile(settingsFile, 'utf8'), '{"version":1,', 'unreadable settings are never replaced with defaults')
       await writeFile(settingsFile, '[]')
       await assert.rejects(service.get('theme'), /Invalid Pig settings object/)
       await rm(settingsFile)
-      const saved = await service.setBeamBorder(false)
-      assert.deepEqual(saved, { beamBorderEnabled: false, settingsRevision: 1 })
+      const saved = await service.updateUi('notifications', { completionNotifications: false })
+      assert.deepEqual(saved, { completionNotifications: false, approvalNotifications: true, settingsRevision: 1 })
       return
     }
 

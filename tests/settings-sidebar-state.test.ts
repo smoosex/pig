@@ -38,7 +38,6 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings & { settingsRev
     shortcuts: {},
     completionNotifications: true,
     approvalNotifications: true,
-    beamBorderEnabled: true,
     localeSetting: 'zh-CN',
     systemLocale: 'zh-CN',
     defaultModel: null,
@@ -492,27 +491,7 @@ async function runFixture(name: string): Promise<void> {
   const root = createRoot(container)
   let unmounted = false
   try {
-    if (name === 'beam-border-setting') {
-      api.getScopedModels = async () => ({ patterns: [], models: [], warnings: [], selections: [], missingProviderPatterns: [] })
-      api.onScopedModelsChanged = () => () => {}
-      let persisted = true
-      api.setBeamBorderEnabled = async (enabled) => {
-        persisted = enabled
-        return { beamBorderEnabled: enabled, settingsRevision: 0 }
-      }
-      await useSettingsStore.getState().load()
-      const { GeneralPane } = await import('../src/renderer/src/components/settings/GeneralPane')
-      await act(async () => { root.render(createElement(GeneralPane)) })
-      const toggle = () => container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Beam 动态边框"]')!
-      assert.equal(toggle().getAttribute('aria-checked'), 'true')
-      await act(async () => { toggle().click() })
-      assert.equal(persisted, false)
-      assert.equal(useSettingsStore.getState().beamBorderEnabled, false)
-      assert.equal(toggle().getAttribute('aria-checked'), 'false')
-      await act(async () => { toggle().click() })
-      assert.equal(persisted, true)
-      assert.equal(toggle().getAttribute('aria-checked'), 'true')
-    } else if (name === 'auth') {
+    if (name === 'auth') {
       const listeners = new Set<(event: SettingsAuthEvent) => void>()
       const requests: ReturnType<typeof deferred<SettingsLoginResult>>[] = []
       const replies: { id: string; value: string | null }[] = []
@@ -1166,7 +1145,6 @@ if (process.argv[2] === '--settings-sidebar-fixture') {
     'surface-style-animation': 'native material waits for background paint and rapid reversal skips obsolete material changes',
     locale: 'the language setting follows the system, persists and re-titles placeholders',
     'notification-setting': 'the completion notification setting persists through the settings store',
-    'beam-border-setting': 'the Beam border switch updates and persists its preference',
     'settings-changed': 'pushed changes and paint handoffs follow main revisions without undoing newer values',
     'notification-navigation': 'notification clicks select only open session tabs across sidebar halves',
     auth: 'auth cancellation owns its prompts until completion and cleans up on unmount',
