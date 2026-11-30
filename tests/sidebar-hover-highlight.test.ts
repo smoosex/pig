@@ -113,6 +113,22 @@ async function fixture(): Promise<void> {
     assert.equal(clipped.style.clipPath, highlightClipPath(content.getBoundingClientRect(), [
       selected.getBoundingClientRect(), header.getBoundingClientRect()
     ]), 'file hover is clipped out of the title and its 2px gap')
+
+    const unrelated = document.createElement('div')
+    document.body.append(unrelated)
+    let measureCalls = 0
+    const origContentRect = content.getBoundingClientRect
+    content.getBoundingClientRect = () => {
+      measureCalls += 1
+      return origContentRect()
+    }
+    await act(async () => {
+      unrelated.dispatchEvent(new window.Event('scroll'))
+    })
+    assert.equal(measureCalls, 0, 'scrolling an unrelated pane must not measure sidebar geometry')
+    content.getBoundingClientRect = origContentRect
+    unrelated.remove()
+
     scroll = 12
     await act(async () => {
       host.querySelector('[data-scroll]')!.dispatchEvent(new window.Event('scroll'))

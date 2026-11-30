@@ -40,6 +40,7 @@ import {
 } from '../../../../shared/bot'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { useT } from '../../hooks/useT'
+import { useWindowActive } from '../../hooks/useWindowActive'
 import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { markdownToPlainText } from '../../lib/markdown-plain-text'
@@ -168,6 +169,7 @@ export function BotPage({
   onOpenKanban?: () => void
 }) {
   const t = useT()
+  const windowActive = useWindowActive()
   const botOpen = useBotStore((s) => s.open)
   const state = useBotStore((s) => s.state)
   const timeline = useBotStore((s) => s.timeline)
@@ -481,7 +483,7 @@ export function BotPage({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
             <div className="flex w-full max-w-2xl flex-col items-center text-center">
               <div className="mb-3 flex items-center justify-center">
-                <BotAvatar type={avatar} size={96} />
+                <BotAvatar type={avatar} size={96} paused={!windowActive || !botOpen} />
               </div>
               <h1 className="text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
               <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>
@@ -545,7 +547,7 @@ export function BotPage({
                           data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
                           className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
                         >
-                          <BotAvatar type={avatar} size={24} state="working" interactive={false} className="shrink-0" />
+                          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !botOpen} interactive={false} className="shrink-0" />
                           <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
                             {streaming ? (
                               <WaitLine streaming phase={activityPhase} />
@@ -633,6 +635,8 @@ function BotStreamingAssistantRow({
   tasksById: Map<string, BotTask>
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
 }) {
+  const windowActive = useWindowActive()
+  const botOpen = useBotStore((s) => s.open)
   const referencedTasks = [...new Set(reply.taskIds ?? [])]
     .map((id) => tasksById.get(id))
     .filter((task): task is BotTask => task !== undefined)
@@ -651,7 +655,7 @@ function BotStreamingAssistantRow({
     >
       {!grouped ? (
         <div data-bot-assistant-header className="flex items-center">
-          <BotAvatar type={avatar} size={24} state="working" interactive={false} />
+          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !botOpen} interactive={false} />
         </div>
       ) : null}
 

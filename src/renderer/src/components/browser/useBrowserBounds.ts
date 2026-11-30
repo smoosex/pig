@@ -14,6 +14,14 @@ const DIVIDER = '[data-devtools-divider]'
 // Positioning wrappers trigger remeasurement, but their boxes are not visible occluders.
 const RELEVANT = `${OVERLAY}, ${REVEAL}, ${DIVIDER}, [data-radix-popper-content-wrapper]`
 
+// Infinite decorative animations (spinners, pulses) inside overlays such as BotPage
+// or floating sidebars never settle and do not move overlay geometry; polling them locks rAF forever.
+function isFiniteRunningAnimation(animation: Animation): boolean {
+  if (animation.playState !== 'running') return false
+  const iterations = animation.effect?.getComputedTiming?.().iterations
+  return iterations !== Infinity
+}
+
 export function useBrowserBounds(
   browserId: string,
   visible: boolean,
@@ -22,8 +30,9 @@ export function useBrowserBounds(
   onFreeze: (frame: BrowserFrame | null, signal: AbortSignal) => void | Promise<void>
 ): void {
   useLayoutEffect(() => {
+    if (!visible) return
     const token = {}
-    if (visible) owners.set(browserId, token)
+    owners.set(browserId, token)
     let last = ''
     let applied: string | undefined
     let captured: string | undefined
@@ -127,9 +136,9 @@ export function useBrowserBounds(
       // Equal-size pane movement does not notify ResizeObserver. Track its own native/WAAPI
       // animation too; the next sample after it stops captures the final position.
       const pane = element?.closest<HTMLElement>('[data-pane-frame]')
-      if (pane?.getAnimations().some(animation => animation.playState === 'running') ||
+      if (pane?.getAnimations().some(isFiniteRunningAnimation) ||
         [...document.querySelectorAll<HTMLElement>(RELEVANT)].some(element =>
-        element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running'))) schedule()
+        element.getAnimations({ subtree: true }).some(isFiniteRunningAnimation))) schedule()
       const key = JSON.stringify(bounds)
       if (last === key) return
       last = key

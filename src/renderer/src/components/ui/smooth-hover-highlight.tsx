@@ -72,13 +72,16 @@ export function SmoothHoverHighlight({
     (row: HTMLElement | null, immediate = false, fast = false) => {
       const area = areaRef.current
       const nextTarget = row && area?.contains(row) ? row : null
+      // Read geometry before writing clipPath/attributes so scroll/hover updates avoid Read→Write→Read reflows.
+      const areaRect = nextTarget && area ? area.getBoundingClientRect() : null
+      const rowRect = nextTarget && area ? nextTarget.getBoundingClientRect() : null
       updateHighlightClip(nextTarget ?? targetRef.current)
       if (targetRef.current !== nextTarget) {
         targetRef.current?.removeAttribute(targetAttribute)
         nextTarget?.setAttribute(targetAttribute, '')
         targetRef.current = nextTarget
       }
-      if (!nextTarget || !area) {
+      if (!nextTarget || !area || !areaRect || !rowRect) {
         setTarget(null)
         if (lastRowMaskedRef.current) {
           lastRowMaskedRef.current = false
@@ -92,8 +95,6 @@ export function SmoothHoverHighlight({
       lastRowMaskedRef.current = Boolean(highlightClip && nextTarget.hasAttribute(activeAttribute))
       setTarget(nextTarget)
 
-      const areaRect = area.getBoundingClientRect()
-      const rowRect = nextTarget.getBoundingClientRect()
       const next = {
         x: rowRect.left - areaRect.left,
         y: rowRect.top - areaRect.top,
@@ -170,7 +171,19 @@ export function SmoothHoverHighlight({
       pointerRowRef.current = row
       moveTo(row, true)
     }
-    const handleScroll = () => {
+    const handleScroll = (event: Event) => {
+      const area = areaRef.current
+      if (!area) return
+      const scrolled = event.target
+      // Capture-phase scroll fires for every scrollable pane in the app; ignore unrelated scrollers
+      // so chat/code/terminal scrolling never forces sidebar geometry reads.
+      if (
+        scrolled !== document &&
+        scrolled !== window &&
+        !(scrolled instanceof Node && (scrolled.contains(area) || area.contains(scrolled)))
+      ) {
+        return
+      }
       if (highlightClip && targetRef.current) moveTo(targetRef.current, true)
       if (!frame && pointerInsideRef.current && pointerControlsRef.current) {
         frame = requestAnimationFrame(retarget)
@@ -244,7 +257,7 @@ export function SmoothHoverHighlight({
     <motion.span
       aria-hidden
       className={cn(
-        'pointer-events-none absolute top-0 left-0 rounded-md bg-glass-prompt-foreground/8 will-change-transform solid:bg-accent',
+        'pointer-events-none absolute top-0 left-0 rounded-md bg-glass-prompt-foreground/8 solid:bg-accent',
         highlightClassName
       )}
       style={{ x, y, width, height, opacity }}

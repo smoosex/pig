@@ -1,4 +1,5 @@
 import { ThinkingOrb } from 'thinking-orbs'
+import { useWindowActive } from '../hooks/useWindowActive'
 import { useDarkMode } from '../lib/useDarkMode'
 import { cn } from '../lib/utils'
 
@@ -7,11 +8,13 @@ export function SessionRunningOrb({ className }: { className?: string }) {
   // Pig only ever toggles the `dark` class, so let the orb read it instead of
   // resolving `auto` against prefers-color-scheme, which a pinned appearance overrides.
   const dark = useDarkMode()
+  const windowActive = useWindowActive()
   return (
     <ThinkingOrb
       state="breathing"
       size={20}
       theme={dark ? 'dark' : 'light'}
+      paused={!windowActive}
       aria-hidden
       className={cn('pointer-events-none', className)}
     />

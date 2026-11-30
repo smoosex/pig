@@ -8,6 +8,7 @@ import { BotAvatar } from 'bot-avatars'
 
 import { DEFAULT_BOT_AVATAR, isBotTaskActive } from '../../../../shared/bot'
 import { useT } from '../../hooks/useT'
+import { useWindowActive } from '../../hooks/useWindowActive'
 import { registerBotOrbAnchor, useBotStore } from '../../stores/bot'
 import { cn } from '../../lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
@@ -32,6 +33,8 @@ export function BotOrbButton({
 
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const [bouncing, setBouncing] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const windowActive = useWindowActive()
   const prevUnreadRef = useRef(unreadCount)
 
   useEffect(() => {
@@ -60,6 +63,9 @@ export function BotOrbButton({
             : 'idle'
 
   const avatarState = statusKind === 'running' || streaming ? 'working' : 'default'
+  // Idle 2D fabric canvas runs at 60–120fps and forces full glass window recompositing;
+  // pause at rest and whenever the window loses focus, animating on hover, bounce, or active work.
+  const avatarPaused = !registerAnchor || !windowActive || (avatarState === 'default' && !hovered && !bouncing)
 
   const ariaLabel =
     approvalCount > 0 ? t('bot.orbAriaApproval', { count: approvalCount })
@@ -79,6 +85,8 @@ export function BotOrbButton({
           aria-expanded={open}
           aria-label={ariaLabel}
           onClick={() => toggleBot(buttonRef.current)}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
           className={cn(
             'no-drag group relative inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-[1.04] active:scale-95 focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none',
             bouncing && 'bot-orb-bounce motion-reduce:animate-none',
@@ -101,7 +109,7 @@ export function BotOrbButton({
             type={avatar}
             size={22}
             state={avatarState}
-            paused={!registerAnchor}
+            paused={avatarPaused}
             aria-hidden="true"
             className="pointer-events-none"
           />

@@ -15,6 +15,7 @@ import {
 } from '../../../../shared/bot'
 import type { MessageKey } from '../../../../shared/i18n'
 import { useT } from '../../hooks/useT'
+import { useWindowActive } from '../../hooks/useWindowActive'
 import { cn } from '../../lib/utils'
 import { useBotStore } from '../../stores/bot'
 import { useModelCatalogStore } from '../../stores/model-catalog'
@@ -75,6 +76,7 @@ export function BotPane({ active = true }: { active?: boolean }) {
     void initBot({ restoreSurface: false })
   }
 
+  const windowActive = useWindowActive()
   const ready = loaded && state !== null
   const selectedAvatar: BotAvatarId = state?.avatar ?? DEFAULT_BOT_AVATAR
   const activeAvatarIndex = Math.max(0, AVATAR_OPTIONS.indexOf(selectedAvatar))
@@ -165,7 +167,7 @@ export function BotPane({ active = true }: { active?: boolean }) {
                 <BotAvatar
                   type={selectedAvatar}
                   size={40}
-                  paused={!active}
+                  paused={!active || !windowActive}
                   interactive={false}
                   aria-hidden="true"
                   className="pointer-events-none shrink-0"
@@ -212,7 +214,7 @@ export function BotPane({ active = true }: { active?: boolean }) {
                       <BotAvatar
                         type={avatarId}
                         size={28}
-                        paused={!active || !selected}
+                        paused={!active || !windowActive || !selected}
                         interactive={false}
                         aria-hidden="true"
                         className="pointer-events-none"

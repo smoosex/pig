@@ -244,6 +244,24 @@ async function fixture(scenario: string) {
       content.remove()
       await settle()
       assert.ok(native)
+    } else if (scenario === 'infinite-overlay-animation') {
+      const botOverlay = document.createElement('div')
+      botOverlay.setAttribute('data-bot-overlay', '')
+      botOverlay.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 800)
+      botOverlay.getAnimations = (options) => options?.subtree
+        ? [{
+            playState: 'running',
+            effect: { getComputedTiming: () => ({ iterations: Infinity }) }
+          } as unknown as Animation]
+        : []
+      document.body.append(botOverlay)
+      botOverlay.dispatchEvent(new Event('animationstart', { bubbles: true }))
+      await settle()
+      assert.equal(native, null, 'an overlapping overlay still hides the native page')
+      assert.equal(frames.size, 0, 'infinite decorative animations inside an overlay must not lock rAF polling')
+      botOverlay.remove()
+      await settle()
+      assert.ok(native)
     } else if (scenario === 'split-preview') {
       // The pane drop preview is DOM; a native page above it would hide where the tab lands.
       const preview = document.createElement('div')
@@ -528,6 +546,7 @@ const scenarios = {
   wrapper: 'positioning wrapper is ignored but its style remeasures real overlapping content',
   'animated-menu': 'an entering menu crossing into a split page is remeasured without DOM mutations',
   'animated-sidebar': 'sidebar child width transitions remeasure native page occlusion',
+  'infinite-overlay-animation': 'infinite decorative animations inside overlays do not keep polling rAF',
   'split-preview': 'the split drop preview over a page swaps it for its still until the drag leaves',
   devtools: 'docked DevTools take the viewport below their marker and follow it when it moves',
   invisible: 'transparent, hidden and closed overlays do not occlude the viewport',
