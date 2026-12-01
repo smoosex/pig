@@ -113,7 +113,7 @@ describe('sidebar list per view', () => {
         )
       })
       assert.equal(container.querySelector('[data-sidebar-mode-pill]'), null, 'top mode switch is removed')
-      const highlight = container.querySelector('span.will-change-transform')!
+      const highlight = container.querySelector('[data-hover-highlight-indicator]')!
       assert.ok(highlight.classList.contains('bg-sidebar-foreground/6'), 'sidebar rows share a sliding foreground tint')
       assert.ok(!highlight.className.includes('backdrop-blur'))
       assert.ok(highlight.classList.contains('solid:bg-sidebar-accent'), 'both styles keep the same sliding layer')

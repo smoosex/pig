@@ -500,7 +500,7 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="定位当前文件"]')!.disabled, true)
     assert.deepEqual(treeCalls, [''], 'the tree reads the root the first time it is shown')
     assert.deepEqual(rowTexts(), ['node_modules', 'src', 'readme.md'])
-    assert.ok(container.querySelector('span.will-change-transform')!.classList.contains('bg-sidebar-foreground/6'))
+    assert.ok(container.querySelector('[data-hover-highlight-indicator]')!.classList.contains('bg-sidebar-foreground/6'))
     for (const fileRow of container.querySelectorAll('[data-sidebar-hover-row]')) {
       assert.ok(fileRow.classList.contains('hover:bg-transparent!'))
       assert.ok(fileRow.classList.contains('duration-100'))

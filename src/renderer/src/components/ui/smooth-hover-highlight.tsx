@@ -256,6 +256,7 @@ export function SmoothHoverHighlight({
   const highlight = (
     <motion.span
       aria-hidden
+      data-hover-highlight-indicator
       className={cn(
         'pointer-events-none absolute top-0 left-0 rounded-md bg-glass-prompt-foreground/8 solid:bg-accent',
         highlightClassName

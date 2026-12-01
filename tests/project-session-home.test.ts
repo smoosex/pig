@@ -35,7 +35,7 @@ async function fixture(): Promise<void> {
   const root = createRoot(container)
   try {
     await act(async () => { root.render(h(ProjectSessionHome, { cwd })) })
-    const highlight = container.querySelector('span.will-change-transform')!
+    const highlight = container.querySelector('[data-hover-highlight-indicator]')!
     assert.ok(highlight.classList.contains('bg-glass-prompt-foreground/8'), 'the recent-session panel tints the glass surface')
     assert.ok(highlight.classList.contains('solid:bg-accent'), 'solid keeps the opaque accent row')
     const rows = [...container.querySelectorAll<HTMLButtonElement>('[data-sidebar-hover-row]')]
