@@ -1008,10 +1008,12 @@ async function fixture(scenario: string): Promise<void> {
       const { useWorkspaceVisible } = await import('../src/renderer/src/components/WorkspaceLayout')
       const mounts = new Map<string, number>()
       const unmounts = new Map<string, number>()
+      const firstMount = new Map<string, { visible: boolean; isActive: boolean }>()
       const observed = new Map<string, { visible: boolean; isActive: boolean }>()
 
       const Probe = ({ id, isActive }: { id: string; isActive: boolean }) => {
         const visible = useWorkspaceVisible()
+        if (!firstMount.has(id)) firstMount.set(id, { visible, isActive })
         observed.set(id, { visible, isActive })
         useEffect(() => {
           mounts.set(id, (mounts.get(id) ?? 0) + 1)
@@ -1039,6 +1041,7 @@ async function fixture(scenario: string): Promise<void> {
 
       await renderTab('proj-1', true)
       assert.equal(mounts.get('proj-1'), 1)
+      assert.deepEqual(firstMount.get('proj-1'), { visible: true, isActive: true }, 'a newly opened chat pane must not mount first as hidden/retained')
       assert.deepEqual(observed.get('proj-1'), { visible: true, isActive: true })
 
       // Switching from project session to chat session retains proj-1 mounted offscreen with WorkspaceVisibility=false.
@@ -1046,6 +1049,7 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(mounts.get('proj-1'), 1)
       assert.equal(unmounts.get('proj-1') ?? 0, 0, 'project chat pane stays mounted when switching to chat')
       assert.equal(mounts.get('chat-1'), 1)
+      assert.deepEqual(firstMount.get('chat-1'), { visible: true, isActive: true }, 'a newly opened chat pane mounts directly as visible/active')
       assert.deepEqual(observed.get('proj-1'), { visible: false, isActive: false })
       assert.deepEqual(observed.get('chat-1'), { visible: true, isActive: true })
       const projFrame = host.querySelector<HTMLElement>('[data-pane-id="proj-1"]')!
@@ -1059,6 +1063,80 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(unmounts.get('chat-1') ?? 0, 0)
       assert.deepEqual(observed.get('proj-1'), { visible: false, isActive: false })
       assert.deepEqual(observed.get('chat-1'), { visible: false, isActive: false })
+
+      // Promoting a new session from ProjectSessionHome while another tab is retained must not
+      // mount the new tab as retained/inert before measurement, or its one-shot focus handoff burns.
+      const { EditorContent } = await import('@tiptap/react')
+      const { useComposerEditor } = await import('../src/renderer/src/components/composer/useComposerEditor')
+      const { useComposerDraftsStore } = await import('../src/renderer/src/stores/composer-drafts')
+      const promotedId = 'promoted-1'
+      const promotedDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hello' }] }] }
+      useComposerDraftsStore.getState().setContent(promotedId, promotedDoc)
+      useComposerDraftsStore.getState().consumeDraft(promotedId, promotedDoc, [], false, true)
+      sessions.setState({
+        openTabs: [...mixedTabs, { id: promotedId, cwd: '/p', kind: 'project', title: 'Promoted', loadState: 'ready' }],
+        activeTabId: promotedId,
+        runtime: { ...sessions.getState().runtime, [promotedId]: emptyRuntime() }
+      })
+      const EditorPane = ({ id, isActive }: { id: string; isActive: boolean }) => {
+        const visible = useWorkspaceVisible()
+        if (!firstMount.has(id)) firstMount.set(id, { visible, isActive })
+        observed.set(id, { visible, isActive })
+        const doc = useComposerEditor({
+          sessionId: id,
+          isActive: isActive && visible,
+          receivePromotionFocus: true,
+          onKeyDown: () => false,
+          onPasteImages: async () => {}
+        })
+        return h('div', { 'data-promoted-editor': id }, h(EditorContent, { editor: doc.editor }))
+      }
+      const pendingMicrotasks: Array<() => void> = []
+      const pendingFrames = new Map<number, FrameRequestCallback>()
+      let frameSeq = 0
+      const origMicrotask = globalThis.queueMicrotask
+      const origRaf = globalThis.requestAnimationFrame
+      const origCancelRaf = globalThis.cancelAnimationFrame
+      // Hold SplitPaneContainer's measure microtask behind a frame boundary to mirror Chromium vsync timing.
+      globalThis.queueMicrotask = (fn) => { pendingMicrotasks.push(fn) }
+      globalThis.requestAnimationFrame = (cb) => { pendingFrames.set(++frameSeq, cb); return frameSeq }
+      globalThis.cancelAnimationFrame = (id) => { pendingFrames.delete(id) }
+      try {
+        await act(async () => {
+          root.render(h(SplitPaneContainer, {
+            tabId: promotedId,
+            visible: true,
+            renderPane: (node, isActive) =>
+              node.tabId === promotedId ? h(EditorPane, { id: node.tabId, isActive }) : h(Probe, { id: node.tabId, isActive })
+          }))
+        })
+        // Flush any premature rAF that fired before measurement completed.
+        await act(async () => {
+          for (const [id, cb] of [...pendingFrames]) { pendingFrames.delete(id); cb(performance.now()) }
+        })
+        assert.equal(
+          useComposerDraftsStore.getState().drafts[promotedId]?.focusAfterPromotion,
+          true,
+          'unmeasured promoted tab must not mount as retained and burn focusAfterPromotion'
+        )
+        // Now complete the deferred measurement microtask and then run the promotion focus rAF.
+        await act(async () => {
+          while (pendingMicrotasks.length) pendingMicrotasks.shift()!()
+        })
+        assert.deepEqual(firstMount.get(promotedId), { visible: true, isActive: true })
+        await act(async () => {
+          for (const [id, cb] of [...pendingFrames]) { pendingFrames.delete(id); cb(performance.now()) }
+        })
+        const promotedDom = host.querySelector<HTMLElement>(`[data-promoted-editor="${promotedId}"] .ProseMirror`)!
+        assert.ok(promotedDom, 'promoted editor is mounted')
+        assert.equal(document.activeElement, promotedDom, 'promoted editor receives focus after measurement')
+        assert.equal(useComposerDraftsStore.getState().drafts[promotedId]?.focusAfterPromotion, false)
+      } finally {
+        globalThis.queueMicrotask = origMicrotask
+        globalThis.requestAnimationFrame = origRaf
+        globalThis.cancelAnimationFrame = origCancelRaf
+      }
+      sessions.setState({ openTabs: mixedTabs, activeTabId: 'proj-1' })
 
       // Switching back to proj-1 reuses the mounted instance (mount count stays 1).
       await renderTab('proj-1', true)

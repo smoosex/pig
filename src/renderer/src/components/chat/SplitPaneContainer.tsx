@@ -94,9 +94,25 @@ export function SplitPaneContainer({
   const stableFrameOrder = useRef<string[]>([])
 
   const openChatTabIds = new Set(openTabs.filter(isRetainableChatTab).map((tab) => tab.id))
-  const activeChatKey = containerActive
-    ? panes.filter((pane) => openChatTabIds.has(pane.tabId)).map((pane) => pane.tabId).join('\n')
-    : ''
+  const rectForNode = (node: PaneNode): PaneRect | undefined =>
+    scene.rects[node.tabId] ?? (group && scene.layoutTopology === layoutTopology ? scene.paneRects[node.id] : undefined)
+
+  // Keep the active pane(s) mounted while Settings covers the workspace (workspaceVisible=false),
+  // so non-chat tabs like FileView keep their editor mode and selection; only clear active panes
+  // when switched to a home surface (containerActive=false).
+  const visiblePanes = containerActive
+    ? (scene.topology === topology || (Boolean(group) && scene.layoutTopology === layoutTopology)
+        ? panes
+        : measuredPanes.current
+      ).filter((node) => rectForNode(node))
+    : []
+
+  // Record chat tabs only once they have a measured visible pane: adding an unmeasured active tab
+  // early mounts it as a hidden/inert retained pane for a frame, burning one-shot promotion focus.
+  const activeChatKey = visiblePanes
+    .filter((pane) => openChatTabIds.has(pane.tabId))
+    .map((pane) => pane.tabId)
+    .join('\n')
 
   // Track recently visited chat sessions so switching between Projects and Chats reuses mounted
   // ChatView + Tiptap Composer trees instead of tearing down and remounting on every switch.
@@ -158,7 +174,8 @@ export function SplitPaneContainer({
     return () => { active = false; observer.disconnect() }
   }, [group?.root, tabId, topology, measureActive])
   useLayoutEffect(() => {
-    if (measureActive && scene.topology === topology) measuredPanes.current = panes
+    if (!containerActive) measuredPanes.current = []
+    else if (measureActive && scene.topology === topology) measuredPanes.current = panes
   })
   const cancelDrag = useRef<(() => void) | null>(null)
   useEffect(
@@ -316,18 +333,6 @@ export function SplitPaneContainer({
     }
   }
 
-  const rectForNode = (node: PaneNode): PaneRect | undefined =>
-    scene.rects[node.tabId] ?? (group && scene.layoutTopology === layoutTopology ? scene.paneRects[node.id] : undefined)
-
-  // Keep the active pane(s) mounted while Settings covers the workspace (workspaceVisible=false),
-  // so non-chat tabs like FileView keep their editor mode and selection; only clear active panes
-  // when switched to a home surface (containerActive=false).
-  const visiblePanes = containerActive
-    ? (scene.topology === topology || (Boolean(group) && scene.layoutTopology === layoutTopology)
-        ? panes
-        : measuredPanes.current
-      ).filter((node) => rectForNode(node))
-    : []
   for (const node of visiblePanes) {
     if (openChatTabIds.has(node.tabId)) lastPaneIds.current[node.tabId] = node.id
   }
