@@ -6,7 +6,7 @@
  * - Dual-group `@` mention picker for opened projects AND Kanban issues (prioritizing issues of mentioned projects)
  * - Independent Bot model/thinking picker + low-key permission mode switcher (defaults to full-access)
  */
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, type Editor } from '@tiptap/react'
 import { ArrowUp, AtSign, Eye, FolderKanban, ShieldCheck, ShieldOff, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -144,7 +144,7 @@ function readBotMentionTarget(editor: Editor): BotMentionTarget | null {
   }
 }
 
-export function BotComposer({
+export const BotComposer = memo(function BotComposer({
   autoFocus = false,
   isActive = true,
   className
@@ -774,4 +774,4 @@ export function BotComposer({
       <ImagePreview src={attachments.preview} onClose={() => attachments.setPreview(null)} />
     </>
   )
-}
+})

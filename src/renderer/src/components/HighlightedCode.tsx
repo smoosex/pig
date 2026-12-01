@@ -53,7 +53,8 @@ export function HighlightedCode({
   variant = 'fence',
   fileListing = false,
   notice,
-  follow = false
+  follow = false,
+  streaming = false
 }: {
   code: string
   lang: string
@@ -61,9 +62,10 @@ export function HighlightedCode({
   fileListing?: boolean
   notice?: string
   follow?: boolean
+  streaming?: boolean
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
-  const html = useHighlightHtml(code, lang, viewportRef)
+  const html = useHighlightHtml(code, lang, viewportRef, streaming)
   const { ref, onScroll } = useFollowScroll<HTMLDivElement>(follow, `${Boolean(html)}\0${code}`, viewportRef)
   const numbered = variant === 'file' && fileListing
 

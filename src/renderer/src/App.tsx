@@ -188,7 +188,7 @@ export const PaneViewContent = memo(function PaneViewContent({
   const t = useT()
   const present = useIsPresent()
   const paneTab = useSessionsStore((s) => s.openTabs.find((item) => item.id === node.tabId))
-  const runtime = useSessionsStore((s) => s.runtime[node.tabId])
+  const hasRuntime = useSessionsStore((s) => s.runtime[node.tabId] !== undefined)
   const empty = useSessionsStore((s) => paneTab?.loadState === 'ready' && isSessionEmpty(s.runtime[node.tabId]))
   const isDiff = paneTab?.kind === 'diff'
   const isFile = paneTab?.kind === 'file'
@@ -243,7 +243,7 @@ export const PaneViewContent = memo(function PaneViewContent({
       ) : (
         <>
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {paneTab?.loadState === 'opening' || (paneTab?.loadState === 'cold' && !runtime) ? (
+            {paneTab?.loadState === 'opening' || (paneTab?.loadState === 'cold' && !hasRuntime) ? (
               <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
                 {t('app.loadingSession')}
               </div>
@@ -525,12 +525,15 @@ export default function App() {
   const currentWorktree = currentProject?.worktrees?.find(
     (worktree) => worktree.cwd === currentProjectCwd
   )
-  const composerWorkspace = currentProject
-    ? {
-        project: currentProject.name,
-        branch: currentWorktree?.branch ?? currentProject.name
-      }
-    : null
+  const composerProjectName = currentProject?.name ?? null
+  const composerBranchName = currentProject ? (currentWorktree?.branch ?? currentProject.name) : null
+  const composerWorkspace = useMemo(
+    () =>
+      composerProjectName && composerBranchName
+        ? { project: composerProjectName, branch: composerBranchName }
+        : null,
+    [composerProjectName, composerBranchName]
+  )
   // Keep the last active workspace's right sidebar mounted across brief switches so FileTree / ChangesPanel
   // do not tear down unnecessarily; drop it once that project or chat directory is removed.
   const [retainedRightCwd, setRetainedRightCwd] = useState<string | null>(null)

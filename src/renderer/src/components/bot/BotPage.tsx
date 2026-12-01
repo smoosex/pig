@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -324,6 +324,10 @@ export function BotPage({
     }
   }, [resetContext])
 
+  const handleRetryLastMessage = useCallback(() => {
+    void retryLastMessage()
+  }, [retryLastMessage])
+
   const handleExportSession = useCallback(async () => {
     if (exportingRef.current) return
     exportingRef.current = true
@@ -526,7 +530,7 @@ export function BotPage({
                           latestCardItemByTaskId={latestCardItemByTaskId}
                           navigation={navigation}
                           onOpenAttachmentFile={handleOpenAttachmentFile}
-                          onRetry={() => void retryLastMessage()}
+                          onRetry={handleRetryLastMessage}
                         />
                       ))}
 
@@ -647,6 +651,17 @@ function BotStreamingAssistantRow({
     referencedTasks.length === 1
       ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
       : null
+  const preferredCwdsKey = preferredCwds.join('\0')
+  const mentionContext = useMemo(
+    () => ({
+      cwd: preferredCwds[0] ?? null,
+      sessionId: singleTaskSessionId,
+      preferredCwds,
+      onOpenWorkspaceFile: onOpenAttachmentFile
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [preferredCwdsKey, singleTaskSessionId, onOpenAttachmentFile]
+  )
 
   return (
     <MessageScrollerItem
@@ -661,14 +676,7 @@ function BotStreamingAssistantRow({
 
       <div data-bot-assistant-bubble data-bot-streaming-reply className="w-full min-w-0 space-y-2">
         <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
-          <FileMentionProvider
-            value={{
-              cwd: preferredCwds[0] ?? null,
-              sessionId: singleTaskSessionId,
-              preferredCwds,
-              onOpenWorkspaceFile: onOpenAttachmentFile
-            }}
-          >
+          <FileMentionProvider value={mentionContext}>
             <MarkdownText text={reply.content} streaming />
           </FileMentionProvider>
         </div>
@@ -677,7 +685,7 @@ function BotStreamingAssistantRow({
   )
 }
 
-function BotTimelineRow({
+const BotTimelineRow = memo(function BotTimelineRow({
   item,
   avatar,
   grouped,
@@ -702,6 +710,52 @@ function BotTimelineRow({
 }) {
   const t = useT()
 
+  const mentionScope = useMemo(() => {
+    if (item.kind === 'user') return null
+    if (item.kind === 'system_fallback') {
+      const relatedTasks = [...new Set(item.taskIds ?? [])]
+        .filter((id) => latestCardItemByTaskId.get(id) === item.id)
+        .map((id) => tasksById.get(id))
+        .filter((task): task is BotTask => task !== undefined)
+      const preferredCwds = relatedTasks.flatMap((task) =>
+        task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
+      )
+      return {
+        relatedTasks,
+        linkedTasks: [] as BotTask[],
+        preferredCwds,
+        context: {
+          cwd: preferredCwds[0] ?? null,
+          sessionId: null,
+          preferredCwds,
+          onOpenWorkspaceFile: onOpenAttachmentFile
+        }
+      }
+    }
+    const referencedTasks = [...new Set(item.taskIds ?? [])]
+      .map((id) => tasksById.get(id))
+      .filter((task): task is BotTask => task !== undefined)
+    const linkedTasks = referencedTasks.filter((task) => latestCardItemByTaskId.get(task.taskId) === item.id)
+    const preferredCwds = referencedTasks.flatMap((task) =>
+      task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
+    )
+    const singleTaskSessionId =
+      referencedTasks.length === 1
+        ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
+        : null
+    return {
+      relatedTasks: [] as BotTask[],
+      linkedTasks,
+      preferredCwds,
+      context: {
+        cwd: preferredCwds[0] ?? null,
+        sessionId: singleTaskSessionId,
+        preferredCwds,
+        onOpenWorkspaceFile: onOpenAttachmentFile
+      }
+    }
+  }, [item, latestCardItemByTaskId, onOpenAttachmentFile, tasksById])
+
   if (item.kind === 'user') {
     return <BotUserRow item={item} onOpenAttachmentFile={onOpenAttachmentFile} />
   }
@@ -711,13 +765,7 @@ function BotTimelineRow({
       item.reason === 'delivery_fallback'
         ? t('bot.fallback.deliveryLabel')
         : t('bot.fallback.noMessageLabel')
-    const relatedTasks = [...new Set(item.taskIds ?? [])]
-      .filter((id) => latestCardItemByTaskId.get(id) === item.id)
-      .map((id) => tasksById.get(id))
-      .filter((task): task is BotTask => task !== undefined)
-    const fallbackPreferredCwds = relatedTasks.flatMap((task) =>
-      task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
-    )
+    const relatedTasks = mentionScope!.relatedTasks
 
     return (
       <MessageScrollerItem messageId={item.id} className={cn(unclippedItem, 'flex justify-center')}>
@@ -741,14 +789,7 @@ function BotTimelineRow({
             ) : null}
           </div>
           <div className="mt-1.5 text-foreground/90">
-            <FileMentionProvider
-              value={{
-                cwd: fallbackPreferredCwds[0] ?? null,
-                sessionId: null,
-                preferredCwds: fallbackPreferredCwds,
-                onOpenWorkspaceFile: onOpenAttachmentFile
-              }}
-            >
+            <FileMentionProvider value={mentionScope!.context}>
               <MarkdownText text={item.text} />
             </FileMentionProvider>
           </div>
@@ -764,18 +805,7 @@ function BotTimelineRow({
     )
   }
 
-  // item.kind === 'assistant' (strictly produced by send_message)
-  const referencedTasks = [...new Set(item.taskIds ?? [])]
-    .map((id) => tasksById.get(id))
-    .filter((task): task is BotTask => task !== undefined)
-  const linkedTasks = referencedTasks.filter((task) => latestCardItemByTaskId.get(task.taskId) === item.id)
-  const preferredCwds = referencedTasks.flatMap((task) =>
-    task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
-  )
-  const singleTaskSessionId =
-    referencedTasks.length === 1
-      ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
-      : null
+  const { linkedTasks, preferredCwds, context: assistantMentionContext } = mentionScope!
 
   return (
     <MessageScrollerItem
@@ -790,14 +820,7 @@ function BotTimelineRow({
 
       <div data-bot-assistant-bubble className="w-full min-w-0 space-y-2">
         <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
-          <FileMentionProvider
-            value={{
-              cwd: preferredCwds[0] ?? null,
-              sessionId: singleTaskSessionId,
-              preferredCwds,
-              onOpenWorkspaceFile: onOpenAttachmentFile
-            }}
-          >
+          <FileMentionProvider value={assistantMentionContext}>
             <MarkdownText text={item.content} />
           </FileMentionProvider>
         </div>
@@ -827,7 +850,7 @@ function BotTimelineRow({
       </div>
     </MessageScrollerItem>
   )
-}
+})
 
 function BotAttachmentChip({
   attachment,

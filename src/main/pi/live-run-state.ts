@@ -101,7 +101,8 @@ export class LiveRunTracker {
         if (message.role === 'toolResult' && typeof message.toolCallId === 'string') {
           delete this.toolUpdates[message.toolCallId]
         }
-        this.messages.push(structuredClone(message))
+        // Shallow wrapper during active streaming; `message_end` and `snapshot()` deep-clone once.
+        this.messages.push({ ...message })
         break
       }
       case 'message_update': {
@@ -110,8 +111,8 @@ export class LiveRunTracker {
         const streamEvent = assistantStreamEvent(event)
         this.recordThinking(message, streamEvent, perfNowMs)
         const next: LiveMessage = message.role === 'assistant' && streamEvent
-          ? { ...structuredClone(message), streamEvent }
-          : structuredClone(message)
+          ? { ...message, streamEvent }
+          : { ...message }
         this.upsertMessage(next)
         break
       }
@@ -166,8 +167,7 @@ export class LiveRunTracker {
         const partial = event.partialResult as ToolPartialSnapshot | undefined
         if (!event.parentToolCallId && typeof event.toolCallId === 'string' && partial && Array.isArray(partial.content)) {
           const nestedCalls = partial.nestedCalls ?? this.toolUpdates[event.toolCallId]?.nestedCalls
-          const cloned = structuredClone(partial)
-          this.toolUpdates[event.toolCallId] = nestedCalls ? { ...cloned, nestedCalls } : cloned
+          this.toolUpdates[event.toolCallId] = nestedCalls ? { ...partial, nestedCalls } : { ...partial }
         }
         break
       }

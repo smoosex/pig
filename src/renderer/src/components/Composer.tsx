@@ -1,4 +1,4 @@
-import { Activity, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, memo, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent } from '@tiptap/react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Folder, GitBranch } from 'lucide-react'
@@ -28,22 +28,24 @@ import { TAB_REFERENCE_DRAG, TAB_REFERENCE_DROP } from './composer/tab-reference
 import { tabMentions, type TabMention } from './composer/tab-mentions'
 import { useSessionsStore } from '../stores/sessions'
 
-/** Composes the input surface; session commands and editor lifecycle live in hooks. */
-export function Composer({
-  draftCwd,
-  draftSessionId,
-  explicitSessionId,
-  isActive: paneActive = true,
-  centered = false,
-  workspace
-}: {
+export interface ComposerProps {
   centered?: boolean
   draftCwd?: string
   draftSessionId?: string | null
   explicitSessionId?: string | null
   isActive?: boolean
   workspace?: { project: string; branch: string } | null
-} = {}) {
+}
+
+/** Composes the input surface; session commands and editor lifecycle live in hooks. */
+export const Composer = memo(function Composer({
+  draftCwd,
+  draftSessionId,
+  explicitSessionId,
+  isActive: paneActive = true,
+  centered = false,
+  workspace
+}: ComposerProps) {
   const t = useT()
   const visible = useWorkspaceVisible()
   const isActive = paneActive && visible
@@ -227,4 +229,4 @@ export function Composer({
       <ImagePreview src={visible ? attachments.preview : null} onClose={() => attachments.setPreview(null)} />
     </motion.div>
   )
-}
+})

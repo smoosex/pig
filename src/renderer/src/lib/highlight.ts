@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { getSharedHighlighter, type DiffsHighlighter } from '@pierre/diffs'
 import { useDarkMode } from './useDarkMode'
 
@@ -101,7 +101,13 @@ async function renderHighlight(code: string, lang: string, theme: HighlightTheme
 }
 
 /** Share repeated work across mounted code blocks and bound retained HTML for long sessions. */
-export function highlightHtml(code: string, lang: string, theme: HighlightTheme = 'github-dark'): Promise<string> {
+export function highlightHtml(
+  code: string,
+  lang: string,
+  theme: HighlightTheme = 'github-dark',
+  options?: { cache?: boolean }
+): Promise<string> {
+  const shouldCache = options?.cache !== false
   const key = `${theme}\0${lang}\0${code}`
   const cached = cache.get(key)
   if (cached !== undefined) {
@@ -112,15 +118,17 @@ export function highlightHtml(code: string, lang: string, theme: HighlightTheme 
   const existing = pending.get(key)
   if (existing) return existing
   const promise = renderHighlight(code, lang, theme).then((html) => {
-    const size = key.length + html.length
-    if (size <= MAX_CACHE_CHARS) {
-      while (cache.size && (cache.size >= MAX_CACHE_ENTRIES || cacheChars + size > MAX_CACHE_CHARS)) {
-        const oldest = cache.keys().next().value!
-        cacheChars -= oldest.length + cache.get(oldest)!.length
-        cache.delete(oldest)
+    if (shouldCache) {
+      const size = key.length + html.length
+      if (size <= MAX_CACHE_CHARS) {
+        while (cache.size && (cache.size >= MAX_CACHE_ENTRIES || cacheChars + size > MAX_CACHE_CHARS)) {
+          const oldest = cache.keys().next().value!
+          cacheChars -= oldest.length + cache.get(oldest)!.length
+          cache.delete(oldest)
+        }
+        cache.set(key, html)
+        cacheChars += size
       }
-      cache.set(key, html)
-      cacheChars += size
     }
     return html
   }).finally(() => pending.delete(key))
@@ -168,23 +176,70 @@ function sharedObserver(): IntersectionObserver {
   return visibility
 }
 
-export function useHighlightHtml(code: string, lang: string, ref?: RefObject<Element | null>): string | undefined {
+const STREAMING_HIGHLIGHT_MS = 100
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function stitchStreamingHtml(
+  previous: { code: string; lang: string; theme: HighlightTheme; html: string } | undefined,
+  code: string,
+  lang: string,
+  theme: HighlightTheme
+): string | undefined {
+  if (!previous || previous.lang !== lang || previous.theme !== theme) return undefined
+  if (previous.code === code) return previous.html
+  if (!code.startsWith(previous.code) || !previous.html.endsWith('</code></pre>')) return undefined
+  return `${previous.html.slice(0, -13)}${escapeHtml(code.slice(previous.code.length))}</code></pre>`
+}
+
+export function useHighlightHtml(
+  code: string,
+  lang: string,
+  ref?: RefObject<Element | null>,
+  streaming = false
+): string | undefined {
   const theme = useDarkMode() ? 'github-dark' : 'github-light'
   const visible = useInView(ref)
   const [result, setResult] = useState<{ code: string; lang: string; theme: HighlightTheme; html: string }>()
+  const lastStreamingRunRef = useRef(-STREAMING_HIGHLIGHT_MS)
   useEffect(() => {
     if (!visible) return
     let cancelled = false
-    const frame = requestAnimationFrame(() => {
-      void highlightHtml(code, lang, theme).then(
+    if (!streaming) {
+      const frame = requestAnimationFrame(() => {
+        void highlightHtml(code, lang, theme).then(
+          (html) => { if (!cancelled) setResult({ code, lang, theme, html }) },
+          () => { if (!cancelled) setResult(undefined) }
+        )
+      })
+      return () => {
+        cancelled = true
+        cancelAnimationFrame(frame)
+      }
+    }
+    let frame = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const run = () => {
+      lastStreamingRunRef.current = performance.now()
+      void highlightHtml(code, lang, theme, { cache: false }).then(
         (html) => { if (!cancelled) setResult({ code, lang, theme, html }) },
         () => { if (!cancelled) setResult(undefined) }
       )
-    })
+    }
+    const elapsed = performance.now() - lastStreamingRunRef.current
+    if (elapsed >= STREAMING_HIGHLIGHT_MS) {
+      frame = requestAnimationFrame(run)
+    } else {
+      timer = setTimeout(() => { frame = requestAnimationFrame(run) }, STREAMING_HIGHLIGHT_MS - elapsed)
+    }
     return () => {
       cancelled = true
-      cancelAnimationFrame(frame)
+      if (frame) cancelAnimationFrame(frame)
+      if (timer !== undefined) clearTimeout(timer)
     }
-  }, [code, lang, theme, visible])
-  return result?.code === code && result.lang === lang && result.theme === theme ? result.html : undefined
+  }, [code, lang, streaming, theme, visible])
+  if (result?.code === code && result.lang === lang && result.theme === theme) return result.html
+  return streaming ? stitchStreamingHtml(result, code, lang, theme) : undefined
 }

@@ -522,3 +522,45 @@ describe('batched queue updates', () => {
     })
   }
 })
+
+describe('streaming delta coalescing and payload compaction', () => {
+  test('strips duplicate partial copies, sends leading delta immediately, coalesces rapid bursts, and flushes before message_end', () => {
+    const state = fixture()
+    const baseMsg = (text: string): AssistantMessage => ({
+      role: 'assistant',
+      stopReason: 'stop',
+      content: [{ type: 'text', text }],
+      api: 'openai-responses',
+      provider: 'test',
+      model: 'test',
+      timestamp: 42,
+      usage: {
+        input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+      }
+    })
+
+    state.emit({ type: 'agent_start' })
+    state.emit({ type: 'message_start', message: baseMsg('') })
+    for (const chunk of ['A', 'AB', 'ABC', 'ABCD']) {
+      const msg = baseMsg(chunk)
+      state.emit({
+        type: 'message_update',
+        message: msg,
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: chunk.slice(-1), partial: msg }
+      } as unknown as AgentSessionEvent)
+    }
+    state.emit({ type: 'message_end', message: baseMsg('ABCD') })
+
+    const updates = state.events.filter((e) => e.type === 'message_update') as Array<{
+      type: 'message_update'
+      message: AssistantMessage
+      assistantMessageEvent: Record<string, unknown>
+    }>
+    // Leading chunk 'A' sent immediately; 'AB'/'ABC'/'ABCD' coalesced into 'ABCD' and flushed right before message_end.
+    expect(updates.map((u) => (u.message.content[0] as { text: string }).text)).toEqual(['A', 'ABCD'])
+    expect(updates.every((u) => !('partial' in u.assistantMessageEvent))).toBe(true)
+    expect(state.events.at(-1)?.type).toBe('message_end')
+    state.unsubscribe()
+  })
+})

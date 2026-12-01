@@ -14,10 +14,39 @@ import { notificationTitle } from './session-preview'
 let eventCursor = 0
 export const currentSessionEventCursor = () => eventCursor
 
+const STREAM_DELTA_COALESCE_MS = 16
+
 const bridged = new WeakSet<AgentSession>()
 const activeRuns = new WeakSet<AgentSession>()
 const activeRunTrackers = new WeakMap<AgentSession, LiveRunTracker>()
+const pendingDeltaFlushes = new WeakMap<AgentSession, () => void>()
 const activeInputs = new WeakMap<AgentSession, number>()
+
+// `message_update` from pi-agent-core embeds a second full AssistantMessage copy under
+// `assistantMessageEvent.partial`; renderer consumers only inspect `{ type, contentIndex }`.
+function compactMessageUpdate(event: Extract<AgentSessionEvent, { type: 'message_update' }>): {
+  payload: object
+  coalesceKey: string | null
+} {
+  const raw = event.assistantMessageEvent as { type?: unknown; contentIndex?: unknown } | undefined
+  if (raw && typeof raw.type === 'string' && typeof raw.contentIndex === 'number') {
+    const isDelta =
+      raw.type === 'text_delta' || raw.type === 'thinking_delta' || raw.type === 'toolcall_delta'
+    const timestamp =
+      event.message && typeof (event.message as { timestamp?: unknown }).timestamp === 'number'
+        ? (event.message as { timestamp: number }).timestamp
+        : 0
+    return {
+      payload: {
+        type: 'message_update' as const,
+        message: event.message,
+        assistantMessageEvent: { type: raw.type, contentIndex: raw.contentIndex }
+      },
+      coalesceKey: isDelta ? `${timestamp}:${raw.type}:${raw.contentIndex}` : null
+    }
+  }
+  return { payload: event, coalesceKey: null }
+}
 // Pi remains idle during async input hooks/auth checks; a host input lease covers that preflight.
 export function beginSessionInput(session: AgentSession): () => void {
   activeInputs.set(session, (activeInputs.get(session) ?? 0) + 1)
@@ -31,6 +60,7 @@ export function isSessionRunActive(session: AgentSession): boolean {
   return activeRuns.has(session) || (activeInputs.get(session) ?? 0) > 0
 }
 export function getSessionLiveRun(session: AgentSession): { baseLeafId: string | null; live: SessionLiveState } | null {
+  pendingDeltaFlushes.get(session)?.()
   return activeRunTrackers.get(session)?.snapshot() ?? null
 }
 export function noteSessionBranchChanged(session: AgentSession): void {
@@ -320,6 +350,48 @@ export function bridgeEvents(
   }
   session.agent.streamFunction = timedStreamFunction
   const lifetime = new AbortController()
+  let deltaTimer: ReturnType<typeof setTimeout> | null = null
+  let activeDeltaKey: string | null = null
+  let bufferedDelta: object | null = null
+
+  const sendEvent = (payload: object): void => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('pi:event', { sessionId, event: payload, cursor: ++eventCursor })
+    }
+  }
+
+  const clearDeltaTimer = (): void => {
+    if (deltaTimer !== null) {
+      clearTimeout(deltaTimer)
+      deltaTimer = null
+    }
+    activeDeltaKey = null
+  }
+
+  const flushBufferedDelta = (): void => {
+    const next = bufferedDelta
+    bufferedDelta = null
+    clearDeltaTimer()
+    if (next && subscribed) sendEvent(next)
+  }
+  pendingDeltaFlushes.set(session, flushBufferedDelta)
+
+  const startDeltaCooldown = (coalesceKey: string): void => {
+    activeDeltaKey = coalesceKey
+    deltaTimer = setTimeout(() => {
+      deltaTimer = null
+      const next = bufferedDelta
+      bufferedDelta = null
+      if (!next || !subscribed) {
+        activeDeltaKey = null
+        return
+      }
+      sendEvent(next)
+      startDeltaCooldown(coalesceKey)
+    }, STREAM_DELTA_COALESCE_MS)
+    deltaTimer.unref?.()
+  }
+
   const forward = (event: AgentSessionEvent, metadataChanged = false) => {
     if (!subscribed) return
     if (event.type === 'queue_update') applyQueueUpdate(session, event, metadataChanged)
@@ -380,7 +452,12 @@ export function bridgeEvents(
       }
     }
     let enriched: object = event
-    if (event.type === 'compaction_start' && event.reason === 'manual' && isProactiveMemoryCompaction(sessionId)) {
+    let coalesceKey: string | null = null
+    if (event.type === 'message_update') {
+      const compacted = compactMessageUpdate(event)
+      enriched = compacted.payload
+      coalesceKey = compacted.coalesceKey
+    } else if (event.type === 'compaction_start' && event.reason === 'manual' && isProactiveMemoryCompaction(sessionId)) {
       enriched = { ...event, reason: 'memory' as const }
     } else if (event.type === 'message_end' && message?.role === 'assistant' && generation) {
       enriched = { ...event, message: { ...message, generation } }
@@ -402,8 +479,17 @@ export function bridgeEvents(
       activeRunTrackers.get(session)?.record(enriched, Date.now(), now())
     }
     const windowReady = !win.isDestroyed() && !win.webContents.isDestroyed()
-    if (windowReady) {
-      win.webContents.send('pi:event', { sessionId, event: enriched, cursor: ++eventCursor })
+    if (coalesceKey !== null && windowReady) {
+      if (deltaTimer !== null && activeDeltaKey === coalesceKey) {
+        bufferedDelta = enriched
+      } else {
+        flushBufferedDelta()
+        sendEvent(enriched)
+        startDeltaCooldown(coalesceKey)
+      }
+    } else {
+      flushBufferedDelta()
+      if (windowReady) sendEvent(enriched)
     }
     if (event.type === 'agent_settled') {
       activeRuns.delete(session)
@@ -427,12 +513,15 @@ export function bridgeEvents(
     forward(event)
   })
   return () => {
+    bufferedDelta = null
+    clearDeltaTimer()
     subscribed = false
     lifetime.abort()
     unsubscribe()
     if (session.agent.streamFunction === timedStreamFunction) session.agent.streamFunction = streamFunction
     activeRuns.delete(session)
     activeRunTrackers.delete(session)
+    pendingDeltaFlushes.delete(session)
     bridged.delete(session)
   }
 }

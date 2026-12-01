@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import type { Components } from 'react-markdown'
 import { Check, Copy, Folder } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,7 +17,7 @@ import { failureMessage } from '../lib/ipc-error'
 import { cn } from '../lib/utils'
 import { useSessionFileChanges } from '../stores/file-changes'
 import { useFilesStore } from '../stores/files'
-import { useSessionsStore } from '../stores/sessions'
+import { useSessionsStore, type ProjectGroup } from '../stores/sessions'
 import { FileTypeIcon } from './files/FileTypeIcon'
 import { ImagePreview } from './ImagePreview'
 import {
@@ -80,6 +80,65 @@ function splitPath(path: string): { directory: string; name: string } {
   return { directory: path.slice(0, path.length - name.length), name }
 }
 
+// Coalesces `projects` subscriptions behind a single store listener so 60fps `runtime` streaming
+// updates do not wake every inline `<code>`, link, image, and `@file` chip in a conversation.
+const projectListeners = new Set<() => void>()
+let unsubscribeProjectsStore: (() => void) | null = null
+const emptyProjects: ProjectGroup[] = []
+
+function subscribeProjects(listener: () => void): () => void {
+  if (projectListeners.size === 0 && typeof useSessionsStore.subscribe === 'function') {
+    unsubscribeProjectsStore = useSessionsStore.subscribe((state, previous) => {
+      if (state.projects === previous.projects) return
+      for (const notify of projectListeners) notify()
+    })
+  }
+  projectListeners.add(listener)
+  return () => {
+    projectListeners.delete(listener)
+    if (projectListeners.size === 0 && unsubscribeProjectsStore) {
+      unsubscribeProjectsStore()
+      unsubscribeProjectsStore = null
+    }
+  }
+}
+
+function readProjects(): ProjectGroup[] {
+  return typeof useSessionsStore.getState === 'function'
+    ? (useSessionsStore.getState().projects ?? emptyProjects)
+    : emptyProjects
+}
+
+function useOpenedProjects(): ProjectGroup[] {
+  if (typeof useSessionsStore.subscribe !== 'function') {
+    return useSessionsStore((state) => state.projects)
+  }
+  return useSyncExternalStore(subscribeProjects, readProjects, () => emptyProjects)
+}
+
+function FileHoverEdits({
+  editsCwd,
+  editsRelativePath
+}: {
+  editsCwd: string | null
+  editsRelativePath: string | null
+}) {
+  const t = useT()
+  const { cwd, sessionId } = useContext(FileMentionContext)
+  const sessionFiles = useSessionFileChanges(sessionId)?.summary?.files
+  const edits =
+    editsRelativePath && (!cwd || editsCwd === cwd)
+      ? sessionFiles?.find((file) => file.relativePath === editsRelativePath)
+      : undefined
+  if (!edits) return null
+  return (
+    <p className="flex gap-1.5 text-xs text-muted-foreground">
+      <span>{t('fileMention.edited')}</span>
+      <FileChangeCounts file={edits} />
+    </p>
+  )
+}
+
 function FileHoverCard({
   displayPath,
   line,
@@ -102,12 +161,6 @@ function FileHoverCard({
   }) => ReactNode
 }) {
   const t = useT()
-  const { cwd, sessionId } = useContext(FileMentionContext)
-  const sessionFiles = useSessionFileChanges(sessionId)?.summary?.files
-  const edits =
-    editsRelativePath && (!cwd || editsCwd === cwd)
-      ? sessionFiles?.find((file) => file.relativePath === editsRelativePath)
-      : undefined
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<InfoState>({ status: 'loading' })
   const [copied, setCopied] = useState(false)
@@ -176,12 +229,7 @@ function FileHoverCard({
           </Button>
         </div>
         <FileMentionFacts state={state} hasCwd={canLoad} />
-        {edits ? (
-          <p className="flex gap-1.5 text-xs text-muted-foreground">
-            <span>{t('fileMention.edited')}</span>
-            <FileChangeCounts file={edits} />
-          </p>
-        ) : null}
+        {open ? <FileHoverEdits editsCwd={editsCwd} editsRelativePath={editsRelativePath} /> : null}
       </HoverCardContent>
     </HoverCard>
   )
@@ -199,7 +247,7 @@ function isExplicitLocalPath(path: string): boolean {
  */
 export function FileMentionChip({ path, opensFile = false, className }: { path: string; opensFile?: boolean; className?: string }) {
   const { cwd, preferredCwds, onOpenWorkspaceFile } = useContext(FileMentionContext)
-  const projects = useSessionsStore((state) => state.projects)
+  const projects = useOpenedProjects()
   const isExplicitLocal = isExplicitLocalPath(path)
   const matchedWorkspace = isExplicitLocal
     ? matchOpenedWorkspaceFile(path, cwd ? [cwd, ...(preferredCwds ?? [])] : (preferredCwds ?? []), projects)
@@ -273,7 +321,7 @@ function InteractiveFileReference({
 }) {
   const t = useT()
   const { cwd, preferredCwds, onOpenWorkspaceFile } = useContext(FileMentionContext)
-  const projects = useSessionsStore((state) => state.projects)
+  const projects = useOpenedProjects()
   const [resolvedAbsPath, setResolvedAbsPath] = useState<string | null>(null)
 
   useEffect(() => {
@@ -451,7 +499,7 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
   const t = useT()
   const insideLink = useContext(InsideMarkdownLinkContext)
   const { cwd, preferredCwds } = useContext(FileMentionContext)
-  const projects = useSessionsStore((state) => state.projects)
+  const projects = useOpenedProjects()
   const [preview, setPreview] = useState<string | null>(null)
 
   const resolvedSrc =
@@ -509,7 +557,7 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
 export function MarkdownInlineCode({ text, children }: { text: string; children: ReactNode }): ReactNode {
   const insideLink = useContext(InsideMarkdownLinkContext)
   const { cwd, preferredCwds } = useContext(FileMentionContext)
-  const projects = useSessionsStore((state) => state.projects)
+  const projects = useOpenedProjects()
 
   if (insideLink) {
     return <code className={INLINE_CODE_CLASS}>{children}</code>

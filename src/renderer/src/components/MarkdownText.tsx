@@ -55,6 +55,8 @@ export const MarkdownImageContext = createContext<Components['img'] | null>(null
 export const MarkdownInlineCodeContext = createContext<
   ((props: { text: string; children: import('react').ReactNode }) => import('react').ReactNode) | null
 >(null)
+const MarkdownStreamingContext = createContext(false)
+const STREAMING_MERMAID_DEBOUNCE_MS = 350
 
 /** `align` on block HTML, the way READMEs center a logo or a title. */
 function alignClass(node: Element | undefined): string | undefined {
@@ -63,7 +65,8 @@ function alignClass(node: Element | undefined): string | undefined {
 }
 
 function CodeFence({ lang, code }: { lang: string; code: string }) {
-  return <HighlightedCode code={code} lang={lang || 'plaintext'} variant="markdown" />
+  const streaming = useContext(MarkdownStreamingContext)
+  return <HighlightedCode code={code} lang={lang || 'plaintext'} variant="markdown" streaming={streaming} />
 }
 
 function InlineCodeRenderer({ text, children }: { text: string; children: import('react').ReactNode }) {
@@ -74,16 +77,28 @@ function InlineCodeRenderer({ text, children }: { text: string; children: import
 
 function MermaidBlock({ code }: { code: string }) {
   const dark = useDarkMode()
+  const streaming = useContext(MarkdownStreamingContext)
   const [result, setResult] = useState<{ code: string; dark: boolean; svg: string | null }>()
 
   useEffect(() => {
     const controller = new AbortController()
-    void renderMermaid(code, dark, controller.signal).then(
-      (svg) => { if (!controller.signal.aborted) setResult({ code, dark, svg }) },
-      () => { if (!controller.signal.aborted) setResult({ code, dark, svg: null }) }
-    )
-    return () => controller.abort()
-  }, [code, dark])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const run = () => {
+      void renderMermaid(code, dark, controller.signal).then(
+        (svg) => { if (!controller.signal.aborted) setResult({ code, dark, svg }) },
+        () => { if (!controller.signal.aborted) setResult({ code, dark, svg: null }) }
+      )
+    }
+    if (streaming) {
+      timer = setTimeout(run, STREAMING_MERMAID_DEBOUNCE_MS)
+    } else {
+      run()
+    }
+    return () => {
+      if (timer !== undefined) clearTimeout(timer)
+      controller.abort()
+    }
+  }, [code, dark, streaming])
 
   if (result?.code !== code || result.dark !== dark || !result.svg) return <CodeFence lang="plaintext" code={code} />
   return (
@@ -171,17 +186,19 @@ export const MarkdownText = memo(function MarkdownText({
   const content = (
     <div className={cn('min-w-0 [&_.katex]:text-foreground', className)}>
       {streaming ? (
-        <Streamdown
-          content={text}
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          urlTransform={chatUrlTransform}
-          components={merged}
-          granularity="char"
-          smoothing="balanced"
-          latexGuard
-          preprocess={preprocessLaTeX}
-        />
+        <MarkdownStreamingContext.Provider value={true}>
+          <Streamdown
+            content={text}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            urlTransform={chatUrlTransform}
+            components={merged}
+            granularity="char"
+            smoothing="balanced"
+            latexGuard
+            preprocess={preprocessLaTeX}
+          />
+        </MarkdownStreamingContext.Provider>
       ) : (
         <Markdown
           remarkPlugins={remarkPlugins}
