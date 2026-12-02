@@ -1,5 +1,5 @@
-import { expect, mock, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { expect, mock, spyOn, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PermissionMode } from '../src/shared/permissions'
@@ -80,4 +80,30 @@ if (process.argv.includes(flag)) {
       rmSync(root, { recursive: true, force: true })
     }
   }, 25_000)
+
+  test('realTarget steps up to canonicalize ancestor symlinks when realpathSync.native hits TCC EPERM', async () => {
+    const { realTarget } = await import('../src/main/sandbox/path')
+    const root = mkdtempSync(join(tmpdir(), 'pig-realtarget-eperm-'))
+    const realParent = join(root, 'real-parent')
+    const linkedParent = join(root, 'linked-parent')
+    const protectedDir = join(realParent, 'Chrome')
+    mkdirSync(protectedDir, { recursive: true })
+    symlinkSync(realParent, linkedParent)
+    const queried = join(linkedParent, 'Chrome')
+    const origNative = realpathSync.native
+    const spy = spyOn(realpathSync, 'native').mockImplementation(((p: Parameters<typeof origNative>[0], opts?: Parameters<typeof origNative>[1]) => {
+      if (String(p) === queried) {
+        const error = new Error(`EPERM: operation not permitted, realpath '${String(p)}'`) as NodeJS.ErrnoException
+        error.code = 'EPERM'
+        throw error
+      }
+      return origNative(p, opts as never)
+    }) as typeof origNative)
+    try {
+      expect(realTarget(queried)).toBe(join(origNative(realParent), 'Chrome'))
+    } finally {
+      spy.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 }
