@@ -9,6 +9,7 @@ import { FolderKanban, Inbox, Layers } from 'lucide-react'
 import { isKanbanActiveStatus } from '../../../../shared/kanban'
 import { baseName } from '../../../../shared/paths'
 import { useT } from '../../hooks/useT'
+import { instantPress } from '../../lib/instant-press'
 import { cn } from '../../lib/utils'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
@@ -50,7 +51,7 @@ export function KanbanSidebar() {
       <button
         type="button"
         data-kanban-scope="all"
-        onClick={() => setProjectScope('all')}
+        {...instantPress(() => setProjectScope('all'))}
         className={cn(
           'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring',
           sidebarRowSurface(projectScope === 'all')
@@ -66,7 +67,7 @@ export function KanbanSidebar() {
       <button
         type="button"
         data-kanban-scope="unassigned"
-        onClick={() => setProjectScope('unassigned')}
+        {...instantPress(() => setProjectScope('unassigned'))}
         className={cn(
           'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring',
           sidebarRowSurface(projectScope === 'unassigned')
@@ -92,7 +93,7 @@ export function KanbanSidebar() {
                 key={project.cwd}
                 type="button"
                 data-kanban-scope={project.cwd}
-                onClick={() => setProjectScope(project.cwd)}
+                {...instantPress(() => setProjectScope(project.cwd))}
                 className={cn(
                   'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring',
                   sidebarRowSurface(selected)
@@ -115,7 +116,7 @@ export function KanbanSidebar() {
                 key={cwd}
                 type="button"
                 data-kanban-scope={cwd}
-                onClick={() => setProjectScope(cwd)}
+                {...instantPress(() => setProjectScope(cwd))}
                 className={cn(
                   'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-muted-foreground outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring',
                   sidebarRowSurface(selected)

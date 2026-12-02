@@ -5,6 +5,7 @@
 import { Columns3 } from 'lucide-react'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { ShortcutKbd } from '../ShortcutKbd'
 import { sidebarSurfaceToggle } from '../sidebar/sidebar-surface'
 import { Button } from '../ui/button'
@@ -35,7 +36,7 @@ export function KanbanToggleButton({
           {...rest}
           aria-label={label}
           aria-pressed={active}
-          onClick={onClick}
+          {...instantPress(onClick)}
           className={cn(
             'no-drag translate-y-px text-muted-foreground hover:text-foreground',
             sidebarSurfaceToggle,

@@ -43,7 +43,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         align={align}
-        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
+        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border animation-duration-50 ease-out data-[state=closed]:overflow-hidden motion-safe:data-open:animate-in data-open:fade-in-0 motion-safe:data-closed:animate-out data-closed:fade-out-0 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -244,7 +244,7 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-lg solid:ring-foreground/10", className )}
+      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border animation-duration-50 ease-out motion-safe:data-open:animate-in data-open:fade-in-0 motion-safe:data-closed:animate-out data-closed:fade-out-0 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-lg solid:ring-foreground/10", className )}
       {...props}
     />
   )

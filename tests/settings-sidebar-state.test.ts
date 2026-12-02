@@ -1027,13 +1027,17 @@ async function runFixture(name: string): Promise<void> {
         ]
       }
       const tabs = [tab('s1', '/project', 'First session'), tab('s2', '/project-feature', 'Second session')]
+      const selectedWorktrees: string[] = []
       useSessionsStore.setState({
         projects: [project],
         chats: [],
         openTabs: name === 'reveal-active-session' ? [] : tabs,
         activeTabId: null,
         currentProjectCwd: null,
-        selectProjectCwd: async (cwd) => { useSessionsStore.setState({ currentProjectCwd: cwd }) }
+        selectProjectCwd: async (cwd) => {
+          selectedWorktrees.push(cwd)
+          useSessionsStore.setState({ currentProjectCwd: cwd })
+        }
       })
       const renderHalf = async (half: 'projects' | 'kanban', select?: () => void) => {
         await act(async () => {
@@ -1092,7 +1096,19 @@ async function runFixture(name: string): Promise<void> {
         assert.equal(shown('Second session'), true)
       } else {
         await act(async () => { projectButton().click() })
-        await act(async () => { branchButton('main').click() })
+        await act(async () => {
+          branchButton('main').dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, button: 0, pointerType: 'mouse', isPrimary: true
+          }))
+        })
+        assert.deepEqual(selectedWorktrees, ['/project'])
+        assert.equal(branchButton('main').getAttribute('aria-expanded'), 'true')
+        await act(async () => {
+          branchButton('main').dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true, button: 0, detail: 1
+          }))
+        })
+        assert.deepEqual(selectedWorktrees, ['/project'], 'mouse release must not select the branch again')
         assert.equal(shown('First session'), true)
         assert.equal(shown('Second session'), false)
         await roundTrip()

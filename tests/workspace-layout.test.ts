@@ -39,7 +39,7 @@ async function fixture() {
     const element = rail(side)
     assert.ok(element.classList.contains(expanded ? 'w-62' : 'w-0'))
     assert.ok(element.classList.contains('transition-[width]'))
-    assert.ok(element.classList.contains('duration-200'))
+    assert.ok(element.classList.contains('duration-120'))
     assert.ok(element.classList.contains('motion-reduce:transition-none'))
   }
   const widthOnly = () => {

@@ -820,9 +820,43 @@ async function fixture(scenario: string): Promise<void> {
       await act(async () => {
         root.render(h(TabBar, { sidebarTab: 'projects' }))
       })
+      const face = host.querySelector<HTMLElement>('[data-tab-key="D"]')!
+      let activations = 0
+      const setActive = sessions.getState().setActive
+      await act(async () => {
+        sessions.setState({ setActive: (id) => { activations++; setActive(id) } })
+      })
+      const mousePress = () => new PointerEvent('pointerdown', {
+        bubbles: true, button: 0, pointerType: 'mouse', isPrimary: true
+      })
+      await act(async () => {
+        face.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, pointerType: 'touch', isPrimary: true
+        }))
+      })
+      assert.equal(sessions.getState().activeTabId, 'C', 'a touch press can still become a gesture')
+      await act(async () => { face.dispatchEvent(mousePress()) })
+      assert.equal(sessions.getState().activeTabId, 'D', 'the tab activates before mouse release')
+      await act(async () => {
+        face.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+        face.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      })
+      assert.equal(activations, 1, 'the native click does not activate the tab again')
+      await act(async () => { host.querySelector<HTMLElement>('[data-tab-key="C"]')!.click() })
+      assert.equal(sessions.getState().activeTabId, 'C', 'click without a pointer press can still activate the tab')
+      const press = mousePress()
+      await act(async () => { face.dispatchEvent(press) })
+      await act(async () => {
+        context.onDragStart!({
+          active: { id: 'D', data: { current: {} }, rect: { current: { initial: null, translated: null } } },
+          activatorEvent: press
+        })
+      })
+      assert.equal(sessions.getState().activeTabId, 'C', 'starting a drag restores the pane that can receive the tab')
       await act(async () => {
         split.getState().setDragOver({ paneId: 'C', position: 'right' })
         context.onDragEnd!({ active: { id: 'D' }, over: null } as DragEndEvent)
+        face.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
       })
       assert.equal(split.getState().groups[0], hidden, 'a hidden A/B group is not the base of the visible C/D split')
       assert.deepEqual(

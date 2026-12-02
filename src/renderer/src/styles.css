@@ -187,10 +187,10 @@
 /* dnd-kit's transform easing must coexist with tab expansion, not replace it. */
 @utility session-tab-motion {
   transition:
-    flex-basis 200ms ease-in-out,
-    flex-grow 200ms ease-in-out,
-    background-color 150ms ease-out,
-    box-shadow 150ms ease-out,
+    flex-basis 110ms cubic-bezier(0.2, 0, 0, 1),
+    flex-grow 110ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 100ms ease-out,
+    box-shadow 100ms ease-out,
     var(--tab-drag-transition, transform 0s);
 }
 

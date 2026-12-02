@@ -19,6 +19,7 @@ import { FileTree } from '../files/FileTree'
 import { ChangesPanel } from '../diff/ChangesPanel'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
+import { isPrimaryMousePress } from '../../lib/instant-press'
 
 const TAB_ICONS = {
   files: Files,
@@ -55,7 +56,7 @@ export function WorkspacePanel({
       inert={hidden}
       aria-hidden={hidden}
       className={cn(
-        'flex min-w-0 overflow-hidden bg-transparent solid:bg-sidebar text-sidebar-foreground duration-200 ease-in-out motion-reduce:transition-none',
+        'flex min-w-0 overflow-hidden bg-transparent solid:bg-sidebar text-sidebar-foreground duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
         floating && hidden ? 'transition-[background-color]' : 'transition-[width,background-color]',
         hidden ? 'w-0' : 'w-62'
       )}
@@ -84,6 +85,9 @@ export function WorkspacePanel({
                   value={value}
                   aria-label={t(`panel.${value}`)}
                   title={t(`panel.${value}`)}
+                  onPointerDown={(event) => {
+                    if (isPrimaryMousePress(event) && !active) setPanelTab(cwd, value)
+                  }}
                   className="relative gap-0 rounded-full px-2 font-normal data-[state=on]:bg-transparent! solid:data-[state=on]:bg-transparent! solid:data-[state=on]:text-sidebar-foreground"
                 >
                   {active ? (
@@ -93,7 +97,7 @@ export function WorkspacePanel({
                       aria-hidden
                       className="pointer-events-none absolute inset-0 rounded-full border border-glass-button-border bg-glass-button-background bg-[image:var(--glass-button-sheen)] shadow-glass-button solid:border-border solid:bg-sidebar-accent solid:bg-none solid:shadow-none"
                       transition={
-                        reduced ? { duration: 0 } : { type: 'spring', visualDuration: 0.25, bounce: 0 }
+                        reduced ? { duration: 0 } : { type: 'spring', visualDuration: 0.14, bounce: 0 }
                       }
                     />
                   ) : null}
@@ -109,7 +113,7 @@ export function WorkspacePanel({
                   <motion.span
                     initial={false}
                     animate={{ width: active ? 'auto' : 0, opacity: active ? 1 : 0 }}
-                    transition={{ duration: reduced ? 0 : 0.2, ease: 'easeInOut' }}
+                    transition={{ duration: reduced ? 0 : 0.1, ease: 'easeOut' }}
                     className="relative overflow-hidden"
                   >
                     <span className="flex items-center gap-1.5 pl-1.5">

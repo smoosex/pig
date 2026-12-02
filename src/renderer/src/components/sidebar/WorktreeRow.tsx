@@ -3,6 +3,7 @@ import { AlertCircle, ChevronRight, LoaderCircle, LockKeyhole, Plus, RotateCw } 
 import { api } from '../../ipc/api'
 import { useSessionsStore, type WorktreeGroup } from '../../stores/sessions'
 import { cn } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
@@ -45,8 +46,13 @@ export function WorktreeRow({
         ? t('worktree.naming')
         : null
   const retrying = pending === `retry-naming:${worktree.cwd}`
+  const selectBranch = () => {
+    void selectProjectCwd(worktree.cwd)
+    if (sessions.length > 0) onOpenChange(!open)
+  }
   const branchButton = (
     <Button
+      type="button"
       variant="ghost"
       size="xs"
       className={cn(
@@ -54,7 +60,7 @@ export function WorktreeRow({
         sidebarButtonSurface
       )}
       aria-label={namingLabel ? t('worktree.branchNaming', { branch: worktree.branch, state: namingLabel }) : worktree.branch}
-      onClick={() => void selectProjectCwd(worktree.cwd)}
+      {...instantPress(selectBranch)}
     >
       <ChevronRight
         className={cn(
@@ -115,7 +121,11 @@ export function WorktreeRow({
           )}
         >
           {sessions.length > 0 ? (
-            <CollapsibleTrigger asChild>{branchButton}</CollapsibleTrigger>
+            // Selecting a branch can reveal its active session before click. Keep the toggle in
+            // the same action as selection so the release cannot fold a newly revealed branch.
+            <CollapsibleTrigger asChild onClick={(event) => event.preventDefault()}>
+              {branchButton}
+            </CollapsibleTrigger>
           ) : branchButton}
           {retryButton}
           {!worktree.isPrimary && (

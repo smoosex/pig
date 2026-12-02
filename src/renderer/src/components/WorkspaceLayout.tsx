@@ -25,7 +25,7 @@ export function WorkspaceLayout({
     <>
       <div
         data-workspace-left-rail
-        className={cn('relative shrink-0 transition-[width] duration-200 ease-in-out motion-reduce:transition-none',
+        className={cn('relative shrink-0 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
           settingsOpen || !leftCollapsed ? 'w-62' : 'w-0',
           leftFloating && !settingsOpen ? 'overflow-visible' : 'overflow-hidden')}
       >
@@ -57,7 +57,7 @@ export function WorkspaceLayout({
         data-workspace-right-rail
         inert={settingsOpen}
         aria-hidden={settingsOpen}
-        className={cn('relative flex shrink-0 transition-[width] duration-200 ease-in-out motion-reduce:transition-none',
+        className={cn('relative flex shrink-0 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
           !settingsOpen && !rightCollapsed ? 'w-62' : 'w-0',
           rightFloating && !settingsOpen ? 'overflow-visible' : 'overflow-hidden',
           settingsOpen && 'pointer-events-none')}

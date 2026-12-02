@@ -5,6 +5,7 @@ import { withSessionForks, type SessionFork } from '../../../../shared/session-l
 import { api } from '../../ipc/api'
 import { useProjectAction } from './project-action'
 import { cn } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { Button } from '../ui/button'
 import {
   ContextMenu,
@@ -92,7 +93,7 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
                 size="xs"
                 className={cn('h-7 min-w-0 flex-1 justify-start rounded-md px-0 text-left text-xs font-normal', sidebarButtonSurface)}
                 title={session.loadError || session.title}
-                onClick={() => void activateTab(session.id)}
+                {...instantPress(() => void activateTab(session.id))}
               >
                 {fork.forkedFrom ? <SessionForkIcon /> : null}
                 <span className="min-w-0 truncate">{session.title}</span>

@@ -9,6 +9,7 @@ import { ShortcutKbd } from './ShortcutKbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { ScrollArea } from './ui/scroll-area'
 import { cn } from '../lib/utils'
+import { instantPress } from '../lib/instant-press'
 import { useT } from '../hooks/useT'
 import { KanbanSidebar } from './kanban/KanbanSidebar'
 import { useProjectSpacesStore } from '../stores/project-spaces'
@@ -69,7 +70,7 @@ export function Sidebar({
       inert={hidden}
       aria-hidden={hidden}
       className={cn(
-        'flex min-w-0 overflow-hidden bg-transparent solid:bg-sidebar text-sidebar-foreground duration-200 ease-in-out motion-reduce:transition-none',
+        'flex min-w-0 overflow-hidden bg-transparent solid:bg-sidebar text-sidebar-foreground duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
         floating && hidden ? 'transition-[background-color]' : 'transition-[width,background-color]',
         hidden ? 'w-0' : 'w-62'
       )}
@@ -105,7 +106,7 @@ export function Sidebar({
                 size="icon-sm"
                 className={cn('text-muted-foreground', sidebarSurfaceHover)}
                 aria-label={t('sidebar.settings')}
-                onClick={onOpenSettings}
+                {...instantPress(onOpenSettings)}
               >
                 <Settings />
               </Button>

@@ -14,6 +14,7 @@ import { resolveProjectSpaceId, type ProjectSpace } from '../../../../shared/pro
 import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { cn, hideScroll } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { spaceDisplayName, useProjectSpacesStore } from '../../stores/project-spaces'
 import { useSessionsStore } from '../../stores/sessions'
 import {
@@ -224,7 +225,7 @@ export function ProjectSpaceSwitcher() {
                       onPointerEnter={() => setHoveredId(space.id)}
                       onFocus={() => setHoveredId(space.id)}
                       onBlur={() => setHoveredId((prev) => (prev === space.id ? null : prev))}
-                      onClick={() => void selectSpace(space.id)}
+                      {...instantPress(() => void selectSpace(space.id))}
                     />
                   </TooltipTrigger>
                 </ContextMenuTrigger>

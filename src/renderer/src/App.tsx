@@ -66,6 +66,7 @@ import { cancelBotRadialReveal, hasRunningBotRadialReveal, syncBotRadialReveal, 
 import { prewarmHighlighter } from './lib/highlight'
 import { captureStartupBlueprint } from './lib/startup-blueprint'
 import { cn } from './lib/utils'
+import { instantPress } from './lib/instant-press'
 import { eventAccelerator, isComposingKey, isShortcutRecording, isTerminalShellChord, shortcutBindings } from './lib/shortcuts'
 import { findShortcut, HOST_SHORTCUT_ACTIONS, TAB_SELECT_ACTIONS, type HostShortcutAction } from '../../shared/shortcuts'
 import { failureMessage } from './lib/ipc-error'
@@ -248,7 +249,7 @@ function SidebarToggle({ onClick }: { onClick: () => void }) {
           variant="ghost"
           size="icon-sm"
           className={cn('no-drag translate-y-px', sidebarSurfaceHover)}
-          onClick={onClick}
+          {...instantPress(onClick)}
           aria-label={t('app.sidebarLeft')}
         >
           <PanelLeft />
@@ -1034,7 +1035,7 @@ export default function App() {
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
-          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-200 ease-in-out motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-46')}>
+          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-46')}>
             {settingsOpen ? null : (
               <>
                 <SidebarToggle onClick={toggleLeftSidebar} />
@@ -1069,7 +1070,7 @@ export default function App() {
                           className={cn('no-drag translate-y-px', sidebarSurfaceToggle)}
                           aria-label={t('app.sidebarRight')}
                           aria-pressed={reviewOpen}
-                          onClick={toggleRightSidebar}
+                          {...instantPress(toggleRightSidebar)}
                         >
                           <PanelRight />
                         </Button>

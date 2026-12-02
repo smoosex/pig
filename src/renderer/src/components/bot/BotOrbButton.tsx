@@ -11,6 +11,7 @@ import { useT } from '../../hooks/useT'
 import { useWindowActive } from '../../hooks/useWindowActive'
 import { registerBotOrbAnchor, useBotStore } from '../../stores/bot'
 import { cn } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ShortcutKbd } from '../ShortcutKbd'
 
@@ -126,7 +127,7 @@ export function BotOrbButton({
           data-bot-orb-button
           aria-expanded={open}
           aria-label={ariaLabel}
-          onClick={() => toggleBot(buttonRef.current)}
+          {...instantPress(() => toggleBot(buttonRef.current))}
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
           className={cn(

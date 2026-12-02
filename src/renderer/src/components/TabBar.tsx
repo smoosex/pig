@@ -1,6 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent, type Ref } from 'react'
 import { ArrowUpToLine, CircleAlert, Globe, LoaderCircle, Plus, LayoutPanelLeft, SquareDashedText, SquareTerminal } from 'lucide-react'
-import { closestCenter, DndContext, DragOverlay } from '@dnd-kit/core'
+import { closestCenter, DndContext, DragOverlay, type DragStartEvent } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useSessionsStore } from '../stores/sessions'
@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGro
 import { TabContextMenu } from './TabContextMenu'
 import { SessionRenameField, useSessionRename } from './SessionRenameField'
 import { cn } from '../lib/utils'
+import { instantPress } from '../lib/instant-press'
 import { shortcutText, useShortcut } from '../lib/shortcuts'
 import { useT } from '../hooks/useT'
 import { CloseButton } from './CloseButton'
@@ -102,14 +103,29 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
 
   const { sensors, activeTab, clickGuard, handleDragStart, handleDragEnd, handleDragCancel } =
     useTabStripDnd(displayTabs, Object.fromEntries([...merges].map(([id, merge]) => [id, merge.memberIds])))
-  // The pointer released at the end of a drag belongs to whatever tab the strip moved under it, so that
-  // one click is not a selection; a click that never moved the tab still is.
-  const selectTab = (tabId: string) => {
-    if (clickGuard.current) return
+  const selectionBeforePress = useRef(new WeakMap<Event, string>())
+  const activateStripTab = (tabId: string) => {
     setActive(tabId)
     const { groups, setActivePane } = useSplitLayoutStore.getState()
     const pane = paneOfTab(groups, tabId)
     if (pane) setActivePane(pane.id)
+  }
+  const selectTab = (tabId: string, event?: MouseEvent<HTMLDivElement>) => {
+    if (clickGuard.current) return
+    const previous = useSessionsStore.getState().activeTabId
+    if (event?.type === 'pointerdown' && previous && previous !== tabId) {
+      selectionBeforePress.current.set(event.nativeEvent, previous)
+    }
+    activateStripTab(tabId)
+  }
+  const startDrag = (event: DragStartEvent) => {
+    // A drag can dock beside the visible pane or drop a reference into its composer.
+    // Restore that destination when the mouse moves far enough to start dragging.
+    const previous = selectionBeforePress.current.get(event.activatorEvent)
+    if (previous && useSessionsStore.getState().activeTabId === event.active.id) {
+      activateStripTab(previous)
+    }
+    handleDragStart(event)
   }
 
   return (
@@ -125,7 +141,7 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
         sensors={sensors}
         collisionDetection={closestCenter}
         autoScroll={{ threshold: { x: 0.15, y: 0.15 } }}
-        onDragStart={handleDragStart}
+        onDragStart={startDrag}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
@@ -173,7 +189,7 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
                   split={snapshot.split}
                   preview={snapshot.preview}
                   splitTabIds={merge?.paneTabIds}
-                  onSelect={() => selectTab(tab.id)}
+                  onSelect={(event) => selectTab(tab.id, event)}
                   onPin={snapshot.preview ? () => pinFileTab(tab.id) : undefined}
                   onClose={() => {
                     // The same released pointer can land on the neighbour's close slot, which the drag it
@@ -329,7 +345,7 @@ interface TabFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onSelect'> 
   error?: string
   split?: boolean
   preview?: boolean
-  onSelect?: () => void
+  onSelect?: (event: MouseEvent<HTMLDivElement>) => void
   onPin?: () => void
   onClose?: () => void
   onRenameCommit?: (name: string) => void
@@ -362,10 +378,18 @@ function TabFace({
   onRenameCommit,
   onRenameCancel,
   ref,
+  onPointerDown: restPointerDown,
+  onClick: restClick,
   ...rest
 }: TabFaceProps) {
   const t = useT()
   const listed = !dragging && !leaving
+  const press = instantPress<HTMLDivElement>((event) => onSelect?.(event), {
+    shouldTrigger: (event) =>
+      !editing && !(event.target instanceof Element && Boolean(event.target.closest('[data-tab-close-slot], input, button'))),
+    onPointerDown: restPointerDown,
+    onClick: restClick
+  })
   return (
     <div
       ref={ref}
@@ -392,13 +416,15 @@ function TabFace({
           ],
         className
       )}
-      onClick={onSelect}
-      onDoubleClick={onPin}
       {...rest}
+      onPointerDown={onSelect ? press.onPointerDown : restPointerDown}
+      onClick={onSelect ? press.onClick : restClick}
+      onDoubleClick={onPin}
     >
       {!dragging ? (
         <span
           data-tab-close-slot
+          onPointerDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
           className="group/close-slot invisible absolute top-0.5 left-1.5 flex size-6 items-center justify-center @min-[7rem]/session-tab:visible"
         >
@@ -418,7 +444,7 @@ function TabFace({
         ) : (
           <TabKindIcon kind={kind} path={path} />
         )}
-        <span data-tab-label className={cn('min-w-0 truncate', preview && !editing && 'italic', dragging ? 'max-w-60' : ['max-w-0 opacity-0 transition-[max-width,opacity] duration-150 motion-reduce:transition-none @min-[7rem]/session-tab:max-w-full @min-[7rem]/session-tab:opacity-100', editing && 'max-w-full flex-1'])}>
+        <span data-tab-label className={cn('min-w-0 truncate', preview && !editing && 'italic', dragging ? 'max-w-60' : ['max-w-0 opacity-0 transition-[max-width,opacity] duration-100 motion-reduce:transition-none @min-[7rem]/session-tab:max-w-full @min-[7rem]/session-tab:opacity-100', editing && 'max-w-full flex-1'])}>
           {editing && onRenameCommit && onRenameCancel ? (
             <SessionRenameField
               // Renaming keeps text selectable without lifting the sortable tab.
@@ -519,7 +545,7 @@ function Tab({
   split?: boolean
   preview?: boolean
   splitTabIds?: string[]
-  onSelect: () => void
+  onSelect: (event?: MouseEvent<HTMLDivElement>) => void
   onPin?: () => void
   onClose: () => void
 }) {
@@ -538,8 +564,7 @@ function Tab({
   const failure = error ?? action.error ?? rename.error ?? undefined
   // Only the pointer listeners are handed to the face, not dnd-kit's `attributes`: those make a tab
   // focusable and role="button", and a drag that answers to no key would then be reachable by keyboard
-  // and dead. The 6px activation distance is what keeps a click selecting and a right click opening its
-  // menu; a tab being renamed cannot be dragged at all, since selecting its text is itself a pointer move.
+  // and dead. A tab being renamed cannot be dragged, since selecting its text is itself a pointer move.
   const { listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: tabId, disabled: rename.editing })
   const body = (

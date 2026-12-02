@@ -4,6 +4,7 @@ import { BookOpen, Bot, Brain, ChevronLeft, Component, GamepadDirectional, Keybo
 import { useT } from '../../hooks/useT'
 import { useSettingsStore } from '../../stores/settings'
 import { cn } from '../../lib/utils'
+import { instantPress } from '../../lib/instant-press'
 import { isShortcutRecording } from '../../lib/shortcuts'
 import { Button } from '../ui/button'
 import { ScrollArea } from '../ui/scroll-area'
@@ -172,7 +173,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                     ? 'text-sidebar-accent-foreground'
                     : 'text-sidebar-foreground hover:text-sidebar-accent-foreground'
                 )}
-                onClick={() => selectSection(id)}
+                {...instantPress(() => selectSection(id))}
               >
                 <SectionIcon className="mt-0.5 size-4 shrink-0" />
                 <span className="flex min-w-0 flex-1 flex-col">
