@@ -12,6 +12,7 @@ if (process.argv.includes('--session-agent-preload-fixture')) {
   let exposed!: SessionApi
   mock.module('electron', () => ({
     contextBridge: { exposeInMainWorld: (_key: string, api: SessionApi) => { exposed = api } },
+    webUtils: { getPathForFile: () => '' },
     ipcRenderer: {
       invoke: async (...args: unknown[]) => { invokes.push(args) },
       on: (channel: string, handler: (event: unknown, request: SessionAgentUiRequest) => void) => { handlers.set(channel, handler) },

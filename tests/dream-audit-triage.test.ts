@@ -11,7 +11,7 @@ if (process.argv.includes('--audit-triage-fixture')) {
   const liveRoot = join(pigDir, 'memory')
   const telemetryRoot = join(pigDir, 'memory-telemetry')
   process.env.PIG_DIR = pigDir
-  mock.module('../src/main/pig-dir', () => ({ pigPath: (...parts: string[]) => join(pigDir, ...parts) }))
+  mock.module('../src/main/pig-dir', () => ({ pigDir: () => pigDir, pigPath: (...parts: string[]) => join(pigDir, ...parts) }))
 
   const { MemoryFiles } = await import('../src/main/features/memory/long-term/files')
   const { appendTelemetryRow, AUDIT_COOLDOWN_MS, commitAuditKeeps } = await import('../src/main/features/memory/telemetry/store')

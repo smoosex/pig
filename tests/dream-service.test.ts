@@ -10,7 +10,7 @@ if (process.argv.includes('--dream-service-fixture')) {
   process.env.PIG_DIR = root
   let enabled = true, mode = 'default', scenario = 'good', calls = 0
   const listeners = new Set<() => void>()
-  mock.module('../src/main/pig-dir', () => ({ pigPath: (...parts: string[]) => join(root, ...parts) }))
+  mock.module('../src/main/pig-dir', () => ({ pigDir: () => root, pigPath: (...parts: string[]) => join(root, ...parts) }))
   mock.module('../src/main/features/memory-settings', () => ({ getMemorySettings: async () => ({ fileMemory: { enabled } }) }))
   mock.module('../src/main/permissions/store', () => ({ readPermissionSettings: () => ({ defaultMode: mode }), onPermissionsChanged: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) } }))
   mock.module('../src/main/features/memory/dream/runner', () => ({ runDreamWorker: async () => '' }))

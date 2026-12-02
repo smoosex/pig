@@ -16,7 +16,7 @@ if (process.argv.includes('--repair-fixture')) {
   const original = 'Never push without an explicit user request.'
   let longOriginal = '', reconstructed = '', pages = 0
   const fresh = () => live.save('git-rules.md', original, live.optional('git-rules.md')?.revision ?? null)
-  mock.module('../src/main/pig-dir', () => ({ pigPath: (...parts: string[]) => join(root, ...parts) }))
+  mock.module('../src/main/pig-dir', () => ({ pigDir: () => root, pigPath: (...parts: string[]) => join(root, ...parts) }))
   mock.module('../src/main/features/memory-settings', () => ({ getMemorySettings: async () => ({ fileMemory: { enabled: false } }) }))
   mock.module('../src/main/permissions/store', () => ({ sessionPermission: () => ({ mode }), readPermissionSettings: () => ({ defaultMode: mode }), onPermissionsChanged: () => () => {} }))
   mock.module('../src/main/features/memory/long-term/catalog', () => ({ listMemoryFiles: async () => inspectMemoryDirectory(memoryRoot()).files,

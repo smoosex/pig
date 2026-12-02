@@ -38,12 +38,16 @@ async function runFixture(name: string): Promise<void> {
       const editor = state.editor
       const props = editor.options.editorProps!
       const keyDown = (init: KeyboardEventInit) => props.handleKeyDown!.call(undefined, editor.view, new KeyboardEvent('keydown', init))
-      assert.equal(keyDown({ key: 'Enter', isComposing: true }), false)
-      assert.equal(keyDown({ key: 'Enter', keyCode: 229 }), false)
+      // During/immediately after IME composition, Enter is swallowed (preventing ProseMirror newline splits)
+      // without forwarding to onKeyDown, while non-Enter keys pass through untouched.
+      assert.equal(keyDown({ key: 'Enter', isComposing: true }), true)
+      assert.equal(keyDown({ key: 'a', isComposing: true }), false)
+      assert.equal(keyDown({ key: 'Enter', keyCode: 229 }), true)
       props.handleDOMEvents!.compositionstart!.call(undefined, editor.view, new CompositionEvent('compositionstart'))
-      assert.equal(keyDown({ key: 'Enter' }), false)
+      assert.equal(keyDown({ key: 'Enter' }), true)
       props.handleDOMEvents!.compositionend!.call(undefined, editor.view, new CompositionEvent('compositionend'))
-      assert.equal(keyDown({ key: 'Enter' }), false)
+      assert.equal(keyDown({ key: 'Enter' }), true)
+      assert.equal(forwarded, 0)
       for (const callback of frames.values()) callback(0)
       frames.clear()
       assert.equal(keyDown({ key: 'Enter' }), true)
@@ -95,12 +99,11 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(copied, '一\n二\n三')
       assert.equal((await paste(copied)).text, '一\n二\n三')
 
-      // A drop lands where the pointer was, not where the caret was, so the caret has to follow the
-      // dropped text; otherwise the next character is typed back at the old cursor position.
+      // An unfocused drop appends at the end of the content instead of jumping to pos 1, and moves
+      // the caret after the inserted content so subsequent typing continues from there.
       await act(async () => { state.clear() })
       await act(async () => { state.replaceText('一\n二') })
       await act(async () => { editor.commands.setTextSelection(1) })
-      editor.view.posAtCoords = () => ({ pos: 5, inside: 5 })
       const dropped = {
         dataTransfer: { getData: (type: string) => (type === 'text/plain' ? '拖\n入' : ''), files: [] },
         clientX: 0,
@@ -112,17 +115,19 @@ async function runFixture(name: string): Promise<void> {
       await act(async () => { editor.view.dispatch(editor.view.state.tr.insertText('尾')) })
       assert.equal(state.getDraft().text, '一\n二拖\n入尾')
 
-      // Below the last line the pointer reports a document position: the slice is wrapped in its own
-      // paragraph, so the caret needs a textblock to land in instead of the document boundary.
+      // Once focused with an explicit caret, drops insert at the active selection and leave the
+      // caret inside the resulting textblock after the dropped text.
       await act(async () => { state.clear() })
       await act(async () => { state.replaceText('一\n二') })
-      await act(async () => { editor.commands.setTextSelection(1) })
-      editor.view.posAtCoords = () => ({ pos: 6, inside: -1 })
+      const originalHasFocus = editor.view.hasFocus.bind(editor.view)
+      editor.view.hasFocus = () => true
+      await act(async () => { editor.commands.setTextSelection(2) })
       await act(async () => { props.handleDOMEvents!.drop!.call(undefined, editor.view, dropped) })
-      assert.equal(state.getDraft().text, '一\n二\n拖\n入')
+      editor.view.hasFocus = originalHasFocus
+      assert.equal(state.getDraft().text, '一拖\n入\n二')
       assert.equal(editor.view.state.selection.$from.parent.type.name, 'paragraph')
       await act(async () => { editor.view.dispatch(editor.view.state.tr.insertText('尾')) })
-      assert.equal(state.getDraft().text, '一\n二\n拖\n入尾')
+      assert.equal(state.getDraft().text, '一拖\n入尾\n二')
 
       await act(async () => { state.replaceText('编辑\n队列') })
       assert.equal(state.getDraft().text, '编辑\n队列')
