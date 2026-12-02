@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
-import react from '@vitejs/plugin-react'
+import babel from '@rolldown/plugin-babel'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
@@ -64,6 +65,6 @@ export default defineConfig({
         katex: resolve(__dirname, 'node_modules/katex')
       }
     },
-    plugins: [react(), tailwindcss()]
+    plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()]
   }
 })
