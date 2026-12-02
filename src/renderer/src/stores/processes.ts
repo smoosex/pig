@@ -8,6 +8,7 @@ import { api, type BackgroundProcessInfo } from '../ipc/api'
 interface ProcessState {
   bySession: Record<string, BackgroundProcessInfo[]>
   ensure: (sessionId: string) => void
+  clearSession: (sessionId: string) => void
 }
 
 const requested = new Set<string>()
@@ -24,10 +25,21 @@ export const useProcessStore = create<ProcessState>((set, get) => ({
     requested.add(sessionId)
     void api.processes.list(sessionId).then(
       (processes) => {
-        if (!get().bySession[sessionId]) set((state) => ({ bySession: { ...state.bySession, [sessionId]: processes } }))
+        if (requested.has(sessionId) && !get().bySession[sessionId]) {
+          set((state) => ({ bySession: { ...state.bySession, [sessionId]: processes } }))
+        }
       },
       () => requested.delete(sessionId)
     )
+  },
+  clearSession: (sessionId) => {
+    requested.delete(sessionId)
+    set((state) => {
+      if (!(sessionId in state.bySession)) return state
+      const bySession = { ...state.bySession }
+      delete bySession[sessionId]
+      return { bySession }
+    })
   }
 }))
 

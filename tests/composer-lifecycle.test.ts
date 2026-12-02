@@ -185,6 +185,18 @@ async function runFixture(name: string): Promise<void> {
       await act(async () => { root.render(createElement(Probe, { sessionId: 'two' })) })
       assert.equal(editor.isEditable, true)
       assert.equal(state.getDraft().text, '保留草稿', 'unlocking does not replace the draft')
+
+      // Destroying the underlying Tiptap editor (as happens across React 19 Suspense hide/reappear)
+      // must not crash layout hydration, editability updates, or imperative helpers.
+      editor.destroy()
+      assert.equal(editor.isDestroyed, true)
+      await act(async () => {
+        state.clear()
+        state.replaceText('ignored')
+      })
+      assert.equal(state.getDraft().text, '')
+      await act(async () => { root.render(createElement(Probe, { sessionId: 'four', disabled: true })) })
+      assert.equal(state.getDraft().text, '')
     } else {
       const { useComposerImages } = await import('../src/renderer/src/components/composer/useComposerImages')
       const reads: FakeFileReader[] = []

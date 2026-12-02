@@ -323,11 +323,14 @@ export const BotComposer = memo(function BotComposer({
     }
   }, [])
 
+  const isActiveRef = useRef(isActive)
+  isActiveRef.current = isActive
+
   useEffect(() => {
-    if (autoFocus && editor && !editor.isDestroyed) {
+    if (autoFocus && isActive && editor && !editor.isDestroyed) {
       editor.commands.focus()
     }
-  }, [autoFocus, editor])
+  }, [autoFocus, isActive, editor])
 
   const submit = useCallback(async () => {
     if (!editor || sending) return
@@ -386,7 +389,7 @@ export const BotComposer = memo(function BotComposer({
     } finally {
       if (mountedRef.current) {
         setSending(false)
-        editor.commands.focus()
+        if (isActiveRef.current && !editor.isDestroyed) editor.commands.focus()
       }
     }
   }, [

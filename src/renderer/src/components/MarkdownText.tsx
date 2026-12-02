@@ -4,8 +4,6 @@ import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
-import rehypeRaw from 'rehype-raw'
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import type { Element } from 'hast'
 import { Streamdown, preprocessLaTeX } from '@lobehub/streamdown'
 import { isChatPassthroughHref, isChatPassthroughImageSrc } from '../../../shared/file-links'
@@ -16,30 +14,8 @@ import { HighlightedCode } from './HighlightedCode'
 import { Separator } from './ui/separator'
 import 'katex/dist/katex.min.css'
 
-const remarkPlugins = [remarkGfm, remarkMath]
-const rehypePlugins = [rehypeKatex]
-
-/**
- * Raw HTML is only for files a person wrote, such as a README laid out with `<p align>`, `<img>` and
- * `<details>`. GitHub's allowlist drops scripts, event handlers, styles and embeds; the math classes are
- * added because the sanitizer runs before KaTeX looks for them. Inline images are allowed as `data:`
- * sources, which `fileUrlTransform` narrows to image types on `<img>` alone.
- */
-const htmlSchema = {
-  ...defaultSchema,
-  protocols: { ...defaultSchema.protocols, src: [...(defaultSchema.protocols?.src ?? []), 'data'] },
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [['className', /^language-./, 'math-inline', 'math-display']]
-  }
-}
-const htmlRehypePlugins: Options['rehypePlugins'] = [rehypeRaw, [rehypeSanitize, htmlSchema], rehypeKatex]
-
-/** The sanitizer prefixes ids itself, so footnotes must not arrive already prefixed by remark. */
-const htmlRemarkRehypeOptions: Options['remarkRehypeOptions'] = { clobberPrefix: '' }
-
-const fileUrlTransform: Options['urlTransform'] = (url, key, node) =>
-  node.tagName === 'img' && key === 'src' && /^data:image\//i.test(url) ? url : defaultUrlTransform(url)
+export const markdownRemarkPlugins = [remarkGfm, remarkMath]
+export const markdownRehypePlugins = [rehypeKatex]
 
 const chatUrlTransform: Options['urlTransform'] = (url, key, node) => {
   if (node.tagName === 'a' && key === 'href' && isChatPassthroughHref(url)) return url
@@ -109,7 +85,7 @@ function MermaidBlock({ code }: { code: string }) {
   )
 }
 
-const components: Components = {
+export const markdownBaseComponents: Components = {
   p: ({ node, children }) => <p className={cn('mb-2 whitespace-pre-wrap last:mb-0', alignClass(node))}>{children}</p>,
   div: ({ node, children }) => <div className={alignClass(node)}>{children}</div>,
   a: ({ id, href, children }) => (
@@ -156,41 +132,38 @@ export const MarkdownText = memo(function MarkdownText({
   text,
   className,
   streaming = false,
-  allowHtml = false,
   overrides
 }: {
   text: string
   className?: string
   streaming?: boolean
-  /** Render sanitized raw HTML instead of showing it as text. Never for model output. */
-  allowHtml?: boolean
   /** Element renderers that replace the defaults; pass a stable object, the renderer is memoized. */
   overrides?: Components
 }) {
   const linkRenderer = useContext(MarkdownLinkContext)
   const imageRenderer = useContext(MarkdownImageContext)
   const merged = useMemo(() => {
-    const contextual = !allowHtml && (linkRenderer || imageRenderer)
+    const contextual = linkRenderer || imageRenderer
       ? {
           ...(linkRenderer ? { a: linkRenderer } : {}),
           ...(imageRenderer ? { img: imageRenderer } : {})
         }
       : undefined
-    if (!overrides && !contextual) return components
+    if (!overrides && !contextual) return markdownBaseComponents
     return {
-      ...components,
+      ...markdownBaseComponents,
       ...contextual,
       ...overrides
     }
-  }, [allowHtml, imageRenderer, linkRenderer, overrides])
-  const content = (
+  }, [imageRenderer, linkRenderer, overrides])
+  return (
     <div className={cn('min-w-0 [&_.katex]:text-foreground', className)}>
       {streaming ? (
         <MarkdownStreamingContext.Provider value={true}>
           <Streamdown
             content={text}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={rehypePlugins}
+            remarkPlugins={markdownRemarkPlugins}
+            rehypePlugins={markdownRehypePlugins}
             urlTransform={chatUrlTransform}
             components={merged}
             granularity="char"
@@ -201,10 +174,9 @@ export const MarkdownText = memo(function MarkdownText({
         </MarkdownStreamingContext.Provider>
       ) : (
         <Markdown
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={allowHtml ? htmlRehypePlugins : rehypePlugins}
-          urlTransform={allowHtml ? fileUrlTransform : chatUrlTransform}
-          remarkRehypeOptions={allowHtml ? htmlRemarkRehypeOptions : undefined}
+          remarkPlugins={markdownRemarkPlugins}
+          rehypePlugins={markdownRehypePlugins}
+          urlTransform={chatUrlTransform}
           components={merged}
         >
           {text}
@@ -212,5 +184,4 @@ export const MarkdownText = memo(function MarkdownText({
       )}
     </div>
   )
-  return allowHtml ? <MarkdownInlineCodeContext.Provider value={null}>{content}</MarkdownInlineCodeContext.Provider> : content
 })

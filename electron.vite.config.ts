@@ -51,6 +51,7 @@ export default defineConfig({
   renderer: {
     root: 'src/renderer',
     build: {
+      minify: true,
       rolldownOptions: {
         input: { index: resolve(__dirname, 'src/renderer/index.html') }
       }
@@ -58,7 +59,9 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),
-        '@renderer': resolve(__dirname, 'src/renderer/src')
+        '@renderer': resolve(__dirname, 'src/renderer/src'),
+        // Deduplicate nested katex copies pulled in by rehype-katex and @lobehub/streamdown.
+        katex: resolve(__dirname, 'node_modules/katex')
       }
     },
     plugins: [react(), tailwindcss()]

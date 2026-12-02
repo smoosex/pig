@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { sendToAllWindows } from './ipc/send'
 import { onSessionNamesResolved } from './pi/session-loader'
 
 /**
@@ -8,10 +8,6 @@ import { onSessionNamesResolved } from './pi/session-loader'
  */
 export function forwardSessionNames(): void {
   onSessionNamesResolved((updates) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
-        window.webContents.send('session:names', updates)
-      }
-    }
+    sendToAllWindows('session:names', updates)
   })
 }

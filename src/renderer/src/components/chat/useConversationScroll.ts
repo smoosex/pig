@@ -147,6 +147,61 @@ export function useConversationScroll({
     return { turn: found.turn, position: found.turn + progress }
   }, [historical.length, visibleEnd])
 
+  // Single-pass DOM measurement shared by `onScroll`: collects both the top anchor row and the
+  // continuous reading position with one `querySelectorAll` and one `getBoundingClientRect` per row.
+  const measureViewport = useCallback((): {
+    anchor: TurnAnchor | null
+    reading: { turn: number; position: number } | null
+  } | null => {
+    const viewport = viewportRef.current
+    const content = contentRef.current
+    if (!viewport || !content || viewport.clientHeight === 0) return null
+    const viewportRect = viewport.getBoundingClientRect()
+    const bound = viewportRect.top + TURN_ALIGN
+    const span = viewport.clientHeight - TURN_ALIGN
+    const range = Math.min(span, viewport.scrollHeight - viewport.clientHeight)
+    const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+    const slide = visibleEnd < historical.length || range <= 0
+      ? 0
+      : span * Math.min(1, Math.max(0, 1 - remaining / range))
+    const line = bound + slide
+
+    let anchor: TurnAnchor | null = null
+    let found: { turn: number; rect: DOMRect } | null = null
+    let readingDone = false
+    for (const element of content.querySelectorAll<HTMLElement>('[data-turn-key]')) {
+      const connected = element.isConnected
+      const index = Number(element.dataset.turnIndex)
+      const hasIndex = Number.isFinite(index)
+      const needsAnchor = !anchor && connected
+      const needsReading = !readingDone && hasIndex
+      if (!needsAnchor && !needsReading) continue
+      const rect = element.getBoundingClientRect()
+      if (needsAnchor && rect.bottom > bound) {
+        const key = element.dataset.turnKey
+        if (key) {
+          anchor = {
+            key,
+            offset: rect.top - viewportRect.top,
+            ...(hasIndex ? { index } : {})
+          }
+        }
+      }
+      if (needsReading) {
+        if (found && rect.top > line) readingDone = true
+        else found = { turn: index, rect }
+      }
+      if (anchor && readingDone) break
+    }
+    const reading = found
+      ? {
+          turn: found.turn,
+          position: found.turn + Math.min(1, Math.max(0, (line - found.rect.top) / Math.max(1, found.rect.height)))
+        }
+      : null
+    return { anchor, reading }
+  }, [historical.length, visibleEnd])
+
   // Kept out of React state: it changes on every scroll frame, and only the minimap's scroll box needs it.
   const readingPosition = useRef<number | null>(null)
   const positionListeners = useRef(new Set<(position: number) => void>())
@@ -156,13 +211,16 @@ export function useConversationScroll({
     return () => { positionListeners.current.delete(listener) }
   }, [])
 
-  const syncReadingTurn = useCallback(() => {
-    const reading = measureReading()
+  const applyReading = useCallback((reading: { turn: number; position: number } | null) => {
     setReadingTurn(reading?.turn ?? null)
     if (!reading || readingPosition.current === reading.position) return
     readingPosition.current = reading.position
     for (const listener of positionListeners.current) listener(reading.position)
-  }, [measureReading])
+  }, [])
+
+  const syncReadingTurn = useCallback(() => {
+    applyReading(measureReading())
+  }, [applyReading, measureReading])
 
   const measureAnchor = useCallback((): TurnAnchor | null => {
     const row = measureRow()
@@ -180,11 +238,7 @@ export function useConversationScroll({
     viewport.scrollTop += offset - anchor.offset
   }, [])
 
-  // Hiding a pane destroys its scroll offset, so the reading position is captured while visible.
-  const capture = useCallback(() => {
-    const viewport = viewportRef.current
-    if (!viewport || viewport.clientHeight === 0) return
-    const anchor = measureAnchor()
+  const commitCapture = useCallback((viewport: HTMLDivElement, anchor: TurnAnchor | null) => {
     stableAnchor.current = anchor
     latest.current = {
       scrollTop: viewport.scrollTop,
@@ -193,7 +247,14 @@ export function useConversationScroll({
       // then keeps only the row identity: the offset is recovered when the window settles.
       anchor: anchor && !windowPending ? anchor : anchor && { key: anchor.key, offset: anchor.offset }
     }
-  }, [measureAnchor, scroller, windowPending])
+  }, [scroller, windowPending])
+
+  // Hiding a pane destroys its scroll offset, so the reading position is captured while visible.
+  const capture = useCallback(() => {
+    const viewport = viewportRef.current
+    if (!viewport || viewport.clientHeight === 0) return
+    commitCapture(viewport, measureAnchor())
+  }, [commitCapture, measureAnchor])
 
   // Rows enter and leave offscreen, so the reading row is re-anchored after the commit.
   const changeWindow = useCallback((next: number) => {
@@ -204,9 +265,14 @@ export function useConversationScroll({
   }, [measureAnchor])
 
   const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
-    capture()
-    syncReadingTurn()
     const viewport = event.currentTarget
+    const measured = measureViewport()
+    if (measured) {
+      commitCapture(viewport, measured.anchor)
+      applyReading(measured.reading)
+    } else {
+      applyReading(null)
+    }
     const previousScrollTop = lastScrollTop.current
     lastScrollTop.current = viewport.scrollTop
     const fromJump = jumpingScroll.current
@@ -235,7 +301,7 @@ export function useConversationScroll({
     ) {
       changeWindow(visibleStart + LOAD_MORE_TURNS)
     }
-  }, [capture, changeWindow, hasMoreHistory, historical.length, onLoadOlder, scroller, syncReadingTurn, visibleEnd, visibleStart])
+  }, [applyReading, changeWindow, commitCapture, hasMoreHistory, historical.length, measureViewport, onLoadOlder, scroller, visibleEnd, visibleStart])
 
   useLayoutEffect(() => {
     if (!windowChanging.current) return

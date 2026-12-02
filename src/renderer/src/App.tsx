@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIsPresent } from 'motion/react'
@@ -32,18 +32,17 @@ import { ShortcutKbd } from './components/ShortcutKbd'
 import { Empty, EmptyDescription } from './components/ui/empty'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
 import { Sidebar } from './components/Sidebar'
-import { DreamDialogHost } from './components/settings/DreamSettings'
+import { useDreamStore } from './stores/dream'
 import { useBotStore } from './stores/bot'
 import { useComposerDraftsStore } from './stores/composer-drafts'
 import { useKanbanStore } from './stores/kanban'
 import { BotOrbButton } from './components/bot/BotOrbButton'
+import { BotPage, type BotWorkspaceJumpOptions } from './components/bot/BotPage'
 import { BotPeekBubble } from './components/bot/BotPeekBubble'
-import { BotPage } from './components/bot/BotPage'
 import { EmptyProjectsView } from './components/EmptyProjectsView'
 import { KanbanHeader } from './components/kanban/KanbanHeader'
-import { KanbanIssueDialog } from './components/kanban/KanbanIssueDialog'
 import { KanbanToggleButton } from './components/kanban/KanbanToggleButton'
-import { KanbanView } from './components/kanban/KanbanView'
+import type { KanbanCardCallbacks } from './components/kanban/KanbanCard'
 import { useSidebarPreferences } from './components/sidebar/use-sidebar-preferences'
 import { useSpaceWorkspaceSync } from './components/sidebar/use-space-workspace-sync'
 import { sidebarSurfaceHover, sidebarSurfaceToggle } from './components/sidebar/sidebar-surface'
@@ -52,21 +51,18 @@ import { NewTabButton, TabBar, newStripSession } from './components/TabBar'
 import { halfSwitch, stripSlots, visibleTabsFor } from './components/tab-strip'
 import { isChatScope } from './stores/sessions/tab-order'
 import type { OpenTab } from './stores/sessions'
-import { BrowserPanel } from './components/browser/BrowserPanel'
 import { ChatView } from './components/ChatView'
 import { ReplyBookmarks } from './components/ReplyBookmarks'
-import { ChangesView } from './components/diff/ChangesView'
-import { TurnDiffPanel } from './components/diff/TurnDiffPanel'
 import { WorkspacePanel } from './components/panel/WorkspacePanel'
 import { WorkspaceLayout } from './components/WorkspaceLayout'
 import { Composer } from './components/Composer'
-import { SettingsPage } from './components/settings/SettingsPage'
 import { ProjectSessionHome } from './components/ProjectSessionHome'
 import { ProjectPickerDialog } from './components/projects/ProjectPickerDialog'
 import { MoveProjectDialog } from './components/projects/MoveProjectDialog'
 import { SessionGreeting } from './components/SessionGreeting'
 import { subscribeSettingsChanges, useSettingsStore } from './stores/settings'
 import { applyDocumentTheme } from './lib/theme'
+import { cancelBotRadialReveal, hasRunningBotRadialReveal, syncBotRadialReveal, useBotRevealState } from './lib/radial-reveal'
 import { prewarmHighlighter } from './lib/highlight'
 import { captureStartupBlueprint } from './lib/startup-blueprint'
 import { cn } from './lib/utils'
@@ -77,9 +73,141 @@ import { failureMessage } from './lib/ipc-error'
 import { useSplitLayoutStore, allPanes, collectPaneNodes, groupOfTab, paneOfTab, type PaneNode } from './stores/split-layout'
 import { SplitPaneContainer } from './components/chat/SplitPaneContainer'
 
-// The editor is the heaviest thing a tab can pull in, so it arrives with the first file that is opened.
+// Heavy tab kinds and secondary surfaces load on first open to keep cold-start JS parsing lean.
 const FileView = lazy(() => import('./components/files/FileView'))
 const TerminalPanel = lazy(() => import('./components/terminal/TerminalPanel'))
+const BrowserPanel = lazy(() => import('./components/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
+const ChangesView = lazy(() => import('./components/diff/ChangesView').then((m) => ({ default: m.ChangesView })))
+const TurnDiffPanel = lazy(() => import('./components/diff/TurnDiffPanel').then((m) => ({ default: m.TurnDiffPanel })))
+const SettingsPage = lazy(() => import('./components/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+const KanbanView = lazy(() => import('./components/kanban/KanbanView').then((m) => ({ default: m.KanbanView })))
+const KanbanIssueDialog = lazy(() => import('./components/kanban/KanbanIssueDialog').then((m) => ({ default: m.KanbanIssueDialog })))
+const DreamDialogHost = lazy(() => import('./components/settings/DreamSettings').then((m) => ({ default: m.DreamDialogHost })))
+
+function DreamDialogGate() {
+  const open = useDreamStore((s) => s.open)
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <DreamDialogHost />
+    </Suspense>
+  )
+}
+
+function KanbanIssueDialogGate(props: {
+  callbacks: KanbanCardCallbacks
+  isBoardVisible: boolean
+  onLocateInBoard: (issue: KanbanIssue) => void
+  onOpenLinkedSession: (sessionId: string, cwd: string) => void
+}) {
+  const open = useKanbanStore((s) => s.dialog !== null)
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <KanbanIssueDialog {...props} />
+    </Suspense>
+  )
+}
+
+/** Keeps blueprint subscriptions (active message count, kanban state, resize) off the root App tree. */
+function StartupBlueprintRecorder({
+  startupSettled,
+  activeTabSettled,
+  activeSessionId,
+  activeTabId,
+  sidebarTab,
+  leftCollapsed,
+  rightSurfaceOpen,
+  settingsOpen,
+  botOpen,
+  activeSpaceId,
+  spaceProjectsCount,
+  projectsCount,
+  openTabsCount,
+  splitGroups
+}: {
+  startupSettled: boolean
+  activeTabSettled: boolean
+  activeSessionId: string | null
+  activeTabId: string | null
+  sidebarTab: SidebarTab
+  leftCollapsed: boolean
+  rightSurfaceOpen: boolean
+  settingsOpen: boolean
+  botOpen: boolean
+  activeSpaceId: string | undefined
+  spaceProjectsCount: number
+  projectsCount: number
+  openTabsCount: number
+  splitGroups: ReturnType<typeof useSplitLayoutStore.getState>['groups']
+}) {
+  const activeMessageCount = useSessionsStore((s) => {
+    if (!activeSessionId) return 0
+    const rt = s.runtime[activeSessionId]
+    return (rt?.turns.length ?? 0) + (rt?.liveMessages.length ?? 0)
+  })
+  const kanbanLoaded = useKanbanStore((s) => s.loaded)
+  const kanbanItems = useKanbanStore((s) => s.items)
+  const kanbanViewMode = useKanbanStore((s) => s.viewMode)
+  const kanbanProjectScope = useKanbanStore((s) => s.projectScope)
+  const kanbanHiddenStatuses = useKanbanStore((s) => s.hiddenStatuses)
+  const lastBlueprintJson = useRef('')
+
+  useEffect(() => {
+    if (!startupSettled || !activeTabSettled || settingsOpen || botOpen) return
+    const flushBlueprint = () => {
+      const bp = captureStartupBlueprint(document, {
+        leftOpen: !leftCollapsed,
+        rightOpen: rightSurfaceOpen
+      })
+      if (!bp) return
+      const json = JSON.stringify(bp)
+      if (json === lastBlueprintJson.current) return
+      lastBlueprintJson.current = json
+      void api.saveStartupBlueprint?.(bp)?.catch(() => {})
+    }
+    // Wait past the 500ms centered-to-bottom composer glide when the first message is sent.
+    let timer = window.setTimeout(flushBlueprint, 600)
+    const onResize = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flushBlueprint, 600)
+    }
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushBlueprint()
+    }
+    window.addEventListener('resize', onResize)
+    window.addEventListener('pagehide', flushBlueprint)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('pagehide', flushBlueprint)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [
+    startupSettled,
+    activeTabSettled,
+    activeTabId,
+    sidebarTab,
+    leftCollapsed,
+    rightSurfaceOpen,
+    settingsOpen,
+    botOpen,
+    activeSpaceId,
+    spaceProjectsCount,
+    projectsCount,
+    openTabsCount,
+    splitGroups,
+    activeMessageCount,
+    kanbanLoaded,
+    kanbanItems,
+    kanbanViewMode,
+    kanbanProjectScope,
+    kanbanHiddenStatuses
+  ])
+
+  return null
+}
 
 function ThemeSync() {
   const appearance = useSettingsStore((s) => s.appearance)
@@ -145,18 +273,20 @@ function BrowserTabContent({ tab, active, surfaceVisible }: { tab: OpenTab; acti
   })
   // A mounted pane is visible even when another split pane owns keyboard focus.
   return (
-    <BrowserPanel
-      browserId={tab.id}
-      targetSessionId={targetSessionId}
-      active={present && surfaceVisible}
-      focused={active && present && surfaceVisible}
-      onFocus={() => {
-        const layout = useSplitLayoutStore.getState()
-        const pane = paneOfTab(layout.groups, tab.id)
-        if (pane) layout.setActivePane(pane.id)
-        useSessionsStore.getState().setActive(tab.id)
-      }}
-    />
+    <Suspense fallback={null}>
+      <BrowserPanel
+        browserId={tab.id}
+        targetSessionId={targetSessionId}
+        active={present && surfaceVisible}
+        focused={active && present && surfaceVisible}
+        onFocus={() => {
+          const layout = useSplitLayoutStore.getState()
+          const pane = paneOfTab(layout.groups, tab.id)
+          if (pane) layout.setActivePane(pane.id)
+          useSessionsStore.getState().setActive(tab.id)
+        }}
+      />
+    </Suspense>
   )
 }
 
@@ -231,9 +361,13 @@ export const PaneViewContent = memo(function PaneViewContent({
       ) : paneTab?.kind === 'terminal' ? (
         <TerminalTabContent tab={paneTab} active={isActive && surfaceVisible} />
       ) : isDiff ? (
-        <ChangesView cwd={paneTab.cwd} />
+        <Suspense fallback={null}>
+          <ChangesView cwd={paneTab.cwd} />
+        </Suspense>
       ) : isTurnDiff && paneTab.turnDiff ? (
-        <TurnDiffPanel tab={paneTab} />
+        <Suspense fallback={null}>
+          <TurnDiffPanel tab={paneTab} />
+        </Suspense>
       ) : isFile && paneTab.path ? (
         <Suspense
           fallback={<p className="px-3 py-2 text-xs text-muted-foreground">{t('app.openingFile')}</p>}
@@ -300,19 +434,64 @@ export default function App() {
     }
   }, [openTabs, splitGroups])
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
-  const [autoCollapsed, setAutoCollapsed] = useState({ left: false, right: false })
+  const sidebarOpenRef = useRef(sidebarOpen)
+  sidebarOpenRef.current = sidebarOpen
+  const [autoCollapsed, setAutoCollapsed] = useState(() => {
+    const width = window.innerWidth
+    const left = width < 648
+    const right = width < (left ? 648 : 896)
+    return { left, right }
+  })
   const floatingSidebar = useFloatingSidebar()
   const hoverSidebar = floatingSidebar.side
+  const syncAutoCollapsed = useCallback((width: number, leftOpen: boolean) => {
+    setAutoCollapsed((previous) => {
+      const left = width < 648 + (previous.left ? 24 : 0)
+      const rightLimit = leftOpen && !left ? 896 : 648
+      const right = width < rightLimit + (previous.right ? 24 : 0)
+      return left === previous.left && right === previous.right ? previous : { left, right }
+    })
+  }, [])
   useEffect(() => {
-    const resize = () => setWindowWidth(window.innerWidth)
+    const resize = () => syncAutoCollapsed(window.innerWidth, sidebarOpenRef.current)
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
-  }, [])
+  }, [syncAutoCollapsed])
   const { tab: sidebarTab, setTab: setSidebarTab, ready: sidebarReady, error: sidebarPrefsError } = useSidebarPreferences()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const botOpen = useBotStore((s) => s.open)
+  const botLoaded = useBotStore((s) => s.loaded)
   const initBot = useBotStore((s) => s.init)
+  const botVisible = botOpen && !settingsOpen
+  const botReveal = useBotRevealState()
+  const botRevealing = botReveal.active && !settingsOpen
+  const [botMounted, setBotMounted] = useState(botVisible)
+  if ((botVisible || botRevealing) && !botMounted) setBotMounted(true)
+  const appSurfaceRef = useRef<HTMLDivElement>(null)
+  const workspaceShellRef = useRef<HTMLDivElement>(null)
+  const prevBotVisibleRef = useRef(botVisible)
+
+  useLayoutEffect(() => {
+    if (!botReveal.active) {
+      prevBotVisibleRef.current = botVisible
+      return
+    }
+    const expectedVisible = botReveal.direction === 'expand'
+    if (
+      settingsOpen ||
+      botVisible !== expectedVisible ||
+      (!hasRunningBotRadialReveal() && prevBotVisibleRef.current === botVisible)
+    ) {
+      prevBotVisibleRef.current = botVisible
+      cancelBotRadialReveal()
+      return
+    }
+    prevBotVisibleRef.current = botVisible
+    const botEl = appSurfaceRef.current?.querySelector<HTMLElement>(':scope > [data-bot-page]') ?? null
+    syncBotRadialReveal(workspaceShellRef.current, botEl, botReveal)
+  }, [botReveal, botVisible, settingsOpen])
+
+  useEffect(() => () => cancelBotRadialReveal(), [])
   const projectHome = Boolean(currentProjectCwd && !activeTabId)
   const { activeSpace, spaceProjects } = useSpaceWorkspaceSync()
   /** What the projects half may still return to: a worktree nobody lists is not one of them. */
@@ -500,13 +679,8 @@ export default function App() {
 
   const reviewOpen = useDiffStore((s) => s.reviewOpen)
   useEffect(() => {
-    setAutoCollapsed((previous) => {
-      const left = windowWidth < 648 + (previous.left ? 24 : 0)
-      const rightLimit = sidebarOpen && !left ? 896 : 648
-      const right = windowWidth < rightLimit + (previous.right ? 24 : 0)
-      return left === previous.left && right === previous.right ? previous : { left, right }
-    })
-  }, [windowWidth, sidebarOpen])
+    syncAutoCollapsed(window.innerWidth, sidebarOpen)
+  }, [sidebarOpen, syncAutoCollapsed])
   const leftCollapsed = !sidebarOpen || autoCollapsed.left
   const rightCollapsed = !reviewOpen || autoCollapsed.right
   useEffect(() => {
@@ -557,10 +731,6 @@ export default function App() {
 
   const kanbanLoaded = useKanbanStore((s) => s.loaded)
   const kanbanError = useKanbanStore((s) => s.error)
-  const kanbanItems = useKanbanStore((s) => s.items)
-  const kanbanViewMode = useKanbanStore((s) => s.viewMode)
-  const kanbanProjectScope = useKanbanStore((s) => s.projectScope)
-  const kanbanHiddenStatuses = useKanbanStore((s) => s.hiddenStatuses)
   const activeTabSettled = !activeTab || (activeTab.loadState !== 'cold' && activeTab.loadState !== 'opening')
   const kanbanSettled = sidebarTab !== 'kanban' || kanbanLoaded || Boolean(kanbanError)
   const startupSettled = Boolean(
@@ -589,60 +759,29 @@ export default function App() {
     }
   }, [startupSettled])
 
-  const activeMessageCount = useSessionsStore((s) => {
-    if (!activeSessionId) return 0
-    const rt = s.runtime[activeSessionId]
-    return (rt?.turns.length ?? 0) + (rt?.liveMessages.length ?? 0)
-  })
-  const lastBlueprintJson = useRef('')
-  const rightSurfaceOpen = Boolean(activeWorkspaceCwd) && !rightCollapsed
+  // Pre-mount BotPage while idle after the startup entrance settles so Workspace -> Bot radial reveal
+  // swaps an already-hydrated surface inside flushSync instead of cold-mounting Tiptap and the timeline.
   useEffect(() => {
-    if (!startupSettled || !activeTabSettled || settingsOpen || botOpen) return
-    const flushBlueprint = () => {
-      const bp = captureStartupBlueprint(document, {
-        leftOpen: !leftCollapsed,
-        rightOpen: rightSurfaceOpen
-      })
-      if (!bp) return
-      const json = JSON.stringify(bp)
-      if (json === lastBlueprintJson.current) return
-      lastBlueprintJson.current = json
-      void api.saveStartupBlueprint?.(bp)?.catch(() => {})
+    if (botMounted || !startupSettled || !botLoaded) return
+    let idleId: number | undefined
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
     }
-    // Wait past the 500ms centered-to-bottom composer glide when the first message is sent.
-    const timer = window.setTimeout(flushBlueprint, 600)
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') flushBlueprint()
-    }
-    window.addEventListener('pagehide', flushBlueprint)
-    document.addEventListener('visibilitychange', onHide)
+    const timer = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(() => setBotMounted(true), { timeout: 1500 })
+      } else {
+        setBotMounted(true)
+      }
+    }, 1000)
     return () => {
       window.clearTimeout(timer)
-      window.removeEventListener('pagehide', flushBlueprint)
-      document.removeEventListener('visibilitychange', onHide)
+      if (idleId !== undefined) win.cancelIdleCallback?.(idleId)
     }
-  }, [
-    startupSettled,
-    activeTabSettled,
-    activeTabId,
-    sidebarTab,
-    leftCollapsed,
-    rightSurfaceOpen,
-    settingsOpen,
-    botOpen,
-    activeSpace?.id,
-    spaceProjects.length,
-    projects.length,
-    openTabs.length,
-    splitGroups,
-    windowWidth,
-    activeMessageCount,
-    kanbanLoaded,
-    kanbanItems,
-    kanbanViewMode,
-    kanbanProjectScope,
-    kanbanHiddenStatuses
-  ])
+  }, [botMounted, startupSettled, botLoaded])
+
+  const rightSurfaceOpen = Boolean(activeWorkspaceCwd) && !rightCollapsed
 
   useEffect(() => {
     if (!activeTab) {
@@ -669,6 +808,76 @@ export default function App() {
     )
     if (action.kind === 'project') void selectProjectCwd(action.cwd)
   }
+
+  const switchSidebarTabRef = useRef(switchSidebarTab)
+  switchSidebarTabRef.current = switchSidebarTab
+  const sidebarTabRef = useRef(sidebarTab)
+  sidebarTabRef.current = sidebarTab
+
+  const handleBotOpenKanban = useCallback(() => {
+    useBotStore.getState().closeBot()
+    setSidebarTab('kanban')
+  }, [setSidebarTab])
+
+  const handleBotJumpToWorkspace = useCallback(({ cwd, projectCwd, sessionId, openChanges, openFilePath, openFileLine }: BotWorkspaceJumpOptions) => {
+    setSettingsOpen(false)
+    if (sidebarTabRef.current !== 'projects') switchSidebarTabRef.current('projects')
+    void (async () => {
+      const rootCwd = projectCwd ?? cwd
+      const initialProject = useSessionsStore.getState().projects.find(
+        (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
+      )
+      if (
+        initialProject &&
+        initialProject.cwd !== cwd &&
+        !initialProject.worktrees?.some((wt) => wt.cwd === cwd)
+      ) {
+        await useSessionsStore.getState().refreshProject(initialProject.cwd).catch(() => {})
+      }
+      await selectProjectCwd(cwd)
+      const store = useSessionsStore.getState()
+      if (openFilePath) {
+        await store.openFileTab(cwd, openFilePath, { preview: true })
+        if (openFileLine) useFilesStore.getState().revealLine(cwd, openFilePath, openFileLine)
+        return
+      }
+      if (openChanges) {
+        await store.openChangesTab(cwd)
+        useDiffStore.getState().setReviewOpen(true)
+        return
+      }
+      if (sessionId) {
+        if (store.openTabs.some((tab) => tab.id === sessionId)) {
+          await store.activateTab(sessionId)
+          return
+        }
+        const findMeta = () => {
+          for (const proj of useSessionsStore.getState().projects) {
+            const direct = proj.sessions.find((item) => item.id === sessionId)
+            if (direct) return direct
+            for (const wt of proj.worktrees ?? []) {
+              const inWt = wt.sessions.find((item) => item.id === sessionId)
+              if (inWt) return inWt
+            }
+          }
+          return undefined
+        }
+        let meta = findMeta()
+        if (!meta) {
+          const targetRoot =
+            useSessionsStore.getState().projects.find(
+              (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
+            )?.cwd ?? rootCwd
+          await useSessionsStore.getState().refreshProject(targetRoot).catch(() => {})
+          await useSessionsStore.getState().loadWorktreeSessions(cwd).catch(() => {})
+          meta = findMeta()
+        }
+        if (meta) {
+          await useSessionsStore.getState().openExisting(meta, 'project')
+        }
+      }
+    })()
+  }, [selectProjectCwd])
 
   const toggleKanban = () => {
     setSettingsOpen(false)
@@ -770,6 +979,22 @@ export default function App() {
     <TooltipProvider disableHoverableContent>
       <ThemeSync />
       <HighlighterWarmup />
+      <StartupBlueprintRecorder
+        startupSettled={startupSettled}
+        activeTabSettled={activeTabSettled}
+        activeSessionId={activeSessionId}
+        activeTabId={activeTabId}
+        sidebarTab={sidebarTab}
+        leftCollapsed={leftCollapsed}
+        rightSurfaceOpen={rightSurfaceOpen}
+        settingsOpen={settingsOpen}
+        botOpen={botOpen}
+        activeSpaceId={activeSpace?.id}
+        spaceProjectsCount={spaceProjects.length}
+        projectsCount={projects.length}
+        openTabsCount={openTabs.length}
+        splitGroups={splitGroups}
+      />
       <SystemPluginUI activeSessionId={activeSessionId} />
       <SubagentTranscriptDialog />
       <SubagentCloseConfirm />
@@ -777,7 +1002,7 @@ export default function App() {
       <ExtensionUI />
       <ProjectPickerDialog />
       <MoveProjectDialog />
-      <KanbanIssueDialog
+      <KanbanIssueDialogGate
         callbacks={kanbanCallbacks}
         isBoardVisible={sidebarTab === 'kanban' && !botOpen && !settingsOpen}
         onLocateInBoard={(issue) => {
@@ -791,86 +1016,29 @@ export default function App() {
         }}
       />
       <BotPeekBubble hidden={settingsOpen} />
-      <div data-app-surface data-modal-blur-root className="flex h-full flex-col transition-[background-color,filter] duration-200 ease-in-out motion-reduce:transition-none solid:bg-background">
-        {botOpen && !settingsOpen ? (
-          <BotPage
-            onOpenKanban={() => {
-              useBotStore.getState().closeBot()
-              setSidebarTab('kanban')
-            }}
-            onJumpToWorkspace={({ cwd, projectCwd, sessionId, openChanges, openFilePath, openFileLine }) => {
-              setSettingsOpen(false)
-              if (sidebarTab !== 'projects') switchSidebarTab('projects')
-              void (async () => {
-                const rootCwd = projectCwd ?? cwd
-                const initialProject = useSessionsStore.getState().projects.find(
-                  (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
-                )
-                if (
-                  initialProject &&
-                  initialProject.cwd !== cwd &&
-                  !initialProject.worktrees?.some((wt) => wt.cwd === cwd)
-                ) {
-                  await useSessionsStore.getState().refreshProject(initialProject.cwd).catch(() => {})
-                }
-                await selectProjectCwd(cwd)
-                const store = useSessionsStore.getState()
-                if (openFilePath) {
-                  await store.openFileTab(cwd, openFilePath, { preview: true })
-                  if (openFileLine) useFilesStore.getState().revealLine(cwd, openFilePath, openFileLine)
-                  return
-                }
-                if (openChanges) {
-                  await store.openChangesTab(cwd)
-                  useDiffStore.getState().setReviewOpen(true)
-                  return
-                }
-                if (sessionId) {
-                  if (store.openTabs.some((tab) => tab.id === sessionId)) {
-                    await store.activateTab(sessionId)
-                    return
-                  }
-                  const findMeta = () => {
-                    for (const proj of useSessionsStore.getState().projects) {
-                      const direct = proj.sessions.find((item) => item.id === sessionId)
-                      if (direct) return direct
-                      for (const wt of proj.worktrees ?? []) {
-                        const inWt = wt.sessions.find((item) => item.id === sessionId)
-                        if (inWt) return inWt
-                      }
-                    }
-                    return undefined
-                  }
-                  let meta = findMeta()
-                  if (!meta) {
-                    const targetRoot =
-                      useSessionsStore.getState().projects.find(
-                        (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
-                      )?.cwd ?? rootCwd
-                    await useSessionsStore.getState().refreshProject(targetRoot).catch(() => {})
-                    await useSessionsStore.getState().loadWorktreeSessions(cwd).catch(() => {})
-                    meta = findMeta()
-                  }
-                  if (meta) {
-                    await useSessionsStore.getState().openExisting(meta, 'project')
-                  }
-                }
-              })()
-            }}
-          />
-        ) : null}
+      <div
+        ref={appSurfaceRef}
+        data-app-surface
+        data-modal-blur-root
+        className="relative flex h-full flex-col overflow-hidden transition-[background-color,filter] duration-200 ease-in-out motion-reduce:transition-none solid:bg-background"
+      >
         <div
+          ref={workspaceShellRef}
           data-workspace-shell
-          inert={botOpen && !settingsOpen}
-          aria-hidden={botOpen && !settingsOpen}
-          className={cn('min-h-0 flex-1 flex-col', botOpen && !settingsOpen ? 'hidden' : 'flex')}
+          inert={botVisible && !botRevealing}
+          aria-hidden={botVisible}
+          className={cn(
+            'min-h-0 flex-1 flex-col',
+            !botVisible || botRevealing ? 'flex' : 'hidden',
+            botRevealing && 'absolute inset-0'
+          )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
           <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-200 ease-in-out motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-46')}>
             {settingsOpen ? null : (
               <>
                 <SidebarToggle onClick={toggleLeftSidebar} />
-                <BotOrbButton registerAnchor={!botOpen} />
+                <BotOrbButton registerAnchor={!botVisible} />
                 <KanbanToggleButton active={sidebarTab === 'kanban'} onClick={toggleKanban} />
               </>
             )}
@@ -994,7 +1162,9 @@ export default function App() {
               </>
             ) : null}
             renderSettings={(navigationTarget, active) => (
-              <SettingsPage navigationTarget={navigationTarget} active={active} onClose={() => setSettingsOpen(false)} />
+              <Suspense fallback={null}>
+                <SettingsPage navigationTarget={navigationTarget} active={active} onClose={() => setSettingsOpen(false)} />
+              </Suspense>
             )}
           >
             <div
@@ -1009,7 +1179,9 @@ export default function App() {
                   className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                 >
                   {sidebarTab === 'kanban' ? (
-                    <KanbanView callbacks={kanbanCallbacks} />
+                    <Suspense fallback={null}>
+                      <KanbanView callbacks={kanbanCallbacks} />
+                    </Suspense>
                   ) : null}
                   {activeTab || hasRetainableChatTabs ? (
                     <SplitPaneContainer
@@ -1069,8 +1241,16 @@ export default function App() {
           </WorkspaceLayout>
         </div>
         </div>
+        {botMounted ? (
+          <BotPage
+            active={botVisible}
+            revealing={botRevealing}
+            onOpenKanban={handleBotOpenKanban}
+            onJumpToWorkspace={handleBotJumpToWorkspace}
+          />
+        ) : null}
       </div>
-      <DreamDialogHost />
+      <DreamDialogGate />
     </TooltipProvider>
   )
 }

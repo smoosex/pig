@@ -47,9 +47,9 @@ async function runFixture(name: string): Promise<void> {
   let latestOnEditChange: ((event: { file: { contents: string } }) => void) | null = null
   const { mock } = await import('bun:test')
   mock.module('@pierre/diffs/edit', () => ({ Editor: class {} }))
-  mock.module('../src/renderer/src/components/MarkdownText', () => ({
+  mock.module('../src/renderer/src/components/FileMarkdownText', () => ({
     // The preview's own link and image renderers are what this file tests, so the stub renders them.
-    MarkdownText: (props: { text: string; overrides: Record<string, React.ElementType> }) => React.createElement('div', { 'data-rendered': '' },
+    FileMarkdownText: (props: { text: string; overrides: Record<string, React.ElementType> }) => React.createElement('div', { 'data-rendered': '' },
       props.text,
       React.createElement(props.overrides.a, { href: './docs/guide.md' }, 'guide'),
       React.createElement(props.overrides.a, { href: 'https://example.com' }, 'site'),

@@ -19,6 +19,7 @@ interface SessionFileChangesState {
 interface FileChangesStore {
   bySession: Record<string, SessionFileChangesState | undefined>
   load: (sessionId: string, leafId: string | null) => void
+  clearSession: (sessionId: string) => void
 }
 
 export const useFileChangesStore = create<FileChangesStore>((set, get) => ({
@@ -36,8 +37,24 @@ export const useFileChangesStore = create<FileChangesStore>((set, get) => ({
       (summary) => settle({ summary, error: null }),
       (error: unknown) => settle({ error: failureMessage(error) })
     )
-  }
+  },
+  clearSession: (sessionId) => set((state) => {
+    if (!(sessionId in state.bySession)) return state
+    const bySession = { ...state.bySession }
+    delete bySession[sessionId]
+    return { bySession }
+  })
 }))
+
+useSessionsStore.subscribe((state, previous) => {
+  if (state.openTabs === previous.openTabs) return
+  const remaining = new Set(state.openTabs.map((tab) => tab.id))
+  for (const tab of previous.openTabs) {
+    if ((tab.kind === 'project' || tab.kind === 'chat') && !remaining.has(tab.id)) {
+      useFileChangesStore.getState().clearSession(tab.id)
+    }
+  }
+})
 
 /** Keeps the session's summary in step with its branch; a running turn waits for settlement. */
 export function useSessionFileChanges(sessionId: string | null | undefined): SessionFileChangesState | undefined {

@@ -14,7 +14,7 @@
  * preview resolves relative links and images against the file's own directory, the way a repository
  * browser reads a README, and renders the sanitized HTML READMEs use for layout.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
 import { extractFileLinesSnippet, type CodeAnnotation } from '../../../../shared/code-annotations'
 import type { Translate } from '../../../../shared/i18n'
@@ -78,7 +78,7 @@ import {
 import { Separator } from '../ui/separator'
 import { useFileLineReveal } from './useFileLineReveal'
 import { ChevronDown, Code, Eye, MessageSquareText, SquareArrowOutUpRight } from 'lucide-react'
-import { MarkdownText } from '../MarkdownText'
+import { FileMarkdownText } from '../FileMarkdownText'
 import { cn } from '../../lib/utils'
 import { isComposingKey, isShortcutRecording, matchesShortcut } from '../../lib/shortcuts'
 import { useSessionsStore } from '../../stores/sessions'
@@ -187,6 +187,15 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
 
   // The line a diff row asked for, and the editor that can be told about it.
   const reveal = useFileLineReveal(cwd, path, document)
+
+  const handleEditChange = useCallback(
+    (text: string) => {
+      if (useFilesStore.getState().documents[key]?.text === text) return
+      setDraft(cwd, path, text)
+      useSessionsStore.getState().pinFileTab?.(fileTabId(cwd, path))
+    },
+    [cwd, key, path, setDraft]
+  )
 
   const runExternal = (run: () => Promise<unknown>) => {
     setActionError(null)
@@ -582,10 +591,9 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
                 onPointerUp={handleMarkdownPointerUp}
                 className="absolute inset-0 z-10 overflow-y-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <MarkdownText
+                <FileMarkdownText
                   className="mx-auto max-w-3xl text-sm"
                   text={document.text}
-                  allowHtml
                   overrides={previewComponents}
                 />
               </div>
@@ -618,7 +626,6 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
               cwd={cwd}
               surfaceKey={key}
               path={path}
-              contents={document.text}
               revision={document.revision}
               dark={dark}
               hidden={previewing}
@@ -628,11 +635,7 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
               annotations={fileAnnotations}
               editorOptions={reveal.editorOptions}
               onDetach={reveal.onDetach}
-              onEditChange={(text) => {
-                if (useFilesStore.getState().documents[key]?.text === text) return
-                setDraft(cwd, path, text)
-                useSessionsStore.getState().pinFileTab?.(fileTabId(cwd, path))
-              }}
+              onEditChange={handleEditChange}
             />
           ) : null}
         </div>
@@ -673,11 +676,10 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
  * Across tab switches or explicit reloads, `editStateKey` retains same-revision editor state while
  * `savedFileScroll` restores the exact `scrollTop` / `scrollLeft` once virtualized content settles.
  */
-function FileSurface({
+const FileSurface = memo(function FileSurface({
   cwd,
   surfaceKey,
   path,
-  contents,
   revision,
   dark,
   hidden,
@@ -692,7 +694,6 @@ function FileSurface({
   cwd: string
   surfaceKey: string
   path: string
-  contents: string
   revision: number
   dark: boolean
   hidden: boolean
@@ -704,16 +705,19 @@ function FileSurface({
   onDetach: () => void
   onEditChange: (text: string) => void
 }) {
-  // Recompute `file` only when `revision` changes (disk refresh / reload), never on user keystrokes.
-  const file = useMemo(() => ({ name: path, contents }), [path, revision])
-  const contentsRef = useRef(contents)
-  contentsRef.current = contents
+  // Recompute `file` only when `revision` changes (load / disk reload); typing updates the store
+  // draft without changing `revision`, so memo keeps `FileSurface` quiet across keystrokes.
+  const file = useMemo(
+    () => ({ name: path, contents: useFilesStore.getState().documents[surfaceKey]?.text ?? '' }),
+    [path, revision, surfaceKey]
+  )
   const labelRef = useRef(annotateSelectionLabel)
   labelRef.current = annotateSelectionLabel
   const markedLabelRef = useRef(markedLabel)
   markedLabelRef.current = markedLabel
   const annotationsRef = useRef(annotations)
   annotationsRef.current = annotations
+  const hasSyncedAnnotationsRef = useRef(false)
   const hostRef = useRef<HTMLDivElement>(null)
   const lastPointerRef = useRef({ x: 64, y: 64 })
 
@@ -728,7 +732,9 @@ function FileSurface({
   }, [cwd, path, hidden])
 
   useLayoutEffect(() => {
+    if (annotations.length === 0 && !hasSyncedAnnotationsRef.current) return
     syncFileShadowAnnotations(hostRef.current, annotations, markedLabel)
+    hasSyncedAnnotationsRef.current = annotations.length > 0
   }, [annotations, markedLabel, revision])
 
   const options = useMemo<FileOptions<undefined, undefined>>(
@@ -745,6 +751,7 @@ function FileSurface({
         const pointerSnapshot = { ...lastPointerRef.current }
         const resolveAnchorRect = () =>
           measureShadowSelectionRect(hostRef.current, pointerSnapshot)
+        const currentText = useFilesStore.getState().documents[surfaceKey]?.text ?? ''
         setFloating({
           selectedLines: { start: startLine, end: endLine },
           state: {
@@ -758,21 +765,23 @@ function FileSurface({
               source: 'file',
               startLine,
               endLine,
-              snippet: extractFileLinesSnippet(contentsRef.current, startLine, endLine)
+              snippet: extractFileLinesSnippet(currentText, startLine, endLine)
             }
           }
         })
       },
       onPostRender: (_node, _instance, phase) => {
         if (phase === 'unmount') return
+        if (annotationsRef.current.length === 0 && !hasSyncedAnnotationsRef.current) return
         syncFileShadowAnnotations(
           hostRef.current,
           annotationsRef.current,
           markedLabelRef.current
         )
+        hasSyncedAnnotationsRef.current = annotationsRef.current.length > 0
       }
     }),
-    [cwd, dark, path]
+    [cwd, dark, path, surfaceKey]
   )
 
   const mergedEditorOptions = useMemo<EditorOptions<'file', undefined, undefined>>(
@@ -784,6 +793,7 @@ function FileSurface({
           context,
           labelRef.current,
           ({ startLine, endLine, snippet, anchorRect }) => {
+            const currentText = useFilesStore.getState().documents[surfaceKey]?.text ?? ''
             setFloating({
               selectedLines: { start: startLine, end: endLine },
               state: {
@@ -795,14 +805,14 @@ function FileSurface({
                   source: 'file',
                   startLine,
                   endLine,
-                  snippet: extractFileLinesSnippet(contentsRef.current, startLine, endLine, snippet)
+                  snippet: extractFileLinesSnippet(currentText, startLine, endLine, snippet)
                 }
               }
             })
           }
         )
     }),
-    [cwd, editorOptions, path]
+    [cwd, editorOptions, path, surfaceKey]
   )
 
   const revealRef = useRef(revealPending)
@@ -930,7 +940,7 @@ function FileSurface({
       </div>
     </EditProvider>
   )
-}
+})
 
 function notice(document: FileDocument | undefined, isImage: boolean, t: Translate): string {
   if (!document || document.status === 'loading') return t('file.loading')

@@ -29,8 +29,24 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const skillDirectory = (skill: ManagedSkill) => skill.localPath ?? pigPath('skills', skill.id, skill.name)
 const probes = new Map<string, { prepared: PreparedSkills; at: number }>()
 let writes: Promise<unknown> = Promise.resolve()
+let inventoryVersion = 0
+let inFlightInventory: { version: number; promise: Promise<SkillInventory> } | null = null
+const knownSkillsById = new Map<string, SkillInfo>()
+
+function invalidateSkillInventory(): void {
+  inventoryVersion += 1
+  inFlightInventory = null
+  knownSkillsById.clear()
+}
+
 function change<T>(operation: () => Promise<T>): Promise<T> {
-  const next = writes.catch(() => {}).then(operation)
+  const next = writes.catch(() => {}).then(async () => {
+    try {
+      return await operation()
+    } finally {
+      invalidateSkillInventory()
+    }
+  })
   writes = next
   return next
 }
@@ -177,7 +193,21 @@ async function personalSkills(): Promise<LoadSkillsResult> {
 
 export async function listSkills(): Promise<SkillInventory> {
   await writes.catch(() => {})
-  return inventory()
+  const version = inventoryVersion
+  if (inFlightInventory && inFlightInventory.version === version) {
+    return inFlightInventory.promise
+  }
+  const promise = inventory().then((result) => {
+    if (inventoryVersion === version) {
+      knownSkillsById.clear()
+      for (const skill of result.skills) knownSkillsById.set(skill.id, skill)
+    }
+    return result
+  }).finally(() => {
+    if (inFlightInventory?.promise === promise) inFlightInventory = null
+  })
+  inFlightInventory = { version, promise }
+  return promise
 }
 async function inventory(): Promise<SkillInventory> {
   const state = registry()
@@ -229,13 +259,51 @@ async function inventory(): Promise<SkillInventory> {
   }
   return { skills: entries, diagnostics: base.diagnostics.filter((item) => !base.skills.some((skill) => skill.filePath === item.path)).map((item) => ({ path: item.path ?? '', message: item.message })) }
 }
+function managedSkillInfo(item: ManagedSkill): SkillInfo {
+  const result = loadSkillsFromDir({ dir: skillDirectory(item), source: 'path' })
+  const skill = result.skills.find((entry) => basename(entry.filePath) === 'SKILL.md')
+  return {
+    id: item.id, name: item.name, description: skill?.description ?? '', filePath: join(skillDirectory(item), 'SKILL.md'),
+    source: item.source, kind: item.kind, managed: true, enabled: item.enabled,
+    ...(item.localPath ? { localReference: true } : {}),
+    ...(item.remote ? { update: { commit: item.remote.commit, ref: item.remote.ref, path: item.remote.path } } : {}),
+    ...(item.kind === 'github' ? { icon: githubAvatar(item.source.replace('https://github.com/', '')) } : {}),
+    available: !!skill && skill.name === item.name, manualOnly: skill?.disableModelInvocation ?? false,
+    diagnostics: result.diagnostics.map((entry) => entry.message)
+  }
+}
+
 export async function skillById(id: string): Promise<SkillInfo> {
   if (typeof id !== 'string') throw new Error('Skill id is required')
-  const skill = (await listSkills()).skills.find((skill) => skill.id === id)
+  await writes.catch(() => {})
+  if (uuid.test(id)) {
+    const item = registry().skills.find((entry) => entry.id === id)
+    if (!item) throw new Error('Skill not found')
+    return knownSkillsById.get(id) ?? managedSkillInfo(item)
+  }
+  const cached = knownSkillsById.get(id)
+  if (cached && existsSync(cached.filePath)) return cached
+  const skill = (await listSkills()).skills.find((entry) => entry.id === id)
   if (!skill) throw new Error('Skill not found')
   return skill
 }
 export async function readSkill(id: string): Promise<string> {
+  if (typeof id !== 'string') throw new Error('Skill id is required')
+  await writes.catch(() => {})
+  if (uuid.test(id)) {
+    const item = registry().skills.find((entry) => entry.id === id)
+    if (!item) throw new Error('Skill not found')
+    return readFile(join(skillDirectory(item), 'SKILL.md'), 'utf8')
+  }
+  const cached = knownSkillsById.get(id)
+  if (cached) {
+    try {
+      return await readFile(cached.filePath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      knownSkillsById.delete(id)
+    }
+  }
   const skill = await skillById(id)
   return readFile(skill.filePath, 'utf8')
 }

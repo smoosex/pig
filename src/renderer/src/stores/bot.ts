@@ -22,7 +22,7 @@ import {
 } from '../../../shared/bot'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
-import { elementCenterOrigin, runBotRadialReveal } from '../lib/radial-reveal'
+import { elementCenterOrigin, requestBotRadialReveal } from '../lib/radial-reveal'
 
 export interface BotPeekState {
   message: BotPeekMessage
@@ -281,9 +281,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
     if (get().open) return
     surfaceRevision += 1
     const origin = elementCenterOrigin(originEl ?? orbAnchorElement)
-    runBotRadialReveal('expand', origin, () => {
-      set({ open: true, unreadCount: 0, peek: null })
-    })
+    set({ open: true, unreadCount: 0, peek: null })
+    requestBotRadialReveal('expand', origin)
     if (!get().loaded) void get().init({ restoreSurface: false })
     void api.bot.setSurface('bot').catch((error) => {
       console.error('Could not persist bot surface:', error)
@@ -294,9 +293,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
     if (!get().open) return
     surfaceRevision += 1
     const origin = elementCenterOrigin(originEl ?? orbAnchorElement)
-    runBotRadialReveal('collapse', origin, () => {
-      set({ open: false, drawerOpen: false, focusedTaskId: null })
-    })
+    set({ open: false, drawerOpen: false, focusedTaskId: null })
+    requestBotRadialReveal('collapse', origin)
     void api.bot.setSurface('workspace').catch((error) => {
       console.error('Could not persist workspace surface:', error)
     })

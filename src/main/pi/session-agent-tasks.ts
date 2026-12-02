@@ -17,6 +17,8 @@ interface Record {
   caller: string
   agent?: AgentSession
   entryOffset: number
+  lastMeasuredEntries: number
+  lastMeasuredChildren: string
   childBaseline: Map<string, { usage?: TurnUsage; cost: number; turns: number }>
   value: SessionAgentTask
   started: number
@@ -62,7 +64,10 @@ export class SessionTaskTracker {
   activeTasks(sessionId?: string): SessionAgentTask[] {
     return [...this.records.values()]
       .filter(record => record.value.status === 'running' && (!sessionId || record.value.sessionId === sessionId))
-      .map(record => structuredClone(record.value))
+      .map(record => {
+        this.measure(record)
+        return structuredClone(record.value)
+      })
   }
 
   active(sessionId: string): boolean {
@@ -87,6 +92,7 @@ export class SessionTaskTracker {
     const taskId = randomUUID()
     const record: Record = {
       caller, agent, entryOffset: agent.sessionManager.getEntries().length,
+      lastMeasuredEntries: -1, lastMeasuredChildren: '',
       childBaseline: new Map(this.deps.children(sessionId).map(child => [child.id, { usage: child.usage && { ...child.usage }, cost: child.cost, turns: child.turns }])),
       value: { taskId, sessionId, status: 'running', startedAt: Date.now(), durationMs: 0, reply: '', cost: 0, usageIncomplete: false, children: 0 },
       started: this.now(), promptDone: false, settled: false, aborted: false,
@@ -94,7 +100,11 @@ export class SessionTaskTracker {
     }
     record.unsubscribe = agent.subscribe(event => {
       if (event.type === 'agent_start') record.settled = false
-      if (event.type === 'agent_settled') { record.settled = true; record.aborted ||= event.aborted }
+      if (event.type === 'agent_settled') {
+        record.settled = true
+        record.aborted ||= event.aborted
+        this.nudge(record)
+      }
     })
     this.records.set(taskId, record)
     this.schedule(record)
@@ -104,9 +114,24 @@ export class SessionTaskTracker {
   submitted(taskId: string, work: Promise<void>): void {
     const record = this.records.get(taskId)!
     record.submission = work
-    work.then(() => { record.promptDone = true }, error => {
+    work.then(() => {
+      record.promptDone = true
+      this.nudge(record)
+    }, error => {
       record.promptDone = true
       record.value.error = error instanceof Error ? error.message : String(error)
+      this.nudge(record)
+    })
+  }
+
+  private nudge(record: Record): void {
+    if (record.value.status !== 'running') return
+    queueMicrotask(() => {
+      if (record.value.status !== 'running') return
+      try { this.tick(record) } catch (error) {
+        record.value.error = error instanceof Error ? error.message : String(error)
+        this.finish(record, 'failed')
+      }
     })
   }
 
@@ -122,12 +147,23 @@ export class SessionTaskTracker {
   }
 
   private measure(record: Record): void {
-    const entries = record.agent!.sessionManager.getEntries().slice(record.entryOffset)
+    if (record.value.status !== 'running' || !record.agent) return
+    const allEntries = record.agent.sessionManager.getEntries()
+    const rawChildren = this.deps.children(record.value.sessionId)
+    const childSignature = rawChildren.map(c => `${c.id}:${c.turns}:${c.cost}`).join('|')
+    const durationMs = Math.max(0, this.now() - record.started)
+    if (allEntries.length === record.lastMeasuredEntries && childSignature === record.lastMeasuredChildren) {
+      record.value.durationMs = durationMs
+      return
+    }
+    record.lastMeasuredEntries = allEntries.length
+    record.lastMeasuredChildren = childSignature
+    const entries = allEntries.slice(record.entryOffset)
     const parent = usageIn(entries)
     let usage = parent.usage
     let cost = parent.cost
     let incomplete = parent.incomplete
-    const children = this.deps.children(record.value.sessionId).filter(child => {
+    const children = rawChildren.filter(child => {
       const before = record.childBaseline.get(child.id)
       return !before || child.turns !== before.turns || child.cost !== before.cost
     })
@@ -146,18 +182,20 @@ export class SessionTaskTracker {
     if (last?.type === 'message' && last.message.role === 'assistant') {
       record.value.reply = last.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').slice(0, 32000)
     }
-    Object.assign(record.value, { usage, cost, usageIncomplete: incomplete, children: children.length, durationMs: Math.max(0, this.now() - record.started) })
+    Object.assign(record.value, { usage, cost, usageIncomplete: incomplete, children: children.length, durationMs })
   }
 
   private tick(record: Record): void {
+    if (record.value.status !== 'running') return
     if (this.deps.current(record.value.sessionId) !== record.agent) {
+      this.measure(record)
       record.value.error = 'Target session was closed or replaced'
       record.stopOrigin ??= 'session_closed'
       this.finish(record, 'aborted')
       return
     }
-    this.measure(record)
     if (!record.promptDone || this.deps.busy(record.value.sessionId) || this.deps.pendingChildren(record.value.sessionId)) return
+    this.measure(record)
     if (record.aborted) { this.finish(record, 'aborted'); return }
     if (!record.settled && !record.value.error) {
       record.value.error = 'Input was handled without a model run'
@@ -196,6 +234,7 @@ export class SessionTaskTracker {
   status(caller: string, taskId: string): SessionAgentTask {
     const record = this.records.get(taskId)
     if (!record || record.caller !== caller) throw new Error('No task with this ID belongs to this session')
+    this.measure(record)
     const snapshot = structuredClone(record.value)
     if (snapshot.status === 'running' && this.deps.waitingApproval?.(snapshot.sessionId)) snapshot.blockedBy = 'approval'
     return snapshot
@@ -227,9 +266,15 @@ export class SessionTaskTracker {
     const until = this.now() + timeoutMs
     while (true) {
       signal?.throwIfAborted()
-      const task = this.status(caller, taskId)
-      if (task.status !== 'running' || task.blockedBy === 'approval') return { timedOut: false, task }
-      if (this.now() >= until) return { timedOut: true, task }
+      const record = this.records.get(taskId)
+      if (!record || record.caller !== caller) throw new Error('No task with this ID belongs to this session')
+      const blockedByApproval = record.value.status === 'running' && Boolean(this.deps.waitingApproval?.(record.value.sessionId))
+      if (record.value.status !== 'running' || blockedByApproval) {
+        return { timedOut: false, task: this.status(caller, taskId) }
+      }
+      if (this.now() >= until) {
+        return { timedOut: true, task: this.status(caller, taskId) }
+      }
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => signal?.removeEventListener('abort', abort)
         const timer = setTimeout(() => { cleanup(); resolve() }, Math.min(50, Math.max(1, until - this.now())))
@@ -241,7 +286,10 @@ export class SessionTaskTracker {
   }
 
   dispose(): void {
-    for (const record of this.records.values()) this.finish(record, 'aborted')
+    for (const record of this.records.values()) {
+      this.measure(record)
+      this.finish(record, 'aborted')
+    }
     this.records.clear()
   }
 }

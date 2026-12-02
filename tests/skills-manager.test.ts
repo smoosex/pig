@@ -71,7 +71,12 @@ async function fixture(): Promise<void> {
     assert.equal(imported.localReference, true)
     assert.equal(imported.filePath, join(source, 'imported-workflow', 'SKILL.md'))
     await writeFile(join(source, 'imported-workflow', 'SKILL.md'), (await manager.readSkill(imported.id)).replace('Instructions', 'Live instructions'))
+    scans.length = 0
     assert.match(await manager.readSkill(imported.id), /Live instructions/)
+    assert.equal(scans.length, 0, 'reading a managed skill must not trigger a full directory rescan')
+    const sharedKnown = inventory.skills.find((skill) => skill.name === 'shared-workflow')!
+    assert.match(await manager.readSkill(sharedKnown.id), /Instructions/)
+    assert.equal(scans.length, 0, 'reading a recently listed discovered skill must not trigger a full directory rescan')
     assert.ok(inventory.skills.filter((skill) => !skill.managed).every((skill) => skill.icon === undefined))
     assert.match(await manager.readSkill(imported.id), /instructions/)
     assert.equal(await readFile(join(source, 'imported-workflow', 'references', 'guide.md'), 'utf8'), 'source text')

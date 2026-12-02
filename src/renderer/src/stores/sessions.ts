@@ -4,6 +4,8 @@ import { createConversationSlice } from './sessions/conversation-slice'
 import { createTabsSlice } from './sessions/tabs-slice'
 import { useSettingsStore } from './settings'
 import { useComposerDraftsStore } from './composer-drafts'
+import { useSubagentStore } from './subagents'
+import { useProcessStore } from './processes'
 import { api } from '../ipc/api'
 import type { SessionsStore } from './sessions/types'
 import { toolTabMemberships } from './sessions/tab-order'
@@ -40,15 +42,21 @@ useSessionsStore.subscribe((state, previous) => {
   }
 })
 
-// Browser tabs own native resources even when a project removal bypasses closeTab.
+// Browser tabs own native resources and session tabs own per-session subagent/process caches
+// even when a project removal or restore bypasses closeTab.
 useSessionsStore.subscribe((state, previous) => {
   if (state.openTabs === previous.openTabs) return
   const remaining = new Set(state.openTabs.map((tab) => tab.id))
   for (const tab of previous.openTabs) {
-    if (tab.kind !== 'browser' || remaining.has(tab.id)) continue
-    void api.browser.close(tab.id).catch((error: unknown) => {
-      useSessionsStore.setState({ workspaceError: failureMessage(error) })
-    })
+    if (remaining.has(tab.id)) continue
+    if (tab.kind === 'browser') {
+      void api.browser.close(tab.id).catch((error: unknown) => {
+        useSessionsStore.setState({ workspaceError: failureMessage(error) })
+      })
+    } else if (tab.kind === 'project' || tab.kind === 'chat') {
+      useSubagentStore.getState().clearSession(tab.id)
+      useProcessStore.getState().clearSession(tab.id)
+    }
   }
 })
 

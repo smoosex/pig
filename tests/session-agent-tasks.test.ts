@@ -269,3 +269,41 @@ test('task status and wait are caller-scoped and status returns a detached snaps
   expect(() => f.tracker.status('intruder', f.taskId)).toThrow('belongs to this session')
   await expect(f.tracker.wait('intruder', f.taskId, 1)).rejects.toThrow('belongs to this session')
 })
+
+test('idle ticks and wait polling avoid rescanning session entries until status or finish', async () => {
+  let entryReads = 0
+  const entries: SessionEntry[] = []
+  const listeners = new Set<(event: AgentSessionEvent) => void>()
+  const agent = {
+    sessionManager: { getEntries: () => { entryReads++; return entries } },
+    subscribe: (listener: (event: AgentSessionEvent) => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    abort: async () => {}
+  } as unknown as AgentSession
+  let busy = true
+  const tracker = new SessionTaskTracker({
+    current: () => agent,
+    children: () => [],
+    pendingChildren: () => false,
+    busy: () => busy
+  })
+  trackers.push(tracker)
+  const taskId = tracker.start('caller', 'target', agent, () => {})
+  tracker.submitted(taskId, Promise.resolve())
+  const afterStart = entryReads
+  // Waiting 160ms covers multiple 50ms ticks + wait loops without scanning entries while running.
+  const timedOut = await tracker.wait('caller', taskId, 160)
+  expect(timedOut.timedOut).toBe(true)
+  // Only the single status() snapshot returned on timeout reads entries (not every 50ms tick).
+  expect(entryReads - afterStart).toBe(1)
+
+  entries.push(assistant('finished reply'))
+  busy = false
+  for (const listener of listeners) listener({ type: 'agent_settled', aborted: false })
+  const finished = await tracker.wait('caller', taskId, 500)
+  expect(finished.timedOut).toBe(false)
+  expect(finished.task.status).toBe('completed')
+  expect(finished.task.reply).toBe('finished reply')
+})

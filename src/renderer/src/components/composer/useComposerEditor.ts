@@ -413,14 +413,14 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     hasPlacedCaret.current = false
     currentDraft.current = EMPTY_COMPOSER
     setDraft(EMPTY_COMPOSER)
-    editor?.commands.clearContent(false)
+    if (editor && !editor.isDestroyed) editor.commands.clearContent(false)
     const sessionId = callbacks.current.sessionId
     if (sessionId) useComposerDraftsStore.getState().setContent(sessionId, textToComposerDocument(''))
   }, [editor])
 
   const replaceText = useCallback((text: string) => {
     hasPlacedCaret.current = false
-    editor?.commands.setContent(textToComposerDocument(text))
+    if (editor && !editor.isDestroyed) editor.commands.setContent(textToComposerDocument(text))
   }, [editor])
 
   const restore = useCallback((content: JSONContent) => {
@@ -445,8 +445,10 @@ export function useComposerEditor(options: ComposerEditorOptions) {
   useLayoutEffect(() => {
     const saved = options.sessionId ? useComposerDraftsStore.getState().drafts[options.sessionId] : undefined
     const content = saved?.content ?? textToComposerDocument('')
-    if (editor && !editor.state.doc.eq(editor.schema.nodeFromJSON(content))) {
-      editor.commands.setContent(content, { emitUpdate: false })
+    // React 19 Suspense reappear can run layout effects before Tiptap recreates a destroyed Editor.
+    const liveEditor = editor && !editor.isDestroyed && editor.schema ? editor : null
+    if (liveEditor && !liveEditor.state.doc.eq(liveEditor.schema.nodeFromJSON(content))) {
+      liveEditor.commands.setContent(content, { emitUpdate: false })
     }
     const next = serializeComposerDocument(content)
     currentDraft.current = next
@@ -458,14 +460,16 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     }
     if (saved?.focusOnRestore && previous.sessionId === options.sessionId && restoreVersion > previous.version && options.isActive !== false && !options.disabled) {
       hasPlacedCaret.current = true
-      editor?.commands.focus('end')
+      liveEditor?.commands.focus('end')
     }
     appliedRestore.current = { sessionId: options.sessionId, version: restoreVersion }
   }, [options.sessionId, editor, restoreVersion])
 
   // Editability changes must not rehydrate the document: locking a return preserves its draft.
   useLayoutEffect(() => {
-    editor?.setEditable(Boolean(options.sessionId) && !options.disabled, false)
+    if (editor && !editor.isDestroyed) {
+      editor.setEditable(Boolean(options.sessionId) && !options.disabled, false)
+    }
   }, [editor, options.sessionId, options.disabled])
 
   useLayoutEffect(() => {
@@ -489,10 +493,10 @@ export function useComposerEditor(options: ComposerEditorOptions) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (callbacks.current.isActive === false || callbacks.current.disabled || !editor?.isEditable) return
+      if (callbacks.current.isActive === false || callbacks.current.disabled || !editor || editor.isDestroyed || !editor.isEditable) return
       if (isShortcutRecording() || event.defaultPrevented || isComposingKey(event) || !matchesShortcut(event, 'composer.focus')) return
       event.preventDefault()
-      if (!event.repeat) editor?.commands.focus()
+      if (!event.repeat) editor.commands.focus()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

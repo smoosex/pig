@@ -6,7 +6,7 @@
  * - BotManagedBanner visibility for active Bot-managed sessions
  * - Reset context clears timeline while preserving background task ledger
  */
-import { test } from 'bun:test'
+import { mock, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { runSelf } from './helpers/subprocess.ts'
 import type { BotSnapshot, BotTask } from '../src/shared/bot'
@@ -344,61 +344,119 @@ async function fixture() {
   assert.equal(useBotStore.getState().timeline.length, 0, 'resetContext clears timeline')
   assert.equal(useBotStore.getState().tasks.length, 5, 'resetContext preserves task ledger')
 
-  // 6. Radial reveal drives both view-transition pseudo-elements symmetrically from 0px to full corner radius
-  const { runBotRadialReveal } = await import('../src/renderer/src/lib/radial-reveal')
+  // 6. Radial reveal drives live BotPage clip-path and Workspace complementary mask in lockstep,
+  // and reverses smoothly from the exact current interpolated radius on mid-flight clicks.
+  const {
+    cancelBotRadialReveal,
+    getBotRevealState,
+    requestBotRadialReveal,
+    syncBotRadialReveal
+  } = await import('../src/renderer/src/lib/radial-reveal')
   const { readFileSync } = await import('node:fs')
   const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
   assert.match(
     css,
-    /html\[data-bot-reveal='expand'\]::view-transition-old\(root\),\s*html\[data-bot-reveal='collapse'\]::view-transition-new\(root\)\s*\{\s*mask-image:\s*radial-gradient\(/,
-    'applies complementary radial mask to the underlying snapshot so glass mode never double-exposes'
+    /html\[data-bot-reveal\] \[data-app-surface\] > \[data-workspace-shell\]\s*\{[\s\S]*mask-image:\s*radial-gradient\(/,
+    'applies complementary radial mask to the live Workspace shell so glass mode never double-exposes'
+  )
+  assert.match(
+    css,
+    /html\[data-bot-reveal\] \[data-app-surface\] > \[data-bot-page\]\s*\{[\s\S]*clip-path:\s*circle\(/,
+    'clips live BotPage inside the radial reveal circle without ViewTransition snapshots'
   )
 
   const root = document.documentElement
-  const motions: { frames: PropertyIndexedKeyframes; options: KeyframeAnimationOptions }[] = []
-  root.animate = ((frames: PropertyIndexedKeyframes, options: KeyframeAnimationOptions) => {
-    motions.push({ frames, options })
-    return {} as Animation
-  }) as typeof root.animate
-  let finishReveal!: () => void
-  Object.assign(document, {
-    startViewTransition: (update: () => void) => {
-      update()
-      return {
-        ready: Promise.resolve(),
-        finished: new Promise<void>((done) => { finishReveal = done }),
-        skipTransition: () => finishReveal()
+  const wsShellEl = document.createElement('div')
+  const botShellEl = document.createElement('div')
+  interface FakeRevealAnim {
+    target: HTMLElement
+    frames: PropertyIndexedKeyframes
+    options: KeyframeAnimationOptions
+    progress: number
+    cancelled: boolean
+    onfinish: (() => void) | null
+    oncancel: (() => void) | null
+    effect: { getComputedTiming: () => { progress: number } }
+    cancel: () => void
+  }
+  const createdAnims: FakeRevealAnim[] = []
+  const origProtoAnimate = HTMLElement.prototype.animate
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    value(this: HTMLElement, frames: PropertyIndexedKeyframes, options: KeyframeAnimationOptions) {
+      const anim: FakeRevealAnim = {
+        target: this,
+        frames,
+        options,
+        progress: 0,
+        cancelled: false,
+        onfinish: null,
+        oncancel: null,
+        effect: { getComputedTiming: () => ({ progress: anim.progress }) },
+        cancel: () => { anim.cancelled = true }
       }
+      createdAnims.push(anim)
+      return anim as unknown as Animation
     }
   })
 
-  for (const direction of ['expand', 'collapse'] as const) {
-    motions.length = 0
-    let applied = false
-    runBotRadialReveal(direction, { x: 112, y: 20 }, () => { applied = true })
-    assert.equal(applied, true)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.equal(root.dataset.botReveal, direction)
+  try {
+    const expectedCorner = Math.ceil(
+      Math.hypot(Math.max(112, window.innerWidth - 112), Math.max(20, window.innerHeight - 20))
+    ) + 2
+
+    // Full expand 0 -> maxRadius, then settle
+    requestBotRadialReveal('expand', { x: 112, y: 20 })
+    syncBotRadialReveal(wsShellEl, botShellEl, getBotRevealState())
+    assert.equal(root.dataset.botReveal, 'expand')
     assert.equal(root.style.getPropertyValue('--bot-reveal-x'), '112px')
     assert.equal(root.style.getPropertyValue('--bot-reveal-y'), '20px')
-    assert.deepEqual(
-      motions.map(({ options }) => options.pseudoElement),
-      ['::view-transition-old(root)', '::view-transition-new(root)'],
-      'animates both old and new root snapshots so clip-path and complementary mask stay locked in sync'
-    )
-    for (const { frames } of motions) {
-      const [start, end] = (frames['--bot-reveal-radius'] as string[]).map(parseFloat)
-      if (direction === 'expand') {
-        assert.equal(start, 0)
-        assert.ok(end > Math.hypot(window.innerWidth - 112, window.innerHeight - 20))
-      } else {
-        assert.ok(start > Math.hypot(window.innerWidth - 112, window.innerHeight - 20))
-        assert.equal(end, 0)
-      }
+    assert.equal(createdAnims.length, 2, 'animates both BotPage and Workspace shells in lockstep')
+    for (const anim of createdAnims) {
+      const [start, end] = (anim.frames['--bot-reveal-radius'] as string[]).map(parseFloat)
+      assert.equal(start, 0)
+      assert.equal(end, expectedCorner)
     }
-    finishReveal()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const [firstBotAnim, firstWsAnim] = createdAnims
+
+    // Mid-flight click at 50% expand reverses directly from exact current radius (expectedCorner * 0.5 -> 0)
+    firstBotAnim.progress = 0.5
+    requestBotRadialReveal('collapse', { x: 112, y: 20 })
+    syncBotRadialReveal(wsShellEl, botShellEl, getBotRevealState())
+    assert.equal(root.dataset.botReveal, 'collapse')
+    assert.equal(firstBotAnim.cancelled, true, 'cancels in-flight expand animation on reversal')
+    assert.equal(firstWsAnim.cancelled, true)
+    assert.equal(createdAnims.length, 4)
+    const [revCollapseBot, revCollapseWs] = createdAnims.slice(2)
+    for (const anim of [revCollapseBot, revCollapseWs]) {
+      const [start, end] = (anim.frames['--bot-reveal-radius'] as string[]).map(parseFloat)
+      assert.equal(start, expectedCorner * 0.5, 'starts collapse reversal from exact current radius')
+      assert.equal(end, 0)
+      assert.ok((anim.options.duration as number) < 300, 'scales reversal duration proportionally to remaining distance')
+    }
+
+    // Reversing a second time at 50% of the collapse (radius = 25% of corner) resumes outward from there
+    revCollapseBot.progress = 0.5
+    requestBotRadialReveal('expand', { x: 112, y: 20 })
+    syncBotRadialReveal(wsShellEl, botShellEl, getBotRevealState())
+    assert.equal(root.dataset.botReveal, 'expand')
+    assert.equal(revCollapseBot.cancelled, true)
+    assert.equal(createdAnims.length, 6)
+    const [revExpandBot] = createdAnims.slice(4)
+    const [reStart, reEnd] = (revExpandBot.frames['--bot-reveal-radius'] as string[]).map(parseFloat)
+    assert.equal(reStart, expectedCorner * 0.25, 'resumes expand from exact collapsed radius without jumping')
+    assert.equal(reEnd, expectedCorner)
+
+    // Finishing the latest animation clears data-bot-reveal and returns state to idle
+    revExpandBot.onfinish?.()
     assert.equal(root.dataset.botReveal, undefined)
+    assert.equal(getBotRevealState().active, false)
+  } finally {
+    cancelBotRadialReveal()
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: origProtoAnimate
+    })
   }
 
   // 7. BotComposer reuses workspace ModelPicker & ThinkingPicker controls without session-only pin
@@ -1405,12 +1463,294 @@ async function botPaneLoadRetryFixture() {
   await act(async () => { root.unmount() })
 }
 
+async function botTransitionFixture(): Promise<void> {
+  const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
+  GlobalRegistrator.register({ url: 'http://localhost' })
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const noop = () => {}
+
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({
+      matches: false,
+      media: '',
+      onchange: null,
+      addListener: noop,
+      removeListener: noop,
+      addEventListener: noop,
+      removeEventListener: noop,
+      dispatchEvent: () => false
+    })
+  })
+  Object.assign(globalThis, { requestIdleCallback: () => 0, cancelIdleCallback: noop })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+
+  const botSnapshot = {
+    state: {
+      version: 1 as const,
+      sessionId: 'bot-session-transition',
+      cwd: '/pig/bot/workspace',
+      lastSurface: 'workspace' as const,
+      avatar: 'clover' as const,
+      archivedSessions: [],
+      createdAt: 1000,
+      updatedAt: 1000
+    },
+    timeline: [{ id: 'm-1', kind: 'assistant' as const, messageType: 'text' as const, content: 'Ready', createdAt: 1000 }],
+    tasks: [],
+    streaming: false,
+    activityPhase: 'idle' as const,
+    streamingReply: null,
+    unreadCount: 0,
+    approvals: [],
+    controls: {
+      model: null,
+      thinkingLevel: 'off' as const,
+      thinkingLevels: ['off' as const],
+      sessionName: null,
+      contextUsage: null,
+      followUpMessages: [],
+      steeringMessages: []
+    },
+    permissionMode: 'full-access' as const
+  }
+
+  Object.assign(window, {
+    api: {
+      platform: 'darwin',
+      supportsGlass: true,
+      notifyStartupReady: noop,
+      saveOpenToolTabs: async () => {},
+      saveOpenSplitLayouts: async () => {},
+      getSettings: async () => ({}),
+      onSettingsChanged: () => noop,
+      onSettingsSurface: () => noop,
+      onQuitConfirm: () => noop,
+      onNotificationClick: () => noop,
+      setVisibleNotificationSessions: async () => {},
+      getCommands: async () => [],
+      isMemoryEnabled: async () => false,
+      listSubagents: async () => [],
+      onSubagentsChanged: () => noop,
+      onMcpChanged: () => noop,
+      onPluginsChanged: () => noop,
+      onScopedModelsChanged: () => noop,
+      listModels: async () => [],
+      getModelSettings: async () => ({ defaultModel: null, thinkingLevel: 'off', scopedModels: [] }),
+      browser: { onShortcutRequested: () => noop },
+      bookmarks: { list: async () => ({ revision: 0, items: [] }), onChanged: () => noop },
+      processes: { list: async () => [], onChanged: () => noop },
+      permissions: {
+        getSessionPermission: async () => ({ mode: 'default', overridden: false }),
+        getPermissions: async () => ({ defaultMode: 'default', domains: [], projects: [], sandbox: { state: 'ready' } }),
+        onPermissionsChanged: () => noop
+      },
+      conversationFeatures: { onChanged: () => noop },
+      getSidebarPrefs: async () => ({ sidebarTab: 'projects', split: 0.5, reviewOpen: false }),
+      setSidebarPrefs: async () => ({ sidebarTab: 'projects', split: 0.5, reviewOpen: false }),
+      kanban: { list: async () => [], onChanged: () => noop },
+      bot: {
+        getSnapshot: async () => botSnapshot,
+        onEvent: () => noop,
+        setSurface: async () => {},
+        updatePreferences: async () => botSnapshot.state
+      }
+    }
+  })
+
+  for (const name of [
+    'useEventBridge',
+    'useSessionNames',
+    'useSessionWindows',
+    'useWorktreeDeletions',
+    'useBrowserAgentRequests',
+    'useTerminalAgentRequests',
+    'useSessionAgentRequests',
+    'useModelCatalog'
+  ]) {
+    mock.module(`../src/renderer/src/hooks/${name}`, () => ({ [name]: noop }))
+  }
+  mock.module('../src/renderer/src/components/sidebar/use-sidebar-preferences', () => ({
+    useSidebarPreferences: () => ({ tab: 'projects' as const, setTab: noop, ready: true, error: null })
+  }))
+  mock.module('../src/renderer/src/components/sidebar/use-space-workspace-sync', () => ({
+    useSpaceWorkspaceSync: () => ({ activeSpace: null, spaceProjects: [] })
+  }))
+  for (const [path, name] of [
+    ['Sidebar', 'Sidebar'],
+    ['Composer', 'Composer'],
+    ['SessionGreeting', 'SessionGreeting'],
+    ['ChatView', 'ChatView'],
+    ['panel/WorkspacePanel', 'WorkspacePanel'],
+    ['ProjectSessionHome', 'ProjectSessionHome'],
+    ['SystemPluginUI', 'SystemPluginUI'],
+    ['ExtensionUI', 'ExtensionUI'],
+    ['projects/ProjectPickerDialog', 'ProjectPickerDialog'],
+    ['projects/MoveProjectDialog', 'MoveProjectDialog'],
+    ['subagents/SubagentTranscriptDialog', 'SubagentTranscriptDialog'],
+    ['subagents/SubagentCloseConfirm', 'SubagentCloseConfirm'],
+    ['QuitConfirm', 'QuitConfirm']
+  ]) {
+    mock.module(`../src/renderer/src/components/${path}`, () => ({ [name]: () => null }))
+  }
+  mock.module('../src/renderer/src/lib/highlight', () => ({ prewarmHighlighter: noop, useHighlightHtml: () => undefined }))
+  mock.module('react-resizable-panels', () => ({
+    Group: ({ children }: { children?: unknown }) => children ?? null,
+    Panel: ({ children }: { children?: unknown }) => children ?? null,
+    Separator: () => null
+  }))
+
+  let startViewTransitionCalls = 0
+  Object.defineProperty(document, 'startViewTransition', {
+    configurable: true,
+    value: () => {
+      startViewTransitionCalls += 1
+      throw new Error('Bot radial reveal must not invoke document.startViewTransition')
+    }
+  })
+  interface TransitionAnim {
+    target: HTMLElement
+    frames: PropertyIndexedKeyframes
+    options: KeyframeAnimationOptions
+    progress: number
+    cancelled: boolean
+    onfinish: (() => void) | null
+    oncancel: (() => void) | null
+    effect: { getComputedTiming: () => { progress: number } }
+    cancel: () => void
+  }
+  const transitionAnims: TransitionAnim[] = []
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    value(this: HTMLElement, frames: PropertyIndexedKeyframes, options: KeyframeAnimationOptions) {
+      const anim: TransitionAnim = {
+        target: this,
+        frames,
+        options,
+        progress: 0,
+        cancelled: false,
+        onfinish: null,
+        oncancel: null,
+        effect: { getComputedTiming: () => ({ progress: anim.progress }) },
+        cancel: () => { anim.cancelled = true }
+      }
+      transitionAnims.push(anim)
+      return anim as unknown as Animation
+    }
+  })
+
+  const { act, createElement: h } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
+  const { useSessionsStore } = await import('../src/renderer/src/stores/sessions')
+  const { useDiffStore } = await import('../src/renderer/src/stores/diff')
+  const { getBotOrbAnchor, useBotStore } = await import('../src/renderer/src/stores/bot')
+
+  useSettingsStore.setState({ locale: 'en', localeSetting: 'en', loaded: true, load: async () => {} })
+  useDiffStore.setState({ reviewReady: true, loadReviewPrefs: async () => {} })
+  useSessionsStore.setState({
+    projects: [],
+    openTabs: [],
+    activeTabId: null,
+    currentProjectCwd: null,
+    workspaceRestoreReady: true,
+    initializeProjectWorkspaces: async () => {}
+  })
+  useBotStore.setState({
+    loaded: true,
+    loading: false,
+    open: false,
+    state: botSnapshot.state,
+    timeline: botSnapshot.timeline,
+    tasks: [],
+    approvals: [],
+    controls: botSnapshot.controls,
+    init: async () => {}
+  })
+
+  const { default: App } = await import('../src/renderer/src/App')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+
+  try {
+    await act(async () => { root.render(h(App)) })
+
+    const wsShell = host.querySelector<HTMLElement>('[data-workspace-shell]')!
+    const wsOrb = wsShell.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
+    assert.ok(wsShell && !wsShell.classList.contains('hidden'), 'starts in workspace')
+    assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb owns radial anchor before entering Bot')
+
+    // 1. Workspace -> Bot starts two-layer live radial reveal without calling document.startViewTransition.
+    await act(async () => {
+      useBotStore.getState().openBot(wsOrb)
+    })
+    assert.equal(startViewTransitionCalls, 0, 'never uses document.startViewTransition for Bot reveal')
+    const botPage = host.querySelector<HTMLElement>('[data-bot-page]')
+    assert.ok(botPage, 'mounts BotPage immediately without blank/crash')
+    assert.equal(document.documentElement.dataset.botReveal, 'expand')
+    assert.equal(botPage.classList.contains('hidden'), false)
+    assert.equal(wsShell.classList.contains('hidden'), false, 'keeps both shells stacked during radial reveal')
+    assert.equal(botPage.hasAttribute('data-bot-overlay'), true)
+    assert.equal(transitionAnims.length, 2)
+    const [expandBotAnim] = transitionAnims
+    const botOrb = botPage.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
+    assert.equal(getBotOrbAnchor(), botOrb, 'BotPage orb takes radial anchor once expanding')
+
+    // 2. Clicking mid-expand (at 40% progress) reverses smoothly from the exact current radius back to Workspace.
+    expandBotAnim.progress = 0.4
+    const [, fullRadius] = (expandBotAnim.frames['--bot-reveal-radius'] as string[]).map(parseFloat)
+    await act(async () => {
+      useBotStore.getState().closeBot(botOrb)
+    })
+    assert.equal(document.documentElement.dataset.botReveal, 'collapse')
+    assert.equal(expandBotAnim.cancelled, true)
+    assert.equal(transitionAnims.length, 4)
+    const [collapseBotAnim] = transitionAnims.slice(2)
+    const [revFrom, revTo] = (collapseBotAnim.frames['--bot-reveal-radius'] as string[]).map(parseFloat)
+    assert.ok(Math.abs(revFrom - fullRadius * 0.4) < 0.01, 'reverses from exact mid-flight radius')
+    assert.equal(revTo, 0)
+    assert.equal(botPage.classList.contains('hidden'), false, 'keeps BotPage visible while shrinking back')
+    assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb reclaims radial anchor while collapsing')
+
+    // 3. Finishing the collapse settles cleanly: BotPage stays mounted hidden & inert without data-bot-overlay.
+    await act(async () => {
+      collapseBotAnim.onfinish?.()
+    })
+    assert.equal(document.documentElement.dataset.botReveal, undefined)
+    assert.equal(host.querySelector('[data-bot-page]'), botPage, 'keeps BotPage mounted while hidden')
+    assert.equal(botPage.classList.contains('hidden'), true)
+    assert.equal(botPage.getAttribute('aria-hidden'), 'true')
+    assert.equal(botPage.hasAttribute('data-bot-overlay'), false, 'hidden BotPage never triggers native browser occlusion')
+    assert.equal(wsShell.classList.contains('hidden'), false)
+
+    // 4. Re-entering Bot reuses the exact retained DOM node and finishes cleanly into Bot mode.
+    await act(async () => {
+      useBotStore.getState().openBot(wsOrb)
+    })
+    assert.equal(host.querySelector('[data-bot-page]'), botPage, 'reuses retained BotPage instance without remounting')
+    assert.equal(transitionAnims.length, 6)
+    await act(async () => {
+      transitionAnims[4].onfinish?.()
+    })
+    assert.equal(document.documentElement.dataset.botReveal, undefined)
+    assert.equal(botPage.classList.contains('hidden'), false)
+    assert.equal(wsShell.classList.contains('hidden'), true)
+  } finally {
+    await act(async () => { root.unmount() })
+    host.remove()
+    await GlobalRegistrator.unregister()
+  }
+}
+
 if (process.argv[2] === '--bot-ui-fixture') {
   await fixture()
 } else if (process.argv[2] === '--bot-stale-snapshot-fixture') {
   await staleSnapshotFixture()
 } else if (process.argv[2] === '--bot-pane-load-retry-fixture') {
   await botPaneLoadRetryFixture()
+} else if (process.argv[2] === '--bot-transition-fixture') {
+  await botTransitionFixture()
 } else {
   test('Bot UI store, live task bar, peek bubble, managed banner, and reset context preserve invariants', async () => {
     const { exitCode, stdout, stderr } = await runSelf(
@@ -1434,6 +1774,15 @@ if (process.argv[2] === '--bot-ui-fixture') {
     const { exitCode, stdout, stderr } = await runSelf(
       import.meta.path,
       ['--bot-pane-load-retry-fixture'],
+      { cwd: new URL('..', import.meta.url).pathname, timeoutMs: 15_000 }
+    )
+    assert.equal(exitCode, 0, stderr || stdout)
+  })
+
+  test('Workspace <-> Bot radial transition renders synchronously without crashing and retains mounted BotPage', async () => {
+    const { exitCode, stdout, stderr } = await runSelf(
+      import.meta.path,
+      ['--bot-transition-fixture'],
       { cwd: new URL('..', import.meta.url).pathname, timeoutMs: 15_000 }
     )
     assert.equal(exitCode, 0, stderr || stdout)

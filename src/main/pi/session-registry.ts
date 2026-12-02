@@ -1099,7 +1099,11 @@ export function closeSession(sessionId: string, origin: SessionStopOrigin = 'ses
       }
     }
     const created = live.get(sessionId)
-    if (!created) return
+    if (!created) {
+      // A pending historical session may still have registered its parent directory with SubagentManager.
+      await closeSubagents(sessionId).catch(() => {})
+      return
+    }
     await stopSessionExecution(sessionId, origin).catch(() => {})
     live.delete(sessionId)
     await disposeLiveSession(created)

@@ -24,6 +24,7 @@ interface SubagentState {
   closing: { tabId: string; running: number } | null
   ensure: (sessionId: string) => void
   apply: (update: SubagentListUpdate) => void
+  clearSession: (sessionId: string) => void
   openCard: (sessionId: string, id: string) => void
   closeCard: () => void
   openTranscript: (sessionId: string, id: string) => void
@@ -48,7 +49,9 @@ export const useSubagentStore = create<SubagentState>((set, get) => ({
     requested.add(sessionId)
     void api.listSubagents(sessionId).then(
       (subagents) => {
-        if (!get().bySession[sessionId]) set((state) => ({ bySession: { ...state.bySession, [sessionId]: subagents } }))
+        if (requested.has(sessionId) && !get().bySession[sessionId]) {
+          set((state) => ({ bySession: { ...state.bySession, [sessionId]: subagents } }))
+        }
       },
       () => requested.delete(sessionId)
     )
@@ -82,7 +85,25 @@ export const useSubagentStore = create<SubagentState>((set, get) => ({
   openTranscript: (sessionId, id) => set({ transcript: { sessionId, id } }),
   closeTranscript: () => set({ transcript: null }),
   confirmClose: (tabId, running) => set({ closing: { tabId, running } }),
-  cancelClose: () => set({ closing: null })
+  cancelClose: () => set({ closing: null }),
+  clearSession: (sessionId) => {
+    requested.delete(sessionId)
+    set((state) => {
+      const hasEntry = sessionId in state.bySession
+      const dropCard = state.card?.sessionId === sessionId
+      const dropClearing = state.clearing?.sessionId === sessionId
+      const dropTranscript = state.transcript?.sessionId === sessionId
+      if (!hasEntry && !dropCard && !dropClearing && !dropTranscript) return state
+      const bySession = hasEntry ? { ...state.bySession } : state.bySession
+      if (hasEntry) delete bySession[sessionId]
+      return {
+        bySession,
+        card: dropCard ? null : state.card,
+        clearing: dropClearing ? null : state.clearing,
+        transcript: dropTranscript ? null : state.transcript
+      }
+    })
+  }
 }))
 
 /** Timers own only this presentation transition; closing or selecting another card invalidates them. */

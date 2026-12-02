@@ -13,10 +13,17 @@ import { Button } from '../ui/button'
 import { ScrollArea } from '../ui/scroll-area'
 import { BotTaskCard, type BotTaskNavigation } from './BotTaskCard'
 
-export function BotTaskDrawer({ navigation }: { navigation: BotTaskNavigation }) {
+export function BotTaskDrawer({
+  active = true,
+  navigation
+}: {
+  active?: boolean
+  navigation: BotTaskNavigation
+}) {
   const t = useT()
   const prefersReduced = useReducedMotion()
   const drawerOpen = useBotStore((s) => s.drawerOpen)
+  const open = active && drawerOpen
   const focusedTaskId = useBotStore((s) => s.focusedTaskId)
   const tasks = useBotStore((s) => s.tasks)
   const setDrawerOpen = useBotStore((s) => s.setDrawerOpen)
@@ -30,7 +37,7 @@ export function BotTaskDrawer({ navigation }: { navigation: BotTaskNavigation })
   }, [tasks, filter])
 
   useEffect(() => {
-    if (!drawerOpen) return
+    if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
@@ -39,11 +46,11 @@ export function BotTaskDrawer({ navigation }: { navigation: BotTaskNavigation })
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [drawerOpen, setDrawerOpen])
+  }, [open, setDrawerOpen])
 
   return (
     <AnimatePresence>
-      {drawerOpen ? (
+      {open ? (
         <motion.aside
           data-bot-overlay
           data-bot-task-drawer

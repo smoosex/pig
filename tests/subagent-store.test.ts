@@ -68,6 +68,24 @@ async function fixture(): Promise<void> {
   apply([cleared, active])
   await wait(5)
   assert.equal(store.getState().card?.id, 'active', 'reduced motion skips the fade delay')
+
+  // clearSession drops cached state + UI selections for that session and fences in-flight ensure fetches.
+  let resolveFetch!: (items: SubagentInfo[]) => void
+  Object.assign(window.api, {
+    onSubagentsChanged: () => () => {},
+    listSubagents: () => new Promise<SubagentInfo[]>((resolve) => { resolveFetch = resolve })
+  })
+  store.setState({ bySession: { closing: [done] }, card: { sessionId: 'closing', id: 'done' }, transcript: { sessionId: 'closing', id: 'done' } })
+  store.getState().clearSession('closing')
+  assert.equal('closing' in store.getState().bySession, false)
+  assert.equal(store.getState().card, null)
+  assert.equal(store.getState().transcript, null)
+
+  store.getState().ensure('late-close')
+  store.getState().clearSession('late-close')
+  resolveFetch([done])
+  await wait(0)
+  assert.equal('late-close' in store.getState().bySession, false, 'late ensure response must not resurrect a closed session')
 }
 
 if (process.argv.includes('--fixture')) await fixture()

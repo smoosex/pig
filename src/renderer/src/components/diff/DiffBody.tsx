@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import {
   FileDiff,
@@ -273,48 +273,110 @@ interface HoveredLine {
  * which is one pointer move behind the row being drawn. So the callbacks only say whether there is a row
  * at all, and the getter is the only thing that names the line the affordance points at.
  */
-function useLineFollow(cwd: string, path: string) {
+interface LineHoverSignal {
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => number
+  isHovered: () => boolean
+}
+
+/**
+ * Isolated leaf for the gutter follow button: moving across diff lines notifies only this button
+ * instead of re-rendering `DiffBody` and `<FileDiff>`.
+ */
+function DiffLineFollowButton({
+  cwd,
+  path,
+  getHoveredLine,
+  signal
+}: {
+  cwd: string
+  path: string
+  getHoveredLine: () => HoveredLine | undefined
+  signal: LineHoverSignal
+}) {
+  useSyncExternalStore(signal.subscribe, signal.getSnapshot, signal.getSnapshot)
   const t = useT()
   const openFileTab = useSessionsStore((state) => state.openFileTab)
   const revealLine = useFilesStore((state) => state.revealLine)
-  const [hovered, setHovered] = useState(false)
+  const row = signal.isHovered() ? getHoveredLine() : undefined
+  if (!row || row.side !== 'additions') return null
+  const label = t('diff.followLine', { line: row.lineNumber })
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      // The slot is a light-DOM node the shadow tree stretches over the row's number cell, so it is
+      // placed with the app's own spacing and colors rather than the library's built-in button.
+      className="size-4 rounded-sm bg-glass-composer-background text-muted-foreground solid:bg-code-background hover:bg-accent solid:hover:bg-accent hover:text-accent-foreground"
+      onClick={() => {
+        void openFileTab(cwd, path, { preview: true })
+        revealLine(cwd, path, row.lineNumber)
+      }}
+    >
+      <ArrowUpRight className="size-3" aria-hidden />
+    </Button>
+  )
+}
+
+function useLineFollow(cwd: string, path: string) {
+  const signalRef = useRef<{
+    hovered: boolean
+    version: number
+    listeners: Set<() => void>
+    api: LineHoverSignal
+  } | null>(null)
+  if (!signalRef.current) {
+    const state = {
+      hovered: false,
+      version: 0,
+      listeners: new Set<() => void>(),
+      api: {
+        subscribe: (listener: () => void) => {
+          state.listeners.add(listener)
+          return () => { state.listeners.delete(listener) }
+        },
+        getSnapshot: () => state.version,
+        isHovered: () => state.hovered
+      }
+    }
+    signalRef.current = state
+  }
 
   const options = useMemo<
     Pick<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onLineEnter' | 'onLineLeave'>
   >(
     () => ({
       enableGutterUtility: true,
-      onLineEnter: () => setHovered(true),
-      onLineLeave: () => setHovered(false)
+      onLineEnter: () => {
+        const state = signalRef.current!
+        state.hovered = true
+        state.version += 1
+        for (const listener of state.listeners) listener()
+      },
+      onLineLeave: () => {
+        const state = signalRef.current!
+        if (!state.hovered) return
+        state.hovered = false
+        state.version += 1
+        for (const listener of state.listeners) listener()
+      }
     }),
     []
   )
 
   const renderGutterUtility = useCallback(
-    (getHoveredLine: () => HoveredLine | undefined) => {
-      const row = getHoveredLine()
-      if (!hovered || !row || row.side !== 'additions') return null
-      const label = t('diff.followLine', { line: row.lineNumber })
-      return (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={label}
-          title={label}
-          // The slot is a light-DOM node the shadow tree stretches over the row's number cell, so it is
-          // placed with the app's own spacing and colors rather than the library's built-in button.
-          className="size-4 rounded-sm bg-glass-composer-background text-muted-foreground solid:bg-code-background hover:bg-accent solid:hover:bg-accent hover:text-accent-foreground"
-          onClick={() => {
-            void openFileTab(cwd, path, { preview: true })
-            revealLine(cwd, path, row.lineNumber)
-          }}
-        >
-          <ArrowUpRight className="size-3" aria-hidden />
-        </Button>
-      )
-    },
-    [cwd, path, hovered, openFileTab, revealLine, t]
+    (getHoveredLine: () => HoveredLine | undefined) => (
+      <DiffLineFollowButton
+        cwd={cwd}
+        path={path}
+        getHoveredLine={getHoveredLine}
+        signal={signalRef.current!.api}
+      />
+    ),
+    [cwd, path]
   )
 
   return { options, renderGutterUtility }

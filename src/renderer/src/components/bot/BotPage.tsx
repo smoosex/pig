@@ -161,16 +161,22 @@ export function resolveWorkspaceFileTarget(
   return best ? { cwd: best.cwd, relativePath: best.relativePath } : null
 }
 
-export function BotPage({
+export const BotPage = memo(function BotPage({
+  active = true,
+  revealing = false,
   onJumpToWorkspace,
   onOpenKanban
 }: {
+  active?: boolean
+  revealing?: boolean
   onJumpToWorkspace: (options: BotWorkspaceJumpOptions) => void
   onOpenKanban?: () => void
 }) {
   const t = useT()
   const windowActive = useWindowActive()
   const botOpen = useBotStore((s) => s.open)
+  const visible = active && botOpen
+  const rendered = visible || revealing
   const state = useBotStore((s) => s.state)
   const timeline = useBotStore((s) => s.timeline)
   const tasks = useBotStore((s) => s.tasks)
@@ -295,6 +301,7 @@ export function BotPage({
 
   // Esc inside BotPage returns to workspace when no modal/drawer is open and composer is not focused
   useEffect(() => {
+    if (!visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (resetDialogOpen || drawerOpen) return
@@ -310,7 +317,7 @@ export function BotPage({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [resetDialogOpen, drawerOpen, closeBot])
+  }, [visible, resetDialogOpen, drawerOpen, closeBot])
 
   const handleConfirmReset = useCallback(async () => {
     setResetting(true)
@@ -378,8 +385,10 @@ export function BotPage({
   return (
     <div
       data-bot-page
-      data-bot-overlay
-      className="flex h-full min-h-0 flex-1 flex-col"
+      data-bot-overlay={visible ? '' : undefined}
+      inert={!visible && !revealing}
+      aria-hidden={!visible}
+      className={cn('h-full min-h-0 flex-1 flex-col', rendered ? 'flex' : 'hidden', revealing && 'absolute inset-0')}
     >
       {/* Minimal h-10 draggable top bar */}
       <header data-bot-header className="drag relative flex h-10 shrink-0 items-center justify-between pr-3 pl-20">
@@ -421,7 +430,7 @@ export function BotPage({
               </TooltipContent>
             </Tooltip>
           </div>
-          <BotOrbButton registerAnchor />
+          <BotOrbButton registerAnchor={visible} />
           {onOpenKanban ? (
             <KanbanToggleButton active={false} onClick={onOpenKanban} data-bot-open-kanban />
           ) : null}
@@ -487,13 +496,13 @@ export function BotPage({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
             <div className="flex w-full max-w-2xl flex-col items-center text-center">
               <div className="mb-3 flex items-center justify-center">
-                <BotAvatar type={avatar} size={96} paused={!windowActive || !botOpen} />
+                <BotAvatar type={avatar} size={96} paused={!windowActive || !visible} />
               </div>
               <h1 className="text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
               <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>
 
               <div className="mt-6 w-full">
-                <BotComposer autoFocus isActive={botOpen} />
+                <BotComposer autoFocus isActive={visible} />
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -514,7 +523,7 @@ export function BotPage({
           <>
             <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
               <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollEdgeThreshold={SCROLL_END}>
-                <BotFollowNewSend timeline={timeline} />
+                <BotFollowNewSend timeline={timeline} visible={visible} />
                 <MessageScroller className="min-h-0 flex-1 py-2">
                   <MessageScrollerViewport className="[--chat-edge-fade:1rem] mask-[linear-gradient(to_bottom,rgb(0_0_0/0.0),rgb(0_0_0)_var(--chat-edge-fade),rgb(0_0_0)_calc(100%-var(--chat-edge-fade)),rgb(0_0_0/0.0))]">
                     <MessageScrollerContent className={cn(botColumn, 'gap-3 py-(--chat-edge-fade)')}>
@@ -539,6 +548,7 @@ export function BotPage({
                           key={visibleStreamingReply.id}
                           reply={visibleStreamingReply}
                           avatar={avatar}
+                          visible={visible}
                           grouped={timeline.length > 0 && timeline[timeline.length - 1].kind === 'assistant'}
                           tasksById={tasksById}
                           onOpenAttachmentFile={handleOpenAttachmentFile}
@@ -551,7 +561,7 @@ export function BotPage({
                           data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
                           className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
                         >
-                          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !botOpen} interactive={false} className="shrink-0" />
+                          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
                           <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
                             {streaming ? (
                               <WaitLine streaming phase={activityPhase} />
@@ -582,20 +592,20 @@ export function BotPage({
                       </span>
                     </div>
                   ) : null}
-                  <ApprovalPrompt sessionId={approvalSessionId} />
+                  <ApprovalPrompt sessionId={approvalSessionId} autoFocus={visible} />
                 </div>
               ) : (
-                <BotComposer autoFocus isActive={botOpen} />
+                <BotComposer autoFocus isActive={visible} />
               )}
             </div>
           </>
         )}
 
-        <BotTaskDrawer navigation={navigation} />
+        <BotTaskDrawer active={visible} navigation={navigation} />
       </div>
 
       {/* Emergency "Start fresh" confirmation dialog (cancel is ghost; destructive never auto-focused) */}
-      <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+      <AlertDialog open={visible && resetDialogOpen} onOpenChange={setResetDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('bot.actions.resetContextTitle')}</AlertDialogTitle>
@@ -613,34 +623,40 @@ export function BotPage({
       </AlertDialog>
     </div>
   )
-}
+})
 
-function BotFollowNewSend({ timeline }: { timeline: BotTimelineItem[] }) {
+function BotFollowNewSend({ timeline, visible }: { timeline: BotTimelineItem[]; visible: boolean }) {
   const scroller = useMessageScroller()
   const lastUserId = timeline.findLast((item) => item.kind === 'user')?.id
   const previousUserId = useRef(lastUserId)
+  const previousVisible = useRef(visible)
   useLayoutEffect(() => {
-    if (lastUserId && lastUserId !== previousUserId.current) scroller.scrollToEnd()
+    const becameVisible = visible && !previousVisible.current
+    previousVisible.current = visible
+    const sentNew = Boolean(lastUserId && lastUserId !== previousUserId.current)
     previousUserId.current = lastUserId
-  }, [lastUserId, scroller])
+    // Sync scroll before ViewTransition snapshots the newly revealed surface (display: none resets scrollTop).
+    if (sentNew || becameVisible) scroller.scrollToEnd()
+  }, [lastUserId, visible, scroller])
   return null
 }
 
 function BotStreamingAssistantRow({
   reply,
   avatar,
+  visible,
   grouped,
   tasksById,
   onOpenAttachmentFile
 }: {
   reply: BotStreamingReply
   avatar: BotAvatarId
+  visible: boolean
   grouped: boolean
   tasksById: Map<string, BotTask>
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
 }) {
   const windowActive = useWindowActive()
-  const botOpen = useBotStore((s) => s.open)
   const referencedTasks = [...new Set(reply.taskIds ?? [])]
     .map((id) => tasksById.get(id))
     .filter((task): task is BotTask => task !== undefined)
@@ -670,7 +686,7 @@ function BotStreamingAssistantRow({
     >
       {!grouped ? (
         <div data-bot-assistant-header className="flex items-center">
-          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !botOpen} interactive={false} />
+          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
         </div>
       ) : null}
 

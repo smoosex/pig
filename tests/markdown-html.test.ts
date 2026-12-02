@@ -28,7 +28,8 @@ async function runFixture(): Promise<void> {
   const { renderToStaticMarkup } = await import('react-dom/server')
   // The renderer module graph is shared per process, so it is loaded only inside this child.
   const { MarkdownText } = await import('../src/renderer/src/components/MarkdownText')
-  const html = renderToStaticMarkup(createElement(MarkdownText, { text: readme, allowHtml: true }))
+  const { FileMarkdownText } = await import('../src/renderer/src/components/FileMarkdownText')
+  const html = renderToStaticMarkup(createElement(FileMarkdownText, { text: readme }))
   expect(html).toContain('<p class="mb-2 whitespace-pre-wrap last:mb-0 text-center"><img src="logo.png" width="80"')
   expect(html).toContain('<details><summary>More</summary>')
   expect(html).toContain('<b>bold</b>')

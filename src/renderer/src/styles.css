@@ -416,24 +416,26 @@ html[data-surface-reveal='glass']::view-transition-new(root) {
   initial-value: 0px;
 }
 
-/* Complementary clip and mask remove the underlying snapshot inside the reveal circle so
-   translucent glass surfaces never double-expose and jump when the view transition finishes. */
-html[data-bot-reveal]::view-transition-old(root),
-html[data-bot-reveal]::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
+/* Live two-layer radial wipe: BotPage owns the inner circle (z-index 2) and Workspace owns the
+   complementary outer mask (z-index 1), so translucent glass never double-exposes and mid-flight
+   clicks reverse smoothly from the exact current radius without ViewTransition GPU snapshots. */
+html[data-bot-reveal] [data-app-surface] > [data-workspace-shell],
+html[data-bot-reveal] [data-app-surface] > [data-bot-page] {
+  position: absolute;
+  inset: 0;
+  contain: layout style paint;
 }
 
-html[data-bot-reveal='expand']::view-transition-new(root),
-html[data-bot-reveal='collapse']::view-transition-old(root) {
-  clip-path: circle(var(--bot-reveal-radius) at var(--bot-reveal-x) var(--bot-reveal-y));
+html[data-bot-reveal] [data-app-surface] > [data-bot-page] {
   z-index: 2;
+  clip-path: circle(var(--bot-reveal-radius) at var(--bot-reveal-x) var(--bot-reveal-y));
+  will-change: clip-path;
 }
 
-html[data-bot-reveal='expand']::view-transition-old(root),
-html[data-bot-reveal='collapse']::view-transition-new(root) {
-  mask-image: radial-gradient(circle at var(--bot-reveal-x) var(--bot-reveal-y), transparent var(--bot-reveal-radius), #000 calc(var(--bot-reveal-radius) + 1px));
+html[data-bot-reveal] [data-app-surface] > [data-workspace-shell] {
   z-index: 1;
+  mask-image: radial-gradient(circle at var(--bot-reveal-x) var(--bot-reveal-y), transparent var(--bot-reveal-radius), #000 calc(var(--bot-reveal-radius) + 1px));
+  will-change: mask-image;
 }
 
 @keyframes bot-orb-pulse {

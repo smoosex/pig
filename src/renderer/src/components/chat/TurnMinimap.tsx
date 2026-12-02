@@ -291,14 +291,18 @@ export const TurnMinimap = memo(function TurnMinimap({
     (timestamp: number) => {
       const dt = Math.min(DOCK_MAX_STEP, Math.max(0.001, (timestamp - dockTimeRef.current) / 1000))
       dockTimeRef.current = timestamp
-      let moving = false
+      // Batch every getBoundingClientRect read before mutating style.transform to avoid layout thrashing.
+      const active: Array<{ spring: DockSpring; element: HTMLSpanElement; target: number }> = []
       for (const [index, spring] of springsRef.current) {
         const element = spring.element
         if (!element) {
           springsRef.current.delete(index)
           continue
         }
-        const target = dockTarget(pointerYRef.current, element)
+        active.push({ spring, element, target: dockTarget(pointerYRef.current, element) })
+      }
+      let moving = false
+      for (const { spring, element, target } of active) {
         if (reduceMotion) {
           spring.value = target
           spring.velocity = 0
