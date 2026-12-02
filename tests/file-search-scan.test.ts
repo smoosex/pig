@@ -117,11 +117,74 @@ async function nativeGitFixture() {
   }
 }
 
+async function gitShortCircuitFixture() {
+  const fs = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { mock } = await import('bun:test')
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'pig-search-shortcircuit-')))
+  const gitCalls: string[] = []
+  class FakeGitExecError extends Error {
+    constructor(readonly code: number, readonly stderr: string) { super(stderr) }
+  }
+  let treatAsRepo = false
+  mock.module('../src/main/git/exec', () => ({
+    GitExecError: FakeGitExecError,
+    isNotARepoError: (error: unknown) => error instanceof FakeGitExecError && error.code === 128,
+    execGit: async (cwd: string, args: string[]) => {
+      gitCalls.push(cwd)
+      if (!treatAsRepo && !cwd.endsWith('nested-repo')) {
+        throw new FakeGitExecError(128, 'not a git repository')
+      }
+      if (treatAsRepo && args.includes('ignored/')) return 'ignored/\n'
+      throw new FakeGitExecError(1, '')
+    }
+  }))
+  const { searchFiles } = await import('../src/main/files/search')
+  try {
+    // 1. Non-git workspace with > 256 files at root + plain subdirs + one nested repo.
+    await Promise.all(Array.from({ length: 300 }, (_, i) => fs.writeFile(join(root, `f-${i}.txt`), '')))
+    await fs.mkdir(join(root, 'plain-a', 'plain-b'), { recursive: true })
+    await fs.writeFile(join(root, 'plain-a', 'plain-b', 'needle.txt'), '')
+    await fs.mkdir(join(root, 'nested-repo', '.git'), { recursive: true })
+    await fs.writeFile(join(root, 'nested-repo', 'needle.txt'), '')
+
+    const nonRepoResult = await searchFiles(root, 'needle', false)
+    assert.deepEqual(
+      nonRepoResult.entries.map((entry) => entry.path).sort(),
+      ['nested-repo/needle.txt', 'plain-a/plain-b/needle.txt']
+    )
+    assert.deepEqual(gitCalls, [root, join(root, 'nested-repo')], 'stops on batch 0 at root, skips plain subdirs, still checks nested .git repos')
+
+    // 2. Git repo with an ignored subtree: children inherit ignored=true with zero git spawns inside it.
+    treatAsRepo = true
+    gitCalls.length = 0
+    await fs.mkdir(join(root, 'ignored', 'deep'), { recursive: true })
+    await fs.writeFile(join(root, 'ignored', 'deep', 'target.txt'), '')
+    const repoResult = await searchFiles(root, 'target', false)
+    assert.equal(repoResult.entries.length, 1)
+    assert.equal(repoResult.entries[0]!.path, 'ignored/deep/target.txt')
+    assert.equal(repoResult.entries[0]!.ignored, true)
+    assert.equal(
+      gitCalls.some((dir) => dir.startsWith(join(root, 'ignored'))),
+      false,
+      'must not spawn git check-ignore inside an already-ignored directory'
+    )
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}
+
 if (process.argv.includes('--scan-fixture')) await fixture()
 else if (process.argv.includes('--native-git-fixture')) await nativeGitFixture()
+else if (process.argv.includes('--short-circuit-fixture')) await gitShortCircuitFixture()
 else {
   test('file search enforces entry budgets and cancellation inside enumeration and Git batches', async () => {
     const result = await runSelf(import.meta.path, ['--scan-fixture'])
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr)
+  })
+  test('file search short-circuits check-ignore outside Git repos and inside ignored subtrees', async () => {
+    const result = await runSelf(import.meta.path, ['--short-circuit-fixture'])
     assert.equal(result.exitCode, 0, result.stdout + result.stderr)
   })
   test.skipIf(process.platform === 'win32')('file-search cancellation kills its active Git process', async () => {

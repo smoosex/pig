@@ -362,11 +362,25 @@ async function baseRevision(cwd: string): Promise<string> {
   }
 }
 
+const inFlightDiffs = new Map<string, Promise<WorktreeDiff>>()
+const inFlightPatches = new Map<string, Promise<WorktreePatch>>()
+
 /**
  * Adds and deletions are per scope and are not additive across staged and worktree changes, so the
  * per-side lists read `--cached` / the worktree while the path-wide `all` list reads the base revision.
+ * Concurrent refreshes for the same worktree share a single in-flight git pass.
  */
-export async function readWorktreeDiff(cwd: string): Promise<WorktreeDiff> {
+export function readWorktreeDiff(cwd: string): Promise<WorktreeDiff> {
+  const existing = inFlightDiffs.get(cwd)
+  if (existing) return existing
+  const promise = readWorktreeDiffOnce(cwd).finally(() => {
+    if (inFlightDiffs.get(cwd) === promise) inFlightDiffs.delete(cwd)
+  })
+  inFlightDiffs.set(cwd, promise)
+  return promise
+}
+
+async function readWorktreeDiffOnce(cwd: string): Promise<WorktreeDiff> {
   if (!(await isWorktree(cwd))) return { git: false, staged: [], unstaged: [], all: [] }
 
   // The base revision is asked for alongside the rest, and the diff that needs it waits for the answer:
@@ -434,7 +448,18 @@ export async function readWorktreeDiff(cwd: string): Promise<WorktreeDiff> {
  * cards. Over the cap the patch stops at a file boundary, so no hunk is ever half applied and the tab
  * can say which files it left out.
  */
-export async function readWorktreePatch(cwd: string, scope: DiffScope): Promise<WorktreePatch> {
+export function readWorktreePatch(cwd: string, scope: DiffScope): Promise<WorktreePatch> {
+  const key = `${cwd}\0${scope}`
+  const existing = inFlightPatches.get(key)
+  if (existing) return existing
+  const promise = readWorktreePatchOnce(cwd, scope).finally(() => {
+    if (inFlightPatches.get(key) === promise) inFlightPatches.delete(key)
+  })
+  inFlightPatches.set(key, promise)
+  return promise
+}
+
+async function readWorktreePatchOnce(cwd: string, scope: DiffScope): Promise<WorktreePatch> {
   if (!(await isWorktree(cwd))) {
     return { git: false, patch: '', truncated: false }
   }

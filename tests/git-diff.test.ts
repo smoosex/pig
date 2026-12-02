@@ -590,4 +590,24 @@ describe('untracked line counts', () => {
     expect(counts.get('gen-race-000.txt')).toBeNull()
     expect(counts.get('gen-race-199.txt')).toBeNull()
   })
+
+  test('coalesces concurrent diff and patch reads for the same worktree without caching after settlement', async () => {
+    const root = await fixture()
+    await writeFile(join(root, 'modify.txt'), 'a\nchanged\nc\n')
+
+    const [firstDiff, secondDiff] = await Promise.all([readWorktreeDiff(root), readWorktreeDiff(root)])
+    expect(firstDiff).toBe(secondDiff)
+    const nextDiff = await readWorktreeDiff(root)
+    expect(nextDiff).not.toBe(firstDiff)
+    expect(nextDiff).toEqual(firstDiff)
+
+    const [firstPatch, secondPatch] = await Promise.all([
+      readWorktreePatch(root, 'unstaged'),
+      readWorktreePatch(root, 'unstaged')
+    ])
+    expect(firstPatch).toBe(secondPatch)
+    const nextPatch = await readWorktreePatch(root, 'unstaged')
+    expect(nextPatch).not.toBe(firstPatch)
+    expect(nextPatch).toEqual(firstPatch)
+  })
 })

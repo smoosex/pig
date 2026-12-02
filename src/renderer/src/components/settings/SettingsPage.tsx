@@ -104,6 +104,16 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
 }) {
   const t = useT()
   const [section, setSection] = useState<SettingsSection>('general')
+  const [mountedSections, setMountedSections] = useState<ReadonlySet<SettingsSection>>(() => new Set(['general']))
+  const selectSection = (next: SettingsSection) => {
+    setSection(next)
+    setMountedSections((prev) => {
+      if (prev.has(next)) return prev
+      const updated = new Set(prev)
+      updated.add(next)
+      return updated
+    })
+  }
   const [featureDirty, setFeatureDirty] = useState(false)
   const [featureBusy, setFeatureBusy] = useState(false)
   const [discardFeatures, setDiscardFeatures] = useState(false)
@@ -160,7 +170,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                     ? 'text-sidebar-accent-foreground'
                     : 'text-sidebar-foreground hover:text-sidebar-accent-foreground'
                 )}
-                onClick={() => setSection(id)}
+                onClick={() => selectSection(id)}
               >
                 <SectionIcon className="mt-0.5 size-4 shrink-0" />
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -212,15 +222,17 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                 {error}
               </p>
             ) : null}
-            {sections.map(({ id, component: Pane }) => (
-              <div key={id} className={section === id ? 'contents' : 'hidden'}>
-                {id === 'persona-memory'
-                  ? <PersonaMemoryPane onDirtyChange={setFeatureDirty} onBusyChange={setFeatureBusy} />
-                  : id === 'bot'
-                    ? <BotPane active={active && section === 'bot'} />
-                    : <Pane /> }
-              </div>
-            ))}
+            {sections.map(({ id, component: Pane }) =>
+              mountedSections.has(id) ? (
+                <div key={id} className={section === id ? 'contents' : 'hidden'}>
+                  {id === 'persona-memory'
+                    ? <PersonaMemoryPane onDirtyChange={setFeatureDirty} onBusyChange={setFeatureBusy} />
+                    : id === 'bot'
+                      ? <BotPane active={active && section === 'bot'} />
+                      : <Pane />}
+                </div>
+              ) : null
+            )}
           </div>
         </ScrollArea>
       </div>

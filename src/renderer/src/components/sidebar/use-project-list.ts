@@ -49,6 +49,7 @@ export function useProjectList() {
 
   useEffect(() => {
     let disposed = false
+    let lastSyncAt = 0
     const refresh = (cwd: string) => {
       void refreshProject(cwd).then(
         () => {
@@ -60,6 +61,7 @@ export function useProjectList() {
       )
     }
     const sync = () => {
+      lastSyncAt = Date.now()
       void syncProjectWorktrees().then(
         () => {
           if (!disposed) setSyncError(null)
@@ -69,16 +71,20 @@ export function useProjectList() {
         }
       )
     }
+    const syncOnFocus = () => {
+      if (Date.now() - lastSyncAt < 2000) return
+      sync()
+    }
     const unsubscribe = api.onProjectsChanged((cwd) => {
       if (useSessionsStore.getState().projects.some((p) => p.cwd === cwd)) refresh(cwd)
       else sync()
     })
-    window.addEventListener('focus', sync)
+    window.addEventListener('focus', syncOnFocus)
     sync()
     return () => {
       disposed = true
       unsubscribe()
-      window.removeEventListener('focus', sync)
+      window.removeEventListener('focus', syncOnFocus)
     }
   }, [refreshProject, syncProjectWorktrees])
 

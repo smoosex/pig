@@ -36,11 +36,25 @@ describe('isIgnoredWatchPath', () => {
     expect(isIgnoredWatchPath(cwd, 'bun.lock', dataDir)).toBe(false)
   })
 
-  test('drops git lock files but keeps the index itself', () => {
+  test('drops git lock files and object store churn while keeping the index and refs', () => {
     expect(isIgnoredWatchPath(cwd, '.git/index.lock', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, '.git/refs/heads/main.lock', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, '.git/objects', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, '.git/objects/ab/cdef123', dataDir)).toBe(true)
     expect(isIgnoredWatchPath(cwd, '.git', dataDir)).toBe(false)
     expect(isIgnoredWatchPath(cwd, '.git/index', dataDir)).toBe(false)
     expect(isIgnoredWatchPath(cwd, '.git/HEAD', dataDir)).toBe(false)
+    expect(isIgnoredWatchPath(cwd, '.git/logs/HEAD', dataDir)).toBe(false)
+  })
+
+  test('drops high-churn dependency and build cache directories without touching sibling files', () => {
+    expect(isIgnoredWatchPath(cwd, 'node_modules/pkg/index.js', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, 'packages/app/node_modules/.vite/deps/chunk.js', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, '.next/cache/webpack/data', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, 'apps/web/.turbo/turbo-build.log', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, 'api/__pycache__/main.cpython-312.pyc', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, '.venv/lib/python3.12/site.py', dataDir)).toBe(true)
+    expect(isIgnoredWatchPath(cwd, 'src/node_modules_helper.ts', dataDir)).toBe(false)
   })
 })
 

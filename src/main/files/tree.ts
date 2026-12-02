@@ -21,11 +21,16 @@ const IGNORE_BATCH = 256
 interface DirectoryScanOptions {
   maxEntries: number
   signal?: AbortSignal
+  /** Every entry inside this directory inherits ignored=true from an ignored ancestor without spawning git. */
+  assumeIgnored?: boolean
+  /** Ancestor was already confirmed outside any Git repository; skip git unless this directory has its own `.git`. */
+  outsideRepo?: boolean
 }
 
 interface DirectoryScan extends DirectoryListing {
   scanned: number
   truncated: boolean
+  outsideRepo: boolean
 }
 
 export function readDirectory(cwd: string, path: string): Promise<DirectoryListing>
@@ -46,11 +51,14 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
     ? await opendir(target.absolute, { bufferSize: Math.min(32, options.maxEntries) })
     : await readdir(target.absolute, { withFileTypes: true })
   let scanned = 0, truncated = false
+  let hasGitMarker = false
   const entries: FileTreeEntry[] = []
   for await (const dirent of dirents) {
     signal?.throwIfAborted()
     scanned++
-    if (!HIDDEN.has(dirent.name)) {
+    if (dirent.name === '.git') {
+      hasGitMarker = true
+    } else if (!HIDDEN.has(dirent.name)) {
       const kind = dirent.isDirectory() ? 'directory' : dirent.isFile() ? 'file' : dirent.isSymbolicLink() ? 'link' : null
       if (kind) {
         const entryPath = target.relative ? `${target.relative}/${dirent.name}` : dirent.name
@@ -61,19 +69,32 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
   }
   signal?.throwIfAborted()
 
-  const ignored = await ignoredPaths(
-    target.absolute,
-    // A directory is asked about with a trailing slash: `dist/` in a `.gitignore` matches the directory
-    // and not a file of the same name, and git needs the slash to tell which one is being asked about.
-    entries.map((entry) => (entry.kind === 'directory' ? `${entry.name}/` : entry.name)),
-    signal
-  )
+  const assumeIgnored = Boolean(options?.assumeIgnored)
+  const skipOutsideRepo = Boolean(options?.outsideRepo && !hasGitMarker)
+  let ignored: Set<string>
+  let outsideRepo = skipOutsideRepo
+  if (assumeIgnored || skipOutsideRepo || entries.length === 0) {
+    ignored = new Set()
+  } else {
+    const verdict = await ignoredPaths(
+      target.absolute,
+      // A directory is asked about with a trailing slash: `dist/` in a `.gitignore` matches the directory
+      // and not a file of the same name, and git needs the slash to tell which one is being asked about.
+      entries.map((entry) => (entry.kind === 'directory' ? `${entry.name}/` : entry.name)),
+      signal
+    )
+    ignored = verdict.ignored
+    outsideRepo = verdict.notARepo
+  }
   const folders = entries.filter((entry) => entry.kind === 'directory').sort(byName)
   const leaves = entries.filter((entry) => entry.kind !== 'directory').sort(byName)
   return {
     path: target.relative,
-    ...(options ? { scanned, truncated } : {}),
-    entries: [...folders, ...leaves].map((entry) => ({ ...entry, ignored: ignored.has(entry.name) }))
+    ...(options ? { scanned, truncated, outsideRepo } : {}),
+    entries: [...folders, ...leaves].map((entry) => ({
+      ...entry,
+      ignored: assumeIgnored || ignored.has(entry.name)
+    }))
   }
 }
 
@@ -93,8 +114,13 @@ function byName(left: FileTreeEntry, right: FileTreeEntry): number {
  * even when the link leads back inside the worktree — and that refusal would cost the whole level its
  * ignore verdicts. A bare name cannot walk through anything.
  */
-async function ignoredPaths(directory: string, names: string[], signal?: AbortSignal): Promise<Set<string>> {
+async function ignoredPaths(
+  directory: string,
+  names: string[],
+  signal?: AbortSignal
+): Promise<{ ignored: Set<string>; notARepo: boolean }> {
   const ignored = new Set<string>()
+  let notARepo = false
   for (let start = 0; start < names.length; start += IGNORE_BATCH) {
     signal?.throwIfAborted()
     const batch = names.slice(start, start + IGNORE_BATCH)
@@ -114,8 +140,14 @@ async function ignoredPaths(directory: string, names: string[], signal?: AbortSi
       signal?.throwIfAborted()
       // Exit 1 is "none of these are ignored" and a directory outside a repository is 128: the tree shows
       // every row undimmed, which is what having no ignore rules amounts to, and neither means the level
-      // is unreadable.
-      if (error instanceof GitExecError && (error.code === 1 || isNotARepoError(error))) continue
+      // is unreadable. Outside a repository, stop immediately rather than spawning doomed batches.
+      if (error instanceof GitExecError) {
+        if (isNotARepoError(error)) {
+          notARepo = true
+          break
+        }
+        if (error.code === 1) continue
+      }
       throw error
     }
     for (const line of output.split('\n')) {
@@ -123,5 +155,5 @@ async function ignoredPaths(directory: string, names: string[], signal?: AbortSi
       if (name && batch.includes(line)) ignored.add(name)
     }
   }
-  return ignored
+  return { ignored, notARepo }
 }

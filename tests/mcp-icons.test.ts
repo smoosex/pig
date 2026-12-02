@@ -120,6 +120,38 @@ test('MCP icons: URL shape, address policy, redirects and disk cache', async () 
       }
     })
     assert.deepEqual((await reread.icon('https://public.test/a.png'))?.body, png)
+
+    // In-memory LRU eviction by maxEntries & maxBytes: evicted icons fall back to disk (zero
+    // network calls) while recently used entries stay resident in RAM.
+    const lruDir = join(root, 'lru-icons')
+    let lruFetches = 0
+    const lru = createMcpIconCache({
+      directory: lruDir,
+      maxEntries: 2,
+      maxBytes: png.byteLength * 2,
+      resolve: async () => ['93.184.216.34'],
+      allowedRanges: () => [],
+      request: async () => {
+        lruFetches++
+        return image()
+      }
+    })
+    const urlA = 'https://public.test/lru-a.png'
+    const urlB = 'https://public.test/lru-b.png'
+    const urlC = 'https://public.test/lru-c.png'
+    assert.deepEqual((await lru.icon(urlA))?.body, png)
+    assert.deepEqual((await lru.icon(urlB))?.body, png)
+    // Touch A so B becomes least-recently-used before C arrives.
+    assert.deepEqual((await lru.icon(urlA))?.body, png)
+    assert.deepEqual((await lru.icon(urlC))?.body, png)
+    assert.equal(lruFetches, 3)
+    // Removing disk cache proves A and C remain in RAM while B was evicted.
+    await rm(lruDir, { recursive: true, force: true })
+    assert.deepEqual((await lru.icon(urlA))?.body, png)
+    assert.deepEqual((await lru.icon(urlC))?.body, png)
+    assert.equal(lruFetches, 3, 'MRU entries stay served from RAM')
+    assert.deepEqual((await lru.icon(urlB))?.body, png)
+    assert.equal(lruFetches, 4, 'evicted LRU entry was dropped from RAM')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

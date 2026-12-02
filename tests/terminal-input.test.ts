@@ -64,11 +64,17 @@ if (process.argv.includes('--terminal-input-fixture')) {
     write(data: string, callback?: () => void) { output.push(data); callback?.() }
     focus() { this.focuses++ }
   }
+  let webglCreated = 0
+  let webglDisposed = 0
   mock.module('@xterm/xterm', () => ({ Terminal: FakeTerminal }))
   mock.module('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return measured } } }))
   mock.module('@xterm/addon-unicode11', () => ({ Unicode11Addon: class {} }))
   mock.module('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
-  mock.module('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss() {} } }))
+  mock.module('@xterm/addon-webgl', () => ({ WebglAddon: class {
+    constructor() { webglCreated++ }
+    onContextLoss() {}
+    dispose() { webglDisposed++ }
+  } }))
   mock.module('../src/renderer/src/stores/sessions', () => ({ useSessionsStore: Object.assign(
     (selector: (state: { runtime: Record<string, { isStreaming: boolean }> }) => unknown) => selector({ runtime: { owner: { isStreaming: streaming } } }),
     { subscribe() {}, getState: () => ({ closeTab: (id: string) => { closedTabs.push(id) } }) }
@@ -215,18 +221,23 @@ if (process.argv.includes('--terminal-input-fixture')) {
   assert.equal(paneFocuses, 0, 'Bot/dialog focus must not activate a pane')
 
   const beforeBackground = creates.length
+  const webglBeforeBackground = webglCreated
+  const disposedBeforeBackground = webglDisposed
   await ensureTerminal('terminal:background', '/worktree')
   const background = terminal
+  assert.equal(webglCreated, webglBeforeBackground, 'parked background terminal must not allocate a WebGL context')
   assert.equal(background.focuses, 0, 'background startup never focuses xterm')
   assert.deepEqual(creates.at(-1), [120, 30], 'parked shells start at a predictable grid size')
   receiveEvent({ terminalId: 'terminal:background', kind: 'output', data: 'background output' })
   assert.equal(acks.at(-1), 'background output'.length, 'unseen terminals still parse and ACK output')
   const detachBackground = attachTerminal('terminal:background', '/worktree', host)
+  assert.equal(webglCreated, webglBeforeBackground + 1, 'attaching a parked terminal lazily enables WebGL')
   await ensureTerminal('terminal:background', '/worktree')
   assert.equal(terminal, background, 'later attachment reuses the same xterm')
   assert.equal(creates.length, beforeBackground + 1, 'later attachment never starts a second shell')
   assert.equal(background.focuses, 0, 'attachment alone does not request focus')
   detachBackground()
+  assert.equal(webglDisposed, disposedBeforeBackground + 1, 'parking a terminal disposes its WebGL context')
   receiveEvent({ terminalId: 'terminal:background', kind: 'output', data: 'exit\r\n' })
   assert.equal(closedTabs.length, 0, 'printing exit does not close a running shell')
   receiveEvent({ terminalId: 'terminal:input', kind: 'exit', exitCode: 0, signal: null })

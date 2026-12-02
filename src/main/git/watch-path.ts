@@ -1,16 +1,41 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 
+const IGNORED_SEGMENTS = new Set([
+  'node_modules',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '.turbo',
+  '.vite',
+  '.parcel-cache',
+  '.cache',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.venv'
+])
+
 /**
  * Whether a worktree event says nothing about the working tree.
  *
- * Two kinds of write are noise: Pig's own data directory (in development it lives at `<repo>/.pig`,
- * so reviewing the repository Pig is built from would refresh on every preference write) and git
- * lock files, which other git processes take and release in a loop — reacting to those turns one
- * poller into an endless refresh cycle.
+ * Three kinds of write are noise: Pig's own data directory (in development it lives at `<repo>/.pig`,
+ * so reviewing the repository Pig is built from would refresh on every preference write), git lock
+ * files and object-store churn (staging and committing still touch `.git/index`, `HEAD` or refs),
+ * and high-churn dependency/build cache directories.
  */
 export function isIgnoredWatchPath(cwd: string, filename: string, dataDir: string): boolean {
   if (isInside(dataDir, resolve(cwd, filename))) return true
-  return /(^|[/\\])\.git[/\\].*\.lock$/.test(filename)
+  const parts = filename.split(/[/\\]+/).filter(Boolean)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!
+    if (IGNORED_SEGMENTS.has(part)) return true
+    if (part === '.git' && i + 1 < parts.length) {
+      if (parts[i + 1] === 'objects') return true
+      if (parts[parts.length - 1]!.endsWith('.lock')) return true
+    }
+  }
+  return false
 }
 
 /** A watch target for the paths git writes outside the worktree, which the recursive tree watch misses. */

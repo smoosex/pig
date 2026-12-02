@@ -71,7 +71,13 @@ async function fixture(): Promise<void> {
       ]
     )
     assert.equal(navigation.querySelector('[data-slot="collapsible"]'), null)
-    const paneNodes = new Map(panes.map(([name]) => [name, host.querySelector(`[data-settings-pane="${name}"]`)!]))
+    const paneNodes = new Map<string, Element>()
+    const initialGeneral = host.querySelector('[data-settings-pane="GeneralPane"]')
+    assert.ok(initialGeneral, 'initial section mounts immediately')
+    paneNodes.set('GeneralPane', initialGeneral)
+    for (const [name] of panes.slice(1)) {
+      assert.equal(host.querySelector(`[data-settings-pane="${name}"]`), null, `${name} stays unmounted until first visit`)
+    }
     for (const [name, key, desc] of [...panes, panes[0]]) {
       await act(async () => {
         const text = `${translate('en', key)}${translate('en', desc)}`
@@ -83,10 +89,17 @@ async function fixture(): Promise<void> {
         const selected = button.textContent === `${translate('en', key)}${translate('en', desc)}`
         assert.equal(button.hasAttribute('data-sidebar-selected'), selected)
       }
+      const activeNode = host.querySelector(`[data-settings-pane="${name}"]`)
+      assert.ok(activeNode, `${name} mounts when visited`)
+      if (!paneNodes.has(name)) paneNodes.set(name, activeNode)
       for (const [pane] of panes) {
-        const node = host.querySelector(`[data-settings-pane="${pane}"]`)!
-        assert.equal(node, paneNodes.get(pane), 'navigation retains mounted panes')
-        assert.equal(node.parentElement!.classList.contains('hidden'), pane !== name)
+        const node = host.querySelector(`[data-settings-pane="${pane}"]`)
+        if (paneNodes.has(pane)) {
+          assert.equal(node, paneNodes.get(pane), 'navigation retains previously mounted panes')
+          assert.equal(node!.parentElement!.classList.contains('hidden'), pane !== name)
+        } else {
+          assert.equal(node, null, `unvisited ${pane} remains unmounted`)
+        }
       }
     }
     const back = buttons.at(-1)!

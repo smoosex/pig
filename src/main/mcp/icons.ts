@@ -23,6 +23,8 @@ import { pigPath } from '../pig-dir'
 import { parseMcpIconUrl } from '../../shared/mcp-icons'
 
 const MAX_ICON_BYTES = 1 << 20
+const DEFAULT_MAX_CACHE_ENTRIES = 64
+const DEFAULT_MAX_CACHE_BYTES = 16 << 20
 const MAX_REDIRECTS = 3
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 const ICON_TYPES = /^image\/(png|jpeg|gif|webp|svg\+xml|x-icon|vnd\.microsoft\.icon|avif|bmp)$/
@@ -40,6 +42,10 @@ export interface McpIconDeps {
   allowedRanges?: () => string[]
   /** How long a failed lookup is remembered before the policy and DNS are consulted again. */
   negativeTtlMs?: number
+  /** Maximum entries kept in the in-memory LRU cache (evicted icons still read from disk). */
+  maxEntries?: number
+  /** Maximum total icon bytes kept in the in-memory LRU cache. */
+  maxBytes?: number
 }
 
 /** The declared proxy fake-IP ranges used for MCP icon requests. */
@@ -65,9 +71,39 @@ export function createMcpIconCache(deps: McpIconDeps = {}) {
   const ranges = deps.allowedRanges ?? declaredRanges
   const directory = deps.directory ?? pigPath('mcp-icons')
   // A successful icon is stable; a failure may be a policy or DNS answer the user is about to change.
+  // Kept bounded in RAM by LRU entry/byte limits; evicted icons fall back to the on-disk cache.
   const cached = new Map<string, { icon: McpIcon | null; expires?: number }>()
+  const maxEntries = deps.maxEntries ?? DEFAULT_MAX_CACHE_ENTRIES
+  const maxBytes = deps.maxBytes ?? DEFAULT_MAX_CACHE_BYTES
+  let cachedBytes = 0
   const negativeTtl = deps.negativeTtlMs ?? 30_000
   const inFlight = new Map<string, Promise<McpIcon | null>>()
+
+  const entryBytes = (entry: { icon: McpIcon | null }): number => entry.icon?.body.byteLength ?? 0
+
+  const deleteCached = (key: string): void => {
+    const existing = cached.get(key)
+    if (!existing) return
+    cached.delete(key)
+    cachedBytes -= entryBytes(existing)
+  }
+
+  const setCached = (source: string, entry: { icon: McpIcon | null; expires?: number }): void => {
+    deleteCached(source)
+    const size = entryBytes(entry)
+    if (maxEntries <= 0 || size > maxBytes) return
+    const now = Date.now()
+    for (const [key, item] of cached) {
+      if (item.expires !== undefined && item.expires <= now) deleteCached(key)
+    }
+    while (cached.size >= maxEntries || cachedBytes + size > maxBytes) {
+      const oldest = cached.keys().next().value
+      if (oldest === undefined) break
+      deleteCached(oldest)
+    }
+    cached.set(source, entry)
+    cachedBytes += size
+  }
 
   const cachePath = (source: string): string => {
     const digest = createHash('sha256').update(source).digest('hex').slice(0, 32)
@@ -156,25 +192,30 @@ export function createMcpIconCache(deps: McpIconDeps = {}) {
   /** Bytes for one catalog source, or null when it is not a fetchable, public, image-typed URL. */
   const icon = (source: string): Promise<McpIcon | null> => {
     const hit = cached.get(source)
-    if (hit && (!hit.expires || hit.expires > Date.now())) return Promise.resolve(hit.icon)
+    if (hit) {
+      if (!hit.expires || hit.expires > Date.now()) {
+        cached.delete(source)
+        cached.set(source, hit)
+        return Promise.resolve(hit.icon)
+      }
+      deleteCached(source)
+    }
     let pending = inFlight.get(source)
     if (!pending) {
       pending = (async () => {
         const stored = await loadFromDisk(source)
-        if (stored) return stored
-        const fetched = await download(source)
-        if (fetched) await store(source, fetched)
-        return fetched
+        const result = stored ?? await download(source)
+        if (!stored && result) await store(source, result)
+        if (result) {
+          setCached(source, { icon: result })
+        } else if (negativeTtl > 0) {
+          setCached(source, { icon: null, expires: Date.now() + negativeTtl })
+        }
+        return result
       })().finally(() => inFlight.delete(source))
       inFlight.set(source, pending)
     }
-    return pending.then((result) => {
-      cached.set(
-        source,
-        result ? { icon: result } : { icon: null, expires: Date.now() + negativeTtl }
-      )
-      return result
-    })
+    return pending
   }
   return { icon }
 }

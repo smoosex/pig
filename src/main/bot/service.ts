@@ -232,10 +232,24 @@ export class BotService {
     return () => { this.listeners.delete(listener) }
   }
 
+  private static readonly MAX_SNAPSHOT_RETRIES = 5
   private eventCursor = 0
+  private snapshotVersion = 0
+  private peekVersion = 0
 
   private emit(event: BotEvent): void {
-    event = { ...event, cursor: ++this.eventCursor }
+    const cursor = ++this.eventCursor
+    if (event.type === 'peek') {
+      this.peekVersion += 1
+    } else if (
+      event.type !== 'reply_stream' &&
+      event.type !== 'activity_changed' &&
+      event.type !== 'streaming_changed' &&
+      event.type !== 'permission_changed'
+    ) {
+      this.snapshotVersion += 1
+    }
+    event = { ...event, cursor }
     for (const listener of [...this.listeners]) {
       try { listener(event) } catch (error) { console.error('BotService listener error:', error) }
     }
@@ -1062,8 +1076,10 @@ export class BotService {
 
   async getSnapshot(): Promise<BotSnapshot> {
     await this.initialize()
-    for (;;) {
-      const eventCursor = this.eventCursor
+    for (let attempt = 0; ; attempt++) {
+      const versionBefore = this.snapshotVersion
+      const peekBefore = this.peekVersion
+      const cursorBefore = this.eventCursor
       const [state, timeline, tasks, approvals, controls] = await Promise.all([
         this.store.ensureState(),
         this.store.readTimeline(),
@@ -1071,8 +1087,14 @@ export class BotService {
         this.listMirroredApprovals(),
         this.readBotControls()
       ])
-      // These reads may straddle a push. Never advertise a mixed snapshot as covering that push.
-      if (eventCursor !== this.eventCursor) continue
+      // Persisted reads may straddle a disk-mutating push; retry until consistent (bounded).
+      // Purely in-memory streaming/activity/permission pushes are read synchronously below and
+      // never invalidate the disk reads.
+      if (versionBefore !== this.snapshotVersion && attempt < BotService.MAX_SNAPSHOT_RETRIES) continue
+      const eventCursor =
+        versionBefore === this.snapshotVersion && peekBefore === this.peekVersion
+          ? this.eventCursor
+          : cursorBefore
       return {
         eventCursor,
         state,

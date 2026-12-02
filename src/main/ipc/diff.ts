@@ -23,7 +23,9 @@ export function registerDiffIpc(): void {
   ipcMain.handle('diff:read-untracked', async (_event, cwd: string, path: string) =>
     readUntrackedFile(await requireWorktree(cwd), path)
   )
-  ipcMain.handle('diff:watch', async (_event, cwd: string) => watchWorktree(await requireWorktree(cwd)))
+  ipcMain.handle('diff:watch', async (event, cwd: string) =>
+    watchWorktree(await requireWorktree(cwd), event?.sender)
+  )
   ipcMain.handle('diff:unwatch', async (_event, cwd: string, leaseId: string) => {
     if (typeof cwd !== 'string' || !cwd || typeof leaseId !== 'string' || !leaseId) return
     const path = (await openedWorktree(cwd)) ?? resolve(cwd)

@@ -89,14 +89,46 @@ export async function loadWorktreeProject(cwd: string): Promise<WorktreeProject>
   }
 }
 
-export async function loadOpenedWorktreeProjects(): Promise<WorktreeProject[]> {
-  return Promise.all((await listOpenedCwds()).map(loadWorktreeProject))
+const PROJECT_DISCOVERY_CONCURRENCY = 4
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await worker(items[index]!, index)
+    }
+  })
+  await Promise.all(workers)
+  return results
 }
 
-export async function discoverOpenedWorktrees(): Promise<ProjectWorktreeDiscovery[]> {
+let inFlightDiscovery: Promise<ProjectWorktreeDiscovery[]> | null = null
+
+export async function loadOpenedWorktreeProjects(): Promise<WorktreeProject[]> {
+  const opened = await listOpenedCwds()
+  return mapWithConcurrency(opened, PROJECT_DISCOVERY_CONCURRENCY, (cwd) => loadWorktreeProject(cwd))
+}
+
+export function discoverOpenedWorktrees(): Promise<ProjectWorktreeDiscovery[]> {
+  if (inFlightDiscovery) return inFlightDiscovery
+  const promise = discoverOpenedWorktreesOnce().finally(() => {
+    if (inFlightDiscovery === promise) inFlightDiscovery = null
+  })
+  inFlightDiscovery = promise
+  return promise
+}
+
+async function discoverOpenedWorktreesOnce(): Promise<ProjectWorktreeDiscovery[]> {
   const opened = await listOpenedCwds()
   branchWatch.retain(opened)
-  return Promise.all(opened.map(async (cwd) => {
+  return mapWithConcurrency(opened, PROJECT_DISCOVERY_CONCURRENCY, async (cwd) => {
     let hasGit: boolean | null = null
     try {
       hasGit = await isGitProject(cwd)
@@ -120,7 +152,7 @@ export async function discoverOpenedWorktrees(): Promise<ProjectWorktreeDiscover
         gitError: error instanceof Error ? error.message : String(error)
       }
     }
-  }))
+  })
 }
 
 export async function loadWorktreeSessions(projectCwd: string, cwd: string): Promise<SessionMeta[]> {

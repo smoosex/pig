@@ -7,6 +7,9 @@ const modulePath = (path: string) => fileURLToPath(new URL(path, import.meta.url
 
 async function runFixture(): Promise<void> {
   let sessionScans = 0
+  let inFlightDiscover = 0
+  let maxConcurrentDiscover = 0
+  let totalDiscoverCalls = 0
   const watched = new Map<string, string[]>()
   let opened = ['/project', '/broken', '/plain', '/unknown', '/closing']
 
@@ -37,17 +40,25 @@ async function runFixture(): Promise<void> {
     },
     WorktreeService: class {
       async discover(cwd: string) {
-        if (cwd === '/broken') throw new Error('git failed')
-        // Unpinned while its listing was still running.
-        if (cwd === '/closing') opened = opened.filter((item) => item !== cwd)
-        return [{
-          cwd,
-          branch: 'main',
-          isPrimary: true,
-          locked: false,
-          missing: false,
-          managed: false
-        }]
+        totalDiscoverCalls++
+        inFlightDiscover++
+        maxConcurrentDiscover = Math.max(maxConcurrentDiscover, inFlightDiscover)
+        try {
+          await Bun.sleep(5)
+          if (cwd === '/broken') throw new Error('git failed')
+          // Unpinned while its listing was still running.
+          if (cwd === '/closing') opened = opened.filter((item) => item !== cwd)
+          return [{
+            cwd,
+            branch: 'main',
+            isPrimary: true,
+            locked: false,
+            missing: false,
+            managed: false
+          }]
+        } finally {
+          inFlightDiscover--
+        }
       }
     }
   }))
@@ -105,6 +116,19 @@ async function runFixture(): Promise<void> {
   assert.equal(sessionScans, 1, 'entering a discovered worktree scans only its own session directory')
   await assert.rejects(loadWorktreeSessions('/project', '/other'), /不属于已打开项目/)
   assert.equal(sessionScans, 1)
+
+  // Concurrency cap and singleflight coalescing across many opened projects.
+  opened = Array.from({ length: 8 }, (_, index) => `/repo-${index}`)
+  maxConcurrentDiscover = 0
+  totalDiscoverCalls = 0
+  const [firstBurst, secondBurst] = await Promise.all([
+    discoverOpenedWorktrees(),
+    discoverOpenedWorktrees()
+  ])
+  assert.equal(firstBurst, secondBurst, 'concurrent discoverOpenedWorktrees calls share one in-flight sweep')
+  assert.equal(totalDiscoverCalls, 8, 'coalesced sweep runs discover once per project')
+  assert.ok(maxConcurrentDiscover <= 4, `expected concurrency <= 4, got ${maxConcurrentDiscover}`)
+  assert.deepEqual(firstBurst.map((item) => item.cwd), opened, 'results preserve opened project order')
 }
 
 if (process.argv[2] === '--project-worktree-discovery-fixture') {

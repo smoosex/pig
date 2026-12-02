@@ -354,6 +354,73 @@ async function fixture() {
     assert.equal(afterPromptTask?.status, 'taken_over')
     assert.equal(managedOverlays.has(idleSessionId), false, 'typing into an idle Bot session detaches ManagedOverlay before user turn')
     assert.equal(approvalDelegation(idleSessionId), undefined)
+
+    // 4. getSnapshot() does not spin re-reading disk on 60fps reply_stream pushes,
+    // preserves peek replay when a peek fires mid-read, and still retries on persisted mutations.
+    const internal = service as unknown as {
+      store: { readTimeline: () => Promise<BotTimelineItem[]> }
+      emit: (event: BotEvent) => void
+      activeStreamingReply: {
+        id: string
+        toolCallId: string
+        messageType: 'text'
+        content: string
+        createdAt: number
+      } | null
+    }
+    const origReadTimeline = internal.store.readTimeline.bind(internal.store)
+    let readCalls = 0
+    internal.store.readTimeline = async () => {
+      readCalls += 1
+      const reply = {
+        id: 'stream-1',
+        toolCallId: 'tool-1',
+        messageType: 'text' as const,
+        content: `chunk-${readCalls}`,
+        createdAt: Date.now()
+      }
+      internal.activeStreamingReply = reply
+      internal.emit({ type: 'reply_stream', reply })
+      return origReadTimeline()
+    }
+    const streamSnap = await service.getSnapshot()
+    assert.equal(readCalls, 1, 'reply_stream pushes must not trigger disk reread loops in getSnapshot')
+    assert.equal(streamSnap.streamingReply?.content, 'chunk-1')
+
+    // A transient peek mid-read does not re-read disk either, but keeps eventCursor before the peek so renderer replays it.
+    readCalls = 0
+    let peekCursor = -1
+    const unsubPeek = service.subscribe((ev) => {
+      if (ev.type === 'peek' && ev.message.id === 'mid-read-peek') peekCursor = ev.cursor ?? -1
+    })
+    internal.store.readTimeline = async () => {
+      readCalls += 1
+      internal.emit({
+        type: 'peek',
+        message: { id: 'mid-read-peek', kind: 'message', text: 'peek', createdAt: Date.now() }
+      })
+      return origReadTimeline()
+    }
+    const peekSnap = await service.getSnapshot()
+    unsubPeek()
+    assert.equal(readCalls, 1, 'peek push must not force a disk reread')
+    assert.ok(peekCursor > (peekSnap.eventCursor ?? -1), 'snapshot cursor stays before mid-read peek for replay')
+
+    // A persisted event mid-read retries once to return a consistent snapshot.
+    readCalls = 0
+    internal.store.readTimeline = async () => {
+      readCalls += 1
+      if (readCalls === 1) {
+        internal.emit({
+          type: 'timeline_item',
+          item: { id: 'mid-read-item', kind: 'user', text: 'hi', createdAt: Date.now() }
+        })
+      }
+      return origReadTimeline()
+    }
+    await service.getSnapshot()
+    assert.equal(readCalls, 2, 'persisted event mid-read retries once for consistency')
+    internal.store.readTimeline = origReadTimeline
   } finally {
     await service.shutdown()
   }

@@ -28,6 +28,7 @@ const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'whi
 interface Entry {
   term: Terminal
   fit: FitAddon
+  webgl: WebglAddon | null
   element: HTMLDivElement
   status: 'starting' | 'running' | 'ended'
   /** Focus asked for before the font loaded and xterm opened. */
@@ -113,10 +114,38 @@ function install(): void {
   document.body.append(parking)
 }
 
+function isParked(entry: Entry): boolean {
+  return entry.element.parentElement === parking || !entry.element.isConnected
+}
+
+/**
+ * Keep GPU WebGL contexts only for visible terminals: parked tabs stay on xterm's DOM renderer
+ * while still parsing PTY output and ACKing normally, then re-attach WebGL when brought on screen.
+ */
+function attachWebgl(entry: Entry): void {
+  if (entry.webgl || !entry.term.element || isParked(entry)) return
+  try {
+    const webgl = new WebglAddon()
+    webgl.onContextLoss(() => detachWebgl(entry, webgl))
+    entry.term.loadAddon(webgl)
+    entry.webgl = webgl
+  } catch (error) {
+    // No WebGL context (GPU blocklist, too many contexts): xterm keeps its DOM renderer.
+    console.warn('Terminal WebGL renderer unavailable:', error)
+  }
+}
+
+function detachWebgl(entry: Entry, target = entry.webgl): void {
+  if (!target || entry.webgl !== target) return
+  entry.webgl = null
+  if (typeof target.dispose === 'function') target.dispose()
+}
+
 function dispose(id: string): void {
   const entry = entries.get(id)
   if (!entry) return
   entries.delete(id)
+  detachWebgl(entry)
   entry.term.dispose()
   entry.element.remove()
   api.terminal.close(id).catch((error: unknown) => {
@@ -173,7 +202,7 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
     return true
   })
   term.resize(120, 30)
-  const entry: Entry = { term, fit, element, status: 'starting', focusOnOpen: false, ready: Promise.resolve() }
+  const entry: Entry = { term, fit, webgl: null, element, status: 'starting', focusOnOpen: false, ready: Promise.resolve() }
   entries.set(id, entry)
   const sendInput = (data: string, binary = false): void => {
     if (entry.status !== 'running') return
@@ -208,14 +237,7 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
     term.open(element)
     // xterm falls back to the next monospace family; the failure is shown rather than leaving a blank pane.
     if (fontError) notice(term, t('terminal.fontFailed', { message: fontError instanceof Error ? fontError.message : String(fontError) }))
-    try {
-      const webgl = new WebglAddon()
-      webgl.onContextLoss(() => webgl.dispose())
-      term.loadAddon(webgl)
-    } catch (error) {
-      // No WebGL context (GPU blocklist, too many contexts): xterm keeps its DOM renderer.
-      console.warn('Terminal WebGL renderer unavailable:', error)
-    }
+    attachWebgl(entry)
     fitVisible(entry)
     if (entry.focusOnOpen) term.focus()
     try {
@@ -264,6 +286,7 @@ export function attachTerminal(id: string, cwd: string | null, host: HTMLElement
   install()
   const entry = entries.get(id) ?? create(id, cwd, host)
   host.append(entry.element)
+  attachWebgl(entry)
   fitVisible(entry)
   let frame = 0
   const observer = new ResizeObserver(() => {
@@ -274,9 +297,10 @@ export function attachTerminal(id: string, cwd: string | null, host: HTMLElement
   return () => {
     observer.disconnect()
     cancelAnimationFrame(frame)
-    if (entries.get(id) === entry) {
+    if (entries.get(id) === entry && entry.element.parentElement === host) {
       entry.focusOnOpen = false
       parking!.append(entry.element)
+      detachWebgl(entry)
     }
   }
 }
