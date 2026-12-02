@@ -6,7 +6,15 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, appendFile, chmod } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isThinkingLevel } from '../../shared/api'
-import { isBotAvatarId, type BotState, type BotSurface, type BotTask, type BotTimelineItem } from '../../shared/bot'
+import {
+  BOT_TIMELINE_PAGE_SIZE,
+  isBotAvatarId,
+  type BotState,
+  type BotSurface,
+  type BotTask,
+  type BotTimelineItem,
+  type BotTimelinePage
+} from '../../shared/bot'
 import { writeFileAtomic } from '../atomic-write'
 
 interface TasksFile {
@@ -20,6 +28,7 @@ export class BotStore {
   private readonly tasksPath: string
   private readonly timelinePath: string
   private readonly noticesPath: string
+  private timelineCache: BotTimelineItem[] | null = null
 
   constructor(readonly dir: string) {
     this.statePath = join(dir, 'state.json')
@@ -198,6 +207,7 @@ export class BotStore {
   }
 
   async readTimeline(): Promise<BotTimelineItem[]> {
+    if (this.timelineCache !== null) return this.timelineCache.slice()
     try {
       const content = await readFile(this.timelinePath, 'utf8')
       const items: BotTimelineItem[] = []
@@ -206,10 +216,29 @@ export class BotStore {
         if (!trimmed) continue
         items.push(JSON.parse(trimmed) as BotTimelineItem)
       }
-      return items
+      this.timelineCache = items
+      return items.slice()
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.timelineCache = []
+        return []
+      }
       throw error
+    }
+  }
+
+  async readTimelinePage(options?: { before?: number; limit?: number }): Promise<BotTimelinePage> {
+    const all = await this.readTimeline()
+    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? BOT_TIMELINE_PAGE_SIZE)))
+    const end =
+      options?.before === undefined
+        ? all.length
+        : Math.max(0, Math.min(all.length, Math.floor(options.before)))
+    const start = Math.max(0, end - limit)
+    return {
+      items: all.slice(start, end),
+      start,
+      total: all.length
     }
   }
 
@@ -218,6 +247,7 @@ export class BotStore {
       await this.ensureDir()
       await appendFile(this.timelinePath, `${JSON.stringify(item)}\n`, { encoding: 'utf8', mode: 0o600 })
       await chmod(this.timelinePath, 0o600).catch(() => {})
+      if (this.timelineCache !== null) this.timelineCache.push(item)
     })
   }
 
@@ -230,6 +260,7 @@ export class BotStore {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
+      this.timelineCache = []
     })
   }
 }

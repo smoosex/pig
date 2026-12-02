@@ -288,10 +288,24 @@ export interface BotPeekMessage {
   createdAt: number
 }
 
+export const BOT_TIMELINE_PAGE_SIZE = 60
+
+export interface BotTimelinePage {
+  items: BotTimelineItem[]
+  /** Index of `items[0]` in the persisted timeline; 0 when the oldest item is loaded. */
+  start: number
+  /** Total persisted timeline item count. */
+  total: number
+}
+
 export interface BotSnapshot {
   eventCursor?: number
   state: BotState
   timeline: BotTimelineItem[]
+  /** Index of `timeline[0]` in the persisted timeline; 0 when all history is loaded. */
+  timelineStart?: number
+  /** Total persisted timeline item count. */
+  timelineTotal?: number
   tasks: BotTask[]
   streaming: boolean
   activityPhase?: BotActivityPhase
@@ -367,6 +381,7 @@ export interface BotWorktreeCleanupSafety {
 
 export interface BotApi {
   getSnapshot: () => Promise<BotSnapshot>
+  getTimelinePage: (options: { before: number; limit?: number }) => Promise<BotTimelinePage>
   setSurface: (surface: BotSurface) => Promise<BotState>
   updatePreferences: (patch: BotPreferencesPatch) => Promise<BotState>
   sendMessage: (input: {

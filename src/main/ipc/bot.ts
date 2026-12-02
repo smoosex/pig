@@ -40,6 +40,28 @@ export function registerBotIpc(): void {
     return botService().getSnapshot()
   })
 
+  ipcMain.handle('bot:timeline-page', async (event, rawOptions: unknown) => {
+    assertUiMainFrame(event)
+    ensureSubscribed()
+    if (!rawOptions || typeof rawOptions !== 'object' || Array.isArray(rawOptions)) {
+      throw new Error('Invalid bot timeline page options')
+    }
+    const record = rawOptions as { before?: unknown; limit?: unknown }
+    if (typeof record.before !== 'number' || !Number.isInteger(record.before) || record.before < 0) {
+      throw new Error('Invalid bot timeline page cursor')
+    }
+    if (
+      record.limit !== undefined &&
+      (typeof record.limit !== 'number' || !Number.isInteger(record.limit) || record.limit < 1)
+    ) {
+      throw new Error('Invalid bot timeline page limit')
+    }
+    return botService().getTimelinePage({
+      before: record.before,
+      ...(record.limit !== undefined ? { limit: record.limit } : {})
+    })
+  })
+
   ipcMain.handle('bot:set-surface', async (event, surface: unknown) => {
     assertUiMainFrame(event)
     ensureSubscribed()

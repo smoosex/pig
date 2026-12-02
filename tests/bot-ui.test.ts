@@ -1743,6 +1743,181 @@ async function botTransitionFixture(): Promise<void> {
   }
 }
 
+async function botWindowFixture(): Promise<void> {
+  const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
+  GlobalRegistrator.register({ url: 'http://localhost' })
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const noop = () => {}
+
+  const allItems: import('../src/shared/bot').BotTimelineItem[] = Array.from({ length: 120 }, (_, i) =>
+    i % 2 === 0
+      ? { id: `m-${i}`, kind: 'user', text: `User prompt ${i}`, createdAt: 1000 + i }
+      : { id: `m-${i}`, kind: 'assistant', messageType: 'text', content: `Bot reply ${i}`, createdAt: 1000 + i }
+  )
+  const pageRequests: Array<{ before: number; limit?: number }> = []
+  let deferNextPage: ((page: import('../src/shared/bot').BotTimelinePage) => void) | null = null
+
+  Object.assign(window, {
+    api: {
+      platform: 'darwin',
+      supportsGlass: false,
+      onSettingsChanged: () => noop,
+      onScopedModelsChanged: () => noop,
+      listModels: async () => [],
+      getModelSettings: async () => ({ defaultModel: null, thinkingLevel: 'off', scopedModels: [] }),
+      kanban: { list: async () => [], onChanged: () => noop },
+      bot: {
+        getSnapshot: async (): Promise<BotSnapshot> => ({
+          state: {
+            version: 1,
+            sessionId: 'bot-window-session',
+            cwd: '/pig/bot/workspace',
+            lastSurface: 'bot',
+            avatar: 'clover',
+            archivedSessions: [],
+            createdAt: 1000,
+            updatedAt: 1000
+          },
+          timeline: allItems.slice(60),
+          timelineStart: 60,
+          timelineTotal: 120,
+          tasks: [],
+          streaming: false,
+          activityPhase: 'waiting',
+          streamingReply: null,
+          unreadCount: 0,
+          approvals: [],
+          controls: {
+            model: null,
+            thinkingLevel: 'off',
+            thinkingLevels: ['off'],
+            contextUsage: null,
+            followUpMessages: [],
+            steeringMessages: []
+          },
+          permissionMode: 'full-access'
+        }),
+        getTimelinePage: async (opts: { before: number; limit?: number }) => {
+          pageRequests.push(opts)
+          if (deferNextPage) {
+            return new Promise<import('../src/shared/bot').BotTimelinePage>((resolve) => {
+              deferNextPage = resolve
+            })
+          }
+          const limit = opts.limit ?? 60
+          const end = Math.min(allItems.length, opts.before)
+          const start = Math.max(0, end - limit)
+          return { items: allItems.slice(start, end), start, total: allItems.length }
+        },
+        onEvent: () => noop,
+        setSurface: async () => {},
+        updatePreferences: async () => ({})
+      }
+    }
+  })
+
+  const { act, createElement: h } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+  const { useBotStore } = await import('../src/renderer/src/stores/bot')
+  const { BotPage } = await import('../src/renderer/src/components/bot/BotPage')
+  const { BOT_INITIAL_ITEMS, BOT_WINDOW_ITEMS } = await import('../src/renderer/src/components/bot/useBotTimelineScroll')
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+
+  try {
+    await act(async () => {
+      await useBotStore.getState().init({ restoreSurface: true })
+    })
+    assert.equal(useBotStore.getState().timeline.length, 60, 'initial snapshot holds 60-item tail')
+    assert.equal(useBotStore.getState().timelineStart, 60)
+
+    await act(async () => {
+      root.render(h(TooltipProvider, null, h(BotPage, { onJumpToWorkspace: noop })))
+    })
+
+    const mountedIds = () =>
+      [...host.querySelectorAll<HTMLElement>('[data-bot-row-id]')].map((el) => el.dataset.botRowId!)
+
+    // 1. Initial DOM mounts only BOT_INITIAL_ITEMS (24) from the tail, not all 60 or 120.
+    let ids = mountedIds()
+    assert.equal(ids.length, BOT_INITIAL_ITEMS, 'mounts only initial tail slice in DOM')
+    assert.equal(ids[0], 'm-96')
+    assert.equal(ids.at(-1), 'm-119')
+    assert.ok(host.querySelector('[data-bot-load-older]'), 'shows Load older button above tail slice')
+    assert.equal(host.querySelector('[data-bot-scroll-down]'), null)
+
+    // 2. Clicking Load older slides mounted window upward without exceeding BOT_WINDOW_ITEMS (48).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-bot-load-older]')!.click()
+    })
+    ids = mountedIds()
+    assert.equal(ids.length, BOT_WINDOW_ITEMS)
+    assert.equal(ids[0], 'm-72')
+    assert.equal(ids.at(-1), 'm-119')
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-bot-load-older]')!.click()
+    })
+    ids = mountedIds()
+    assert.equal(ids.length, BOT_WINDOW_ITEMS, 'slides window instead of growing DOM unboundedly')
+    assert.equal(ids[0], 'm-60')
+    assert.equal(ids.at(-1), 'm-107')
+    assert.ok(host.querySelector('[data-bot-scroll-down]'), 'shows scroll-down hint when tail is slid off-screen')
+    assert.equal(pageRequests.length, 0, 'does not hit IPC while buffered items remain above')
+
+    // 3. Clicking Load older at visibleStart=0 with timelineStart=60 fetches older page over IPC.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-bot-load-older]')!.click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    assert.deepEqual(pageRequests, [{ before: 60, limit: 60 }])
+    assert.equal(useBotStore.getState().timelineStart, 0)
+    assert.equal(useBotStore.getState().timeline.length, 120)
+    ids = mountedIds()
+    assert.equal(ids.length, BOT_WINDOW_ITEMS, 'keeps DOM bounded after prepending disk page')
+    assert.equal(ids[0], 'm-36', 'mounts one slide above the previous top item seamlessly')
+
+    // 4. Sending a new user message while scrolled up snaps window straight back to the newest tail.
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'timeline_item',
+        item: { id: 'm-120', kind: 'user', text: 'Fresh prompt', createdAt: 9999 }
+      })
+    })
+    ids = mountedIds()
+    assert.equal(ids.length, BOT_INITIAL_ITEMS)
+    assert.equal(ids.at(-1), 'm-120')
+    assert.equal(host.querySelector('[data-bot-scroll-down]'), null)
+
+    // 5. Stale in-flight getTimelinePage response after timeline_replaced (reset) is discarded.
+    await act(async () => {
+      useBotStore.setState({ timeline: allItems.slice(60), timelineStart: 60 })
+    })
+    let resolveStale!: (page: import('../src/shared/bot').BotTimelinePage) => void
+    deferNextPage = (page) => { resolveStale(page) }
+    const pendingLoad = useBotStore.getState().loadOlderTimeline()
+    resolveStale = deferNextPage
+    await act(async () => {
+      useBotStore.getState().applyEvent({ type: 'timeline_replaced', timeline: [] })
+    })
+    await act(async () => {
+      resolveStale({ items: allItems.slice(0, 60), start: 0, total: 120 })
+      await pendingLoad
+    })
+    assert.equal(useBotStore.getState().timeline.length, 0, 'discards stale older page after reset')
+    assert.equal(useBotStore.getState().timelineStart, 0)
+  } finally {
+    await act(async () => { root.unmount() })
+    host.remove()
+    await GlobalRegistrator.unregister()
+  }
+}
+
 if (process.argv[2] === '--bot-ui-fixture') {
   await fixture()
 } else if (process.argv[2] === '--bot-stale-snapshot-fixture') {
@@ -1751,6 +1926,8 @@ if (process.argv[2] === '--bot-ui-fixture') {
   await botPaneLoadRetryFixture()
 } else if (process.argv[2] === '--bot-transition-fixture') {
   await botTransitionFixture()
+} else if (process.argv[2] === '--bot-window-fixture') {
+  await botWindowFixture()
 } else {
   test('Bot UI store, live task bar, peek bubble, managed banner, and reset context preserve invariants', async () => {
     const { exitCode, stdout, stderr } = await runSelf(
@@ -1783,6 +1960,15 @@ if (process.argv[2] === '--bot-ui-fixture') {
     const { exitCode, stdout, stderr } = await runSelf(
       import.meta.path,
       ['--bot-transition-fixture'],
+      { cwd: new URL('..', import.meta.url).pathname, timeoutMs: 15_000 }
+    )
+    assert.equal(exitCode, 0, stderr || stdout)
+  })
+
+  test('BotPage bounds mounted DOM with a sliding window, pages older timeline over IPC, and ignores stale pages after reset', async () => {
+    const { exitCode, stdout, stderr } = await runSelf(
+      import.meta.path,
+      ['--bot-window-fixture'],
       { cwd: new URL('..', import.meta.url).pathname, timeoutMs: 15_000 }
     )
     assert.equal(exitCode, 0, stderr || stdout)

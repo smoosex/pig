@@ -421,6 +421,32 @@ async function fixture() {
     await service.getSnapshot()
     assert.equal(readCalls, 2, 'persisted event mid-read retries once for consistency')
     internal.store.readTimeline = origReadTimeline
+
+    // 5. getSnapshot() returns only the latest timeline page, and getTimelinePage() pages older items.
+    const store = (service as unknown as {
+      store: { appendTimelineItem: (item: BotTimelineItem) => Promise<void> }
+    }).store
+    const existingCount = (await origReadTimeline()).length
+    const needed = 85 - existingCount
+    for (let i = 0; i < needed; i += 1) {
+      await store.appendTimelineItem({
+        id: `paged-${i}`,
+        kind: i % 2 === 0 ? 'user' : 'assistant',
+        ...(i % 2 === 0 ? { text: `msg ${i}` } : { messageType: 'text' as const, content: `reply ${i}` }),
+        createdAt: 10_000 + i
+      } as BotTimelineItem)
+    }
+    const pagedSnap = await service.getSnapshot()
+    assert.equal(pagedSnap.timeline.length, 60, 'getSnapshot returns bounded 60-item tail page')
+    assert.equal(pagedSnap.timelineTotal, 85)
+    assert.equal(pagedSnap.timelineStart, 25)
+    assert.equal(pagedSnap.timeline.at(-1)?.id, `paged-${needed - 1}`)
+
+    const olderPage = await service.getTimelinePage({ before: pagedSnap.timelineStart!, limit: 60 })
+    assert.equal(olderPage.start, 0)
+    assert.equal(olderPage.total, 85)
+    assert.equal(olderPage.items.length, 25)
+    assert.equal(olderPage.items.at(-1)?.id !== pagedSnap.timeline[0]?.id, true, 'older page does not overlap tail')
   } finally {
     await service.shutdown()
   }

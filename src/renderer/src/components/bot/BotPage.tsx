@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -88,8 +88,7 @@ import {
   MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
-  MessageScrollerViewport,
-  useMessageScroller
+  MessageScrollerViewport
 } from '../ui/message-scroller'
 import { BotOrbButton } from './BotOrbButton'
 import { KanbanToggleButton } from '../kanban/KanbanToggleButton'
@@ -97,6 +96,7 @@ import { BotLiveTaskBar } from './BotLiveTaskBar'
 import { BotTaskCard, type BotTaskNavigation } from './BotTaskCard'
 import { BotTaskDrawer } from './BotTaskDrawer'
 import { BotComposer } from './BotComposer'
+import { useBotTimelineScroll } from './useBotTimelineScroll'
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 /** Overrides MessageScrollerItem's `content-visibility: auto` (`contain: paint`) so bubble/card shadows and rings are never clipped. */
@@ -179,6 +179,10 @@ export const BotPage = memo(function BotPage({
   const rendered = visible || revealing
   const state = useBotStore((s) => s.state)
   const timeline = useBotStore((s) => s.timeline)
+  const timelineStart = useBotStore((s) => s.timelineStart)
+  const loadingOlderTimeline = useBotStore((s) => s.loadingOlderTimeline)
+  const loadOlderTimelineError = useBotStore((s) => s.loadOlderTimelineError)
+  const loadOlderTimeline = useBotStore((s) => s.loadOlderTimeline)
   const tasks = useBotStore((s) => s.tasks)
   const streaming = useBotStore((s) => s.streaming)
   const activityPhase = useBotStore((s) => s.activityPhase)
@@ -334,6 +338,10 @@ export const BotPage = memo(function BotPage({
   const handleRetryLastMessage = useCallback(() => {
     void retryLastMessage()
   }, [retryLastMessage])
+
+  const handleLoadOlderTimeline = useCallback(() => {
+    void loadOlderTimeline()
+  }, [loadOlderTimeline])
 
   const handleExportSession = useCallback(async () => {
     if (exportingRef.current) return
@@ -523,58 +531,27 @@ export const BotPage = memo(function BotPage({
           <>
             <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
               <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollEdgeThreshold={SCROLL_END}>
-                <BotFollowNewSend timeline={timeline} visible={visible} />
-                <MessageScroller className="min-h-0 flex-1 py-2">
-                  <MessageScrollerViewport className="[--chat-edge-fade:1rem] mask-[linear-gradient(to_bottom,rgb(0_0_0/0.0),rgb(0_0_0)_var(--chat-edge-fade),rgb(0_0_0)_calc(100%-var(--chat-edge-fade)),rgb(0_0_0/0.0))]">
-                    <MessageScrollerContent className={cn(botColumn, 'gap-3 py-(--chat-edge-fade)')}>
-                      {timeline.map((item, idx) => (
-                        <BotTimelineRow
-                          key={item.id}
-                          item={item}
-                          avatar={avatar}
-                          grouped={idx > 0 && timeline[idx - 1].kind === 'assistant' && item.kind === 'assistant'}
-                          tasks={tasks}
-                          projects={projects}
-                          tasksById={tasksById}
-                          latestCardItemByTaskId={latestCardItemByTaskId}
-                          navigation={navigation}
-                          onOpenAttachmentFile={handleOpenAttachmentFile}
-                          onRetry={handleRetryLastMessage}
-                        />
-                      ))}
-
-                      {visibleStreamingReply ? (
-                        <BotStreamingAssistantRow
-                          key={visibleStreamingReply.id}
-                          reply={visibleStreamingReply}
-                          avatar={avatar}
-                          visible={visible}
-                          grouped={timeline.length > 0 && timeline[timeline.length - 1].kind === 'assistant'}
-                          tasksById={tasksById}
-                          onOpenAttachmentFile={handleOpenAttachmentFile}
-                        />
-                      ) : null}
-
-                      {!visibleStreamingReply && (streaming || (!activeApprovalPrompt && resumedApprovalTask)) ? (
-                        <MessageScrollerItem
-                          messageId="bot-working-hint"
-                          data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
-                          className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
-                        >
-                          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
-                          <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
-                            {streaming ? (
-                              <WaitLine streaming phase={activityPhase} />
-                            ) : (
-                              t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })
-                            )}
-                          </span>
-                        </MessageScrollerItem>
-                      ) : null}
-                    </MessageScrollerContent>
-                  </MessageScrollerViewport>
-                  <MessageScrollerButton behavior="smooth" />
-                </MessageScroller>
+                <BotTimelineViewport
+                  visible={visible}
+                  windowActive={windowActive}
+                  timeline={timeline}
+                  timelineStart={timelineStart}
+                  loadingOlder={loadingOlderTimeline}
+                  loadOlderError={loadOlderTimelineError}
+                  onLoadOlder={handleLoadOlderTimeline}
+                  avatar={avatar}
+                  tasks={tasks}
+                  projects={projects}
+                  tasksById={tasksById}
+                  latestCardItemByTaskId={latestCardItemByTaskId}
+                  navigation={navigation}
+                  visibleStreamingReply={visibleStreamingReply}
+                  streaming={streaming}
+                  activityPhase={activityPhase}
+                  resumedApprovalTask={!activeApprovalPrompt ? resumedApprovalTask : null}
+                  onOpenAttachmentFile={handleOpenAttachmentFile}
+                  onRetry={handleRetryLastMessage}
+                />
               </MessageScrollerProvider>
             </div>
 
@@ -625,20 +602,180 @@ export const BotPage = memo(function BotPage({
   )
 })
 
-function BotFollowNewSend({ timeline, visible }: { timeline: BotTimelineItem[]; visible: boolean }) {
-  const scroller = useMessageScroller()
-  const lastUserId = timeline.findLast((item) => item.kind === 'user')?.id
-  const previousUserId = useRef(lastUserId)
-  const previousVisible = useRef(visible)
-  useLayoutEffect(() => {
-    const becameVisible = visible && !previousVisible.current
-    previousVisible.current = visible
-    const sentNew = Boolean(lastUserId && lastUserId !== previousUserId.current)
-    previousUserId.current = lastUserId
-    // Sync scroll before ViewTransition snapshots the newly revealed surface (display: none resets scrollTop).
-    if (sentNew || becameVisible) scroller.scrollToEnd()
-  }, [lastUserId, visible, scroller])
-  return null
+function BotTimelineViewport({
+  visible,
+  windowActive,
+  timeline,
+  timelineStart,
+  loadingOlder,
+  loadOlderError,
+  onLoadOlder,
+  avatar,
+  tasks,
+  projects,
+  tasksById,
+  latestCardItemByTaskId,
+  navigation,
+  visibleStreamingReply,
+  streaming,
+  activityPhase,
+  resumedApprovalTask,
+  onOpenAttachmentFile,
+  onRetry
+}: {
+  visible: boolean
+  windowActive: boolean
+  timeline: BotTimelineItem[]
+  timelineStart: number
+  loadingOlder: boolean
+  loadOlderError: string | null
+  onLoadOlder: () => void
+  avatar: BotAvatarId
+  tasks: readonly BotTask[]
+  projects: readonly { cwd: string; worktrees?: readonly { cwd: string; missing: boolean }[] }[]
+  tasksById: Map<string, BotTask>
+  latestCardItemByTaskId: Map<string, string>
+  navigation: BotTaskNavigation
+  visibleStreamingReply: BotStreamingReply | null
+  streaming: boolean
+  activityPhase: import('../../../../shared/bot').BotActivityPhase
+  resumedApprovalTask: BotTask | null
+  onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
+  onRetry: () => void
+}) {
+  const t = useT()
+  const {
+    viewportRef,
+    contentRef,
+    visibleItems,
+    visibleStart,
+    hasMoreAbove,
+    hasMoreBelow,
+    loadEarlier,
+    requestOlderAtTop,
+    jumpToLatest,
+    onScroll,
+    registerRow
+  } = useBotTimelineScroll({
+    visible,
+    timeline,
+    timelineStart,
+    loadingOlder,
+    onLoadOlder
+  })
+
+  return (
+    <MessageScroller className="min-h-0 flex-1 py-2">
+      <MessageScrollerViewport
+        ref={viewportRef}
+        preserveScrollOnPrepend={false}
+        className="[--chat-edge-fade:1rem] mask-[linear-gradient(to_bottom,rgb(0_0_0/0.0),rgb(0_0_0)_var(--chat-edge-fade),rgb(0_0_0)_calc(100%-var(--chat-edge-fade)),rgb(0_0_0/0.0))]"
+        onScroll={onScroll}
+        onWheel={(event) => {
+          if (event.deltaY < 0 && !loadingOlder) requestOlderAtTop()
+        }}
+        onKeyDown={(event) => {
+          if (!loadingOlder && (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home')) {
+            requestOlderAtTop()
+          }
+        }}
+      >
+        <MessageScrollerContent ref={contentRef} className={cn(botColumn, 'gap-3 py-(--chat-edge-fade)')}>
+          {loadOlderError ? (
+            <div className="flex flex-col items-center gap-1 py-2">
+              <p role="alert" className="text-center text-xs text-destructive">
+                {t('conversation.loadFailed', { error: loadOlderError })}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="text-xs font-normal text-muted-foreground/80"
+                disabled={loadingOlder}
+                onClick={onLoadOlder}
+              >
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : hasMoreAbove || timelineStart > 0 ? (
+            <div className="flex justify-center py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-bot-load-older
+                className="text-xs font-normal text-muted-foreground/80"
+                disabled={loadingOlder}
+                onClick={loadEarlier}
+              >
+                {loadingOlder ? t('conversation.loadingOlder') : t('conversation.loadOlder')}
+              </Button>
+            </div>
+          ) : null}
+
+          {visibleItems.map((item, offset) => {
+            const absoluteIndex = visibleStart + offset
+            return (
+              <BotTimelineRow
+                key={item.id}
+                item={item}
+                avatar={avatar}
+                grouped={
+                  absoluteIndex > 0 &&
+                  timeline[absoluteIndex - 1].kind === 'assistant' &&
+                  item.kind === 'assistant'
+                }
+                tasks={tasks}
+                projects={projects}
+                tasksById={tasksById}
+                latestCardItemByTaskId={latestCardItemByTaskId}
+                navigation={navigation}
+                registerRow={registerRow}
+                onOpenAttachmentFile={onOpenAttachmentFile}
+                onRetry={onRetry}
+              />
+            )
+          })}
+
+          {hasMoreBelow ? (
+            <div data-bot-scroll-down className="py-2 text-center text-xs text-muted-foreground/60">
+              {t('conversation.scrollDown')}
+            </div>
+          ) : null}
+
+          {!hasMoreBelow && visibleStreamingReply ? (
+            <BotStreamingAssistantRow
+              key={visibleStreamingReply.id}
+              reply={visibleStreamingReply}
+              avatar={avatar}
+              visible={visible}
+              grouped={timeline.length > 0 && timeline[timeline.length - 1].kind === 'assistant'}
+              tasksById={tasksById}
+              onOpenAttachmentFile={onOpenAttachmentFile}
+            />
+          ) : null}
+
+          {!hasMoreBelow && !visibleStreamingReply && (streaming || resumedApprovalTask) ? (
+            <MessageScrollerItem
+              messageId="bot-working-hint"
+              data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
+              className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
+            >
+              <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
+              <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
+                {streaming ? (
+                  <WaitLine streaming phase={activityPhase} />
+                ) : (
+                  t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })
+                )}
+              </span>
+            </MessageScrollerItem>
+          ) : null}
+        </MessageScrollerContent>
+      </MessageScrollerViewport>
+      <MessageScrollerButton behavior="smooth" onClick={jumpToLatest} />
+    </MessageScroller>
+  )
 }
 
 function BotStreamingAssistantRow({
@@ -710,6 +847,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
   tasksById,
   latestCardItemByTaskId,
   navigation,
+  registerRow,
   onOpenAttachmentFile,
   onRetry
 }: {
@@ -721,10 +859,12 @@ const BotTimelineRow = memo(function BotTimelineRow({
   tasksById: Map<string, BotTask>
   latestCardItemByTaskId: Map<string, string>
   navigation: BotTaskNavigation
+  registerRow: (id: string, element: HTMLDivElement | null) => void
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
   onRetry: () => void
 }) {
   const t = useT()
+  const rowRef = useCallback((element: HTMLDivElement | null) => registerRow(item.id, element), [registerRow, item.id])
 
   const mentionScope = useMemo(() => {
     if (item.kind === 'user') return null
@@ -773,7 +913,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
   }, [item, latestCardItemByTaskId, onOpenAttachmentFile, tasksById])
 
   if (item.kind === 'user') {
-    return <BotUserRow item={item} onOpenAttachmentFile={onOpenAttachmentFile} />
+    return <BotUserRow item={item} rowRef={rowRef} onOpenAttachmentFile={onOpenAttachmentFile} />
   }
 
   if (item.kind === 'system_fallback') {
@@ -784,7 +924,12 @@ const BotTimelineRow = memo(function BotTimelineRow({
     const relatedTasks = mentionScope!.relatedTasks
 
     return (
-      <MessageScrollerItem messageId={item.id} className={cn(unclippedItem, 'flex justify-center')}>
+      <MessageScrollerItem
+        ref={rowRef}
+        messageId={item.id}
+        data-bot-row-id={item.id}
+        className={cn(unclippedItem, 'flex justify-center')}
+      >
         <div
           data-bot-fallback-card={item.reason}
           className="w-full max-w-2xl rounded-xl border border-warning/40 bg-warning-background/40 px-3.5 py-2.5 text-xs text-foreground"
@@ -825,7 +970,9 @@ const BotTimelineRow = memo(function BotTimelineRow({
 
   return (
     <MessageScrollerItem
+      ref={rowRef}
       messageId={item.id}
+      data-bot-row-id={item.id}
       className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5', grouped ? '-mt-2' : '')}
     >
       {!grouped ? (
@@ -1058,9 +1205,11 @@ function BotMessageActions({
 
 function BotUserRow({
   item,
+  rowRef,
   onOpenAttachmentFile
 }: {
   item: Extract<BotTimelineItem, { kind: 'user' }>
+  rowRef: (element: HTMLDivElement | null) => void
   onOpenAttachmentFile?: (cwd: string, relativePath: string, line?: number | null) => void
 }) {
   const t = useT()
@@ -1103,7 +1252,7 @@ function BotUserRow({
   const copyText = legacyAttachments.length > 0 ? composePromptText(item.text, legacyAttachments) : item.text
 
   return (
-    <MessageScrollerItem messageId={item.id} className={unclippedItem}>
+    <MessageScrollerItem ref={rowRef} messageId={item.id} data-bot-row-id={item.id} className={unclippedItem}>
       <Message align="end" className="group/user-message">
         <MessageContent className="w-fit max-w-9/10 gap-1.5">
           {images.length > 0 ? (

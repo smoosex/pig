@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import type { SessionControls, ThinkingLevel } from '../../../shared/api'
 import type { PermissionMode } from '../../../shared/permissions'
 import {
+  BOT_TIMELINE_PAGE_SIZE,
   isBotTaskActive,
   type BotActivityPhase,
   type BotEvent,
@@ -56,6 +57,10 @@ export interface BotStoreState {
   focusedTaskId: string | null
   state: BotState | null
   timeline: BotTimelineItem[]
+  /** Index of `timeline[0]` in the persisted timeline; 0 when all older history is loaded. */
+  timelineStart: number
+  loadingOlderTimeline: boolean
+  loadOlderTimelineError: string | null
   tasks: BotTask[]
   streaming: boolean
   activityPhase: BotActivityPhase
@@ -72,6 +77,7 @@ export interface BotStoreState {
   draftRevision: number
 
   init: (options?: { restoreSurface?: boolean }) => Promise<void>
+  loadOlderTimeline: () => Promise<void>
   applySnapshot: (snapshot: BotSnapshot, restoreSurface?: boolean) => void
   applyEvent: (event: BotEvent) => void
   openBot: (originEl?: Element | null) => void
@@ -110,6 +116,7 @@ let unsubscribeBotEvents: (() => void) | null = null
 let initPromise: Promise<void> | null = null
 let initializingEvents: BotEvent[] | null = null
 let surfaceRevision = 0
+let timelineEpoch = 0
 
 export function registerBotOrbAnchor(element: HTMLElement | null): void {
   orbAnchorElement = element
@@ -141,6 +148,9 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   focusedTaskId: null,
   state: null,
   timeline: [],
+  timelineStart: 0,
+  loadingOlderTimeline: false,
+  loadOlderTimelineError: null,
   tasks: [],
   streaming: false,
   activityPhase: 'waiting',
@@ -185,7 +195,33 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
     return initPromise
   },
 
+  loadOlderTimeline: async () => {
+    const { loadingOlderTimeline, timelineStart } = get()
+    if (loadingOlderTimeline || timelineStart <= 0 || !api?.bot?.getTimelinePage) return
+    const epoch = timelineEpoch
+    const before = timelineStart
+    set({ loadingOlderTimeline: true, loadOlderTimelineError: null })
+    try {
+      const page = await api.bot.getTimelinePage({ before, limit: BOT_TIMELINE_PAGE_SIZE })
+      if (timelineEpoch !== epoch || get().timelineStart !== before) return
+      set((prev) => {
+        const existingIds = new Set(prev.timeline.map((item) => item.id))
+        const older = page.items.filter((item) => !existingIds.has(item.id))
+        return {
+          timeline: older.length > 0 ? [...older, ...prev.timeline] : prev.timeline,
+          timelineStart: page.start,
+          loadingOlderTimeline: false,
+          loadOlderTimelineError: null
+        }
+      })
+    } catch (error) {
+      if (timelineEpoch !== epoch) return
+      set({ loadingOlderTimeline: false, loadOlderTimelineError: failureMessage(error) })
+    }
+  },
+
   applySnapshot: (snapshot, restoreSurface = false) => {
+    timelineEpoch += 1
     set((prev) => {
       const open = restoreSurface ? snapshot.state.lastSurface === 'bot' : prev.open
       return {
@@ -195,6 +231,9 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         open,
         state: snapshot.state,
         timeline: snapshot.timeline,
+        timelineStart: snapshot.timelineStart ?? 0,
+        loadingOlderTimeline: false,
+        loadOlderTimelineError: null,
         tasks: snapshot.tasks,
         streaming: snapshot.streaming,
         activityPhase: snapshot.activityPhase ?? 'waiting',
@@ -224,7 +263,15 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
           }
         }
         case 'timeline_replaced':
-          return { timeline: event.timeline, streamingReply: null, activityPhase: 'waiting' }
+          timelineEpoch += 1
+          return {
+            timeline: event.timeline,
+            timelineStart: 0,
+            loadingOlderTimeline: false,
+            loadOlderTimelineError: null,
+            streamingReply: null,
+            activityPhase: 'waiting'
+          }
         case 'streaming_changed':
           return {
             streaming: event.streaming,

@@ -15,6 +15,7 @@ import { isInlinePastedTextAttachments, utf8ByteLength } from '../../shared/past
 import type { PermissionMode } from '../../shared/permissions'
 import type { SessionAgentTask } from '../../shared/session-agent'
 import {
+  BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
   isBotTaskActive,
   type BotEvent,
@@ -29,7 +30,8 @@ import {
   type BotSurface,
   type BotTask,
   type BotTextAttachment,
-  type BotTimelineItem
+  type BotTimelineItem,
+  type BotTimelinePage
 } from '../../shared/bot'
 import { t } from '../i18n'
 import { pigPath } from '../pig-dir'
@@ -1080,9 +1082,9 @@ export class BotService {
       const versionBefore = this.snapshotVersion
       const peekBefore = this.peekVersion
       const cursorBefore = this.eventCursor
-      const [state, timeline, tasks, approvals, controls] = await Promise.all([
+      const [state, timelinePage, tasks, approvals, controls] = await Promise.all([
         this.store.ensureState(),
-        this.store.readTimeline(),
+        this.store.readTimelinePage({ limit: BOT_TIMELINE_PAGE_SIZE }),
         this.taskManager.listTasks(),
         this.listMirroredApprovals(),
         this.readBotControls()
@@ -1098,7 +1100,9 @@ export class BotService {
       return {
         eventCursor,
         state,
-        timeline,
+        timeline: timelinePage.items,
+        timelineStart: timelinePage.start,
+        timelineTotal: timelinePage.total,
         tasks,
         streaming: this.dispatcher.isStreaming(),
         activityPhase: this.dispatcher.getActivityPhase(),
@@ -1109,6 +1113,11 @@ export class BotService {
         permissionMode: sessionPermission(state.sessionId).mode
       }
     }
+  }
+
+  async getTimelinePage(options: { before: number; limit?: number }): Promise<BotTimelinePage> {
+    await this.initialize()
+    return this.store.readTimelinePage(options)
   }
 
   async setSurface(surface: BotSurface): Promise<BotState> {

@@ -52,6 +52,7 @@ const api: SessionApi = {
   },
   bot: {
     getSnapshot: () => ipcRenderer.invoke('bot:snapshot'),
+    getTimelinePage: (options) => ipcRenderer.invoke('bot:timeline-page', options),
     setSurface: (surface) => ipcRenderer.invoke('bot:set-surface', surface),
     updatePreferences: (patch) => ipcRenderer.invoke('bot:update-preferences', patch),
     sendMessage: (input) => ipcRenderer.invoke('bot:send', input),
