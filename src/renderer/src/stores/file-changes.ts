@@ -46,7 +46,7 @@ export const useFileChangesStore = create<FileChangesStore>((set, get) => ({
   })
 }))
 
-useSessionsStore.subscribe((state, previous) => {
+useSessionsStore.subscribe?.((state, previous) => {
   if (state.openTabs === previous.openTabs) return
   const remaining = new Set(state.openTabs.map((tab) => tab.id))
   for (const tab of previous.openTabs) {
