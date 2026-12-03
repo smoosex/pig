@@ -1,10 +1,9 @@
-import { useVirtualizer } from '@tanstack/react-virtual'
 import { useReducedMotion } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react'
 import { api } from '../../ipc/api'
 import { buildTurn } from '../../chat/turns'
 import { isPiMessage } from '../../pi/types'
-import { turnMinimapPreview, type MinimapItem, type MinimapPreview } from '../../chat/minimap'
+import { turnMinimapPreview, type MinimapItem, type MinimapItems, type MinimapPreview } from '../../chat/minimap'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -36,7 +35,7 @@ const PREVIEW_REQUEST_DELAY = 100
 const previewCache = new Map<string, MinimapPreview>()
 const previewRequests = new Map<string, Promise<MinimapPreview>>()
 
-type DockSpring = { element: HTMLSpanElement | null; value: number; velocity: number }
+type DockSpring = { element: HTMLSpanElement; value: number; velocity: number }
 
 /** How far one bar stretches for a pointer at this height: full under it, back to 1 a radius away. */
 function dockTarget(pointerY: number, element: HTMLElement): number {
@@ -180,31 +179,34 @@ const MinimapBar = ({
   registerBar: (index: number, element: HTMLSpanElement | null) => void
   onJump: (turn: number) => void
   onFocus: (index: number, event: FocusEvent<HTMLButtonElement>) => void
-}) => (
-  <Button
-    type="button"
-    variant="link"
-    tabIndex={tabbable ? 0 : -1}
-    aria-label={label}
-    aria-current={current ? 'step' : undefined}
-    data-turn-index={index}
-    className="h-0.5 shrink-0 border-0 p-0 active:translate-y-0"
-    onFocus={(event) => onFocus(index, event)}
-    onClick={(event) => {
-      event.stopPropagation()
-      onJump(turn)
-    }}
-  >
-    <span
-      ref={(element) => registerBar(index, element)}
-      className={cn(
-        'block h-0.5 origin-right rounded-full transition-[width] duration-300 ease-out',
-        hovered ? 'bg-glass-prompt-foreground solid:bg-foreground' : current ? 'bg-primary' : visible ? 'bg-primary/50' : 'bg-glass-prompt-foreground/25 solid:bg-border'
-      )}
-      style={{ width: docked ? width : MIN_WIDTH }}
-    />
-  </Button>
-)
+}) => {
+  const ref = useCallback((element: HTMLSpanElement | null) => registerBar(index, element), [index, registerBar])
+  return (
+    <Button
+      type="button"
+      variant="link"
+      tabIndex={tabbable ? 0 : -1}
+      aria-label={label}
+      aria-current={current ? 'step' : undefined}
+      data-turn-index={index}
+      className="h-0.5 shrink-0 border-0 p-0 active:translate-y-0"
+      onFocus={(event) => onFocus(index, event)}
+      onClick={(event) => {
+        event.stopPropagation()
+        onJump(turn)
+      }}
+    >
+      <span
+        ref={ref}
+        className={cn(
+          'block h-0.5 origin-right rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none',
+          hovered ? 'bg-glass-prompt-foreground solid:bg-foreground' : current ? 'bg-primary' : visible ? 'bg-primary/50' : 'bg-glass-prompt-foreground/25 solid:bg-border'
+        )}
+        style={{ width: docked ? width : MIN_WIDTH }}
+      />
+    </Button>
+  )
+}
 
 export const TurnMinimap = memo(function TurnMinimap({
   items,
@@ -217,7 +219,7 @@ export const TurnMinimap = memo(function TurnMinimap({
   loadedPreview,
   onJump
 }: {
-  items: MinimapItem[]
+  items: MinimapItems
   /** The branch index of the turn being read, or the one the reader just jumped to. */
   currentTurn: number | null
   /** `currentTurn` is a jump target rather than the reading position. */
@@ -251,38 +253,38 @@ export const TurnMinimap = memo(function TurnMinimap({
   const [cardOpen, setCardOpen] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [moving, setMoving] = useState(false)
-  const [overflow, setOverflow] = useState({ top: false, bottom: false })
+  const [rail, setRail] = useState({ start: 0, end: OVERSCAN, top: false, bottom: false })
   const { visibleMessageIds } = useMessageScrollerVisibility()
-  const { rows, maxLength, indexById } = useMemo(() => {
-    let maxLength = 1
-    const indexById = new Map<string, number>()
-    const rows = items.map((item, index) => {
-      maxLength = Math.max(maxLength, item.length)
-      indexById.set(item.id, index)
-      return item
-    })
-    return { rows, maxLength, indexById }
-  }, [items])
-  const visibleIndexes = useMemo(() => {
-    if (!indexTrusted) return new Set<number>()
-    return new Set(visibleMessageIds.flatMap((id) => {
-      const index = indexById.get(id)
-      return index == null ? [] : [index]
-    }))
-  }, [indexById, indexTrusted, visibleMessageIds])
-  const currentIndex = indexTrusted && currentTurn != null && currentTurn < rows.length ? currentTurn : -1
-  // The padding belongs to the virtualizer, not to the scroll box: otherwise its offsets and
-  // scrollToIndex disagree with the DOM by the padding, and the padding swallows the pointer.
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => rootRef.current,
-    getItemKey: (index) => rows[index]?.id ?? index,
-    estimateSize: () => ITEM_SIZE,
-    paddingStart: PADDING_Y,
-    paddingEnd: PADDING_Y,
-    overscan: OVERSCAN
-  })
-  const virtualRows = virtualizer.getVirtualItems()
+  const visibleIds = useMemo(() => new Set(visibleMessageIds), [visibleMessageIds])
+  const railIndex = indexTrusted && currentTurn != null ? items.indexOfTurn(currentTurn) : -1
+  const currentIndex = railIndex < items.count ? railIndex : -1
+  const trackHeight = items.count * ITEM_SIZE + PADDING_Y * 2
+  const end = Math.min(rail.end, items.count)
+  const start = rail.start < items.count ? rail.start : Math.max(0, end - Math.max(OVERSCAN, rail.end - rail.start))
+  const heightRef = useRef(0)
+  // Every slot has the same height, so both the track and window can be sized without visiting all turns.
+  const updateRail = useCallback((top: number, height: number) => {
+    if (height <= 0) return
+    const first = Math.floor((top - PADDING_Y) / ITEM_SIZE)
+    const last = Math.floor((top + height - PADDING_Y) / ITEM_SIZE)
+    const next = {
+      start: Math.max(0, first - OVERSCAN),
+      end: last + 1 + OVERSCAN,
+      top: top > 1,
+      bottom: top + height < trackHeight - 1
+    }
+    setRail((previous) => (
+      previous.start === next.start && previous.end === next.end &&
+      previous.top === next.top && previous.bottom === next.bottom ? previous : next
+    ))
+  }, [trackHeight])
+
+  const syncRail = useCallback((element: HTMLDivElement) => {
+    const height = element.clientHeight
+    if (height <= 0) return
+    heightRef.current = height
+    updateRail(element.scrollTop, height)
+  }, [updateRail])
 
   // The whole rail shares one spring loop: a pointer move retargets every mounted bar and each one
   // keeps its own value and velocity. Motion values would put a framesync subscription on every bar,
@@ -293,12 +295,8 @@ export const TurnMinimap = memo(function TurnMinimap({
       dockTimeRef.current = timestamp
       // Batch every getBoundingClientRect read before mutating style.transform to avoid layout thrashing.
       const active: Array<{ spring: DockSpring; element: HTMLSpanElement; target: number }> = []
-      for (const [index, spring] of springsRef.current) {
+      for (const spring of springsRef.current.values()) {
         const element = spring.element
-        if (!element) {
-          springsRef.current.delete(index)
-          continue
-        }
         active.push({ spring, element, target: dockTarget(pointerYRef.current, element) })
       }
       let moving = false
@@ -330,50 +328,56 @@ export const TurnMinimap = memo(function TurnMinimap({
 
   const registerBar = useCallback((index: number, element: HTMLSpanElement | null) => {
     const springs = springsRef.current
-    const existing = springs.get(index)
-    if (existing) {
-      existing.element = element
+    if (!element) {
+      springs.delete(index)
       return
     }
-    if (!element) return
     const value = dockTarget(pointerYRef.current, element)
     springs.set(index, { element, value, velocity: 0 })
     element.style.transform = `scaleX(${value.toFixed(4)})`
   }, [])
 
   useEffect(() => () => {
-    if (dockFrameRef.current != null) cancelAnimationFrame(dockFrameRef.current)
+    if (dockFrameRef.current == null) return
+    cancelAnimationFrame(dockFrameRef.current)
+    dockFrameRef.current = null
   }, [])
-
-  function syncOverflow(element: HTMLDivElement): void {
-    const top = element.scrollTop > 1
-    const bottom = element.scrollTop + element.clientHeight < element.scrollHeight - 1
-    setOverflow((previous) => previous.top === top && previous.bottom === bottom ? previous : { top, bottom })
-  }
 
   useLayoutEffect(() => {
     const element = rootRef.current
     if (!element) return
-    const sync = () => syncOverflow(element)
-    sync()
-    const observer = new ResizeObserver(sync)
+    let frame: number | null = requestAnimationFrame(() => {
+      frame = null
+      syncRail(element)
+    })
+    const observer = new ResizeObserver((entries) => {
+      if (frame != null) {
+        cancelAnimationFrame(frame)
+        frame = null
+      }
+      const height = entries[0]?.contentRect.height ?? element.clientHeight
+      if (height <= 0) return
+      heightRef.current = height
+      updateRail(element.scrollTop, height)
+    })
     observer.observe(element)
-    return () => observer.disconnect()
-  }, [items.length])
+    return () => {
+      if (frame != null) cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [syncRail, updateRail])
 
   useLayoutEffect(() => {
     if (pendingFocusIndex == null) return
     const target = rootRef.current?.querySelector<HTMLButtonElement>(`[data-turn-index="${pendingFocusIndex}"]`)
     if (!target) return
-    target.focus()
+    target.focus({ preventScroll: true })
     setPendingFocusIndex(null)
-  }, [pendingFocusIndex, virtualRows])
+  }, [end, pendingFocusIndex, start])
 
-  const activeIndex = Math.min(focusIndex, items.length - 1)
-  const tabbableIndex = virtualRows.some((row) => row.index === activeIndex)
-    ? activeIndex
-    : virtualRows[0]?.index ?? activeIndex
+  const activeIndex = Math.min(focusIndex, items.count - 1)
   const focusTarget = focused && activeIndex >= 0 ? activeIndex : null
+  const tabbableIndex = focusTarget ?? (activeIndex >= start && activeIndex < end ? activeIndex : start)
   const hoveredIndex = hoverIndex ?? focusTarget ?? -1
   const docked = hoverIndex != null || focusTarget != null
   const targetIndex = hoverIndex ?? focusTarget
@@ -382,35 +386,55 @@ export const TurnMinimap = memo(function TurnMinimap({
   // pixel, so the movement is the scroll itself. It holds still under the pointer or keyboard focus,
   // where bars sliding away would move the hover target, and while a jump target is pinned.
   const readingPositionRef = useRef<number | null>(null)
-  const followRef = useRef({ trusted: indexTrusted, pinned, interacting: docked })
-  const alignRail = useCallback((position: number, behavior: ScrollBehavior) => {
-    const element = rootRef.current
-    if (!element || element.clientHeight <= 0) return
-    const max = element.scrollHeight - element.clientHeight
-    if (max <= 0) return
-    const top = Math.min(max, Math.max(0, PADDING_Y + position * ITEM_SIZE + BAR_HEIGHT / 2 - element.clientHeight / 2))
-    if (Math.abs(element.scrollTop - top) < 0.5) return
-    if (behavior === 'smooth') element.scrollTo({ top, behavior })
-    else element.scrollTop = top
-  }, [])
+  const followRef = useRef({ trusted: indexTrusted, pinned, interacting: docked, currentIndex })
+  const followFrame = useRef<number | null>(null)
+  const alignRail = useCallback((behavior: ScrollBehavior) => {
+    if (followFrame.current != null) cancelAnimationFrame(followFrame.current)
+    followFrame.current = requestAnimationFrame(() => {
+      followFrame.current = null
+      const { trusted, interacting, pinned, currentIndex } = followRef.current
+      const reading = readingPositionRef.current
+      const position = pinned ? currentIndex : reading != null ? items.indexOfTurn(reading) : -1
+      const element = rootRef.current
+      if (!trusted || interacting || position < 0 || !element) return
+      const height = heightRef.current || element.clientHeight
+      if (height <= 0) return
+      heightRef.current = height
+      const max = trackHeight - height
+      if (max <= 0) return
+      const top = Math.min(max, Math.max(0, PADDING_Y + position * ITEM_SIZE + BAR_HEIGHT / 2 - height / 2))
+      if (Math.abs(element.scrollTop - top) < 0.5) return
+      if (behavior === 'smooth') element.scrollTo({ top, behavior })
+      else {
+        element.scrollTop = top
+        updateRail(top, height)
+      }
+    })
+  }, [items, trackHeight, updateRail])
 
   useLayoutEffect(() => {
-    followRef.current = { trusted: indexTrusted, pinned, interacting: docked }
-  }, [docked, indexTrusted, pinned])
+    followRef.current = { trusted: indexTrusted, pinned, interacting: docked, currentIndex }
+  }, [currentIndex, docked, indexTrusted, pinned])
+
+  useLayoutEffect(() => () => {
+    if (followFrame.current == null) return
+    cancelAnimationFrame(followFrame.current)
+    followFrame.current = null
+  }, [alignRail])
 
   useLayoutEffect(() => subscribeReadingPosition((position) => {
     readingPositionRef.current = position
     const follow = followRef.current
-    if (follow.trusted && !follow.pinned && !follow.interacting) alignRail(position, 'auto')
+    if (follow.trusted && !follow.pinned && !follow.interacting) alignRail('auto')
   }), [alignRail, subscribeReadingPosition])
 
   // A jump, the pointer leaving or new rows are discrete changes: the rail glides there instead.
   useLayoutEffect(() => {
-    if (!indexTrusted || docked) return
+    if (!indexTrusted || docked || followFrame.current != null) return
     const position = pinned ? currentIndex : readingPositionRef.current
     if (position == null || position < 0) return
-    alignRail(position, reduceMotion ? 'auto' : 'smooth')
-  }, [alignRail, currentIndex, docked, indexTrusted, pinned, reduceMotion, rows.length])
+    alignRail(reduceMotion ? 'auto' : 'smooth')
+  }, [alignRail, currentIndex, docked, indexTrusted, pinned, reduceMotion])
 
   useEffect(() => {
     const clearOpen = () => {
@@ -459,6 +483,7 @@ export const TurnMinimap = memo(function TurnMinimap({
     const previous = previousPreviewIndex.current
     previousPreviewIndex.current = previewIndex
     if (
+      reduceMotion ||
       movementSource.current === 'scroll' ||
       !cardOpen ||
       previous == null ||
@@ -471,11 +496,16 @@ export const TurnMinimap = memo(function TurnMinimap({
     setMoving(true)
     const timer = window.setTimeout(() => setMoving(false), CARD_MOVE_MS + 30)
     return () => window.clearTimeout(timer)
-  }, [cardOpen, previewIndex])
+  }, [cardOpen, previewIndex, reduceMotion])
 
-  if (items.length === 0) return null
-  const previewItem = previewIndex == null ? undefined : rows[previewIndex]
-  const mask = `linear-gradient(to bottom, ${overflow.top ? 'transparent' : 'black'} 0, black ${FADE}px, black calc(100% - ${FADE}px), ${overflow.bottom ? 'transparent' : 'black'} 100%)`
+  if (items.count === 0) return null
+  const indexes = Array.from({ length: end - start }, (_, offset) => start + offset)
+  // Keep the keyboard target mounted if the reader moves the rail with the wheel while it is focused.
+  if (focusTarget != null && focusTarget < start) indexes.unshift(focusTarget)
+  if (focusTarget != null && focusTarget >= end) indexes.push(focusTarget)
+  const previewItem = previewIndex != null && previewIndex < items.count ? items.itemAt(previewIndex) : undefined
+  const maxLength = docked ? items.maxLength() : 1
+  const mask = `linear-gradient(to bottom, ${rail.top ? 'transparent' : 'black'} 0, black ${FADE}px, black calc(100% - ${FADE}px), ${rail.bottom ? 'transparent' : 'black'} 100%)`
   const pointerPosition = (clientX: number, clientY: number): number | null => {
     const track = trackRef.current
     if (!track) return null
@@ -486,7 +516,7 @@ export const TurnMinimap = memo(function TurnMinimap({
   const pointerIndex = (clientX: number, clientY: number): number | null => {
     const position = pointerPosition(clientX, clientY)
     if (position == null) return null
-    return Math.min(items.length - 1, Math.max(0, Math.round(position)))
+    return Math.min(items.count - 1, Math.max(0, Math.round(position)))
   }
   const focusRow = (index: number, event: FocusEvent<HTMLButtonElement>): void => {
     setPendingFocusIndex(null)
@@ -499,10 +529,15 @@ export const TurnMinimap = memo(function TurnMinimap({
       ref={rootRef}
       role="navigation"
       aria-label={t('turn.navigation')}
-      className="absolute top-1/2 right-4 z-10 w-8 max-h-3/4 -translate-y-1/2 cursor-pointer overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="absolute top-1/2 right-4 z-10 w-8 max-h-3/4 -translate-y-1/2 cursor-pointer overflow-y-auto [contain:layout_style] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{ maskImage: mask, WebkitMaskImage: mask }}
       onScroll={(event) => {
-        syncOverflow(event.currentTarget)
+        const element = event.currentTarget
+        const height = heightRef.current || element.clientHeight
+        if (height > 0) {
+          heightRef.current = height
+          updateRail(element.scrollTop, height)
+        }
         const pointer = pointerRef.current
         if (!pointer) return
         movementSource.current = 'scroll'
@@ -529,15 +564,14 @@ export const TurnMinimap = memo(function TurnMinimap({
       onClick={(event) => {
         const index = pointerIndex(event.clientX, event.clientY)
         if (index == null) return
-        const item = items[index]
-        if (item) onJump(item.turn)
+        onJump(items.itemAt(index).turn)
       }}
       onKeyDown={(event) => {
         let next = activeIndex
-        if (event.key === 'ArrowDown') next = Math.min(items.length - 1, activeIndex + 1)
+        if (event.key === 'ArrowDown') next = Math.min(items.count - 1, activeIndex + 1)
         else if (event.key === 'ArrowUp') next = Math.max(0, activeIndex - 1)
         else if (event.key === 'Home') next = 0
-        else if (event.key === 'End') next = items.length - 1
+        else if (event.key === 'End') next = items.count - 1
         else return
         event.preventDefault()
         event.stopPropagation()
@@ -545,19 +579,26 @@ export const TurnMinimap = memo(function TurnMinimap({
         setFocused(true)
         setFocusIndex(next)
         setPendingFocusIndex(next)
-        virtualizer.scrollToIndex(next, { align: 'auto' })
+        const element = event.currentTarget
+        const itemTop = PADDING_Y + next * ITEM_SIZE
+        const itemBottom = itemTop + ITEM_SIZE
+        const { scrollTop, clientHeight } = element
+        if (itemTop < scrollTop) element.scrollTop = itemTop
+        else if (itemBottom > scrollTop + clientHeight) element.scrollTop = itemBottom - clientHeight
+        syncRail(element)
       }}
     >
-      <div ref={trackRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualRows.map((virtualRow) => {
-          const index = virtualRow.index
-          const row = rows[index]
-          const width = MIN_WIDTH + Math.sqrt(row.length / maxLength) * (MAX_WIDTH - MIN_WIDTH)
+      <div ref={trackRef} className="relative w-full" style={{ height: trackHeight }}>
+        {indexes.map((index) => {
+          const row = items.itemAt(index)
+          const width = docked
+            ? MIN_WIDTH + Math.sqrt(row.length / maxLength) * (MAX_WIDTH - MIN_WIDTH)
+            : MIN_WIDTH
           return (
             <div
-              key={virtualRow.key}
+              key={row.id}
               className="absolute top-0 left-0 flex w-full justify-end"
-              style={{ height: virtualRow.size, transform: `translateY(${virtualRow.start}px)` }}
+              style={{ height: ITEM_SIZE, transform: `translateY(${PADDING_Y + index * ITEM_SIZE}px)` }}
             >
               <MinimapBar
                 index={index}
@@ -566,7 +607,7 @@ export const TurnMinimap = memo(function TurnMinimap({
                 width={width}
                 hovered={index === hoveredIndex}
                 current={index === currentIndex}
-                visible={visibleIndexes.has(index)}
+                visible={indexTrusted && visibleIds.has(row.id)}
                 docked={docked}
                 tabbable={index === tabbableIndex}
                 registerBar={registerBar}
@@ -584,11 +625,12 @@ export const TurnMinimap = memo(function TurnMinimap({
                 style={{
                   width: MIN_WIDTH,
                   transform: `translateY(${PADDING_Y + previewIndex * ITEM_SIZE}px)`,
-                  transitionDuration: movementSource.current === 'scroll' ? '0ms' : `${CARD_MOVE_MS}ms`
+                  transitionDuration: reduceMotion || movementSource.current === 'scroll' ? '0ms' : `${CARD_MOVE_MS}ms`
                 }}
               />
             </HoverCardTrigger>
             <HoverCardContent
+              className="motion-reduce:animate-none"
               side="left"
               align="center"
               sideOffset={24}

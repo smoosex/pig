@@ -3,8 +3,8 @@
  * Renders the animated `bot-avatars` clover avatar scaled to the 28px hit target
  * (leaving its 1.5x overscan unclipped inside the 40px header) with priority status cues.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BotAvatar } from 'bot-avatars'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BotAvatar, type BotAvatarType } from 'bot-avatars'
 
 import { DEFAULT_BOT_AVATAR, isBotTaskActive } from '../../../../shared/bot'
 import { useT } from '../../hooks/useT'
@@ -18,7 +18,31 @@ import { ShortcutKbd } from '../ShortcutKbd'
 const IDLE_POSE = {} as const
 const SETTLE_MS = 1_500
 
-export function BotOrbButton({
+// `BotAvatar` runs a dependency-less `useLayoutEffect` that reads `clientWidth` and repaints the
+// canvas on every render; isolating primitive props prevents unrelated UI updates from flushing layout.
+const OrbAvatar = memo(function OrbAvatar({
+  type,
+  state,
+  paused
+}: {
+  type: BotAvatarType
+  state: 'default' | 'working'
+  paused: boolean
+}) {
+  return (
+    <BotAvatar
+      type={type}
+      size={22}
+      state={state}
+      paused={paused}
+      pose={paused ? IDLE_POSE : undefined}
+      aria-hidden="true"
+      className="pointer-events-none"
+    />
+  )
+})
+
+export const BotOrbButton = memo(function BotOrbButton({
   registerAnchor = true,
   className
 }: {
@@ -148,15 +172,7 @@ export function BotOrbButton({
             )}
           />
           {/* Animated Bot avatar: 22px body with 1.5x overscan (33px canvas) stays unclipped inside the 40px header */}
-          <BotAvatar
-            type={avatar}
-            size={22}
-            state={avatarState}
-            paused={avatarPaused}
-            pose={avatarPaused ? IDLE_POSE : undefined}
-            aria-hidden="true"
-            className="pointer-events-none"
-          />
+          <OrbAvatar type={avatar} state={avatarState} paused={avatarPaused} />
           {/* Corner status micro-badge */}
           {statusKind !== 'idle' ? (
             <span
@@ -179,4 +195,4 @@ export function BotOrbButton({
       </TooltipContent>
     </Tooltip>
   )
-}
+})

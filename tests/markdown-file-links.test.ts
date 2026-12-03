@@ -276,17 +276,19 @@ async function runDomFixture(): Promise<void> {
   const { FileMentionChip, FileMentionProvider } = await import('../src/renderer/src/components/FileMentionChip')
   const { Answer } = await import('../src/renderer/src/components/turn/TurnMessages')
   const { useSessionsStore } = await import('../src/renderer/src/stores/sessions')
+  const { emptyRuntime } = await import('../src/renderer/src/stores/sessions/runtime')
   const { useFilesStore } = await import('../src/renderer/src/stores/files')
   const { useFileChangesStore } = await import('../src/renderer/src/stores/file-changes')
   const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
 
   const projectCwd = '/Users/smoose/Documents/小说/故人西来'
+  const runtime = { ...emptyRuntime(), leafId: 'leaf-1' }
   useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
   const realOpenFileTab = useSessionsStore.getState().openFileTab
   useSessionsStore.setState({
     projects: [{ cwd: projectCwd, name: '故人西来', sessions: [], worktrees: [] }],
     openTabs: [{ id: 's1', cwd: projectCwd, title: '故人西来', kind: 'project', loadState: 'ready' }],
-    runtime: { s1: { leafId: 'leaf-1', isStreaming: false } as never },
+    runtime: { s1: runtime },
     openFileTab: async (cwd: string, path: string, options?: { preview?: boolean }) => {
       openedTabs.push({ cwd, path, preview: options?.preview })
       await realOpenFileTab(cwd, path, options)
@@ -295,7 +297,9 @@ async function runDomFixture(): Promise<void> {
   useFileChangesStore.setState({
     bySession: {
       s1: {
-        leafId: 'leaf-1',
+        leafId: runtime.leafId,
+        instanceId: runtime.instanceId,
+        branchRequest: runtime.branchRequest,
         summary: {
           leafId: 'leaf-1',
           files: [
@@ -375,6 +379,11 @@ async function runDomFixture(): Promise<void> {
     // External https link keeps target="_blank".
     assert.equal(links[4]?.getAttribute('target'), '_blank')
     assert.equal(links[0]?.getAttribute('target'), null)
+    assert.equal(
+      document.body.querySelector('[data-slot="hover-card-trigger"]'),
+      null,
+      'idle file references do not mount Radix HoverCard primitives before hover'
+    )
 
     // Hovering 《两口井》 opens the hover card with path, line count, and session edit stats (+371 -2).
     await act(async () => {
@@ -389,11 +398,12 @@ async function runDomFixture(): Promise<void> {
     assert.ok(card.textContent?.includes('+371'))
     assert.ok(card.textContent?.includes('−2'))
 
-    // Clicking 《两口井》 opens it in a workspace preview file tab.
+    // Clicking 《两口井》 opens it in a workspace preview file tab and unmounts the hover card.
     await act(async () => {
       links[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
       await new Promise((resolve) => setTimeout(resolve, 10))
     })
+    assert.equal(document.body.querySelector('[data-slot="hover-card-content"]'), null)
     assert.deepEqual(openedTabs, [{ cwd: projectCwd, path: '正文/002-卷一-第二章-两口井.md', preview: true }])
     assert.equal(useSessionsStore.getState().openTabs.filter((t) => t.kind === 'file').length, 1)
 

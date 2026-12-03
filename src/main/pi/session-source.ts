@@ -4,10 +4,8 @@
  * Live and draft sessions read the SDK manager they already hold. An opened JSONL session reads its
  * file through the byte-level index instead, which is why opening one no longer parses it whole.
  */
-import { statSync } from 'node:fs'
 import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
 import {
-  indexSessionFile,
   readAllEntries,
   readBranchEntries,
   readEntryById,
@@ -18,9 +16,10 @@ import {
   turnRowsOf,
   turnSummaries,
   SUMMARY_BYTES_CAP,
+  type SessionFileEntry,
   type SessionFileIndex
 } from './session-jsonl'
-import type { SessionEntry as SdkEntry } from '@earendil-works/pi-coding-agent'
+import { readSessionHistory } from './session-history'
 import type { SessionFileSession } from './session-state'
 import {
   displayTurnsFromEntries,
@@ -32,9 +31,9 @@ import type { DisplayTurn, DisplayTurnsResult, SessionWindowUpdate, TurnSummary 
 /** Turns a freshly opened session starts with: the tail is what a reader looks at first. */
 export const WINDOW_TURNS = 60
 
-/** The tail read starts from a slice of the file and grows only if it holds too few turns. */
-const TAIL_MIN_BYTES = 1024 * 1024
-const TAIL_MAX_BYTES = 64 * 1024 * 1024
+const OPENING_TURNS = 20
+const INITIAL_TAIL_BYTES = 1024 * 1024
+const indexSummaries = new WeakMap<SessionFileIndex, TurnSummary[]>()
 
 /**
  * Reading a tail needs no index, so this is all opening pays: the last turns are scanned and parsed
@@ -44,13 +43,13 @@ const TAIL_MAX_BYTES = 64 * 1024 * 1024
 export function openTail(
   sessionId: string,
   path: string
-): { entries: SdkEntry[]; display: DisplayTurnsResult } {
-  const size = statSync(path).size
-  const bytes = Math.min(TAIL_MAX_BYTES, Math.max(TAIL_MIN_BYTES, Math.ceil(size / 16)))
-  const tail = readTailWindow(path, { bytes, minTurns: WINDOW_TURNS })
+): { rows: SessionFileEntry[]; display: DisplayTurnsResult } {
+  const tail = readTailWindow(path, { bytes: INITIAL_TAIL_BYTES, minTurns: OPENING_TURNS })
   const turns = displayTurnsFromEntries(sessionId, tail.entries)
+  // Keep row offsets for pre-index image lookups without cloning the raw message or tool payloads.
+  const parsed = new Set(tail.entries.map((entry) => entry.id))
   return {
-    entries: tail.entries,
+    rows: tail.rows.filter((row) => parsed.has(row.id)),
     display: {
       leafId: tail.leafId,
       turns,
@@ -68,17 +67,22 @@ export function openTail(
 export function sessionIndex(session: SessionFileSession): Promise<SessionFileIndex> {
   if (session.index) return Promise.resolve(session.index)
   if (!session.indexing) {
-    const building = Promise.resolve()
-      .then(() => indexSessionFile(session.path))
-      .then((index) => {
-        // A write that landed mid-scan nulled indexing: the index below predates it, so only the
-        // scan this session still waits on may hang it back.
-        if (session.indexing === building) session.index = index
+    const building = readSessionHistory('index', { path: session.path }, session.history.signal)
+      .then(({ index, summary }) => {
+        session.history.signal.throwIfAborted()
+        // A label or rename can land while the worker scans. Keep waiting for the current index.
+        if (session.indexing !== building) return sessionIndex(session)
+        if (index.sessionId !== session.sessionId || (index.cwd || process.cwd()) !== session.cwd) {
+          throw new Error('Session file changed while reading')
+        }
+        indexSummaries.set(index, summary)
+        session.index = index
         return index
       })
       // A failed scan is not a permanent verdict: keep the failure visible but let a later read retry.
       .catch((error: unknown) => {
-        if (session.indexing === building) session.indexing = null
+        if (session.indexing !== building && !session.history.signal.aborted) return sessionIndex(session)
+        session.indexing = null
         throw error
       })
     session.indexing = building
@@ -88,6 +92,9 @@ export function sessionIndex(session: SessionFileSession): Promise<SessionFileIn
 
 export interface SessionSource {
   sessionId: string
+  /** Byte ranges for file-change aggregation in the history worker. */
+  fileChangeRows?: { path: string; branch: SessionFileEntry[]; turnStarts: number[] }
+  historySignal?: AbortSignal
   leafId(): string | null
   /** The entries of the current branch, oldest first. */
   branch(): SessionEntry[]
@@ -239,9 +246,11 @@ export function managerSourceBeforeLeaf(
   return buildManagerSource(sessionManager, baseLeafId, branch.slice(0, index + 1))
 }
 
-export function fileSource(index: SessionFileIndex): SessionSource {
+export function fileSource(index: SessionFileIndex, historySignal?: AbortSignal): SessionSource {
   return {
     sessionId: index.sessionId,
+    fileChangeRows: { path: index.path, branch: index.branch, turnStarts: index.turnStarts },
+    historySignal,
     leafId: () => index.leafId,
     branch: () => readBranchEntries(index),
     branchIds: () => index.branch.map((row) => row.id),
@@ -250,7 +259,7 @@ export function fileSource(index: SessionFileIndex): SessionSource {
     entryById: (id) => readEntryById(index, id),
     turnCount: () => index.turnStarts.length,
     turnWindow: (from, count) => turnEntries(index, from, count),
-    turnSummaries: () => turnSummaries(index),
+    turnSummaries: () => indexSummaries.get(index) ?? turnSummaries(index),
     // One disclosure reads one turn's lines: the rest of the branch stays on disk.
     turnMessages: (turnId) => {
       const rows = turnRowsOf(index, turnId)

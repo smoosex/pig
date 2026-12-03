@@ -384,23 +384,20 @@ export const createCatalogSlice: SessionSlice<
 
     forgetAgentProject: (cwd, removedCwds) => {
       const project = get().projects.find((item) => item.cwd === cwd)
-      for (const worktreeCwd of new Set([
+      const cwds = new Set([
         cwd,
         ...removedCwds,
         ...(project?.worktrees ?? []).map((worktree) => worktree.cwd)
-      ])) {
+      ])
+      for (const worktreeCwd of cwds) {
         useDiffStore.getState().forgetWorktree(worktreeCwd)
         useFilesStore.getState().forgetWorktree(worktreeCwd)
       }
       projectMembershipVersion++
       // The worktrees this drops may be what a restore or a switch is still heading for.
       get().invalidateSelection()
+      get().cancelPendingOpens({ cwds })
       set((s) => {
-        const cwds = new Set([
-          cwd,
-          ...removedCwds,
-          ...(project?.worktrees ?? []).map((worktree) => worktree.cwd)
-        ])
         const expandedProjects = { ...s.expandedProjects }
         const expandedWorktrees = { ...s.expandedWorktrees }
         delete expandedProjects[cwd]
@@ -527,6 +524,7 @@ export const createCatalogSlice: SessionSlice<
         && !get().openTabs.some((tab) => targets.has(tab.cwd))
         && !targets.has(get().currentProjectCwd ?? '')) return
       get().invalidateSelection()
+      get().cancelPendingOpens({ cwds: targets })
       for (const cwd of targets) useDiffStore.getState().forgetWorktree(cwd)
       for (const [projectCwd, worktreeCwd] of revealedWorktreeByProject) {
         if (targets.has(worktreeCwd)) revealedWorktreeByProject.delete(projectCwd)
@@ -552,6 +550,7 @@ export const createCatalogSlice: SessionSlice<
       await api.deleteChat(cwd)
       useFilesStore.getState().forgetWorktree(cwd)
       chatMembershipVersion++
+      get().cancelPendingOpens({ cwds: [cwd] })
       const closedIds = new Set([
         ...get().openTabs.filter((tab) => tab.kind === 'chat' && tab.cwd === cwd).map((tab) => tab.id),
         ...get().chats.filter((chat) => chat.cwd === cwd).flatMap((chat) => chat.sessions.map((meta) => meta.id))
@@ -569,6 +568,7 @@ export const createCatalogSlice: SessionSlice<
       await api.deleteSession(meta.id, meta.path, meta.cwd)
       projectMembershipVersion++
       chatMembershipVersion++
+      get().cancelPendingOpens({ sessionId: meta.id, path: meta.path })
       const deletedChatTab = get().openTabs.some((tab) => tab.id === meta.id && tab.kind === 'chat') ||
         get().chats.some((chat) => chat.sessions.some((session) => session.id === meta.id))
 

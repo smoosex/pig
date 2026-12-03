@@ -2,7 +2,7 @@ import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { translate } from '../src/shared/i18n'
 import type { Turn } from '../src/renderer/src/chat/turns'
-import { summaryMinimapItem, turnMinimapItem } from '../src/renderer/src/chat/minimap'
+import { summaryMinimapItem, turnMinimapItem, type MinimapItems } from '../src/renderer/src/chat/minimap'
 import { runSelf } from './helpers/subprocess.ts'
 
 /** The labels this file spells out are the Chinese ones, so the translator is pinned to zh-CN. */
@@ -14,6 +14,19 @@ async function fixture(): Promise<void> {
   GlobalRegistrator.register({ url: 'http://localhost' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.assign(window, { api: { supportsGlass: false } })
+  const matchMedia = window.matchMedia.bind(window)
+  window.matchMedia = (query) => {
+    const media = matchMedia(query)
+    if (query === '(prefers-reduced-motion)') Object.defineProperty(media, 'matches', { value: true })
+    return media
+  }
+  const matches = HTMLElement.prototype.matches
+  Object.defineProperty(HTMLElement.prototype, 'matches', {
+    configurable: true,
+    value(this: HTMLElement, selector: string) {
+      return selector === ':focus-visible' ? this === document.activeElement : matches.call(this, selector)
+    }
+  })
   class ResizeObserverStub {
     observe() {}
     unobserve() {}
@@ -59,12 +72,18 @@ async function fixture(): Promise<void> {
     id: String(index), process: [], answer: [], startedAt: 0, endedAt: 1, streaming: false, waitingForModel: false, ...item
   }))
   // A row the renderer never loaded keeps its bar through the summary alone.
-  const items = [
+  const mapped = [
     ...turns.map((turn, index) => turnMinimapItem(turn, index, t)),
     summaryMinimapItem({ id: 'older', bytes: 20, hasImages: true }, 3, t)
   ]
+  const items: MinimapItems = {
+    count: mapped.length,
+    itemAt: (index) => mapped[index],
+    indexOfTurn: (turn) => turn,
+    maxLength: () => 20
+  }
   const jumps: number[] = []
-  const renderMinimap = (nextItems: typeof items) => createElement(
+  const renderMinimap = (nextItems: MinimapItems) => createElement(
     MessageScrollerProvider,
     null,
     createElement(TurnMinimap, {
@@ -89,6 +108,7 @@ async function fixture(): Promise<void> {
   try {
     await act(async () => { root.render(renderMinimap(items)) })
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')]
+    const navigation = container.querySelector('[role="navigation"]')!
     assert.equal(buttons.length, 4)
     assert.equal(buttons[0].getAttribute('aria-label'), '第 1 轮：第一条问题')
     assert.equal(buttons[1].getAttribute('aria-label'), '第 2 轮：图片消息')
@@ -96,6 +116,17 @@ async function fixture(): Promise<void> {
     // A row that was never loaded still gets a bar, labelled from the summary alone.
     assert.equal(buttons[3].getAttribute('aria-label'), '第 4 轮：图片消息')
     assert.equal(buttons.filter((button) => button.tabIndex === 0).length, 1)
+    await act(async () => {
+      navigation.dispatchEvent(new PointerEvent('pointermove', { clientX: 1, clientY: 29, bubbles: true }))
+    })
+    const previewAnchor = navigation.querySelector<HTMLElement>('[data-slot="hover-card-trigger"]')
+    assert.equal(previewAnchor?.style.transform, 'translateY(28px)')
+    assert.equal(previewAnchor?.style.transitionDuration, '0ms', 'reduced motion skips preview movement')
+    await act(async () => { await Bun.sleep(70) })
+    assert.match(document.querySelector('[data-slot="hover-card-content"]')?.textContent ?? '', /预览问题.*预览回答/)
+    await act(async () => {
+      navigation.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+    })
     await act(async () => {
       buttons[0].focus()
       buttons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -112,14 +143,47 @@ async function fixture(): Promise<void> {
     assert.equal(document.activeElement, buttons[0])
     await act(async () => { buttons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })) })
     assert.equal(document.activeElement, buttons[0])
-    const navigation = container.querySelector('[role="navigation"]')!
     await act(async () => { navigation.dispatchEvent(new MouseEvent('click', { clientY: 29, bubbles: true })) })
     assert.deepEqual(jumps, [1, 2])
     await act(async () => { buttons[2].focus() })
-    await act(async () => { root.render(renderMinimap(items.slice(0, 1))) })
+    await act(async () => { root.render(renderMinimap({ ...items, count: 1 })) })
     assert.equal(container.querySelector<HTMLButtonElement>('button')?.tabIndex, 0)
-    await act(async () => { root.render(renderMinimap([])) })
+    await act(async () => { root.render(renderMinimap({ ...items, count: 0 })) })
     assert.equal(container.childElementCount, 0)
+
+    await act(async () => { root.render(null) })
+    const readIndexes = new Set<number>()
+    let scaleReads = 0
+    const long: MinimapItems = {
+      count: 20000,
+      indexOfTurn: (turn) => turn,
+      itemAt(index) {
+        readIndexes.add(index)
+        return summaryMinimapItem({ id: `long-${index}`, bytes: 20, hasImages: false }, index, t)
+      },
+      maxLength() { scaleReads++; return 20 }
+    }
+    await act(async () => { root.render(renderMinimap(long)) })
+    assert.ok(
+      readIndexes.size > 0 && readIndexes.size < 40,
+      `opening projects a viewport of 20,000 turns, saw ${readIndexes.size} distinct rows`
+    )
+    assert.equal(scaleReads, 0, 'opening the pane does not scan the branch weight scale')
+    const first = container.querySelector<HTMLButtonElement>('button')!
+    await act(async () => {
+      first.focus()
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+    })
+    assert.equal((document.activeElement as HTMLElement).dataset.turnIndex, '19999', 'End reaches the final virtual bar')
+    const finalBar = document.activeElement as HTMLButtonElement
+    const longNavigation = container.querySelector<HTMLElement>('[role="navigation"]')!
+    await act(async () => {
+      longNavigation.scrollTop = 0
+      longNavigation.dispatchEvent(new Event('scroll'))
+    })
+    assert.equal(document.activeElement, finalBar, 'moving the window past its focused bar keeps the keyboard target')
+    await act(async () => { (document.activeElement as HTMLButtonElement).click() })
+    assert.equal(jumps.at(-1), 19999, 'the final virtual bar jumps to its branch turn')
   } finally {
     await act(async () => { root.unmount() })
     container.remove()

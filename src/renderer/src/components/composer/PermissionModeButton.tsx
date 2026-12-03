@@ -22,37 +22,69 @@ export function PermissionModeButton({ sessionId }: { sessionId: string | null }
   const [permissionError, setPermissionError] = useState<string | null>(null)
   const [sandboxError, setSandboxError] = useState<string | null>(null)
   const revision = useRef(0)
+  const loadedSessionId = useRef<string | null>(null)
 
   useEffect(() => {
-    setPermission(null)
-    setSandbox(null)
-    setPermissionError(null)
-    setSandboxError(null)
-    if (!sessionId) return
-    let current = true
-    const load = () => {
-      const request = ++revision.current
-      // A notification invalidates both snapshots, but failure of one read must not hide the other.
+    const switchedSession = loadedSessionId.current !== sessionId
+    loadedSessionId.current = sessionId
+    if (!sessionId) {
       setPermission(null)
       setSandbox(null)
       setPermissionError(null)
       setSandboxError(null)
+      return
+    }
+    if (switchedSession) {
+      setPermission(null)
+      setSandbox(null)
+      setPermissionError(null)
+      setSandboxError(null)
+    }
+    let current = true
+    const load = (invalidate: boolean) => {
+      const request = ++revision.current
+      if (invalidate) {
+        // A notification invalidates both snapshots, but failure of one read must not hide the other.
+        setPermission(null)
+        setSandbox(null)
+        setPermissionError(null)
+        setSandboxError(null)
+      }
       const failed = (failure: unknown, kind: 'permission' | 'sandbox') => {
         if (!current || request !== revision.current) return
         const message = failureMessage(failure)
-        if (kind === 'permission') setPermissionError(message)
-        else setSandboxError(message)
+        if (kind === 'permission') {
+          setPermission(null)
+          setPermissionError(message)
+        } else {
+          setSandbox(null)
+          setSandboxError(message)
+        }
         toast.error(message)
       }
       void api.permissions.getSessionPermission(sessionId).then(
-        (next) => { if (current && request === revision.current) setPermission(next) },
+        (next) => {
+          if (!current || request !== revision.current) return
+          setPermissionError(null)
+          setPermission((prev) =>
+            prev && prev.mode === next.mode && prev.overridden === next.overridden ? prev : next
+          )
+        },
         (failure: unknown) => failed(failure, 'permission'))
       void api.permissions.getPermissions().then(
-        (snapshot) => { if (current && request === revision.current) setSandbox(snapshot.sandbox) },
+        (snapshot) => {
+          if (!current || request !== revision.current) return
+          setSandboxError(null)
+          const next = snapshot.sandbox
+          setSandbox((prev) =>
+            prev && prev.state === next.state && prev.detail === next.detail ? prev : next
+          )
+        },
         (failure: unknown) => failed(failure, 'sandbox'))
     }
-    load()
-    const unsubscribe = api.permissions.onPermissionsChanged(load)
+    // Activity reactivation replays effects for the same session: refresh quietly without flashing the icon.
+    load(switchedSession)
+    const unsubscribe = api.permissions.onPermissionsChanged(() => load(true))
     return () => { current = false; revision.current++; unsubscribe() }
   }, [sessionId])
 

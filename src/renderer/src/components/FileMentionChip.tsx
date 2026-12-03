@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import type { Components } from 'react-markdown'
 import { Check, Copy, Folder } from 'lucide-react'
 import { toast } from 'sonner'
@@ -125,11 +125,9 @@ function FileHoverEdits({
 }) {
   const t = useT()
   const { cwd, sessionId } = useContext(FileMentionContext)
-  const sessionFiles = useSessionFileChanges(sessionId)?.summary?.files
-  const edits =
-    editsRelativePath && (!cwd || editsCwd === cwd)
-      ? sessionFiles?.find((file) => file.relativePath === editsRelativePath)
-      : undefined
+  const matchesSession = editsRelativePath && (!cwd || editsCwd === cwd)
+  const sessionFiles = useSessionFileChanges(matchesSession ? sessionId : null)?.files
+  const edits = sessionFiles?.find((file) => file.relativePath === editsRelativePath)
   if (!edits) return null
   return (
     <p className="flex gap-1.5 text-xs text-muted-foreground">
@@ -139,59 +137,64 @@ function FileHoverEdits({
   )
 }
 
-function FileHoverCard({
+const HOVER_OPEN_DELAY = 300
+const HOVER_CLOSE_DELAY = 100
+
+type AnchorRect = { top: number; left: number; width: number; height: number }
+
+type HoverTriggerProps = {
+  ref: (element: HTMLElement | null) => void
+  onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => void
+  onPointerLeave: () => void
+  onFocus: () => void
+  onBlur: () => void
+}
+
+function MountedFileHoverCard({
+  anchor,
   displayPath,
   line,
   editsCwd,
   editsRelativePath,
   canLoad,
-  loadInfo,
-  children
+  state,
+  onEnterContent,
+  onLeaveContent,
+  onDismiss
 }: {
+  anchor: AnchorRect
   displayPath: string
   line?: number | null
   editsCwd: string | null
   editsRelativePath: string | null
   canLoad: boolean
-  loadInfo: () => Promise<FileMentionInfo>
-  children: (controls: {
-    missing: boolean
-    readyInfo: FileMentionInfo | null
-    dismiss: () => void
-  }) => ReactNode
+  state: InfoState
+  onEnterContent: () => void
+  onLeaveContent: () => void
+  onDismiss: () => void
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
-  const [state, setState] = useState<InfoState>({ status: 'loading' })
   const [copied, setCopied] = useState(false)
-  const request = useRef(0)
-
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next)
-    setCopied(false)
-    // Closing or reopening supersedes the read in flight, so a slow answer cannot overwrite a newer one.
-    const id = ++request.current
-    if (!next || !canLoad) return
-    setState({ status: 'loading' })
-    loadInfo().then(
-      (info) => {
-        if (request.current === id) setState({ status: 'ready', info })
-      },
-      (error: unknown) => {
-        if (request.current === id) setState({ status: 'error', message: failureMessage(error) })
-      }
-    )
-  }
-
-  const dismiss = () => {
-    request.current++
-    setOpen(false)
-  }
-
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const readyInfo = state.status === 'ready' ? state.info : null
-  const missing = readyInfo?.kind === 'missing'
   const absolutePath = readyInfo && readyInfo.kind !== 'missing' ? readyInfo.absolutePath : displayPath
   const { directory, name } = splitPath(absolutePath)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onDismiss()
+    }
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && contentRef.current?.contains(event.target)) return
+      onDismiss()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [onDismiss])
 
   const copy = async () => {
     await navigator.clipboard.writeText(absolutePath)
@@ -199,13 +202,22 @@ function FileHoverCard({
   }
 
   return (
-    <HoverCard open={open} openDelay={300} closeDelay={100} onOpenChange={handleOpenChange}>
-      <HoverCardTrigger asChild>{children({ missing, readyInfo, dismiss })}</HoverCardTrigger>
+    <HoverCard open>
+      <HoverCardTrigger asChild>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none fixed"
+          style={{ top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height }}
+        />
+      </HoverCardTrigger>
       <HoverCardContent
+        ref={contentRef}
         side="top"
         align="start"
         collisionPadding={12}
         className="flex w-auto max-w-[min(28rem,calc(100vw-2rem))] min-w-56 flex-col gap-1.5 rounded-xl p-3"
+        onPointerEnter={onEnterContent}
+        onPointerLeave={onLeaveContent}
       >
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
           {readyInfo?.kind === 'directory' ? (
@@ -229,9 +241,134 @@ function FileHoverCard({
           </Button>
         </div>
         <FileMentionFacts state={state} hasCwd={canLoad} />
-        {open ? <FileHoverEdits editsCwd={editsCwd} editsRelativePath={editsRelativePath} /> : null}
+        <FileHoverEdits editsCwd={editsCwd} editsRelativePath={editsRelativePath} />
       </HoverCardContent>
     </HoverCard>
+  )
+}
+
+/**
+ * Mounts the Radix HoverCard only after the trigger is hovered/focused for the open delay, so a
+ * transcript with dozens of file references pays zero popover setup on initial paint while keeping
+ * the trigger DOM node and focus stable.
+ */
+function FileHoverCard({
+  displayPath,
+  line,
+  editsCwd,
+  editsRelativePath,
+  canLoad,
+  loadInfo,
+  children
+}: {
+  displayPath: string
+  line?: number | null
+  editsCwd: string | null
+  editsRelativePath: string | null
+  canLoad: boolean
+  loadInfo: () => Promise<FileMentionInfo>
+  children: (controls: {
+    missing: boolean
+    readyInfo: FileMentionInfo | null
+    dismiss: () => void
+    triggerProps: HoverTriggerProps
+  }) => ReactNode
+}) {
+  const [anchor, setAnchor] = useState<AnchorRect | null>(null)
+  const [state, setState] = useState<InfoState | null>(null)
+  const triggerEl = useRef<HTMLElement | null>(null)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const request = useRef(0)
+
+  const clearTimers = () => {
+    if (openTimer.current !== null) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
+    if (closeTimer.current !== null) {
+      clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }
+
+  useEffect(() => clearTimers, [])
+
+  const openCard = () => {
+    const rect = triggerEl.current?.getBoundingClientRect()
+    setAnchor(rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : { top: 0, left: 0, width: 0, height: 0 })
+    const id = ++request.current
+    if (!canLoad) return
+    setState({ status: 'loading' })
+    loadInfo().then(
+      (info) => {
+        if (request.current === id) setState({ status: 'ready', info })
+      },
+      (error: unknown) => {
+        if (request.current === id) setState({ status: 'error', message: failureMessage(error) })
+      }
+    )
+  }
+
+  const scheduleOpen = () => {
+    clearTimers()
+    if (anchor) return
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null
+      openCard()
+    }, HOVER_OPEN_DELAY)
+  }
+
+  const scheduleClose = () => {
+    if (openTimer.current !== null) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
+    if (!anchor || closeTimer.current !== null) return
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null
+      request.current++
+      setAnchor(null)
+    }, HOVER_CLOSE_DELAY)
+  }
+
+  const dismiss = () => {
+    clearTimers()
+    request.current++
+    setAnchor(null)
+  }
+
+  const readyInfo = state?.status === 'ready' ? state.info : null
+  const missing = readyInfo?.kind === 'missing'
+  const triggerProps: HoverTriggerProps = {
+    ref: (element) => { triggerEl.current = element },
+    onPointerEnter: (event) => {
+      if (event.pointerType === 'touch') return
+      scheduleOpen()
+    },
+    onPointerLeave: scheduleClose,
+    onFocus: scheduleOpen,
+    onBlur: scheduleClose
+  }
+
+  return (
+    <>
+      {children({ missing, readyInfo, dismiss, triggerProps })}
+      {anchor ? (
+        <MountedFileHoverCard
+          anchor={anchor}
+          displayPath={displayPath}
+          line={line}
+          editsCwd={editsCwd}
+          editsRelativePath={editsRelativePath}
+          canLoad={canLoad}
+          state={state ?? { status: 'loading' }}
+          onEnterContent={clearTimers}
+          onLeaveContent={scheduleClose}
+          onDismiss={dismiss}
+        />
+      ) : null}
+    </>
   )
 }
 
@@ -270,8 +407,9 @@ export function FileMentionChip({ path, opensFile = false, className }: { path: 
           : api.fileMentionInfo(cwd!, path)
       }
     >
-      {({ missing, dismiss }) => (
+      {({ missing, dismiss, triggerProps }) => (
         <Button
+          {...triggerProps}
           type="button"
           variant="secondary"
           size="xs"
@@ -317,6 +455,7 @@ function InteractiveFileReference({
   children: (handlers: {
     onClick: (event: MouseEvent<HTMLAnchorElement>) => void
     onAuxClick: (event: MouseEvent<HTMLAnchorElement>) => void
+    triggerProps: HoverTriggerProps
   }) => ReactNode
 }) {
   const t = useT()
@@ -376,8 +515,9 @@ function InteractiveFileReference({
       canLoad={true}
       loadInfo={loadInfo}
     >
-      {({ readyInfo, dismiss }) =>
+      {({ readyInfo, dismiss, triggerProps }) =>
         children({
+          triggerProps,
           onAuxClick: (event) => event.preventDefault(),
           onClick: (event) => {
             event.preventDefault()
@@ -467,8 +607,9 @@ export const MarkdownFileLink: NonNullable<Components['a']> = function MarkdownF
 
   return (
     <InteractiveFileReference target={parsed} resetKey={href}>
-      {({ onClick, onAuxClick }) => (
+      {({ onClick, onAuxClick, triggerProps }) => (
         <a
+          {...triggerProps}
           id={id}
           href={href}
           draggable={false}
@@ -571,8 +712,9 @@ export function MarkdownInlineCode({ text, children }: { text: string; children:
 
   return (
     <InteractiveFileReference target={target} resetKey={text}>
-      {({ onClick, onAuxClick }) => (
+      {({ onClick, onAuxClick, triggerProps }) => (
         <a
+          {...triggerProps}
           href={`#${encodeURIComponent(target.path)}`}
           draggable={false}
           data-file-code={target.path}

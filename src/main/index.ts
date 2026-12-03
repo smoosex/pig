@@ -19,6 +19,7 @@ import { loadPigSettings } from './pig-settings'
 import { applyShortcutOverrides } from './shortcuts'
 import { forwardSessionNames } from './session-names'
 import { closeSessionsForCwd, disposeAll } from './pi/session-registry'
+import { prewarmSessionHistory } from './pi/session-history'
 import { removeProjectSessions } from './pi/session-removal'
 import { startModelRuntime } from './pi/model-settings'
 import { startModelCatalog } from './pi/model-catalog'
@@ -98,6 +99,7 @@ app.whenReady().then(async () => {
   await duringStartup(startupScreen.ready)
   startup.window.show()
   await duringStartup(shellEnvironment)
+  prewarmSessionHistory()
 
   handleSessionImages()
   handleMcpIcons()

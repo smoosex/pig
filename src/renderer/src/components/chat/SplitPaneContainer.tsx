@@ -510,7 +510,7 @@ function PaneFrame({
     exit="exit"
     inert={retainedHidden || collapsing || !present || undefined}
     aria-hidden={retainedHidden || collapsing || !present || undefined}
-    className={cn('absolute min-h-0 min-w-0 overflow-hidden transition-[background-color,border-color] duration-200 motion-reduce:transition-none',
+    className={cn('absolute min-h-0 min-w-0 overflow-hidden [contain:layout_style] transition-[background-color,border-color] duration-200 motion-reduce:transition-none',
       retainedHidden && 'hidden',
       split && 'rounded-lg border border-border/60 bg-glass-pane-background bg-(image:--glass-pane-sheen) shadow-glass-pane solid:bg-card solid:bg-none solid:shadow-md')}>
     <div className="absolute top-0 left-0 h-full w-full" style={clip ? {

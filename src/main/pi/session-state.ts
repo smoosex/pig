@@ -1,7 +1,8 @@
-import type { AgentSession, SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
+import type { AgentSession, SessionManager } from '@earendil-works/pi-coding-agent'
 import type { BrowserWindow } from 'electron'
 import type { SessionTokenStats, SessionTreeRow, SessionTreeView, ThinkingLevel } from '../../shared/api'
-import type { SessionFileIndex } from './session-jsonl'
+import type { SessionFileEntry, SessionFileIndex } from './session-jsonl'
+import type { openTail } from './session-source'
 import type { SessionCapability } from '../../shared/session-capabilities'
 
 export interface LiveSession {
@@ -34,6 +35,8 @@ export interface MemorySession extends PendingBase {
 export interface SessionFileSession extends PendingBase {
   kind: 'file'
   path: string
+  history: AbortController
+  openingTail?: Promise<ReturnType<typeof openTail>>
   /**
    * The branch index, built after the first paint rather than before it: opening reads only the
    * tail, and everything that needs every line waits for this one promise.
@@ -41,7 +44,7 @@ export interface SessionFileSession extends PendingBase {
   index: SessionFileIndex | null
   indexing: Promise<SessionFileIndex> | null
   /** The tail entries, so an image in the first painted window resolves before the index exists. */
-  tailById: Map<string, SessionEntry> | null
+  tailById: Map<string, SessionFileEntry> | null
   /** Turns that tail window held: the branch index uses it to place the window it already handed out. */
   tailTurns: number
   /** Scans that were started for this file, so a file that keeps failing is not scanned on every read. */

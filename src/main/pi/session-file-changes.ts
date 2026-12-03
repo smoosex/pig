@@ -87,6 +87,14 @@ function append(files: Map<string, SessionFileChange>, path: string, op: FileCha
 
 /** Entries must be the current branch in chronological order, not all session-tree entries. */
 export function summarizeSessionFileChanges(entries: readonly SessionEntry[], cwd: string): SessionFileChanges {
+  const owners = displayTurnOwners([...entries])
+  return summarizeFileChangeEvidence(entries, cwd, owners, new Set(owners.values()))
+}
+
+/** Aggregates only tool calls, results and custom records when a file index already knows the owners. */
+export function summarizeFileChangeEvidence(
+  entries: Iterable<SessionEntry>, cwd: string, owners: ReadonlyMap<string, string>, turnIds: Iterable<string>
+): SessionFileChanges {
   const files = new Map<string, SessionFileChange>()
   const turns = new Map<string, Map<string, SessionFileChange>>()
   const calls = new Map<string, { name: string; arguments: unknown; turnId: string | undefined; recorded: Set<string> }>()
@@ -98,15 +106,15 @@ export function summarizeSessionFileChanges(entries: readonly SessionEntry[], cw
     const op = operation(id, name, details)
     const content = object(args)?.content
     if (name === 'write' && op.unknown && !op.patch && !op.diff && typeof content === 'string') {
-      if (content) Object.assign(op, { patch: writtenPatch(path, content) }, counts(writtenPatch(path, content)))
-      else Object.assign(op, { added: 0, removed: 0, unknown: false })
+      if (content) {
+        const patch = writtenPatch(path, content)
+        Object.assign(op, { patch }, counts(patch))
+      } else Object.assign(op, { added: 0, removed: 0, unknown: false })
     }
     append(files, absolute, op)
     if (owner !== undefined) append(turns.get(owner)!, absolute, op)
   }
-  // Turn ids must be the ones the conversation renders, so a `!cmd` group or a leading group owns its own edits.
-  const owners = displayTurnOwners([...entries])
-  for (const id of new Set(owners.values())) turns.set(id, new Map())
+  for (const id of turnIds) turns.set(id, new Map())
   for (const entry of entries) {
     if (entry.type === 'custom' && entry.customType === FILE_CHANGE_ENTRY) {
       const data = readFileChangeRecord(entry.data)

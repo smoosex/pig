@@ -386,7 +386,7 @@ async function fixture(scenario: string): Promise<void> {
       assert.ok(group.classList.contains('solid:border-input/30'))
       assert.ok(group.classList.contains('focus-visible:ring-0'))
       assert.ok(!group.className.includes('bg-(image:'))
-      assert.ok(group.classList.contains('has-disabled:opacity-100'))
+      assert.ok(!group.classList.contains('has-disabled:opacity-50'), 'disabled toolbar buttons must not dim the composer')
       assert.ok(group.classList.contains('duration-200'))
       assert.ok(group.classList.contains('motion-reduce:transition-none'))
       assert.ok(!group.className.includes('backdrop-'))
@@ -414,7 +414,7 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(editor.getAttribute('aria-disabled'), 'true')
       assert.ok(toolbar.querySelector('[data-review-status]'), 'review sits in the toolbar beside the context meter')
       assert.ok(group.classList.contains('bg-glass-prompt-foreground/6'))
-      assert.ok(group.classList.contains('has-disabled:opacity-100'))
+      assert.ok(!group.classList.contains('has-disabled:opacity-50'), 'disabled toolbar buttons must not dim the composer')
     } else if (scenario === 'prompt') {
       const { UserBubble } = await import('../src/renderer/src/components/turn/TurnMessages')
       const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')

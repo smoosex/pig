@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, ChevronRight } from 'lucide-react'
 import { formatElapsed, renderKeyForTurn, type CompactionItem, type ProcessItem, type Turn } from '../chat/turns'
 import { MIN_GENERATION_DURATION_MS, MAX_REALISTIC_TPS } from '../../../shared/api'
@@ -189,6 +189,7 @@ function AgentTurnView({
   const request = useRef(0)
 
   const identity = renderKeyForTurn(turn, turn.startedAt)
+  const previousDisclosure = useRef({ identity, streaming: turn.streaming })
   // Every block of work carries the total the turn had reached when it ended; a running turn keeps
   // counting in its last one, and the blocks before a compaction keep the value it froze them at.
   // Empty intervals still advance the clock, so identity and timing use the compaction interval.
@@ -202,40 +203,51 @@ function AgentTurnView({
   }, [identity, turn.streaming])
 
   useEffect(() => {
-    // Blocks start open while the turn is running and collapsed once it is done.
-    setOpen({})
+    // Activity reconnects effects when a saved pane returns. Reset disclosure only when the turn changes.
+    const previous = previousDisclosure.current
+    if (previous.identity !== identity || previous.streaming !== turn.streaming) {
+      previousDisclosure.current = { identity, streaming: turn.streaming }
+      setOpen((current) => Object.keys(current).length > 0 ? {} : current)
+    }
     if (turn.streaming) {
       setLiveOutline(true)
       return
     }
+    if (!liveOutline) return
     const id = window.setTimeout(() => setLiveOutline(false), 300)
     return () => window.clearTimeout(id)
-  }, [identity, turn.streaming])
+  }, [identity, liveOutline, turn.streaming])
+
+  const processId = !turn.streaming && turn.process.length === 0 && turn.id && !turn.id.startsWith('live:') ? turn.id : null
+  const loadProcess = useCallback(async (): Promise<boolean> => {
+    if (!processId || !onNeedProcess) return true
+    const token = ++request.current
+    setLoading(true)
+    setLoadError(null)
+    try {
+      await onNeedProcess(processId)
+      return request.current === token
+    } catch (error) {
+      if (request.current === token) setLoadError(failureMessage(error))
+      return false
+    } finally {
+      if (request.current === token) setLoading(false)
+    }
+  }, [onNeedProcess, processId])
+
+  // A background history refresh can drop the loaded process while Activity keeps the disclosure.
+  const restoreProcess = !!processId && hasWork && Object.values(open).some(Boolean)
+  useEffect(() => {
+    if (restoreProcess) void loadProcess()
+  }, [loadProcess, restoreProcess])
 
   async function toggleProcess(index: number, next: boolean): Promise<void> {
     if (turn.streaming) return
-    const setBlockOpen = (value: boolean) => setOpen((current) => ({ ...current, [index]: value }))
     if (!next) {
       request.current++
-      setBlockOpen(false)
-      return
-    }
-    if (turn.process.length === 0 && onNeedProcess && turn.id && !turn.id.startsWith('live:')) {
-      const token = ++request.current
-      setLoading(true)
-      setLoadError(null)
-      try {
-        await onNeedProcess(turn.id)
-        if (request.current !== token) return
-      } catch (error) {
-        // UI boundary for lazy-history IPC/read failures: keep the block closed and show the error.
-        if (request.current === token) setLoadError(failureMessage(error))
-        return
-      } finally {
-        if (request.current === token) setLoading(false)
-      }
-    }
-    setOpen((current) => ({ ...current, [index]: true }))
+      setLoading(false)
+    } else if (processId && onNeedProcess && !await loadProcess()) return
+    setOpen((current) => ({ ...current, [index]: next }))
   }
 
   const trailingTps = needsTrailingTps ? (

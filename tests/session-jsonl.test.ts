@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CURRENT_SESSION_VERSION as SDK_CURRENT_SESSION_VERSION } from '@earendil-works/pi-coding-agent'
 import {
   appendLabelChange,
   appendSessionInfo,
+  CURRENT_SESSION_VERSION,
   indexSessionFile,
   probeSessionRow,
   readAllEntries,
@@ -47,6 +49,10 @@ async function withFile(lines: string[], run: (path: string) => void | Promise<v
     await rm(root, { recursive: true, force: true })
   }
 }
+
+test('CURRENT_SESSION_VERSION stays aligned with @earendil-works/pi-coding-agent', () => {
+  expect(CURRENT_SESSION_VERSION).toBe(SDK_CURRENT_SESSION_VERSION)
+})
 
 test('probes the fields of every entry shape without parsing payloads', () => {
   const probe = (line: string) => probeSessionRow(Buffer.from(line))
@@ -245,6 +251,52 @@ test('reads the tail without indexing the whole file', async () => {
     const whole = readTailWindow(path, { bytes: 8, minTurns: 24 })
     expect(whole.hasMoreAbove).toBe(false)
     expect(whole.entries).toHaveLength(24)
+  })
+})
+
+test('readTailWindow stubs heavy toolResult payloads while matching full turn projection', async () => {
+  const lines = [
+    header(),
+    entry('u1', null, 'user', 'edit file'),
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: '2026-01-01T00:00:01.000Z',
+      message: {
+        role: 'assistant',
+        provider: 'test',
+        model: 'm',
+        stopReason: 'toolUse',
+        content: [{ type: 'toolCall', id: 'c1', name: 'read', arguments: { path: 'big.txt' } }],
+        usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+        timestamp: 1000
+      }
+    }),
+    JSON.stringify({
+      type: 'message',
+      id: 'tr1',
+      parentId: 'a1',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      message: {
+        role: 'toolResult',
+        toolCallId: 'c1',
+        toolName: 'read',
+        content: [{ type: 'text', text: 'x'.repeat(20_000) }],
+        isError: false,
+        timestamp: 2000
+      }
+    }),
+    entry('a2', 'tr1', 'assistant', 'done')
+  ]
+  await withFile(lines, async (path) => {
+    const tail = readTailWindow(path, { bytes: 1024, minTurns: 1 })
+    const stub = tail.entries.find((item) => item.id === 'tr1') as { message: { role: string; content: unknown[] } }
+    expect(stub.message.role).toBe('toolResult')
+    expect(stub.message.content).toEqual([])
+    const { displayTurnsFromEntries } = await import('../src/main/pi/session-display-model')
+    const full = readTurnEntries(indexSessionFile(path), 0, 1)
+    expect(displayTurnsFromEntries('s1', tail.entries)).toEqual(displayTurnsFromEntries('s1', full))
   })
 })
 

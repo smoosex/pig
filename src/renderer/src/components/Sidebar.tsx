@@ -1,4 +1,4 @@
-import { Activity, useState } from 'react'
+import { Activity, memo, useState } from 'react'
 import { FolderPlus, Settings } from 'lucide-react'
 import { useSessionsStore } from '../stores/sessions'
 import { useDiffStore } from '../stores/diff'
@@ -23,7 +23,7 @@ import { SurfaceStyleToggle } from './sidebar/SurfaceStyleToggle'
 import { DreamStatusButton } from './sidebar/DreamStatus'
 import { useProjectAction } from './sidebar/project-action'
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   onOpenSettings,
   hidden = false,
   floating = false,
@@ -70,7 +70,7 @@ export function Sidebar({
       inert={hidden}
       aria-hidden={hidden}
       className={cn(
-        'flex min-w-0 overflow-hidden bg-transparent solid:bg-sidebar text-sidebar-foreground duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
+        'flex min-w-0 overflow-hidden [contain:layout_style] bg-transparent solid:bg-sidebar text-sidebar-foreground duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
         floating && hidden ? 'transition-[background-color]' : 'transition-[width,background-color]',
         hidden ? 'w-0' : 'w-62'
       )}
@@ -162,4 +162,4 @@ export function Sidebar({
       </div>
     </aside>
   )
-}
+})

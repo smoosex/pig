@@ -171,6 +171,7 @@ function AnnotationCard({
   const { name, directory } = splitPath(annotation.path)
   const rangeLabel = formatAnnotationRange(annotation)
   const [editing, setEditing] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [draftComment, setDraftComment] = useState(annotation.comment)
   const snippetLines = previewSnippetLines(annotation.snippet)
 
@@ -182,6 +183,7 @@ function AnnotationCard({
   return (
     <div
       data-annotation-item={annotation.id}
+      data-menu-open={menuOpen || undefined}
       className="group relative flex flex-col gap-1.5 rounded-lg border border-glass-card-border bg-glass-button-background/70 p-2.5 text-xs shadow-glass-card-edge transition-colors hover:bg-glass-button-hover-background/85 solid:border-border solid:bg-card solid:shadow-xs solid:hover:bg-accent/35"
     >
       <div className="flex min-w-0 items-center gap-1.5">
@@ -199,15 +201,16 @@ function AnnotationCard({
             </span>
           ) : null}
         </button>
-        <span className="shrink-0 rounded bg-glass-prompt-foreground/7 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[data-state=open]]:opacity-0 solid:bg-muted">
+        <span className="shrink-0 rounded bg-glass-prompt-foreground/7 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-[menu-open]:opacity-0 solid:bg-muted">
           {rangeLabel}
         </span>
       </div>
 
-      <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md border border-glass-border bg-glass-popover-background/95 p-0.5 opacity-0 shadow-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-has-[[data-state=open]]:pointer-events-auto group-has-[[data-state=open]]:opacity-100 solid:border-border solid:bg-popover">
+      <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md border border-glass-border bg-glass-popover-background/95 p-0.5 opacity-0 shadow-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-[menu-open]:pointer-events-auto group-data-[menu-open]:opacity-100 solid:border-border solid:bg-popover">
         <SessionDestinationMenu
           cwd={annotation.cwd}
           onError={onError}
+          onOpenChange={setMenuOpen}
           getPayload={() => ({ annotations: [annotation] })}
         >
           {({ busy }) => (

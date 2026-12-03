@@ -10,7 +10,7 @@ async function runFixture(name: string): Promise<void> {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.defineProperty(window, 'api', { value: {}, configurable: true })
   // Renderer modules must evaluate after DOM/IPC installation and the ThinkingOrb mock.
-  const { act, createElement } = await import('react')
+  const { Activity, act, createElement } = await import('react')
   mock.module('thinking-orbs', () => ({
     ThinkingOrb: ({ size, state, theme, className }: Record<string, unknown>) =>
       createElement('span', {
@@ -1270,6 +1270,37 @@ async function runFixture(name: string): Promise<void> {
 
       await render({ ...reply, streaming: true }, undefined, 'session-one')
       assert.equal(container.querySelector('[data-slot="assistant-message-actions"]'), null, 'no toolbar while the reply is streaming')
+    } else if (name === 'retained-disclosure') {
+      const turn = makeTurn({
+        streaming: false, hasProcess: true,
+        workBlocks: [true],
+        process: [{ kind: 'tools', tools: [readTool('saved', true)] }]
+      })
+      const requests: string[] = []
+      const onNeedProcess = async (id: string) => { requests.push(id) }
+      const show = (mode: 'visible' | 'hidden', current = turn) => act(async () => {
+        root.render(createElement(TooltipProvider, null,
+          createElement(Activity, { mode, children: createElement(TurnView, { turn: current, onNeedProcess }) })))
+      })
+      await show('visible')
+      const button = separator()
+      await act(async () => { button.click() })
+      assert.equal(button.getAttribute('aria-expanded'), 'true')
+      await show('hidden')
+      await show('visible')
+      assert.equal(separator(), button)
+      assert.equal(button.getAttribute('aria-expanded'), 'true', 'a retained turn keeps its disclosure')
+      assert.deepEqual(requests, [], 'loaded work is reused')
+      const refreshed = { ...turn, process: [] }
+      await show('hidden', refreshed)
+      await show('visible', refreshed)
+      assert.equal(button.getAttribute('aria-expanded'), 'true')
+      assert.deepEqual(requests, [turn.id], 'an expanded turn reads its work again after a history refresh')
+      await show('visible')
+      assert.match(container.textContent ?? '', /read × 1/)
+      assert.deepEqual(requests, [turn.id], 'restored work is reused')
+      await show('visible', { ...turn, id: 'new-turn' })
+      assert.equal(separator().getAttribute('aria-expanded'), 'false', 'a different turn starts collapsed')
     } else if (name === 'disclosure') {
       let requested: string | undefined
       let release!: () => void
@@ -1349,7 +1380,8 @@ if (process.argv[2] === '--marker-fixture') {
     'user-timestamp': 'user timestamps show a localized full date, weekday and seconds in an upper tooltip',
     'user-actions': 'user toolbar has four actions and its more menu contains both copy formats and native fork',
     'reply-actions': 'reply toolbar copies the answer, regenerates the prompt, shows summed usage and forks at the reply',
-    disclosure: 'separator stays one focusable button with lazy loading and no hover highlight'
+    disclosure: 'separator stays one focusable button with lazy loading and no hover highlight',
+    'retained-disclosure': 'a retained turn keeps its disclosure while a different turn starts collapsed'
   }
   for (const [name, title] of Object.entries(fixtures)) {
     test(title, async () => {

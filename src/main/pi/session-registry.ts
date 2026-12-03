@@ -79,15 +79,14 @@ import {
   fileSource,
   managerSource,
   managerSourceBeforeLeaf,
-  openTail,
   sessionIndex,
   windowUpdate,
   type SessionSource
 } from './session-source'
+import { disposeSessionHistory, readSessionHistory } from './session-history'
 import {
   appendLabelChange,
   appendSessionInfo,
-  readEntryById,
   readSessionHeader,
   UnsupportedSessionFile,
   type SessionHeader
@@ -137,6 +136,8 @@ export interface OpenSessionPreview {
 
 const live = new Map<string, LiveSession>()
 const pending = new Map<string, PendingSession>()
+/** Only source changes within one open are linked. A close and reopen always has a new identity. */
+const readSuccessors = new WeakMap<PendingSession, LiveSession | MemorySession>()
 /** Draft sessions by id: the file they own, which stays absent until the first send. */
 const drafts = new Map<string, string>()
 const preparing = new Map<string, Preparation>()
@@ -194,6 +195,11 @@ function trackPreparation(
 ): Promise<LiveSession> {
   const promise = building.then((session) => {
     live.set(sessionId, session)
+    const opened = pending.get(sessionId)
+    if (opened) {
+      readSuccessors.set(opened, session)
+      if (opened.kind === 'file') opened.history.abort(new Error('Session is live'))
+    }
     pending.delete(sessionId)
     return session
   }).finally(() => {
@@ -351,6 +357,7 @@ export async function renameSession(sessionId: string, name: string, path?: stri
     // The index was built before that line existed: its leaf and its size both moved on.
     session.index = null
     session.indexing = null
+    session.openingTail = undefined
     session.tailById = null
     session.treeRows = undefined
     session.treeRowsRequest = undefined
@@ -376,27 +383,40 @@ export async function setSessionLabel(
   path?: string
 ): Promise<void> {
   const clean = label.replace(/[\r\n]+/g, ' ').trim()
-  const session = live.get(sessionId) ?? pending.get(sessionId)
-  if (session) {
-    if ('agentSession' in session) {
-      session.agentSession.sessionManager.appendLabelChange(targetId, clean)
+  const opened = live.get(sessionId) ?? pending.get(sessionId)
+  if (opened) {
+    for (;;) {
+      const preparation = preparing.get(sessionId)
+      if (preparation) await preparation.promise
+      const target = readTarget(opened)
+      if (!target) throw new Error('Session changed while reading')
+      if ('agentSession' in target) {
+        target.agentSession.sessionManager.appendLabelChange(targetId, clean)
+        return
+      }
+      if (target.kind === 'memory') {
+        target.sessionManager.appendLabelChange(targetId, clean)
+        return
+      }
+      // The SDK fails fast on an unknown target; a hand-appended line cannot, so check first.
+      const index = await readCurrent(target, async (current) =>
+        'agentSession' in current || current.kind === 'memory' ? null : sessionIndex(current)
+      )
+      if (preparing.has(sessionId)) continue
+      const current = readTarget(opened)
+      if (!current) throw new Error('Session changed while reading')
+      if (current !== target) continue
+      if (!index!.byId.has(targetId)) throw new Error(`Entry ${targetId} not found`)
+      appendLabelChange(current.path, targetId, clean)
+      // The index and the tree below were built before that line existed.
+      current.index = null
+      current.indexing = null
+      current.openingTail = undefined
+      current.tailById = null
+      current.treeRows = undefined
+      current.treeRowsRequest = undefined
       return
     }
-    if (session.kind === 'memory') {
-      session.sessionManager.appendLabelChange(targetId, clean)
-      return
-    }
-    // The SDK fails fast on an unknown target; a hand-appended line cannot, so check first.
-    const index = await sessionIndex(session)
-    if (!index.byId.has(targetId)) throw new Error(`Entry ${targetId} not found`)
-    appendLabelChange(session.path, targetId, clean)
-    // The index and the tree below were built before that line existed.
-    session.index = null
-    session.indexing = null
-    session.tailById = null
-    session.treeRows = undefined
-    session.treeRowsRequest = undefined
-    return
   }
   if (!path) throw new Error(`Session not found: ${sessionId}`)
   // Same spelling rule as a rename: resolving first would reject a symlinked sessions root.
@@ -586,26 +606,61 @@ export async function openSession(path: string, win: BrowserWindow): Promise<Ope
     if ('agentSession' in opened) return previewForLive(opened)
     // A file whose index is still building answers with its tail rather than waiting for the index.
     if ('path' in opened && !opened.index) {
-      scheduleIndex(opened)
-      return { sessionId, cwd, display: openTail(sessionId, opened.path).display }
+      return openFilePreview(opened)
     }
     return previewFor(await sourceFor(opened), cwd)
   }
 
-  const tail = openTail(sessionId, target)
-  const session: PendingSession = {
+  const session: SessionFileSession = {
     kind: 'file',
     sessionId,
     cwd,
     win,
     path: target,
+    history: new AbortController(),
     index: null,
     indexing: null,
-    tailById: new Map(tail.entries.map((entry) => [entry.id, entry])),
-    tailTurns: tail.display.turns.length
+    tailById: null,
+    tailTurns: 0
   }
   pending.set(sessionId, session)
-  // The index only needs to exist before the next read that wants the whole branch, not before paint.
+  try {
+    return await openFilePreview(session)
+  } catch (error) {
+    if (pending.get(sessionId) === session && !preparing.has(sessionId)) {
+      session.history.abort(error)
+      pending.delete(sessionId)
+    }
+    throw error
+  }
+}
+
+async function openFilePreview(session: SessionFileSession): Promise<OpenSessionPreview> {
+  const { sessionId, cwd, path, history } = session
+  const request = session.openingTail ??= readSessionHistory('tail', { sessionId, cwd, path }, history.signal)
+  let tail: Awaited<typeof request>
+  try {
+    tail = await request
+  } catch (error) {
+    if (session.openingTail === request) session.openingTail = undefined
+    const replacement = readTarget(session)
+    if (replacement && 'agentSession' in replacement) return previewForLive(replacement)
+    if (replacement?.kind === 'memory') return previewFor(managerSource(replacement.sessionManager), cwd)
+    throw error
+  }
+  const current = readTarget(session)
+  if (current && 'agentSession' in current) return previewForLive(current)
+  if (current?.kind === 'memory') return previewFor(managerSource(current.sessionManager), cwd)
+  history.signal.throwIfAborted()
+  worktrees.assertAvailable(cwd)
+  if (current !== session) throw new Error('Session changed while reading')
+  if (session.openingTail !== request) {
+    return session.index ? previewFor(fileSource(session.index), cwd) : openFilePreview(session)
+  }
+
+  session.tailById ??= new Map(tail.rows.map((row) => [row.id, row]))
+  session.tailTurns = tail.display.turns.length
+  // Complete the reply with the tail before scheduling the full-file scan.
   scheduleIndex(session)
   return { sessionId, cwd, display: tail.display }
 }
@@ -622,12 +677,14 @@ async function warmIndex(session: SessionFileSession): Promise<void> {
   try {
     index = await sessionIndex(session)
   } catch (error) {
+    if (session.history.signal.aborted || pending.get(session.sessionId) !== session || preparing.has(session.sessionId)) return
     if (!(error instanceof UnsupportedSessionFile)) throw error
     downgradeFileSession(session)
     return
   }
   if (pending.get(session.sessionId) !== session || preparing.has(session.sessionId)) return
   session.tailById = null
+  session.openingTail = undefined
   sendWindow(session, windowUpdate(fileSource(index), session.tailTurns))
 }
 
@@ -643,6 +700,9 @@ function scheduleIndex(session: SessionFileSession): void {
   setImmediate(() => {
     session.indexScheduled = false
     void warmIndex(session).catch((error: unknown) => {
+      if (pending.get(session.sessionId) !== session || preparing.has(session.sessionId)) return
+      session.openingTail = undefined
+      session.tailById = null
       console.error('Failed to index session:', error)
       // The renderer is waiting on this index: without an answer it keeps promising older turns.
       sendWindow(session, { error: errorMessage(error) })
@@ -656,60 +716,116 @@ function scheduleIndex(session: SessionFileSession): void {
  */
 function downgradeFileSession(session: SessionFileSession): SessionManager | null {
   if (pending.get(session.sessionId) !== session) return null
+  const manager = SessionManager.open(session.path)
+  if (manager.getSessionId() !== session.sessionId || resolve(manager.getCwd()) !== resolve(session.cwd)) {
+    throw new Error('Session file changed while reading')
+  }
   const replacement: PendingSession = {
     kind: 'memory',
     sessionId: session.sessionId,
     cwd: session.cwd,
     win: session.win,
-    sessionManager: SessionManager.open(session.path),
+    sessionManager: manager,
     // A retried read must not lose the model the user just picked for this session.
     ...(session.modelProvider === undefined ? {} : { modelProvider: session.modelProvider }),
     ...(session.modelId === undefined ? {} : { modelId: session.modelId }),
     ...(session.thinkingLevel === undefined ? {} : { thinkingLevel: session.thinkingLevel })
   }
   pending.set(session.sessionId, replacement)
+  readSuccessors.set(session, replacement)
+  session.history.abort(new Error('Session uses the SDK reader'))
   // Whatever the renderer holds was described by the index that just disagreed with the file, so it
   // gets the SDK's own window for the same tail instead of waiting for the next read to correct it.
   sendWindow(session, windowUpdate(managerSource(replacement.sessionManager), session.tailTurns))
   return replacement.sessionManager
 }
 
-/**
- * Runs a read against the session, downgrading a file index the file contradicts: a byte-level index
- * can only prove a line's shape, so a row that parses to nothing means its counts are not the file's.
- * The retry goes through the SDK manager, which is the source of truth.
- */
-async function retryAfterIndexFallback<T>(sessionId: string, read: () => T | Promise<T>, assertAccess?: () => void): Promise<T> {
-  try {
-    return await read()
-  } catch (error) {
-    if (!(error instanceof UnsupportedSessionFile)) throw error
-    assertAccess?.()
-    const session = pending.get(sessionId)
-    if (!session || session.kind !== 'file' || !downgradeFileSession(session)) throw error
-    return await read()
+async function updateSessionControls(
+  sessionId: string,
+  token: symbol,
+  apply: (session: SessionState) => Promise<SessionControls>
+): Promise<SessionControls> {
+  assertSessionControlAvailable(sessionId, token)
+  const initialPrep = preparing.get(sessionId)
+  if (initialPrep) await initialPrep.promise
+  assertSessionControlAvailable(sessionId, token)
+  const opened = sessionState(sessionId)
+  // Resolve the readable source (waiting out activation or index fallback) before mutating so
+  // control choices never fail on handoff or write onto a superseded pending file session.
+  for (;;) {
+    const preparation = preparing.get(sessionId)
+    if (preparation) await preparation.promise
+    assertSessionControlAvailable(sessionId, token)
+    const target = readTarget(opened)
+    if (!target) throw new Error('Session changed while reading')
+    await readCurrent(target, controlsFor, () => assertSessionControlAvailable(sessionId, token))
+    if (preparing.has(sessionId)) continue
+    assertSessionControlAvailable(sessionId, token)
+    const current = readTarget(opened)
+    if (!current) throw new Error('Session changed while reading')
+    if (current !== target) continue
+    return apply(current)
   }
 }
 
-/** Controls come from the same last rows the reader indexes, so they retry like every other read. */
-function readControls(sessionId: string): Promise<SessionControls> {
-  return retryAfterIndexFallback(sessionId, () => controlsFor(sessionState(sessionId)))
+function readTarget(opened: SessionState): SessionState | undefined {
+  const { sessionId } = opened
+  if (closing.has(sessionId)) return undefined
+  let target = opened
+  while ('kind' in target) {
+    const successor = readSuccessors.get(target)
+    if (!successor) break
+    target = successor
+  }
+  return (live.get(sessionId) ?? pending.get(sessionId)) === target ? target : undefined
 }
 
-/** The same retry for the readers that work off a `SessionSource`. */
-export function withSource<T>(sessionId: string, read: (source: SessionSource) => T | Promise<T>, assertAccess?: () => void): Promise<T> {
-  return retryAfterIndexFallback(sessionId, async () => {
+/** Replay a read across a source handoff. Mutations keep their own commit and fallback rules. */
+async function readCurrent<T>(
+  opened: SessionState,
+  read: (session: SessionState) => T | Promise<T>,
+  assertAccess?: () => void
+): Promise<T> {
+  let session = readTarget(opened)
+  if (!session) throw new Error('Session changed while reading')
+  for (;;) {
     assertAccess?.()
-    const session = sessionState(sessionId)
+    let result: T
+    try {
+      result = await read(session)
+    } catch (error) {
+      assertAccess?.()
+      // A second reader can already have performed the fallback while this one waited.
+      let current = readTarget(session)
+      if (current === session && 'kind' in session && session.kind === 'file' && error instanceof UnsupportedSessionFile) {
+        downgradeFileSession(session)
+        current = readTarget(session)
+      }
+      if (!current || current === session) throw error
+      session = current
+      continue
+    }
+    assertAccess?.()
+    const current = readTarget(session)
+    if (!current) throw new Error('Session changed while reading')
+    if (current === session) return result
+    session = current
+  }
+}
+
+/** The same handoff rules for readers that work off a `SessionSource`. */
+export async function withSource<T>(sessionId: string, read: (source: SessionSource) => T | Promise<T>, assertAccess?: () => void): Promise<T> {
+  assertAccess?.()
+  return readCurrent(sessionState(sessionId), async (session) => {
     const source = await sourceFor(session)
     assertAccess?.()
-    if (assertAccess && sessionState(sessionId) !== session) throw new Error('Session changed while reading')
+    if (readTarget(session) !== session) throw new Error('Session changed while reading')
     return read(source)
   }, assertAccess)
 }
 
 function sendWindow(session: SessionFileSession, message: Omit<SessionWindowMessage, 'sessionId'>): void {
-  if (!session.win.isDestroyed()) {
+  if (!session.win.isDestroyed() && !session.win.webContents.isDestroyed()) {
     session.win.webContents.send('session:window', { sessionId: session.sessionId, ...message })
   }
 }
@@ -918,28 +1034,32 @@ export function hasBusyPluginSessions(): boolean {
 async function sourceFor(session: SessionState): Promise<SessionSource> {
   if ('agentSession' in session) return managerSource(session.agentSession.sessionManager)
   if (session.kind === 'memory') return managerSource(session.sessionManager)
-  return fileSource(await sessionIndex(session))
+  return fileSource(await sessionIndex(session), session.history.signal)
 }
 
 /** Read-only entries of a live or pending session; the pending phase never builds the SDK. */
-export function sessionSourceFor(sessionId: string): Promise<SessionSource> {
-  return sourceFor(sessionState(sessionId))
+export async function sessionSourceFor(sessionId: string): Promise<SessionSource> {
+  return readCurrent(sessionState(sessionId), sourceFor)
 }
 
 /** One `pig-image` entry, read through the same degradation path as every other session read. */
-export function sessionEntryLookup(sessionId: string, entryId: string): Promise<SessionEntry | undefined> {
-  return retryAfterIndexFallback(sessionId, async () => {
-    const session = live.get(sessionId) ?? pending.get(sessionId)
-    // A session that is gone is an absent image, not a failure: the renderer answers 404 either way.
-    if (!session) return undefined
-    if ('agentSession' in session) return session.agentSession.sessionManager.getEntry(entryId)
-    if (session.kind === 'memory') return session.sessionManager.getEntry(entryId)
-    // The tail is answered from memory: the images of the first painted window must not wait for the
-    // index, and a 404 here would stick in the renderer's cache for an image that does exist.
-    const tail = session.tailById?.get(entryId)
-    if (tail) return tail
-    return readEntryById(await sessionIndex(session), entryId)
-  })
+export async function sessionEntryLookup(sessionId: string, entryId: string): Promise<SessionEntry | undefined> {
+  const opened = live.get(sessionId) ?? pending.get(sessionId)
+  // A closed session's image is absent, even if the same session file has since reopened.
+  if (!opened || closing.has(sessionId)) return undefined
+  try {
+    return await readCurrent(opened, async (session) => {
+      if ('agentSession' in session) return session.agentSession.sessionManager.getEntry(entryId)
+      if (session.kind === 'memory') return session.sessionManager.getEntry(entryId)
+      // The first painted rows already carry their byte locations, so images bypass the full index.
+      const row = session.tailById?.get(entryId) ?? (await sessionIndex(session)).byId.get(entryId)
+      if (!row) return undefined
+      return readSessionHistory('entry', { path: session.path, row }, session.history.signal)
+    })
+  } catch (error) {
+    if (!readTarget(opened)) return undefined
+    throw error
+  }
 }
 
 export async function viewSessionBranch(sessionId: string, tipId: string, options?: SessionBranchOptions) {
@@ -1088,6 +1208,8 @@ export function closeSession(sessionId: string, origin: SessionStopOrigin = 'ses
   const preparation = preparing.get(sessionId)
   const session = live.get(sessionId) ?? pending.get(sessionId) ?? preparation
   if (!session) return Promise.resolve()
+  const file = pending.get(sessionId)
+  if (file?.kind === 'file') file.history.abort(new Error(`Session is closing: ${sessionId}`))
   pending.delete(sessionId)
 
   // Share teardown as well as startup so directory deletion cannot overtake another close.
@@ -1142,9 +1264,13 @@ export function hasBusySessionsForCwd(cwd: string): boolean {
 
 export async function disposeAll(): Promise<void> {
   const sessionIds = new Set([...pending.keys(), ...live.keys(), ...preparing.keys(), ...closing.keys()])
-  await Promise.all([...sessionIds].map((sessionId) =>
-    drafts.has(sessionId) ? discardDraftSession(sessionId) : closeSession(sessionId, 'app_shutdown')
-  ))
+  try {
+    await Promise.all([...sessionIds].map((sessionId) =>
+      drafts.has(sessionId) ? discardDraftSession(sessionId) : closeSession(sessionId, 'app_shutdown')
+    ))
+  } finally {
+    await disposeSessionHistory()
+  }
 }
 
 export function sessionState(sessionId: string): SessionState {
@@ -1153,40 +1279,27 @@ export function sessionState(sessionId: string): SessionState {
   return session
 }
 
-export function getSessionControls(sessionId: string) {
-  return readControls(sessionId)
+export async function getSessionControls(sessionId: string): Promise<SessionControls> {
+  return readCurrent(sessionState(sessionId), controlsFor)
 }
 
-export function getSessionTokenStats(sessionId: string): Promise<SessionTokenStats> {
-  return retryAfterIndexFallback(sessionId, () => tokenStatsFor(sessionState(sessionId)))
+export async function getSessionTokenStats(sessionId: string): Promise<SessionTokenStats> {
+  return readCurrent(sessionState(sessionId), tokenStatsFor)
 }
 
 export async function setSessionModel(sessionId: string, provider: string, id: string, token?: symbol): Promise<SessionControls> {
   if (token === undefined) return withSessionControl(sessionId, token => setSessionModel(sessionId, provider, id, token))
-  assertSessionControlAvailable(sessionId, token)
-  // Once materialization starts, choices must target the session it publishes.
-  const preparation = preparing.get(sessionId)
-  if (preparation) await preparation.promise
-  assertSessionControlAvailable(sessionId, token)
-  return retryAfterIndexFallback(sessionId, () => applyModel(sessionState(sessionId), provider, id))
+  return updateSessionControls(sessionId, token, (session) => applyModel(session, provider, id))
 }
 
 export async function setSessionThinking(sessionId: string, level: ThinkingLevel, token?: symbol): Promise<SessionControls> {
   if (token === undefined) return withSessionControl(sessionId, token => setSessionThinking(sessionId, level, token))
-  assertSessionControlAvailable(sessionId, token)
-  const preparation = preparing.get(sessionId)
-  if (preparation) await preparation.promise
-  assertSessionControlAvailable(sessionId, token)
-  return retryAfterIndexFallback(sessionId, () => applyThinking(sessionState(sessionId), level))
+  return updateSessionControls(sessionId, token, (session) => applyThinking(session, level))
 }
 
 export async function setSessionModelThinkingPreference(sessionId: string, remember: boolean, token?: symbol): Promise<SessionControls> {
   if (token === undefined) return withSessionControl(sessionId, token => setSessionModelThinkingPreference(sessionId, remember, token))
-  assertSessionControlAvailable(sessionId, token)
-  const preparation = preparing.get(sessionId)
-  if (preparation) await preparation.promise
-  assertSessionControlAvailable(sessionId, token)
-  return retryAfterIndexFallback(sessionId, () => applyModelThinkingPreference(sessionState(sessionId), remember))
+  return updateSessionControls(sessionId, token, (session) => applyModelThinkingPreference(session, remember))
 }
 
 export async function updateFollowUpMessage(sessionId: string, index: number, action: FollowUpAction, mode?: PromptStreamingBehavior) {
@@ -1208,8 +1321,7 @@ export async function getSessionTrees(
 ): Promise<Partial<Record<SessionTreeView, SessionTreeRow[]>>> {
   const picked = views?.filter((view) => SESSION_TREE_VIEWS.includes(view))
   const wanted = picked?.length ? picked : [...SESSION_TREE_VIEWS]
-  return retryAfterIndexFallback(sessionId, async () => {
-    const session = sessionState(sessionId)
+  return readCurrent(sessionState(sessionId), async (session) => {
     // Reopening the dialog must not read the file again: the index is immutable while it is pending.
     if (!('agentSession' in session) && session.kind === 'file') {
       const cached = session.treeRows

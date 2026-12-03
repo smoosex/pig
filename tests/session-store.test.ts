@@ -1566,6 +1566,78 @@ async function runFixture(name: string): Promise<void> {
     await first
     assert.equal(openCalls, 2)
     assert.equal(runtime().turns[0].id, 'reopened')
+  } else if (name === 'reopen-cancelled-tail') {
+    const { holdSessionOpenEvent } = await import('../src/renderer/src/chat/session-open-events')
+    store.setState({
+      openTabs: [{ id: meta.id, meta, cwd: meta.cwd, kind: 'project', title: 'Restored', loadState: 'cold' }]
+    })
+    const tail = deferred<OpenSessionRef>()
+    const started = deferred<void>()
+    api.openSession = () => { openCalls++; started.resolve(); return tail.promise }
+    const first = state().activateTab(meta.id)
+    await started.promise
+    let obsoleteEvent = false
+    assert.equal(holdSessionOpenEvent(meta.id, 2, () => { obsoleteEvent = true }), true)
+
+    const closed = deferred<void>()
+    api.closeSession = () => closed.promise
+    state().closeTab(meta.id)
+    const reopenedTail = deferred<OpenSessionRef>()
+    api.openSession = () => { openCalls++; return reopenedTail.promise }
+    const reopening = state().openExisting(meta)
+    let reopenedEvent = false
+    assert.equal(holdSessionOpenEvent(meta.id, 2, () => { reopenedEvent = true }), true)
+
+    tail.reject(new Error('Session is closing'))
+    await first
+    assert.equal(openCalls, 1, 'the next open waits for closing to finish')
+    assert.equal(state().openTabs.length, 0)
+    closed.resolve()
+    reopenedTail.resolve({ sessionId: meta.id, cwd: meta.cwd, display: history('fresh-tail'), eventCursor: 1 })
+    await reopening
+    assert.equal(openCalls, 2)
+    assert.equal(runtime().turns[0].id, 'fresh-tail')
+    assert.equal(obsoleteEvent, false)
+    assert.equal(reopenedEvent, true, 'the cancelled open cannot discard events of the new open')
+  } else if (name === 'delete-during-open') {
+    store.setState({ openTabs: [], runtime: {} })
+    const tail = deferred<OpenSessionRef>()
+    const started = deferred<void>()
+    api.openSession = () => { openCalls++; started.resolve(); return tail.promise }
+    api.deleteSession = async () => {}
+    const opening = state().openExisting(meta)
+    await started.promise
+    await state().deleteSession(meta)
+    tail.resolve({ sessionId: meta.id, cwd: meta.cwd, display: history('deleted-tail'), eventCursor: 1 })
+    await opening
+    assert.equal(state().openTabs.some((tab) => tab.id === meta.id), false,
+      'deleting a session cancels its in-flight open instead of resurrecting the tab')
+  } else if (name === 'optimistic-open-existing') {
+    const otherMeta: SessionMeta = { ...meta, id: 'cold-other', path: '/project/cold-other.jsonl' }
+    const tail = deferred<OpenSessionRef>()
+    api.openSession = () => tail.promise
+    const opening = state().openExisting(otherMeta)
+    assert.equal(state().activeTabId, otherMeta.id, 'switches immediately before the tail arrives')
+    assert.equal(
+      state().openTabs.find((tab) => tab.id === otherMeta.id)?.loadState,
+      'opening',
+      'mounts an opening tab synchronously for instant feedback'
+    )
+    tail.resolve({ sessionId: otherMeta.id, cwd: otherMeta.cwd, display: history('loaded-tail'), eventCursor: 1 })
+    await opening
+    assert.equal(state().openTabs.find((tab) => tab.id === otherMeta.id)?.loadState, 'ready')
+    assert.equal(state().runtime[otherMeta.id]?.turns[0]?.id, 'loaded-tail')
+
+    // A failed open rolls back the optimistic tab and restores the prior active tab.
+    const brokenMeta: SessionMeta = { ...meta, id: 'broken-other', path: '/project/broken-other.jsonl' }
+    const failTail = deferred<OpenSessionRef>()
+    api.openSession = () => failTail.promise
+    const failing = state().openExisting(brokenMeta)
+    assert.equal(state().activeTabId, brokenMeta.id)
+    failTail.reject(new Error('disk error'))
+    await assert.rejects(failing, /disk error/)
+    assert.equal(state().openTabs.some((tab) => tab.id === brokenMeta.id), false)
+    assert.equal(state().activeTabId, otherMeta.id)
   } else if (
     name.startsWith('older-turns-') ||
     name === 'refresh-keeps-window' ||
@@ -2282,6 +2354,9 @@ if (process.argv[2] === '--session-store-fixture') {
     'duplicate-open': 'concurrent opens share one SDK request and one tab',
     'close-reopen': 'reopening waits for the previous SDK instance to close',
     'reopen-during-open': 'closing during opening cannot reuse an already opened SDK reference',
+    'reopen-cancelled-tail': 'reopening a cancelled cold tab waits for a fresh tail and keeps its events',
+    'delete-during-open': 'deleting a session while it is opening does not resurrect its tab',
+    'optimistic-open-existing': 'opening an unopened session shows an opening tab immediately and rolls back on failure',
     'process-dedup': 'process requests are shared and cannot recreate a closed session',
     'older-turns-guard': 'a page that arrives after a branch switch cannot splice into it',
     'older-turns-shared': 'two readers share the page that is already on its way',

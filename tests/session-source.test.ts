@@ -236,7 +236,7 @@ test('the tail window keeps the metadata row of the turn it starts at', async ()
   await withFile(lines, (path) => {
     const tail = openTail('source-1', path)
     expect(tail.display.indexPending).toBe(true)
-    expect(tail.display.turns).toHaveLength(60)
+    expect(tail.display.turns).toHaveLength(20)
     expect(tail.display.startIndex).toBe(0)
     // Whichever turn the slice starts at, its pasted text travels with it.
     expect(tail.display.turns[0]?.user?.textAttachments).toHaveLength(1)
@@ -416,8 +416,9 @@ test('a failed index is retried instead of being remembered', async () => {
   const session = {
     kind: 'file',
     sessionId: 'source-1',
-    cwd: root,
+    cwd: '/tmp/project',
     path,
+    history: new AbortController(),
     index: null,
     indexing: null,
     tailById: null,

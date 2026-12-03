@@ -95,10 +95,14 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
   })
 
   // Runs after the motion hook has started any entry: a tab still growing is revealed once it has its
-  // width, by its transitionend or its entry's finish, instead of scrolling twice.
+  // width, by its transitionend or its entry's finish, instead of scrolling twice. Deferred to rAF so
+  // `getAnimations()` / `scrollIntoView()` never force a synchronous style flush during React commit.
   useLayoutEffect(() => {
-    if (tabListRef.current?.querySelector('[data-tab-active]')?.getAnimations().length) return
-    revealActiveTab()
+    const frame = requestAnimationFrame(() => {
+      if (tabListRef.current?.querySelector('[data-tab-active]')?.getAnimations().length) return
+      revealActiveTab()
+    })
+    return () => cancelAnimationFrame(frame)
   }, [activeTabId, currentProjectCwd, sidebarTab, displayTabs.map((tab) => tab.id).join('\n'), revealActiveTab])
 
   const { sensors, activeTab, clickGuard, handleDragStart, handleDragEnd, handleDragCancel } =

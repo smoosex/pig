@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatColumn } from '../../chat/layout'
-import { summaryMinimapItem, turnMinimapItem, turnMinimapPreview, type MinimapItem, type MinimapPreview } from '../../chat/minimap'
+import { conversationMinimapItems, turnMinimapPreview, type MinimapPreview } from '../../chat/minimap'
 import type { ScrollSnapshot } from '../../chat/scroll-state'
 import { api, type TurnSummary } from '../../ipc/api'
 import type { Turn } from '../../chat/turns'
@@ -8,6 +8,7 @@ import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { useSessionsStore } from '../../stores/sessions'
+import { useLoadSessionFileChanges } from '../../stores/file-changes'
 import { useBookmarksStore } from '../../stores/bookmarks'
 import { toast } from 'sonner'
 import { TurnView } from '../TurnView'
@@ -23,7 +24,10 @@ import { TurnMinimap } from './TurnMinimap'
 import { ReviewReturnProgress } from './ReviewReturnProgress'
 import { useConversationScroll } from './useConversationScroll'
 
-const measuredItem = '[content-visibility:visible] [contain-intrinsic-size:none]'
+// Only streaming turns disable content-visibility so live collapsible animations stay unclipped;
+// settled turns use MessageScrollerItem's `content-visibility: auto` so offscreen turns skip
+// style and layout work when a retained pane returns from `display: none`.
+const streamingItem = '[content-visibility:visible] [contain-intrinsic-size:none]'
 /** A jump pages at most this far; a click further back grows the window and can be repeated. */
 const MAX_JUMP_PAGES = 32
 /** The keys MessageScroller treats as the reader scrolling on their own. */
@@ -55,7 +59,7 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
       ref={ref}
       data-turn-key={turnKey}
       data-turn-index={turnIndex}
-      className={cn(measuredItem, chatColumn, leadingUserTurn && 'pt-(--chat-edge-fade)')}
+      className={cn(turn.streaming && streamingItem, chatColumn, leadingUserTurn && 'pt-(--chat-edge-fade)')}
     >
       <TurnView sessionId={sessionId} turn={turn} onNeedProcess={onNeedProcess} onAbortBash={onAbortBash} />
     </MessageScrollerItem>
@@ -94,17 +98,11 @@ export function ConversationViewport({
   onSave: (state: ScrollSnapshot) => void
 }) {
   const t = useT()
-  // The minimap only needs a stable identity per turn set; live text growth must not rebuild every row.
-  // Loaded turns keep the branch's weight when the summary knows them, so one branch has one scale.
-  const items = useMemo<MinimapItem[]>(() => [
-    ...summary.slice(0, windowStart).map((row, index) => summaryMinimapItem(row, index, t)),
-    ...historical.map((turn, offset) => {
-      const index = windowStart + offset
-      const row = summary[index]
-      return turnMinimapItem(turn, index, t, row?.id === turn.id ? row.bytes : undefined)
-    }),
-    ...live.map((turn, offset) => turnMinimapItem(turn, windowStart + historical.length + offset, t))
-  ], [historical, live.length, summary, t, windowStart])
+  // Live text growth updates the preview without invalidating the rail's labels or width scale.
+  const items = useMemo(
+    () => conversationMinimapItems(historical, live, summary, windowStart, t),
+    [historical, live.length, summary, t, windowStart]
+  )
   const scroller = useMessageScroller()
   const loadTurnProcess = useSessionsStore((s) => s.loadTurnProcess)
   const loadOlderTurns = useSessionsStore((s) => s.loadOlderTurns)
@@ -112,6 +110,8 @@ export function ConversationViewport({
   const { viewportRef, contentRef, visibleTurns, loadEarlier, requestOlderAtTop, hasMoreAbove, hasMoreBelow, readingTurn, subscribeReadingPosition, onScroll, registerTurn, jumpToTurn } = useConversationScroll({
     active, historical, live, windowStart, windowPending: !indexTrusted, hasMoreHistory: windowStart > 0, onLoadOlder, initialScrollState, onSave
   })
+  const needsFileChanges = active && visibleTurns.some(({ turn }) => !turn.streaming && turn.hasProcess)
+  useLoadSessionFileChanges(needsFileChanges ? sessionId : null, true)
   // A jump target cannot always reach the reading line (the last turns have nothing below them), so
   // the minimap keeps showing the turn the reader asked for until they scroll on their own.
   const [pinnedTurn, setPinnedTurn] = useState<number | null>(null)

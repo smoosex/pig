@@ -16,20 +16,37 @@
  */
 import { appendFileSync, closeSync, openSync, readSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import {
-  CURRENT_SESSION_VERSION,
-  parseSessionEntries,
-  type SessionEntry
-} from '@earendil-works/pi-coding-agent'
+import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import type { TurnSummary } from '../../shared/api'
 import { PASTED_TEXT_CUSTOM_TYPE } from '../../shared/pasted-text'
 import { isHiddenEntryType } from './session-display-model'
+
+/**
+ * Mirrors `@earendil-works/pi-coding-agent`'s `CURRENT_SESSION_VERSION` and `parseSessionEntries`
+ * locally so `session-history-worker` never pays ~500ms to load the full AI SDK barrel at boot.
+ * Verified against the SDK export in `tests/session-jsonl.test.ts`.
+ */
+export const CURRENT_SESSION_VERSION = 3
+
+function parseSessionEntries(content: string): unknown[] {
+  const entries: unknown[] = []
+  for (const line of content.trim().split('\n')) {
+    if (!line.trim()) continue
+    try {
+      entries.push(JSON.parse(line))
+    } catch {
+      // Match SDK `parseSessionEntries`: skip malformed lines silently.
+    }
+  }
+  return entries
+}
 
 const SCAN_CHUNK = 4 * 1024 * 1024
 /** Enough of a file's tail to hold its last line; a longer line grows the read. */
 const LAST_LINE_BYTES = 64 * 1024
 const NEWLINE = 0x0a
 const HEADER_SCAN_LIMIT = 1024 * 1024
+const HEADER_INITIAL_BYTES = 4096
 const TYPE_PREFIX = Buffer.from('{"type"')
 const KEY_ID = Buffer.from('"id"')
 const KEY_PARENT = Buffer.from('"parentId"')
@@ -98,7 +115,7 @@ export interface SessionHeader {
 
 /** A file this reader must not interpret; the caller falls back to the SDK. */
 export class UnsupportedSessionFile extends Error {
-  constructor(path: string, reason: string) {
+  constructor(readonly path: string, readonly reason: string) {
     super(`Unsupported session file: ${path} (${reason})`)
     this.name = 'UnsupportedSessionFile'
   }
@@ -130,8 +147,21 @@ export function readSessionHeader(path: string): SessionHeader {
   } catch {
     throw new UnsupportedSessionFile(path, 'not readable')
   }
-  const scanned = readAt(path, 0, Math.min(size, HEADER_SCAN_LIMIT))
-  for (const line of scanned.toString('utf8').split('\n')) {
+  const limit = Math.min(size, HEADER_SCAN_LIMIT)
+  const scanned = readAt(path, 0, Math.min(limit, HEADER_INITIAL_BYTES))
+  const header = parseHeader(scanned, size <= scanned.length)
+  if (header) return header
+  if (scanned.length < limit) {
+    const extended = parseHeader(readAt(path, 0, limit), true)
+    if (extended) return extended
+  }
+  throw new UnsupportedSessionFile(path, 'no session header')
+}
+
+function parseHeader(bytes: Buffer, includeLastLine: boolean): SessionHeader | undefined {
+  const lines = bytes.toString('utf8').split('\n')
+  if (!includeLastLine) lines.pop()
+  for (const line of lines) {
     if (!line.trim()) continue
     let parsed: unknown
     try {
@@ -140,14 +170,14 @@ export function readSessionHeader(path: string): SessionHeader {
       continue
     }
     const candidate = parsed as { type?: unknown; id?: unknown; cwd?: unknown; version?: unknown }
-    if (candidate.type !== 'session' || typeof candidate.id !== 'string' || candidate.id === '') continue
+    if (candidate?.type !== 'session' || typeof candidate.id !== 'string' || candidate.id === '') continue
     return {
       sessionId: candidate.id,
       cwd: typeof candidate.cwd === 'string' ? candidate.cwd : '',
       version: typeof candidate.version === 'number' ? candidate.version : 1
     }
   }
-  throw new UnsupportedSessionFile(path, 'no session header')
+  return undefined
 }
 
 export interface ProbedRow {
@@ -408,9 +438,60 @@ export function indexSessionFile(path: string): SessionFileIndex {
 }
 
 /**
- * The last `minTurns` turns, without indexing the whole file: the tail is scanned for the same
- * fields and the parent chain is walked back inside it, so a branch switch near the end still
- * yields only the current branch.
+ * Extract the top-level ISO timestamp of a probed `toolResult` row so first-paint tail projection
+ * skips re-reading and parsing multi-megabyte tool payloads it never renders.
+ */
+function probeToolResultTimestamp(line: Buffer): string | null {
+  const head = line.subarray(0, Math.min(line.length, ROLE_PROBE_LIMIT))
+  const messageAt = head.indexOf(MESSAGE_OBJECT_KEY)
+  if (messageAt < 0) return null
+  const timestampAt = head.indexOf(TIMESTAMP_KEY)
+  if (timestampAt < 0 || timestampAt >= messageAt) return null
+  const value = stringAt(head, timestampAt + TIMESTAMP_KEY.length - 1)
+  if (!value || Number.isNaN(Date.parse(value))) return null
+  return value
+}
+
+function readTailEntries(
+  path: string,
+  rows: SessionFileEntry[],
+  toolResultTimestamps: Map<string, string>
+): SessionEntry[] {
+  if (toolResultTimestamps.size === 0) return readRows(path, rows)
+  const needed = rows.filter((row) => !toolResultTimestamps.has(row.id))
+  const parsed = needed.length > 0 ? readRows(path, needed) : []
+  const parsedById = new Map<string, SessionEntry>()
+  for (const entry of parsed) parsedById.set(entry.id, entry)
+  const entries: SessionEntry[] = []
+  for (const row of rows) {
+    const timestamp = toolResultTimestamps.get(row.id)
+    if (timestamp !== undefined) {
+      entries.push({
+        type: 'message',
+        id: row.id,
+        parentId: row.parentId,
+        timestamp,
+        message: {
+          role: 'toolResult',
+          toolCallId: '',
+          toolName: '',
+          content: [],
+          isError: false,
+          timestamp: Date.parse(timestamp)
+        }
+      })
+      continue
+    }
+    const entry = parsedById.get(row.id)
+    if (entry) entries.push(entry)
+  }
+  return entries
+}
+
+/**
+ * The last `minTurns` turns, without indexing the whole file: the tail is scanned incrementally
+ * backwards so doubling the window never re-reads complete lines, and the parent chain is walked
+ * back inside it so a branch switch near the end still yields only the current branch.
  *
  * `hasMoreAbove` is true whenever the window does not reach the start of the branch; the caller
  * serves older turns from `indexSessionFile` once it needs them.
@@ -418,21 +499,53 @@ export function indexSessionFile(path: string): SessionFileIndex {
 export function readTailWindow(
   path: string,
   options: { bytes: number; minTurns: number }
-): { entries: SessionEntry[]; leafId: string | null; hasMoreAbove: boolean } {
+): { rows: SessionFileEntry[]; entries: SessionEntry[]; leafId: string | null; hasMoreAbove: boolean } {
   const size = statSync(path).size
+  if (size === 0) return { rows: [], entries: [], leafId: null, hasMoreAbove: false }
   let length = Math.min(size, options.bytes)
+  let nextEnd = size
+  let leafId: string | null = null
+  const byId = new Map<string, SessionFileEntry>()
+  const toolResultTimestamps = new Map<string, string>()
   for (;;) {
     const start = Math.max(0, size - length)
-    const rows: SessionFileEntry[] = []
-    const byId = new Map<string, SessionFileEntry>()
-    scanLines(path, start, size, (line, lineStart, lineEnd) => {
-      const row = rowOf(line, lineStart, lineEnd)
-      if (!row) return
-      rows.push(row)
-      byId.set(row.id, row)
-    })
-    // A window that starts mid-line loses that line's entry; whatever remains must be one chain.
-    const leafId = rows[rows.length - 1]?.id ?? null
+    if (start < nextEnd) {
+      let chunkLeafId: string | null = null
+      let boundaryEnd = nextEnd
+      let firstLine = true
+      const chunkById = new Map<string, SessionFileEntry>()
+      const chunkTimestamps = new Map<string, string>()
+      scanLines(path, start, nextEnd, (line, lineStart, lineEnd) => {
+        // When starting mid-file, the leading slice can begin mid-line; defer that line to the
+        // next expansion so each complete line is scanned at most once.
+        if (firstLine && start > 0) {
+          firstLine = false
+          boundaryEnd = lineEnd
+          return
+        }
+        firstLine = false
+        const row = rowOf(line, lineStart, lineEnd)
+        if (!row) return
+        chunkLeafId = row.id
+        chunkById.set(row.id, row)
+        if (row.type === 'message' && row.role === 'toolResult') {
+          const timestamp = probeToolResultTimestamp(line)
+          if (timestamp) chunkTimestamps.set(row.id, timestamp)
+          else chunkTimestamps.delete(row.id)
+        } else {
+          chunkTimestamps.delete(row.id)
+        }
+      })
+      if (leafId === null && chunkLeafId !== null) leafId = chunkLeafId
+      for (const [id, row] of chunkById) {
+        if (!byId.has(id)) {
+          byId.set(id, row)
+          const timestamp = chunkTimestamps.get(id)
+          if (timestamp !== undefined) toolResultTimestamps.set(id, timestamp)
+        }
+      }
+      nextEnd = start === 0 ? 0 : boundaryEnd
+    }
     const branch = branchOf(byId, leafId)
     const starts = turnStartsOf(branch)
     const complete = start === 0 || starts.length > options.minTurns
@@ -447,7 +560,13 @@ export function readTailWindow(
       // A window that begins mid-turn would project its partial rows as a turn of their own; a scan
       // that found no boundary at all hands back an empty window and lets the index answer instead.
       const from = wanted == null ? branch.length : pastedTextStart(branch, wanted)
-      return { entries: readRows(path, branch.slice(from)), leafId, hasMoreAbove: from > 0 }
+      const rows = branch.slice(from)
+      return {
+        rows,
+        entries: readTailEntries(path, rows, toolResultTimestamps),
+        leafId,
+        hasMoreAbove: start !== 0 || from > 0
+      }
     }
     length = Math.min(size, length * 2)
   }

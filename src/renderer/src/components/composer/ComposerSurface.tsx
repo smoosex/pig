@@ -20,7 +20,7 @@ export function ComposerSurface({
         <InputGroup
           data-drag-over={dragOver || undefined}
           className={cn(
-            '@container/composer min-h-[min(8rem,calc(100dvh-6rem))] max-h-[min(16rem,calc(100dvh-6rem))] overflow-hidden rounded-2xl solid:bg-composer-input-background text-glass-prompt-foreground solid:text-foreground has-disabled:opacity-100 transition-[background-color,border-color,box-shadow] duration-200 ease-in-out motion-reduce:transition-none',
+            '@container/composer min-h-[min(8rem,calc(100dvh-6rem))] max-h-[min(16rem,calc(100dvh-6rem))] overflow-hidden rounded-2xl solid:bg-composer-input-background text-glass-prompt-foreground solid:text-foreground transition-[background-color,border-color,box-shadow] duration-200 ease-in-out motion-reduce:transition-none',
             bashMode && 'border-warning/45 ring-2 ring-warning/15 solid:border-warning/45',
             dragOver && 'border-primary/45 ring-2 ring-primary/15 solid:border-primary/45'
           )}

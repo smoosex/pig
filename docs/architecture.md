@@ -32,6 +32,8 @@ src/
 - 会话真相在 `~/.pi/agent/sessions/` 的 JSONL。
 - UI 状态跟 Pi messages/turns，不要另做一套扁平 ChatMessage。
 - 普通会话通过 `createSessionRuntime` 构造，注册与释放由 `src/main/pi/session-registry.ts` 及会话生命周期模块协调；内置功能的状态归属和清理见对应专题。
+- 打开已有会话时，renderer 在无同会话关闭冲突的前提下先乐观切入加载态标签，主进程前台历史 worker 增量回扫尾部 JSONL 并跳过首屏不展示的 `toolResult` 正文解析，后台 worker 随后扫描 JSONL 建立分支索引和每轮摘要。两个 worker 分开排队，尾页与图片可以在索引或文件变更统计期间读取。会话关闭或转为 live 时取消待处理的会话读取，旧文件和索引无法判定的行交给 SDK。
+- 工作区新挂载历史对话时首帧先挂最后 6 轮填满视口，下一帧再补齐到 20 轮；文件引用悬停卡片仅在悬停或聚焦达到延时后按需挂载。切回已保留的聊天时，首帧用已挂载的消息锚点恢复阅读位置；小地图的阅读进度在后续帧更新，条目只在进入小地图的窗口时投影。
 - 后台已运行的 live 会话被标签页中途打开时，`event-bridge` 维护的活跃运行快照（`SessionLiveState`）随 `session:open` 一并返回，同时 `display` 只截取本次运行前的分支前缀，避免持久化半截历史与后续流式事件分裂或丢失流式状态。Renderer 打开期间暂存同会话事件，快照游标之前的事件不重放，之后的事件在快照装载后按序应用（包括已在途中结束的运行）。
 
 ## 数据目录与 SDK 文档注入
@@ -80,6 +82,7 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 - 直接调用使用 toolResult 的 `details.patch`／`diff`。嵌套调用由 `session-file-change-records.ts` 在工具完成时捕获最终结果，将操作 ID、最外层调用 ID、实际路径和差异写入 `pig-file-change-v1` custom entry；只存文件操作证据，不存任意子工具结果，也不进入模型上下文。
 - 这些条目跟随会话分支持久化，不依赖 SDK 有界 nestedCalls 是否保留参数；聚合时与 nestedCalls 去重。父脚本之后失败或未留下结果，不抹掉已经成功的文件操作。已识别的 `pig-file-change-v1` 记录校验失败时抛出 `ERR_INVALID_FILE_CHANGE_RECORD`，不静默忽略或返回貌似完整的统计。
 - write 只记录本次写入内容，沿用整份内容计为新增的语义，不推断被覆盖的旧内容。旧会话未记录的 edit 差异继续显示不可用，不用当前 Git 状态或替换参数补造。
+- 文件变更摘要由后台 worker 按分支叶子缓存。显示含工具过程的历史轮次后调度统计，文件引用悬停可立即请求。
 
 ## 会话树与分支切换
 

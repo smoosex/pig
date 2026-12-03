@@ -13,7 +13,7 @@ import { useProjectSpacesStore } from '../project-spaces'
 import { t } from '../../lib/i18n'
 import { fillEmptySessionTitle } from './catalog'
 import { emptyRuntime } from './runtime'
-import { captureSessionOpenEvents } from '../../chat/session-open-events'
+import { captureSessionOpenEvents, discardSessionOpenEvents } from '../../chat/session-open-events'
 import { fallbackTitle, isPlaceholderSessionTitle, sessionTitle } from './session-title'
 import { restorePromptDraft } from './restore-prompt'
 import { applyVisibleOrder, neighbourAmong, neighbourTab, persistableIds, sameScopeTabs, isChatScope } from './tab-order'
@@ -22,6 +22,8 @@ import { failureMessage } from '../../lib/ipc-error'
 
 /** The scope a changes tab starts on, and what a workspace restored without one shows. */
 const DEFAULT_SCOPE: DiffScope = 'all'
+
+type PendingOpen = { sessionId: string; cwd: string; promise: Promise<OpenSessionRef | undefined>; cancelled: boolean }
 
 /** One file tab per worktree and path: two worktrees hold a `src/main.ts` each, and they are not the same. */
 export function fileTabId(cwd: string, path: string): string {
@@ -87,6 +89,7 @@ export const createTabsSlice: SessionSlice<
   | 'retryChatDraft'
   | 'focusChatHome'
   | 'invalidateSelection'
+  | 'cancelPendingOpens'
   | 'newSession'
   | 'forkSession'
   | 'newChat'
@@ -98,7 +101,7 @@ export const createTabsSlice: SessionSlice<
   | 'relabelTabs'
   | 'previewSessionTitle'
 > = (set, get) => {
-  const opening = new Map<string, Promise<OpenSessionRef>>()
+  const opening = new Map<string, PendingOpen>()
   const closing = new Map<string, Promise<void>>()
   const draftCreation = new Map<string, Promise<void>>()
   const draftLeases = new Map<string, number>()
@@ -272,17 +275,26 @@ export const createTabsSlice: SessionSlice<
     return added
   }
 
-  async function openRef(meta: SessionMeta): Promise<OpenSessionRef> {
+  async function openRef(meta: SessionMeta): Promise<OpenSessionRef | undefined> {
     let request = opening.get(meta.path)
     if (!request) {
-      request = (async () => {
-        await closing.get(meta.id)
-        return api.openSession(meta.path)
-      })()
-      opening.set(meta.path, request)
+      const pending: PendingOpen = {
+        sessionId: meta.id,
+        cwd: meta.cwd,
+        cancelled: false,
+        promise: Promise.resolve(closing.get(meta.id)).then(() =>
+          pending.cancelled ? undefined : api.openSession(meta.path)
+        )
+      }
+      opening.set(meta.path, pending)
+      request = pending
     }
     try {
-      return await request
+      const ref = await request.promise
+      return request.cancelled ? undefined : ref
+    } catch (error) {
+      if (!request.cancelled) throw error
+      return undefined
     } finally {
       if (opening.get(meta.path) === request) opening.delete(meta.path)
     }
@@ -661,6 +673,7 @@ export const createTabsSlice: SessionSlice<
       const releaseEvents = captureSessionOpenEvents(sessionId)
       try {
         const ref = await openRef(tab.meta)
+        if (!ref) return
         const current = get().openTabs.find((item) => item.id === sessionId)
         if (!current) {
           await api.closeSession(ref.sessionId)
@@ -998,9 +1011,117 @@ export const createTabsSlice: SessionSlice<
         return
       }
       const selection = ++selectionVersion
+      // Show an opening tab immediately so sidebar/history clicks give instant feedback instead of
+      // freezing on the previous view while the tail worker reads disk. When the same session is
+      // still closing, keep the tab absent until teardown finishes so close-reopen invariants hold.
+      const optimistic = !closing.has(meta.id) && !opening.has(meta.path)
+      const previous = optimistic ? {
+        activeTabId: get().activeTabId,
+        currentProjectCwd: get().currentProjectCwd,
+        activeTabByCwd: get().activeTabByCwd,
+        activeSessionByCwd: get().activeSessionByCwd
+      } : null
+      if (optimistic) {
+        const project = kind === 'project'
+        set((state) => ({
+          openTabs: [...state.openTabs, {
+            id: meta.id,
+            cwd: meta.cwd,
+            title: sessionTitle(meta),
+            kind,
+            loadState: 'opening',
+            meta
+          }],
+          ...activeTabPatch(state, meta.id, project ? meta.cwd : null),
+          currentProjectCwd: project ? meta.cwd : null,
+          activeSessionByCwd: project
+            ? { ...state.activeSessionByCwd, [meta.cwd]: meta.id }
+            : state.activeSessionByCwd
+        }))
+      }
+      let optimisticId = meta.id
+      const removeOptimistic = () => {
+        if (!optimistic) return
+        set((state) => {
+          const tab = state.openTabs.find((item) => item.id === optimisticId && item.loadState === 'opening')
+          if (!tab) return state
+          const openTabs = state.openTabs.filter((item) => item !== tab)
+          if (!previous || state.activeTabId !== optimisticId) return { openTabs }
+          const fallbackTab = previous.activeTabId && openTabs.some((item) => item.id === previous.activeTabId)
+            ? previous.activeTabId
+            : null
+          return {
+            openTabs,
+            activeTabId: fallbackTab,
+            currentProjectCwd: previous.currentProjectCwd,
+            activeTabByCwd: previous.activeTabByCwd,
+            activeSessionByCwd: previous.activeSessionByCwd
+          }
+        })
+      }
       const releaseEvents = captureSessionOpenEvents(meta.id)
       try {
         const ref = await openRef(meta)
+        if (!ref) {
+          removeOptimistic()
+          return
+        }
+        if (optimistic) {
+          const current = get().openTabs.find((item) => item.id === meta.id)
+          if (!current) {
+            await api.closeSession(ref.sessionId)
+            return
+          }
+          const duplicate = ref.sessionId !== meta.id && get().openTabs.some((item) => item.id === ref.sessionId)
+          if (duplicate) {
+            removeOptimistic()
+            await get().activateTab(ref.sessionId)
+            return
+          }
+          optimisticId = ref.sessionId
+          const project = kind === 'project'
+          // Seed runtime before flipping `loadState` to `ready` so ChatView never mounts empty.
+          set((state) => {
+            const openTabs = ref.sessionId !== meta.id || ref.cwd !== meta.cwd
+              ? state.openTabs.map((item) => item.id === meta.id ? { ...item, id: ref.sessionId, cwd: ref.cwd } : item)
+              : state.openTabs
+            return {
+              openTabs,
+              ...(state.activeTabId === meta.id ? { activeTabId: ref.sessionId } : {}),
+              runtime: state.runtime[ref.sessionId]
+                ? state.runtime
+                : { ...state.runtime, [ref.sessionId]: emptyRuntime() }
+            }
+          })
+          await get().hydrateTurns(ref.sessionId, { display: ref.display, live: ref.live })
+          releaseEvents(ref.eventCursor)
+          set((state) => {
+            const openTabs = state.openTabs.map((item) => item.id === ref.sessionId
+              ? { ...item, loadState: 'ready' as const, loadError: undefined }
+              : item)
+            return {
+              openTabs,
+              ...(selection === selectionVersion
+                ? activeTabPatch({ ...state, openTabs }, ref.sessionId, project ? ref.cwd : null)
+                : {}),
+              currentProjectCwd: selection === selectionVersion
+                ? (project ? ref.cwd : null)
+                : state.currentProjectCwd,
+              activeSessionByCwd: project && selection === selectionVersion
+                ? { ...state.activeSessionByCwd, [ref.cwd]: ref.sessionId }
+                : state.activeSessionByCwd
+            }
+          })
+          if (kind === 'chat') {
+            closedChatIdsBeforeRestore.delete(ref.sessionId)
+            persistChatTabs()
+          }
+          if (kind === 'project' && selection === selectionVersion) {
+            persistSelection(ref.cwd, ref.sessionId, ref.sessionId)
+          }
+          await get().loadControls(ref.sessionId)
+          return
+        }
         const added = addReadyTab({
           id: ref.sessionId,
           cwd: ref.cwd,
@@ -1017,6 +1138,9 @@ export const createTabsSlice: SessionSlice<
           releaseEvents(ref.eventCursor)
           await get().loadControls(ref.sessionId)
         }
+      } catch (error) {
+        removeOptimistic()
+        throw error
       } finally {
         releaseEvents()
       }
@@ -1102,6 +1226,27 @@ export const createTabsSlice: SessionSlice<
 
     invalidateSelection: () => {
       ++selectionVersion
+    },
+
+    cancelPendingOpens: (filter) => {
+      const cwds = filter.cwds ? new Set(filter.cwds) : undefined
+      if (filter.sessionId) discardSessionOpenEvents(filter.sessionId)
+      for (const [path, pending] of opening) {
+        if (
+          (filter.path !== undefined && path === filter.path) ||
+          (filter.sessionId !== undefined && pending.sessionId === filter.sessionId) ||
+          (cwds !== undefined && cwds.has(pending.cwd))
+        ) {
+          pending.cancelled = true
+          opening.delete(path)
+          discardSessionOpenEvents(pending.sessionId)
+        }
+      }
+      if (cwds) {
+        for (const tab of get().openTabs) {
+          if (cwds.has(tab.cwd)) discardSessionOpenEvents(tab.id)
+        }
+      }
     },
 
     promoteDraft: async (cwd, sessionId) => {
@@ -1322,6 +1467,10 @@ export const createTabsSlice: SessionSlice<
           ? splitFallback.id
           : neighbourAmong(state.openTabs, tab, (item) => item.kind === tab.kind)?.id ?? null
       if (state.activeTabId === tabId) selectionVersion++
+      get().cancelPendingOpens({ sessionId: tabId, path: tab.meta?.path })
+      const sessionId = tabId
+      const request = api.closeSession(sessionId)
+      closing.set(sessionId, request)
       set((current) => {
         const openTabs = current.openTabs.filter((item) => item.id !== tabId)
         const runtime = { ...current.runtime }
@@ -1338,9 +1487,6 @@ export const createTabsSlice: SessionSlice<
             : {})
         }
       })
-      const sessionId = tabId
-      const request = api.closeSession(sessionId)
-      closing.set(sessionId, request)
       void request.then(() => {
         if (tab.kind === 'project' && get().currentProjectCwd === tab.cwd) {
           // The memory is already on whatever closeTab handed the strip to, which is what gets mirrored.

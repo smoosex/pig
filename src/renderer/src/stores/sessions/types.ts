@@ -254,6 +254,8 @@ export interface SessionsStore {
   focusChatHome: () => void
   /** Drops the selection work in flight: the worktrees it was started for are gone. */
   invalidateSelection: () => void
+  /** Evicts in-flight session opens and buffered open events for closed or removed tabs. */
+  cancelPendingOpens: (filter: { sessionId?: string; path?: string; cwds?: Iterable<string> }) => void
   newSession: (cwd: string) => Promise<string | null>
   forkSession: (sessionId: string, entryId: string, position: ForkPosition) => Promise<void>
   newChat: () => Promise<string>

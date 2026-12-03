@@ -2,6 +2,7 @@ import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import type { DisplayTurn, TurnSummary } from '../src/renderer/src/ipc/api'
 import { runSelf } from './helpers/subprocess.ts'
+import type { MinimapItems } from '../src/renderer/src/chat/minimap'
 
 async function runFixture(name: string): Promise<void> {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
@@ -72,17 +73,18 @@ async function runFixture(name: string): Promise<void> {
     TurnView: ({ turn }: { turn: { id?: string } }) => h('div', { 'data-turn': turn.id })
   }))
 
-  const minimapRenders: Array<Array<{ id: string; length: number; turn: number; label: string }>> = []
+  const minimapRenders: MinimapItems[] = []
   // The real minimap is `memo(...)`: the stand-in has to keep that contract, because the case is
   // about which props change, not about what the minimap draws.
   mock.module('../src/renderer/src/components/chat/TurnMinimap', () => ({
     TurnMinimap: memo((props: {
-      items: Array<{ id: string; length: number; turn: number; label: string }>
+      items: MinimapItems
       onJump: (index: number) => void
     }) => {
       minimapRenders.push(props.items)
+      const firstTurn = props.items.count > 0 ? props.items.itemAt(0).turn : 0
       return h('div', { role: 'navigation' }, h('button', {
-        type: 'button', 'data-jump': String(props.items[0]?.turn ?? 0), onClick: () => props.onJump(props.items[0]?.turn ?? 0)
+        type: 'button', 'data-jump': String(firstTurn), onClick: () => props.onJump(firstTurn)
       }, 'jump'))
     })
   }))
@@ -192,13 +194,13 @@ async function runFixture(name: string): Promise<void> {
       await paint({ turns: whole.slice(start), windowStart: start, summary: weights })
       const loaded = minimapRenders.at(-1)
       assert.ok(loaded, 'the minimap rendered with the window')
-      const bar = (turn: number) => loaded.find((item) => item.turn === turn)
+      const bar = (turn: number) => loaded.itemAt(loaded.indexOfTurn(turn))
       assert.equal(bar(1999)?.length, 40, 'a loaded turn is measured like the branch, not by its own text')
       assert.equal(bar(0)?.length, 40, 'a turn above the window keeps the same metric')
       // The same turn, this time inside the window: its weight must not change with its state.
       await paint({ turns: whole.slice(0, start), windowStart: 0, summary: weights })
       const paged = minimapRenders.at(-1)
-      assert.equal(paged?.find((item) => item.turn === 1930)?.length, 40, 'paging a turn in keeps its weight')
+      assert.equal(paged?.itemAt(paged.indexOfTurn(1930))?.length, 40, 'paging a turn in keeps its weight')
       assert.ok(container.querySelectorAll('[data-turn-key]').length > 0, 'the window still renders its rows')
     } else {
       assert.fail(`Unknown fixture: ${name}`)

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIsPresent } from 'motion/react'
@@ -721,6 +721,33 @@ export default function App() {
     setRetainedRightCwd(null)
   }
   const rightPanelCwd = activeWorkspaceCwd ?? retainedRightCwd
+  // Defer cross-project right-rail swaps behind the urgent chat pane paint while dropping removed projects immediately.
+  const deferredRightPanelCwd = useDeferredValue(rightPanelCwd)
+  const effectiveRightPanelCwd =
+    rightPanelCwd &&
+    deferredRightPanelCwd &&
+    !missingProjectCwds.has(deferredRightPanelCwd) &&
+    (deferredRightPanelCwd === rightPanelCwd || knownProjectCwds.has(deferredRightPanelCwd))
+      ? deferredRightPanelCwd
+      : rightPanelCwd
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const rightPanelDefaultTab =
+    effectiveRightPanelCwd && knownProjectCwds.has(effectiveRightPanelCwd) ? 'changes' : 'files'
+  const rightPanelHidden =
+    settingsOpen || !activeWorkspaceCwd || (rightCollapsed && hoverSidebar !== 'right')
+  // Memoize at App's boundary so tab switches within a project skip re-rendering the right rail.
+  const rightPanelElement = useMemo(
+    () =>
+      effectiveRightPanelCwd ? (
+        <WorkspacePanel
+          cwd={effectiveRightPanelCwd}
+          defaultTab={rightPanelDefaultTab}
+          floating={rightCollapsed}
+          hidden={rightPanelHidden}
+        />
+      ) : null,
+    [effectiveRightPanelCwd, rightPanelDefaultTab, rightCollapsed, rightPanelHidden]
+  )
   const hasRetainableChatTabs = openTabs.some((tab) => tab.kind === 'project' || tab.kind === 'chat')
 
   useEffect(() => {
@@ -1130,7 +1157,7 @@ export default function App() {
                     <Sidebar
                       floating={leftCollapsed}
                       hidden={leftCollapsed && hoverSidebar !== 'left'}
-                      onOpenSettings={() => setSettingsOpen(true)}
+                      onOpenSettings={openSettings}
                       tab={sidebarTab}
                       onSwitchTab={switchSidebarTab}
                       preferencesError={sidebarPrefsError}
@@ -1139,7 +1166,7 @@ export default function App() {
                 </div>
               </>
             }
-            right={rightPanelCwd ? (
+            right={effectiveRightPanelCwd ? (
               <>
                 <div
                   className={cn('flex shrink-0', rightCollapsed && 'absolute inset-y-0 right-0 z-30',
@@ -1152,12 +1179,7 @@ export default function App() {
                     className={cn('flex', !settingsOpen && activeWorkspaceCwd && rightCollapsed && hoverSidebar === 'right' &&
                       'overflow-hidden rounded-xl bg-glass-popover-background bg-(image:--glass-popover-sheen) shadow-glass-popover ring-1 ring-glass-content-border solid:bg-sidebar solid:bg-none solid:shadow-md solid:ring-0')}
                   >
-                    <WorkspacePanel
-                      cwd={rightPanelCwd}
-                      defaultTab={knownProjectCwds.has(rightPanelCwd) ? 'changes' : 'files'}
-                      floating={rightCollapsed}
-                      hidden={settingsOpen || !activeWorkspaceCwd || (rightCollapsed && hoverSidebar !== 'right')}
-                    />
+                    {rightPanelElement}
                   </div>
                 </div>
               </>

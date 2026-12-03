@@ -1,7 +1,7 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -77,14 +77,14 @@ function corruptSessionText(id: string, cwd: string, corrupt: string): string {
 const CORRUPT_MODEL_CHANGE =
   '{"type":"model_change","id":"m1","parentId":"a0","timestamp":"2026-01-01T00:00:03.000Z","provider":"test","modelId":"reasoner",}'
 
-/** Let the deferred index task run: it is scheduled behind the IPC reply, not inline. */
+/** Let a queued main-thread task run. */
 async function settleIndex(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve))
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 async function runFixture(): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'pig-open-window-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'pig-open-window-')))
   const cwd = join(root, 'project')
   const file = join(cwd, 'session.jsonl')
   const previous = process.env.PIG_DIR
@@ -149,9 +149,19 @@ async function runFixture(): Promise<void> {
         getModelThinkingLevel: () => 'medium',
         getDefaultThinkingLevel: () => 'low', getCompactionSettings: () => ({ enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 })
       }) },
-      createAgentSession: async () => ({
-        session: {
-          sessionId: 'guard-session',
+      createAgentSession: async ({ sessionManager }: { sessionManager: import('@earendil-works/pi-coding-agent').SessionManager }) => {
+        const session = {
+          sessionId: sessionManager.getSessionId(),
+          sessionFile: sessionManager.getSessionFile(),
+          sessionManager,
+          model: models[0],
+          thinkingLevel: 'medium',
+          async setModel(model: (typeof models)[number]) { session.model = model },
+          setThinkingLevel(level: string) { session.thinkingLevel = level },
+          getAvailableThinkingLevels: () => ['low', 'medium'],
+          getContextUsage: () => null,
+          getFollowUpMessages: () => [],
+          getSteeringMessages: () => [],
           agent: { streamFunction: () => { throw new Error('Unexpected model request') } },
           subscribe: () => () => {},
           bindExtensions: async () => {},
@@ -159,28 +169,56 @@ async function runFixture(): Promise<void> {
           dispose() {},
           extensionRunner: { emit: async () => {} }
         }
-      })
+        return { session }
+      }
+    }))
+    const history = await import('../src/main/pi/session-history')
+    const readHistory = history.readSessionHistory
+    let delayedIndex: { path: string; started(): void } | undefined
+    mock.module(fileURLToPath(new URL('../src/main/pi/session-history.ts', import.meta.url)), () => ({
+      ...history,
+      readSessionHistory: (...args: Parameters<typeof readHistory>) => {
+        const [operation, input, signal] = args
+        if (operation === 'index' && 'path' in input && delayedIndex?.path === input.path) {
+          const { started } = delayedIndex
+          return new Promise<never>((_resolve, reject) => {
+            signal!.throwIfAborted()
+            signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+            started()
+          })
+        }
+        return readHistory(...args)
+      }
     }))
     const pushes: Array<{ channel: string; update: Record<string, unknown> }> = []
+    const windows = new EventEmitter()
+    const waitForIndex = (sessionId: string, from: number) => {
+      if (pushes.slice(from).some(({ update }) => update.sessionId === sessionId)) return
+      return new Promise<void>((resolve) => { windows.once(sessionId, resolve) })
+    }
     const win = {
       isDestroyed: () => false,
       webContents: Object.assign(new EventEmitter(), {
         isDestroyed: () => false,
-        send: (channel: string, update: Record<string, unknown>) => { pushes.push({ channel, update }) }
+        send: (channel: string, update: Record<string, unknown>) => {
+          pushes.push({ channel, update })
+          windows.emit(String(update.sessionId))
+        }
       })
     } as unknown as import('electron').BrowserWindow
 
     registry = await import('../src/main/pi/session-registry')
-    const preview = await registry.openSession(file, win)
+    const [preview, concurrent] = await Promise.all([registry.openSession(file, win), registry.openSession(file, win)])
+    assert.deepEqual(concurrent, preview, 'concurrent opens share the provisional window')
     assert.equal(preview.sessionId, 'tail-session')
     assert.equal(preview.display.indexPending, true, 'opening must not wait for the branch index')
     assert.equal(preview.display.startIndex, 0)
-    assert.equal(preview.display.turns.length, 60, 'the tail window is what the first paint shows')
+    assert.equal(preview.display.turns.length, 20, 'the tail window is what the first paint shows')
     assert.equal(preview.display.summary, undefined, 'the third place stays provisional too')
     assert.equal(pushes.length, 0, 'nothing is pushed before the index exists')
 
     // The index is built after the reply; its window replaces the provisional counts.
-    await settleIndex()
+    await waitForIndex('tail-session', 0)
     assert.equal(pushes.length, 1, 'the deferred index announces exactly one window')
     assert.equal(pushes[0]!.channel, 'session:window')
     const update = pushes[0]!.update as {
@@ -188,7 +226,7 @@ async function runFixture(): Promise<void> {
     }
     assert.equal(update.sessionId, 'tail-session')
     assert.equal(update.totalTurns, PASSING_TURNS)
-    assert.equal(update.startIndex, PASSING_TURNS - 60, 'the tail sits at the end of the branch')
+    assert.equal(update.startIndex, PASSING_TURNS - 20, 'the tail sits at the end of the branch')
     assert.equal(update.summary.length, PASSING_TURNS, 'the minimap gets one weight per turn')
     assert.ok(update.summary[0]!.bytes > 0)
 
@@ -218,7 +256,7 @@ async function runFixture(): Promise<void> {
     const brokenMark = pushes.length
     const brokenPreview = await registry.openSession(broken, win)
     assert.equal(brokenPreview.sessionId, 'broken-session')
-    await settleIndex()
+    await waitForIndex('broken-session', brokenMark)
     const indexUpdate = pushes[brokenMark]!.update as { totalTurns: number }
     assert.equal(indexUpdate.totalTurns, 2, 'the byte index counts the row a parser drops')
 
@@ -249,7 +287,7 @@ async function runFixture(): Promise<void> {
     assert.equal(smallPreview.sessionId, 'small-session')
     assert.equal(smallPreview.display.turns.length, 100)
     assert.equal(smallPreview.display.indexPending, false, 'the tail already covered the whole file')
-    await settleIndex()
+    await waitForIndex('small-session', smallMark)
     const smallUpdate = pushes[smallMark]!.update as { startIndex: number; totalTurns: number }
     assert.equal(smallUpdate.startIndex, 0, 'a window that holds every turn keeps its first turn')
     assert.equal(smallUpdate.totalTurns, 100)
@@ -263,7 +301,7 @@ async function runFixture(): Promise<void> {
     await writeFile(controlsFile, corruptSessionText(controlsId, cwd, CORRUPT_MODEL_CHANGE))
     const controlsMark = pushes.length
     assert.equal((await registry.openSession(controlsFile, win)).sessionId, controlsId)
-    await settleIndex()
+    await waitForIndex(controlsId, controlsMark)
     const controlsUpdate = pushes[controlsMark]!.update as { error?: string; totalTurns: number }
     assert.equal(controlsUpdate.error, undefined, 'the index accepted a line it cannot parse')
     assert.equal(controlsUpdate.totalTurns, 2, 'the index counts the row a parser drops')
@@ -278,8 +316,9 @@ async function runFixture(): Promise<void> {
     const imageId = 'image-session'
     await mkdir(imageDir, { recursive: true })
     await writeFile(imageFile, corruptSessionText(imageId, cwd, CORRUPT_MODEL_CHANGE))
+    const imageMark = pushes.length
     assert.equal((await registry.openSession(imageFile, win)).sessionId, imageId)
-    await settleIndex()
+    await waitForIndex(imageId, imageMark)
     assert.equal((await registry.sessionEntryLookup(imageId, 'a0'))?.id, 'a0', 'a readable entry still resolves')
     assert.equal(await registry.sessionEntryLookup(imageId, 'm1'), undefined,
       'the unrelated row is an absent image, and the read does not throw')
@@ -303,8 +342,9 @@ async function runFixture(): Promise<void> {
         message: { role: 'assistant', provider: 'test', model: 'recorder', stopReason: 'stop', content: [{ type: 'text', text: 'second' }], usage: { input: 20, output: 3, cacheRead: 0, cacheWrite: 0 } }
       })
     ].join('\n')}\n`)
+    const carryMark = pushes.length
     assert.equal((await registry.openSession(carryFile, win)).sessionId, carryId)
-    await settleIndex()
+    await waitForIndex(carryId, carryMark)
     // Controls only read the last model/thinking/assistant rows, so this pick succeeds untouched.
     assert.equal((await registry.setSessionModel(carryId, 'test', 'reasoner')).model?.id, 'reasoner')
     // Reading the tree walks every branch row, finds the corrupt one, and falls back to the SDK.
@@ -340,6 +380,60 @@ async function runFixture(): Promise<void> {
     assert.deepEqual(guardErrors, [], 'a promoted session is not scanned by the index it no longer needs')
     assert.deepEqual(pushes.slice(guardMark), [], 'a promoted session is not answered by a file index')
 
+    const handoffId = 'handoff-session'
+    const handoffFile = join(root, 'handoff.jsonl')
+    await writeSession(handoffFile, cwd, handoffId)
+    const indexing = new Promise<void>((started) => { delayedIndex = { path: handoffFile, started } })
+    await registry.openSession(handoffFile, win)
+    const handoffReads = Promise.all([
+      getTurnWindow(handoffId, 0, 2),
+      registry.getSessionControls(handoffId)
+    ])
+    // Attach rejection handling before activation, so a broken handoff fails this assertion cleanly.
+    void handoffReads.catch(() => {})
+    await indexing
+    await registry.prepareSession(handoffId)
+    const [handoffPage, handoffControls] = await handoffReads
+    assert.deepEqual(handoffPage.turns.map(turn => turn.id), ['u0', 'u1'], 'paging continues through SDK activation')
+    assert.equal(handoffControls.model?.id, 'reasoner', 'suspended control reads use the activated SDK state')
+
+    const handoffWriteId = 'handoff-write-session'
+    const handoffWriteFile = join(root, 'handoff-write.jsonl')
+    await writeSession(handoffWriteFile, cwd, handoffWriteId, 4, 0)
+    const writeIndexing = new Promise<void>((started) => { delayedIndex = { path: handoffWriteFile, started } })
+    await registry.openSession(handoffWriteFile, win)
+    const handoffWrites = Promise.all([
+      registry.setSessionModel(handoffWriteId, 'test', 'recorder'),
+      registry.setSessionLabel(handoffWriteId, 'u0', 'marked')
+    ])
+    void handoffWrites.catch(() => {})
+    await writeIndexing
+    await registry.prepareSession(handoffWriteId)
+    const [updatedControls] = await handoffWrites
+    assert.equal(updatedControls.model?.id, 'recorder', 'suspended model updates hand off to the activated session')
+    assert.equal((await registry.getSessionControls(handoffWriteId)).model?.id, 'recorder')
+    const labeled = await registry.getSessionTrees(handoffWriteId, ['labeled-only'])
+    assert.ok(labeled['labeled-only']?.some((row) => row.id === 'u0' && row.label === 'marked'),
+      'suspended label updates hand off to the activated session')
+
+    let finishRead!: () => void
+    const waitForRead = new Promise<void>((resolve) => { finishRead = resolve })
+    let startedRead!: () => void
+    const readStarted = new Promise<void>((resolve) => { startedRead = resolve })
+    const staleRead = registry.withSource(handoffId, async (source) => {
+      startedRead()
+      await waitForRead
+      return source.leafId()
+    })
+    const staleOutcome = assert.rejects(staleRead, /Session changed while reading/)
+    await readStarted
+    await registry.closeSession(handoffId)
+    delayedIndex = undefined
+    await registry.openSession(handoffFile, win)
+    await registry.prepareSession(handoffId)
+    finishRead()
+    await staleOutcome
+
     // Two readers of the same pending file share one tree build: the index cannot change while it is
     // pending, so a second walk would only duplicate work.
     treeBuilds = 0
@@ -362,8 +456,9 @@ async function runFixture(): Promise<void> {
     const ipcFile = join(ipcDir, 'session.jsonl')
     await mkdir(ipcDir, { recursive: true })
     await writeSession(ipcFile, cwd, 'ipc-session', 260, 0)
+    const ipcMark = pushes.length
     assert.equal((await registry.openSession(ipcFile, win)).sessionId, 'ipc-session')
-    await settleIndex()
+    await waitForIndex('ipc-session', ipcMark)
     const { registerSessionIpc } = await import('../src/main/ipc/session')
     registerSessionIpc()
     const turnWindow = handlers.get('session:get-turn-window')!
@@ -401,7 +496,7 @@ async function runFixture(): Promise<void> {
     const beforeDoomed = pushes.length
     try {
       await registry.openSession(doomed, win)
-      await settleIndex()
+      await waitForIndex('doomed-session', beforeDoomed)
       assert.equal(reported.length, 1, 'the failed background index is reported once')
       assert.match(String(reported[0]), /Failed to index session/)
       // The renderer waits on this index: it has to hear that it will never arrive.
@@ -417,14 +512,28 @@ async function runFixture(): Promise<void> {
     // A failed scan is not a verdict on the file: reopening it asks for the index again, so a reader
     // who reopens a session whose first scan died is not left with a provisional window forever.
     await writeSession(doomed, cwd, 'doomed-session', 80, 0)
+    const retryMark = pushes.length
     const retriedPreview = await registry.openSession(doomed, win)
     assert.equal(retriedPreview.sessionId, 'doomed-session')
     assert.equal(retriedPreview.display.turns.length, 80, 'the tail answers again while the index is rebuilt')
-    const retryMark = pushes.length
-    await settleIndex()
+    await waitForIndex('doomed-session', retryMark)
     const retried = pushes[retryMark]!.update as { error?: string; totalTurns: number }
     assert.equal(retried.error, undefined, 'the second scan reports the index instead of another failure')
     assert.equal(retried.totalTurns, 80)
+
+    const closingFile = join(root, 'closing.jsonl')
+    await writeSession(closingFile, cwd, 'closing-session')
+    const opening = registry.openSession(closingFile, win)
+    const outcome = assert.rejects(opening, /Session is closing/)
+    await registry.closeSession('closing-session')
+    await outcome
+    assert.throws(() => registry?.sessionState('closing-session'), /Session not found/)
+    const reopened = await registry.openSession(closingFile, win)
+    assert.equal(reopened.display.turns.length, 20,
+      'a cancelled tail cannot prevent a later open')
+    const imageLookup = registry.sessionEntryLookup('closing-session', reopened.display.turns.at(-1)!.id)
+    await registry.closeSession('closing-session')
+    assert.equal(await imageLookup, undefined, 'closing a pending image lookup makes the image absent')
   } finally {
     if (previous === undefined) delete process.env.PIG_DIR
     else process.env.PIG_DIR = previous

@@ -128,8 +128,44 @@ async function fixture() {
     await rm(join(root, 'b.txt'))
     const restored = sdk.SessionManager.open(manager.getSessionFile()!)
     assert.deepEqual(summarizeSessionFileChanges(restored.getBranch(), root), summary)
-    const { indexSessionFile, readBranchEntries } = await import('../src/main/pi/session-jsonl')
-    assert.deepEqual(summarizeSessionFileChanges(readBranchEntries(indexSessionFile(manager.getSessionFile()!)), root), summary)
+    const { indexSessionFile, readBranchEntries, UnsupportedSessionFile } = await import('../src/main/pi/session-jsonl')
+    const index = indexSessionFile(manager.getSessionFile()!)
+    assert.deepEqual(summarizeSessionFileChanges(readBranchEntries(index), root), summary)
+    const { readSessionFileChanges, disposeSessionHistory } = await import('../src/main/pi/session-history')
+    const source = { path: index.path, branch: index.branch, turnStarts: index.turnStarts }
+    const input = { sessionId: index.sessionId, leafId: index.leafId, cwd: root, path: index.path }
+    const turnId = Object.keys(summary.turns)[0]!
+    try {
+      const [background, details] = await Promise.all([
+        readSessionFileChanges(input, () => source),
+        readSessionFileChanges({ ...input, turnId }, () => assert.fail('cache hits need no branch snapshot'))
+      ])
+      assert.ok('turns' in background)
+      assert.deepEqual(background.files.map(({ relativePath, added, operationCount }) => [relativePath, added, operationCount]), [
+        ['a.txt', 2, 2], ['b.txt', 2000, 1]
+      ])
+      assert.ok(background.files.every((file) => !Object.hasOwn(file, 'operations')))
+      assert.deepEqual(details.files, summary.turns[turnId]!.map((file) => ({ ...file, relativePath: file.path.slice(root.length + 1) })))
+
+      await disposeSessionHistory()
+      assert.deepEqual(await readSessionFileChanges(input, () => source), background, 'a restarted worker requests the branch on miss')
+
+      const corruptPath = join(root, 'corrupt-prompt.jsonl')
+      const lines = (await readFile(index.path, 'utf8')).trimEnd().split('\n')
+      const promptLine = lines.findIndex((line) => JSON.parse(line).id === turnId)
+      assert.ok(promptLine > 0)
+      lines[promptLine] = lines[promptLine]!.slice(0, -1) + ',}'
+      await writeFile(corruptPath, lines.join('\n') + '\n')
+      const corrupt = indexSessionFile(corruptPath)
+      assert.equal(corrupt.branch[corrupt.turnStarts[0]!]!.id, turnId, 'the byte probe still believes the corrupt prompt')
+      await assert.rejects(
+        readSessionFileChanges({ ...input, path: corruptPath }, () => corrupt),
+        UnsupportedSessionFile,
+        'the worker must trigger the SDK fallback instead of attributing changes to the corrupt prompt'
+      )
+    } finally {
+      await disposeSessionHistory()
+    }
     assert.equal(JSON.stringify(restored.buildSessionContext().messages).includes(FILE_CHANGE_ENTRY), false)
     const firstUser = entries.find(entry => entry.type === 'message' && entry.message.role === 'user')!
     restored.branch(firstUser.id)

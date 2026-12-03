@@ -17,6 +17,10 @@ export function captureSessionOpenEvents(sessionId: string): (cursor?: number) =
   }
 }
 
+export function discardSessionOpenEvents(sessionId: string): void {
+  opening.delete(sessionId)
+}
+
 export function holdSessionOpenEvent(sessionId: string, cursor: number, apply: () => void): boolean {
   const held = opening.get(sessionId)
   if (!held) return false

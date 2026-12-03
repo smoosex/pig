@@ -172,6 +172,10 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
   }, [messages, steering, busy, rows])
 
   useLayoutEffect(() => {
+    if (rows.length === 0) {
+      setListHeight(0)
+      return
+    }
     const list = listRef.current
     if (!list) return
     const measure = () => setListHeight(Math.min(MAX_LIST_HEIGHT, list.getBoundingClientRect().height))
@@ -179,7 +183,7 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
     const observer = new ResizeObserver(measure)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [])
+  }, [rows.length])
 
   const runAction = async (row: QueuedMessageRow, action: FollowUpAction) => {
     if (!sessionId || actionInFlight.current) return

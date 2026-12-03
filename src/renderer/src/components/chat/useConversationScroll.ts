@@ -1,8 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { renderKeyForTurn, type Turn } from '../../chat/turns'
 import { TURN_ALIGN, type ScrollSnapshot } from '../../chat/scroll-state'
 import { useMessageScroller } from '../ui/message-scroller'
 
+/** Mount enough turns to fill the first viewport immediately, then expand to the full tail after paint. */
+const FIRST_PAINT_TURNS = 6
 const INITIAL_TURNS = 20
 const LOAD_MORE_TURNS = 20
 /** History mounts one slide at a time instead of the whole suffix down to the newest turn. */
@@ -25,11 +27,25 @@ type TurnAnchor = {
 }
 
 /** The window position of a saved anchor, by render key or entry id; -1 when it is not loaded. */
-function indexOfAnchor(turns: Turn[], anchor: { key: string } | null): number {
-  if (!anchor) return -1
+function indexOfAnchor(turns: Turn[], key: string, offset = 0): number {
   return turns.findIndex(
-    (turn, index) => renderKeyForTurn(turn, index) === anchor.key || turn.id === anchor.key
+    (turn, index) => renderKeyForTurn(turn, offset + index) === key || turn.id === key
   )
+}
+
+/** Top-level turn boxes are laid out in order, even when the viewport only shows a few of them. */
+function rowBoundary(
+  rows: ArrayLike<HTMLDivElement>,
+  before: (rect: DOMRect) => boolean
+): number {
+  let start = 0
+  let end = rows.length
+  while (start < end) {
+    const mid = (start + end) >>> 1
+    if (before(rows[mid].getBoundingClientRect())) start = mid + 1
+    else end = mid
+  }
+  return start
 }
 
 /** History paging and reading positions; MessageScroller owns every scroll write. */
@@ -70,14 +86,24 @@ export function useConversationScroll({
   const jumpingScroll = useRef(false)
   const restorePages = useRef(0)
   const stableAnchor = useRef<TurnAnchor | null>(null)
-  const [historyStart, setHistoryStart] = useState(() => Math.max(0, historical.length - INITIAL_TURNS))
+  const readingFrame = useRef<number | null>(null)
+  const expandingTail = useRef(false)
+  const [tailSize, setTailSize] = useState(() =>
+    (!initialScrollState || initialScrollState.following) && historical.length > FIRST_PAINT_TURNS
+      ? FIRST_PAINT_TURNS
+      : INITIAL_TURNS
+  )
+  const [historyStart, setHistoryStart] = useState(() => Math.max(0, historical.length - tailSize))
   const [jumpRequest, setJumpRequest] = useState<{ index: number; token: number } | null>(null)
   const [readingTurn, setReadingTurn] = useState<number | null>(null)
   const jumpToken = useRef(0)
   const loadedStart = useRef(windowStart)
 
-  const allTurns = useMemo(() => [...historical, ...live], [historical, live])
-  const visibleStart = Math.min(historyStart, Math.max(0, historical.length - INITIAL_TURNS))
+  const turnCount = historical.length + live.length
+  const turnAt = useCallback((index: number) => index < historical.length
+    ? historical[index]
+    : live[index - historical.length], [historical, live])
+  const visibleStart = Math.min(historyStart, Math.max(0, historical.length - tailSize))
   const visibleEnd = Math.min(historical.length, visibleStart + WINDOW_TURNS)
   const visibleTurns = useMemo<VisibleTurn[]>(() => [
     ...historical.slice(visibleStart, visibleEnd).map((turn, offset) => ({
@@ -92,113 +118,52 @@ export function useConversationScroll({
     }))
   ], [historical, live, visibleEnd, visibleStart])
 
-  // Measured from the rendered rows, not from the turn list: a page can arrive while the list is
-  // already longer than what is on screen, and the reading row is whichever one is painted.
-  const measureRow = useCallback((): { element: HTMLElement; key: string; offset: number; index?: number } | null => {
-    const viewport = viewportRef.current
-    const content = contentRef.current
-    if (!viewport || !content) return null
-    const viewportRect = viewport.getBoundingClientRect()
-    const bound = viewportRect.top + TURN_ALIGN
-    for (const element of content.querySelectorAll<HTMLElement>('[data-turn-key]')) {
-      if (!element.isConnected) continue
-      const rect = element.getBoundingClientRect()
-      if (rect.bottom <= bound) continue
-      const key = element.dataset.turnKey
-      const turnIndex = Number(element.dataset.turnIndex)
-      if (key) {
-        return {
-          element,
-          key,
-          offset: rect.top - viewportRect.top,
-          ...(Number.isFinite(turnIndex) ? { index: turnIndex } : {})
-        }
-      }
-    }
-    return null
-  }, [])
+  const visibleTurnsRef = useRef(visibleTurns)
+  visibleTurnsRef.current = visibleTurns
 
   // The reading line sits at the top edge, but over the last screen of the branch it slides down to
   // the bottom edge: the short turns at the end can never scroll up to the top, and they still need
   // to take their turn as the reader reaches the end.
-  // The position is the turn index plus how far the line has gone through that turn, so the minimap
-  // can follow every pixel of the reader's scroll instead of stepping a whole turn at a time.
-  const measureReading = useCallback((): { turn: number; position: number } | null => {
+  const measureViewport = useCallback((part: 'anchor' | 'reading' | 'both') => {
     const viewport = viewportRef.current
     const content = contentRef.current
-    if (!viewport || !content || viewport.clientHeight === 0) return null
-    const span = viewport.clientHeight - TURN_ALIGN
-    const range = Math.min(span, viewport.scrollHeight - viewport.clientHeight)
-    const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
-    const slide = visibleEnd < historical.length || range <= 0
-      ? 0
-      : span * Math.min(1, Math.max(0, 1 - remaining / range))
-    const line = viewport.getBoundingClientRect().top + TURN_ALIGN + slide
-    let found: { turn: number; rect: DOMRect } | null = null
-    for (const element of content.querySelectorAll<HTMLElement>('[data-turn-key]')) {
-      const index = Number(element.dataset.turnIndex)
-      if (!Number.isFinite(index)) continue
-      const rect = element.getBoundingClientRect()
-      if (found && rect.top > line) break
-      found = { turn: index, rect }
+    if (!viewport || !content) return null
+    const height = viewport.clientHeight
+    if (height === 0) return null
+    const viewportTop = viewport.getBoundingClientRect().top
+    const bound = viewportTop + TURN_ALIGN
+    const registered: HTMLDivElement[] = []
+    for (const item of visibleTurnsRef.current) {
+      const el = turnRefs.current.get(item.key)
+      if (el) registered.push(el)
     }
-    if (!found) return null
-    const progress = Math.min(1, Math.max(0, (line - found.rect.top) / Math.max(1, found.rect.height)))
-    return { turn: found.turn, position: found.turn + progress }
-  }, [historical.length, visibleEnd])
-
-  // Single-pass DOM measurement shared by `onScroll`: collects both the top anchor row and the
-  // continuous reading position with one `querySelectorAll` and one `getBoundingClientRect` per row.
-  const measureViewport = useCallback((): {
-    anchor: TurnAnchor | null
-    reading: { turn: number; position: number } | null
-  } | null => {
-    const viewport = viewportRef.current
-    const content = contentRef.current
-    if (!viewport || !content || viewport.clientHeight === 0) return null
-    const viewportRect = viewport.getBoundingClientRect()
-    const bound = viewportRect.top + TURN_ALIGN
-    const span = viewport.clientHeight - TURN_ALIGN
-    const range = Math.min(span, viewport.scrollHeight - viewport.clientHeight)
-    const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
-    const slide = visibleEnd < historical.length || range <= 0
-      ? 0
-      : span * Math.min(1, Math.max(0, 1 - remaining / range))
-    const line = bound + slide
-
+    const rows: ArrayLike<HTMLDivElement> =
+      registered.length > 0 ? registered : content.querySelectorAll<HTMLDivElement>('[data-turn-key]')
     let anchor: TurnAnchor | null = null
-    let found: { turn: number; rect: DOMRect } | null = null
-    let readingDone = false
-    for (const element of content.querySelectorAll<HTMLElement>('[data-turn-key]')) {
-      const connected = element.isConnected
-      const index = Number(element.dataset.turnIndex)
-      const hasIndex = Number.isFinite(index)
-      const needsAnchor = !anchor && connected
-      const needsReading = !readingDone && hasIndex
-      if (!needsAnchor && !needsReading) continue
-      const rect = element.getBoundingClientRect()
-      if (needsAnchor && rect.bottom > bound) {
-        const key = element.dataset.turnKey
-        if (key) {
-          anchor = {
-            key,
-            offset: rect.top - viewportRect.top,
-            ...(hasIndex ? { index } : {})
-          }
+    let reading: { turn: number; position: number } | null = null
+    if (part !== 'reading') {
+      const row = rows[rowBoundary(rows, (rect) => rect.bottom <= bound)]
+      if (row) {
+        anchor = {
+          key: row.dataset.turnKey!,
+          offset: row.getBoundingClientRect().top - viewportTop,
+          index: Number(row.dataset.turnIndex)
         }
       }
-      if (needsReading) {
-        if (found && rect.top > line) readingDone = true
-        else found = { turn: index, rect }
-      }
-      if (anchor && readingDone) break
     }
-    const reading = found
-      ? {
-          turn: found.turn,
-          position: found.turn + Math.min(1, Math.max(0, (line - found.rect.top) / Math.max(1, found.rect.height)))
-        }
-      : null
+    if (part !== 'anchor' && rows.length > 0) {
+      const span = height - TURN_ALIGN
+      const scrollRange = viewport.scrollHeight - height
+      const range = Math.min(span, scrollRange)
+      const slide = visibleEnd < historical.length || range <= 0
+        ? 0
+        : span * Math.min(1, Math.max(0, 1 - (scrollRange - viewport.scrollTop) / range))
+      const line = bound + slide
+      const row = rows[Math.max(0, rowBoundary(rows, (rect) => rect.top <= line) - 1)]
+      const rect = row.getBoundingClientRect()
+      const turn = Number(row.dataset.turnIndex)
+      reading = { turn, position: turn + Math.min(1, Math.max(0, (line - rect.top) / Math.max(1, rect.height))) }
+    }
     return { anchor, reading }
   }, [historical.length, visibleEnd])
 
@@ -219,13 +184,27 @@ export function useConversationScroll({
   }, [])
 
   const syncReadingTurn = useCallback(() => {
-    applyReading(measureReading())
-  }, [applyReading, measureReading])
+    applyReading(measureViewport('reading')?.reading ?? null)
+  }, [applyReading, measureViewport])
 
-  const measureAnchor = useCallback((): TurnAnchor | null => {
-    const row = measureRow()
-    return row ? { key: row.key, offset: row.offset, ...(row.index === undefined ? {} : { index: row.index }) } : null
-  }, [measureRow])
+  const measureAnchor = useCallback(() => measureViewport('anchor')?.anchor ?? null, [measureViewport])
+
+  const scheduleReadingSync = useCallback(() => {
+    if (readingFrame.current !== null || visibleTurnsRef.current.length === 0) return
+    // Let the restored conversation paint before measuring the auxiliary reading indicator.
+    readingFrame.current = requestAnimationFrame(() => {
+      readingFrame.current = requestAnimationFrame(() => {
+        readingFrame.current = null
+        syncReadingTurn()
+      })
+    })
+  }, [syncReadingTurn])
+
+  const cancelReadingSync = useCallback(() => {
+    if (readingFrame.current === null) return
+    cancelAnimationFrame(readingFrame.current)
+    readingFrame.current = null
+  }, [])
 
   const reanchor = useCallback(() => {
     const anchor = stableAnchor.current
@@ -261,29 +240,43 @@ export function useConversationScroll({
     if (windowChanging.current) return
     windowChanging.current = true
     pendingWindow.current = measureAnchor()
+    setTailSize(INITIAL_TURNS)
     setHistoryStart(next)
   }, [measureAnchor])
 
   const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget
-    const measured = measureViewport()
+    const following = scroller.getScrollState().following
+    const previousScrollTop = lastScrollTop.current
+    lastScrollTop.current = viewport.scrollTop
+    const fromJump = jumpingScroll.current
+    jumpingScroll.current = false
+    if (following) {
+      // Programmatic follow scrolls (initial open, hot tab switch, live streaming) never need a
+      // paused anchor; deferring the auxiliary reading-indicator geometry avoids synchronous reflows.
+      stableAnchor.current = null
+      latest.current = { scrollTop: viewport.scrollTop, following: true, anchor: null }
+      if (visibleTurnsRef.current.length === 0) {
+        cancelReadingSync()
+        applyReading(null)
+      } else {
+        scheduleReadingSync()
+      }
+      if (windowChanging.current) return
+      // A follower always tracks the newest turns, even after the window was trimmed.
+      awaitingOlderPage.current = false
+      setHistoryStart(Math.max(0, historical.length - tailSize))
+      return
+    }
+    cancelReadingSync()
+    const measured = measureViewport('both')
     if (measured) {
       commitCapture(viewport, measured.anchor)
       applyReading(measured.reading)
     } else {
       applyReading(null)
     }
-    const previousScrollTop = lastScrollTop.current
-    lastScrollTop.current = viewport.scrollTop
-    const fromJump = jumpingScroll.current
-    jumpingScroll.current = false
     if (windowChanging.current) return
-    if (scroller.getScrollState().following) {
-      // A follower always tracks the newest turns, even after the window was trimmed.
-      awaitingOlderPage.current = false
-      setHistoryStart(Math.max(0, historical.length - INITIAL_TURNS))
-      return
-    }
     if (viewport.scrollTop <= EDGE_LOAD_THRESHOLD) {
       const next = Math.max(0, visibleStart - LOAD_MORE_TURNS)
       if (next !== visibleStart) changeWindow(next)
@@ -301,9 +294,13 @@ export function useConversationScroll({
     ) {
       changeWindow(visibleStart + LOAD_MORE_TURNS)
     }
-  }, [applyReading, changeWindow, commitCapture, hasMoreHistory, historical.length, measureViewport, onLoadOlder, scroller, visibleEnd, visibleStart])
+  }, [applyReading, cancelReadingSync, changeWindow, commitCapture, hasMoreHistory, historical.length, measureViewport, onLoadOlder, scheduleReadingSync, scroller, tailSize, visibleEnd, visibleStart])
 
   useLayoutEffect(() => {
+    if (expandingTail.current) {
+      expandingTail.current = false
+      if (scroller.getScrollState().following) scroller.scrollToEnd()
+    }
     if (!windowChanging.current) return
     windowChanging.current = false
     const pending = pendingWindow.current
@@ -311,7 +308,27 @@ export function useConversationScroll({
     if (!pending) return
     stableAnchor.current = pending
     reanchor()
-  }, [reanchor, visibleEnd, visibleStart])
+  }, [reanchor, scroller, visibleEnd, visibleStart])
+
+  // After the first viewport paints, expand the progressive 6-turn tail to the full 20-turn window.
+  useEffect(() => {
+    if (!active || tailSize >= INITIAL_TURNS) return
+    const frame = requestAnimationFrame(() => {
+      if (pendingRestore.current || jumpRequest) {
+        setTailSize(INITIAL_TURNS)
+        return
+      }
+      const target = Math.max(0, historical.length - INITIAL_TURNS)
+      if (scroller.getScrollState().following) {
+        expandingTail.current = true
+        setTailSize(INITIAL_TURNS)
+        setHistoryStart((start) => Math.min(start, target))
+      } else {
+        changeWindow(Math.min(visibleStart, target))
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, changeWindow, historical.length, jumpRequest, scroller, tailSize, visibleStart])
 
   // Older turns are prepended: shift the mounted slide with them. When the reader is already
   // parked at the top waiting for those turns, immediately mount one slide above and re-anchor
@@ -339,7 +356,7 @@ export function useConversationScroll({
         // The final small page is already mounted at index 0 alongside the anchor row.
         reanchor()
         capture()
-        syncReadingTurn()
+        scheduleReadingSync()
         return
       }
       windowChanging.current = true
@@ -348,7 +365,7 @@ export function useConversationScroll({
       return
     }
     setHistoryStart((start) => start + prepended)
-  }, [active, capture, jumpRequest, reanchor, scroller, syncReadingTurn, visibleStart, windowStart])
+  }, [active, capture, jumpRequest, reanchor, scheduleReadingSync, scroller, visibleStart, windowStart])
 
   useLayoutEffect(() => {
     if (!active || live.length <= previousLiveCount.current) {
@@ -374,72 +391,74 @@ export function useConversationScroll({
     if (!active || !content) return
     const observer = new ResizeObserver(() => {
       if (!windowChanging.current && !scroller.getScrollState().following) reanchor()
-      syncReadingTurn()
+      scheduleReadingSync()
     })
     observer.observe(content)
     return () => observer.disconnect()
-  }, [active, reanchor, scroller, syncReadingTurn])
+  }, [active, reanchor, scheduleReadingSync, scroller])
 
-  // Rows mount and unmount without a scroll event, so the reading turn is measured after each commit.
+  // Rows can change without a scroll event. Coalesce these measurements with observer notifications.
   useLayoutEffect(() => {
-    if (active) syncReadingTurn()
-  }, [active, syncReadingTurn, visibleTurns])
+    if (!active) return
+    scheduleReadingSync()
+    return cancelReadingSync
+  }, [active, cancelReadingSync, scheduleReadingSync, visibleTurns])
 
   useLayoutEffect(() => {
-    if (!active || allTurns.length === 0) return
+    if (!active || turnCount === 0) return
     const pending = pendingRestore.current
     const viewport = viewportRef.current
     if (!pending || !viewport) return
     if (pending.following) {
       pendingRestore.current = null
-      setHistoryStart(Math.max(0, historical.length - INITIAL_TURNS))
+      setHistoryStart(Math.max(0, historical.length - tailSize))
       scroller.scrollToEnd()
       return
     }
     const anchor = pending.anchor
-    const targetIndex = indexOfAnchor(allTurns, anchor)
-    if (
-      anchor &&
-      targetIndex < 0 &&
-      anchor.index !== undefined &&
-      anchor.index < windowStart &&
-      onLoadOlder &&
-      restorePages.current < MAX_RESTORE_PAGES
-    ) {
-      restorePages.current += 1
-      // The branch came back with its tail only, and the saved turn is above it: page the window that
-      // holds the reading position before aligning, and keep the request pending until it lands.
-      onLoadOlder(anchor.index)
-      return
-    }
-    if (
-      targetIndex >= 0 &&
-      targetIndex < historical.length &&
-      (targetIndex < visibleStart || targetIndex >= visibleEnd)
-    ) {
-      // Retry once the paged-in rows are mounted; the request stays pending on purpose.
-      changeWindow(Math.max(0, targetIndex - LOAD_MORE_TURNS))
-      return
+    // A retained pane still has the anchor element. The history scan is only for a missing row.
+    let element = anchor ? turnRefs.current.get(anchor.key) : undefined
+    if (anchor && !element) {
+      const historyIndex = indexOfAnchor(historical, anchor.key)
+      const liveIndex = historyIndex < 0 ? indexOfAnchor(live, anchor.key, historical.length) : -1
+      const targetIndex = liveIndex >= 0 ? historical.length + liveIndex : historyIndex
+      if (
+        targetIndex < 0 &&
+        anchor.index !== undefined &&
+        anchor.index < windowStart &&
+        onLoadOlder &&
+        restorePages.current < MAX_RESTORE_PAGES
+      ) {
+        restorePages.current += 1
+        // The saved turn is above the loaded tail. Keep the restore pending until its page lands.
+        onLoadOlder(anchor.index)
+        return
+      }
+      if (historyIndex >= 0 && (historyIndex < visibleStart || historyIndex >= visibleEnd)) {
+        changeWindow(Math.max(0, historyIndex - LOAD_MORE_TURNS))
+        return
+      }
+      const target = targetIndex >= 0 ? turnAt(targetIndex) : undefined
+      if (target) element = turnRefs.current.get(renderKeyForTurn(target, targetIndex))
     }
     pendingRestore.current = null
-    const element = targetIndex < 0 ? undefined : turnRefs.current.get(renderKeyForTurn(allTurns[targetIndex], targetIndex))
     if (!element || !anchor) {
       scroller.scrollToOffset(pending.scrollTop)
       return
     }
     const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top
     scroller.scrollToOffset(viewport.scrollTop + offset - anchor.offset)
-  }, [active, allTurns, changeWindow, historical.length, onLoadOlder, scroller, visibleEnd, visibleStart, windowStart])
+  }, [active, changeWindow, historical, live, onLoadOlder, scroller, tailSize, turnAt, turnCount, visibleEnd, visibleStart, windowStart])
 
   useLayoutEffect(() => {
     // A paused reader keeps the mounted window; only a follower tracks the end of history.
     if (!active || !scroller.getScrollState().following) return
-    setHistoryStart(Math.max(0, historical.length - INITIAL_TURNS))
-  }, [active, historical.length, scroller])
+    setHistoryStart(Math.max(0, historical.length - tailSize))
+  }, [active, historical.length, scroller, tailSize])
 
   useLayoutEffect(() => {
     if (!jumpRequest) return
-    const target = allTurns[jumpRequest.index]
+    const target = turnAt(jumpRequest.index)
     if (!target) {
       setJumpRequest(null)
       return
@@ -457,7 +476,7 @@ export function useConversationScroll({
     } else {
       jumpingScroll.current = false
     }
-  }, [allTurns, changeWindow, historical.length, jumpRequest, scroller, visibleEnd, visibleStart])
+  }, [changeWindow, historical.length, jumpRequest, scroller, turnAt, visibleEnd, visibleStart])
 
   /** Mounts the slide of already loaded turns above the window, keeping the reading row in place. */
   const loadEarlier = useCallback(() => {
@@ -488,11 +507,11 @@ export function useConversationScroll({
   }, [])
   /** Answers whether the turn is in the loaded window and the jump was requested. */
   const jumpToTurn = useCallback((index: number): boolean => {
-    if (index < 0 || index >= allTurns.length) return false
+    if (index < 0 || index >= turnCount) return false
     jumpToken.current += 1
     setJumpRequest({ index, token: jumpToken.current })
     return true
-  }, [allTurns.length])
+  }, [turnCount])
 
   const saveRef = useRef(onSave)
   saveRef.current = onSave

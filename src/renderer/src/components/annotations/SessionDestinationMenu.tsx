@@ -28,6 +28,7 @@ interface SessionDestinationMenuProps {
   getPayload: () => { annotations: CodeAnnotation[] } | null
   onDelivered?: () => void
   onError?: (message: string | null) => void
+  onOpenChange?: (open: boolean) => void
   align?: 'start' | 'center' | 'end'
   disabled?: boolean
   children: (props: { busy: boolean; open: boolean }) => ReactNode
@@ -38,6 +39,7 @@ export function SessionDestinationMenu({
   getPayload,
   onDelivered,
   onError,
+  onOpenChange,
   align = 'end',
   disabled = false,
   children
@@ -73,7 +75,14 @@ export function SessionDestinationMenu({
   }
 
   return (
-    <DropdownMenu open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        if (busy) return
+        setOpen(next)
+        onOpenChange?.(next)
+      }}
+    >
       <DropdownMenuTrigger asChild disabled={disabled || busy}>
         {children({ busy, open })}
       </DropdownMenuTrigger>

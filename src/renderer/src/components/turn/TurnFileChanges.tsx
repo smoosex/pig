@@ -5,7 +5,7 @@ import { baseName } from '../../../../shared/paths'
 import type { FileChangeSummary } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
-import { useSessionFileChanges, useTurnFileChanges, type TurnFileChangesState } from '../../stores/file-changes'
+import { useTurnFileChangeSummary, useTurnFileChanges, type TurnFileChangesState } from '../../stores/file-changes'
 import { useSessionsStore } from '../../stores/sessions'
 import { FileOperationDiffs } from '../diff/FileOperationDiffs'
 import { FileTypeIcon } from '../files/FileTypeIcon'
@@ -59,7 +59,7 @@ export function TurnFileChanges({ sessionId, turnId }: { sessionId: string; turn
   const t = useT()
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const files = useSessionFileChanges(sessionId)?.summary?.turns[turnId]
+  const files = useTurnFileChangeSummary(sessionId, turnId)
   const single = files?.length === 1 ? files[0]! : null
   const details = useTurnFileChanges(sessionId, turnId, expanded.size > 0 || (single !== null && open))
   const projectCwd = useSessionsStore((state) => {
