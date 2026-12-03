@@ -14,7 +14,7 @@ export function ComposerSurface({
   dragOver?: boolean
 }) {
   return (
-    <div {...props} className={cn('relative rounded-2xl shadow-glass-card solid:shadow-md', className)}>
+    <div {...props} className={cn('relative rounded-2xl text-left shadow-glass-card solid:shadow-md', className)}>
       {before}
       <div className="relative z-10">
         <InputGroup

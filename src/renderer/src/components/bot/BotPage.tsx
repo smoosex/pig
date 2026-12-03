@@ -502,12 +502,12 @@ export const BotPage = memo(function BotPage({
 
         {isEmpty ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
-            <div className="flex w-full max-w-2xl flex-col items-center text-center">
+            <div className="flex w-full max-w-2xl flex-col items-center">
               <div className="mb-3 flex items-center justify-center">
                 <BotAvatar type={avatar} size={96} paused={!windowActive || !visible} />
               </div>
-              <h1 className="text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
-              <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>
+              <h1 className="text-center text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
+              <p className="mt-1.5 max-w-md text-center text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>
 
               <div className="mt-6 w-full">
                 <BotComposer autoFocus isActive={visible} />
