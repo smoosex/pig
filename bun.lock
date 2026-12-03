@@ -107,6 +107,8 @@
     "@shadcn/react@0.3.1": "patches/@shadcn%2Freact@0.3.1.patch",
     "@earendil-works/pi-coding-agent@1.5.0": "patches/@earendil-works%2Fpi-coding-agent@1.5.0.patch",
     "@xterm/addon-webgl@0.19.0": "patches/@xterm%2Faddon-webgl@0.19.0.patch",
+    "bot-avatars@0.2.2": "patches/bot-avatars@0.2.2.patch",
+    "thinking-orbs@0.3.2": "patches/thinking-orbs@0.3.2.patch",
   },
   "packages": {
     "@acemir/cssom": ["@acemir/cssom@0.9.32", "", {}, "sha512-OijrAUu7rrJhSIoHNg6LMPS5e344nwUHA+1EFYYjrh64D+GmytUsfBQjci45TjT+rd5Spsp8B5xsZDT+TgyXXQ=="],

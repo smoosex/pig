@@ -24,6 +24,11 @@
 - 修改它时同步更新 `tests/message-scroller.test.ts`，
 不要在业务组件外另建一套自动滚动状态机。
 
+## 动画可见性补丁
+
+- `patches/bot-avatars@0.2.2.patch` 与 `patches/thinking-orbs@0.3.2.patch` 修复两者的 `IntersectionObserver` 回调只读取 `entries[0]` 的上游缺陷，改为读取批次末项 `entries[entries.length - 1]`；避免 Workspace → Bot 径向展开（`clip-path: circle(0px -> R)`）把 `[false, true]` 合并到同一批次时误停 `rAF` 循环。
+- 升级这两个包前核对上游是否已修复，并由 `tests/window-active-animations.test.ts` 守护回归。
+
 ## 身份前缀回归
 
 - preamble 实现见 `src/main/features/persona/preamble.ts`；唯一不包 XML 标签的系统章节由 SDK 补丁放行，`tests/sdk-preamble-patch.test.ts` 守护。不能因升级丢失这项补丁而强制重写整个系统前缀。

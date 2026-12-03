@@ -1,0 +1,32 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index f1089af1ab1b0f49935016fe8312373f3ac4e492..feceda295a4b91c87ca9c123765c4a75621334a4 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -714,8 +714,9 @@ function ThinkingOrb({
+     };
+     frame(performance.now() / 1e3 * effSpeed);
+     let visible = true;
+-    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(([entry]) => {
+-      visible = entry.isIntersecting;
++    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
++      const entry = entries[entries.length - 1];
++      visible = entry ? entry.isIntersecting : true;
+       if (visible && document.visibilityState !== "hidden") start();
+       else stop();
+     }) : null;
+diff --git a/dist/index.es.js b/dist/index.es.js
+index 599fadc46778bb163cff5dc64ad8ab35efe1a960..822b96db58215353177218f6a5cb8381888a745e 100644
+--- a/dist/index.es.js
++++ b/dist/index.es.js
+@@ -713,8 +713,9 @@ function ThinkingOrb({
+     };
+     frame(performance.now() / 1e3 * effSpeed);
+     let visible = true;
+-    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(([entry]) => {
+-      visible = entry.isIntersecting;
++    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
++      const entry = entries[entries.length - 1];
++      visible = entry ? entry.isIntersecting : true;
+       if (visible && document.visibilityState !== "hidden") start();
+       else stop();
+     }) : null;

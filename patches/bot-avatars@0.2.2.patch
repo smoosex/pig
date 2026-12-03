@@ -1,0 +1,13 @@
+diff --git a/dist/index.es.js b/dist/index.es.js
+index 301ff9a41b00dda119993a93300b9887cf5bbc3a..27b41d38e6fd12e185219f57882f54039f953757 100644
+--- a/dist/index.es.js
++++ b/dist/index.es.js
+@@ -3316,7 +3316,7 @@ const Ee = () => typeof matchMedia == "function" && matchMedia("(prefers-reduced
+     let So = null;
+     return typeof IntersectionObserver == "function" ? (So = new IntersectionObserver((zn) => {
+       var Ro;
+-      _t = ((Ro = zn[0]) == null ? void 0 : Ro.isIntersecting) ?? !0, _t ? yo() : fo();
++      _t = ((Ro = zn[zn.length - 1]) == null ? void 0 : Ro.isIntersecting) ?? !0, _t ? yo() : fo();
+     }), So.observe(kt)) : yo(), () => {
+       fo(), So && So.disconnect();
+     };

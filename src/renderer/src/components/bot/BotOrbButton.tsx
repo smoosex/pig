@@ -94,15 +94,29 @@ export const BotOrbButton = memo(function BotOrbButton({
             : 'idle'
 
   const avatarState = statusKind === 'running' || streaming ? 'working' : 'default'
-  const liveDemand = avatarState === 'working' || hovered || bouncing || messagePeekOpen
+  const liveDemand = registerAnchor && (avatarState === 'working' || hovered || bouncing || messagePeekOpen)
   const prevLiveDemandRef = useRef(liveDemand)
   const prevApprovalPeekRef = useRef(approvalPeekId)
   const settleTimerRef = useRef<number | null>(null)
   const startingSettle =
-    (prevLiveDemandRef.current && !liveDemand) ||
-    (approvalPeekId !== null && approvalPeekId !== prevApprovalPeekRef.current)
+    registerAnchor &&
+    ((prevLiveDemandRef.current && !liveDemand) ||
+      (approvalPeekId !== null && approvalPeekId !== prevApprovalPeekRef.current))
 
   useEffect(() => {
+    // Hidden/collapsing surface instances keep mounted; drop hover & settle timers immediately so
+    // a delayed pointerleave on display:none cannot arm a background settle window for the next entry.
+    if (!registerAnchor) {
+      prevLiveDemandRef.current = false
+      prevApprovalPeekRef.current = approvalPeekId
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
+      setHovered(false)
+      setSettling(false)
+      return
+    }
     const shouldStart =
       (prevLiveDemandRef.current && !liveDemand) ||
       (approvalPeekId !== null && approvalPeekId !== prevApprovalPeekRef.current)
@@ -123,7 +137,7 @@ export const BotOrbButton = memo(function BotOrbButton({
       settleTimerRef.current = null
       setSettling(false)
     }, SETTLE_MS)
-  }, [liveDemand, approvalPeekId])
+  }, [registerAnchor, liveDemand, approvalPeekId])
 
   useEffect(() => () => {
     if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
@@ -152,7 +166,7 @@ export const BotOrbButton = memo(function BotOrbButton({
           aria-expanded={open}
           aria-label={ariaLabel}
           {...instantPress(() => toggleBot(buttonRef.current))}
-          onPointerEnter={() => setHovered(true)}
+          onPointerEnter={() => { if (registerAnchor) setHovered(true) }}
           onPointerLeave={() => setHovered(false)}
           className={cn(
             'no-drag group relative inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-[1.04] active:scale-95 focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none',
