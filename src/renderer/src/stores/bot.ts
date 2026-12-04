@@ -106,7 +106,6 @@ export interface BotStoreState {
   setModel: (provider: string, id: string) => Promise<void>
   setThinking: (level: ThinkingLevel) => Promise<void>
   updatePreferences: (patch: BotPreferencesPatch) => Promise<BotState>
-  resetContext: () => Promise<void>
   stopTask: (taskId: string) => Promise<void>
   takeOverTask: (taskId: string) => Promise<BotTask>
   followupTask: (taskId: string, instruction: string) => Promise<void>
@@ -445,11 +444,6 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
       set({ error: failureMessage(error) })
       throw error
     }
-  },
-
-  resetContext: async () => {
-    const snapshot = await api.bot.resetContext()
-    get().applySnapshot(snapshot, false)
   },
 
   stopTask: async (taskId) => {

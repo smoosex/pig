@@ -185,24 +185,6 @@ async function fixture() {
       }
       return { path: '/tmp/bot-session.html' }
     },
-    resetContext: async (): Promise<BotSnapshot> => ({
-      state: {
-        version: 1,
-        sessionId: 'bot-session-2',
-        cwd: '/pig/bot/workspace',
-        lastSurface: 'bot',
-        archivedSessions: [{ sessionId: 'bot-session-1', archivedAt: 3000, reason: 'reset' }],
-        createdAt: 1000,
-        updatedAt: 3000
-      },
-      timeline: [],
-      tasks: useBotStore.getState().tasks,
-      streaming: false,
-      unreadCount: 0,
-      approvals: [],
-      controls: null,
-      permissionMode: 'full-access'
-    }),
     listTasks: async () => [],
     getTask: async () => null,
     stopTask: async (taskId: string) => makeTask({ taskId, status: 'stopped' }),
@@ -353,16 +335,6 @@ async function fixture() {
   assert.ok(bannerHost.querySelector('[data-bot-managed-banner="run-new"]'), 'shows managed banner for Bot-managed session')
   await act(async () => { bannerRoot.render(h(BotManagedBanner, { sessionId: 'unrelated-session' })) })
   assert.equal(bannerHost.querySelector('[data-bot-managed-banner]'), null, 'hides banner for normal session')
-
-  // 5. Reset context clears timeline while keeping running background tasks intact
-  await act(async () => {
-    useBotStore.setState({
-      timeline: [{ id: 'u1', kind: 'user', text: 'hello', createdAt: 100 }]
-    })
-    await useBotStore.getState().resetContext()
-  })
-  assert.equal(useBotStore.getState().timeline.length, 0, 'resetContext clears timeline')
-  assert.equal(useBotStore.getState().tasks.length, 5, 'resetContext preserves task ledger')
 
   // 6. Radial reveal drives live BotPage clip-path and Workspace complementary mask in lockstep,
   // and reverses smoothly from the exact current interpolated radius on mid-flight clicks.
@@ -1024,11 +996,11 @@ async function fixture() {
   assert.equal(useBotStore.getState().open, false, 'clicking workspace attachment closes Bot overlay')
   assert.deepEqual(jumpCalls, [{ cwd: '/wt/perm-1', openFilePath: 'src/export.ts' }], 'jumps to workspace and opens target file tab')
 
-  // Top-right export session button sits to the left of MoreHorizontal, guards against duplicate clicks, and disables when timeline is empty.
+  // Top-right header contains only the export session button (no start-fresh reset button), guarding duplicate clicks and disabling on empty timeline.
   const exportBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-export-session]')!
   const headerTrailingButtons = pageHost.querySelectorAll<HTMLButtonElement>('[data-bot-header] > .no-drag button')
-  assert.equal(headerTrailingButtons.length, 2, 'renders export button and more-actions menu button in top-right header')
-  assert.equal(headerTrailingButtons[0], exportBtn, 'places export session button to the left of MoreHorizontal menu')
+  assert.equal(headerTrailingButtons.length, 1, 'renders only export button in top-right header without a reset menu')
+  assert.equal(headerTrailingButtons[0], exportBtn)
   assert.equal(exportBtn.disabled, false, 'enables export button when timeline has items')
   deferExport = true
   await act(async () => { exportBtn.click() })

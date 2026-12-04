@@ -1591,10 +1591,6 @@ export const en: Messages = {
       cleanupWorktree: 'Clean up worktree',
       retry: 'Retry',
       dismiss: 'Dismiss',
-      resetContext: 'Start fresh',
-      resetContextTitle: 'Start a fresh Bot context?',
-      resetContextDescription: 'The current conversation context will be archived and a fresh timeline will start. Running background tasks, the task ledger, and long-term memory remain untouched.',
-      resetContextConfirm: 'Start fresh',
       cleanupDirtyTitle: 'Worktree has uncommitted or unmerged changes',
       cleanupDirtyDescription: 'Branch {branch} still has uncommitted changes or unmerged commits. Permanently delete it?',
       cleanupConfirm: 'Delete permanently'

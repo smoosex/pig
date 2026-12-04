@@ -1588,10 +1588,6 @@ export const zh = {
       cleanupWorktree: '清理工作树',
       retry: '重试',
       dismiss: '关闭',
-      resetContext: '新起一段',
-      resetContextTitle: '要新起一段对话吗？',
-      resetContextDescription: '当前对话上下文会被归档，开始一段全新的对话。正在运行的后台任务、任务账本和长期记忆都会保留，不会中断。',
-      resetContextConfirm: '确认新起一段',
       cleanupDirtyTitle: '工作树仍有未保存或未合并的改动',
       cleanupDirtyDescription: '分支 {branch} 还有未提交改动或未合并提交，确定要永久删除吗？',
       cleanupConfirm: '永久删除'

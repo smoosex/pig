@@ -62,7 +62,7 @@ import { getSessionAgentController } from '../pi/session-agent'
 import { sessionStopCoordinator, stopSessionExecution } from '../pi/session-stop'
 import { closeSessionProcesses } from '../processes'
 import { onPermissionsChanged, saveSessionPermission, sessionPermission } from '../permissions/store'
-import { approvalDelegation, delegateApprovals } from '../permissions/delegation'
+import { delegateApprovals } from '../permissions/delegation'
 import { createExtensionUI, listPendingApprovals, onApprovalLifecycle } from '../extension-ui'
 import {
   startModelRuntime,
@@ -1359,76 +1359,6 @@ export class BotService {
   async exportSession(outputPath: string, themeName: 'light' | 'dark'): Promise<string> {
     const session = await this.ensureBotSession()
     return exportAgentSession(session, outputPath, themeName)
-  }
-
-  /**
-   * Emergency "Start fresh / Reset current context":
-   * Archives the old JSONL & timeline, opens a fresh Bot session ID, preserves the full task ledger
-   * and long-term memory, and does NOT interrupt running background tasks.
-   */
-  async resetContext(): Promise<BotSnapshot> {
-    await this.initialize()
-    this.sessionWindow = null
-    await this.dispatcher.abortActiveTurn()
-    await this.sessionInitPromise?.catch(() => undefined)
-    this.sessionWindow = null
-    const oldState = await this.store.ensureState()
-    const oldMode = sessionPermission(oldState.sessionId).mode
-
-    this.sessionUnsub?.()
-    this.sessionUnsub = null
-    this.clearStreamingReplies(true)
-    if (this.agentSession) {
-      try { await this.agentSession.abort() } catch {}
-      try { this.agentSession.dispose() } catch {}
-      this.agentSession = null
-    }
-
-    await this.store.archiveAndResetTimeline(oldState.sessionId)
-    this.notificationLifetime.abort()
-    this.notificationLifetime = new AbortController()
-    const newSessionId = `bot-${randomUUID()}`
-    setCurrentBotSessionId(newSessionId)
-    await saveSessionPermission(newSessionId, oldMode)
-
-    const nextState = await this.store.updateState((s) => ({
-      ...s,
-      sessionId: newSessionId,
-      archivedSessions: [
-        ...s.archivedSessions,
-        { sessionId: oldState.sessionId, archivedAt: Date.now(), reason: 'reset' as const }
-      ]
-    }))
-
-    // Re-route approval delegations for running background tasks without dismissing any live prompt.
-    const pendingOwners = new Set(listPendingApprovals().map((item) => item.owner))
-    for (const [targetSessionId, release] of [...this.approvalRoutes.entries()]) {
-      if (pendingOwners.has(targetSessionId)) continue
-      if (!getLive(targetSessionId)) {
-        this.approvalRoutes.delete(targetSessionId)
-        release()
-        continue
-      }
-      const sourceTitle = approvalDelegation(targetSessionId)?.sourceTitle
-      release()
-      const nextRelease = delegateApprovals(targetSessionId, {
-        controllerId: newSessionId,
-        ...(sourceTitle ? { sourceTitle } : {}),
-        check: () => {
-          if (!getLive(targetSessionId)) throw new Error('Managed session closed')
-        },
-        allows: () => false
-      })
-      this.approvalRoutes.set(targetSessionId, nextRelease)
-    }
-
-    this.unreadCount = 0
-    this.speakingTiming.reset()
-    this.dispatcher.resetProjectFocus()
-    await this.noticeQueue.dismissPendingSilentNotices()
-    this.emit({ type: 'state_changed', state: nextState })
-    this.emit({ type: 'timeline_replaced', timeline: [] })
-    return this.getSnapshot()
   }
 
   async listTasks(filter?: { status?: 'active' | 'all' | 'completed' | 'failed' | 'stopped' }): Promise<BotTask[]> {

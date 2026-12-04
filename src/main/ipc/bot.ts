@@ -220,12 +220,6 @@ export function registerBotIpc(): void {
     }
   })
 
-  ipcMain.handle('bot:reset-context', async (event) => {
-    assertUiMainFrame(event)
-    ensureSubscribed()
-    return botService().resetContext()
-  })
-
   ipcMain.handle('bot:list-tasks', async (event, filter?: unknown) => {
     assertUiMainFrame(event)
     ensureSubscribed()

@@ -1,7 +1,7 @@
 /**
  * Sidebarless full-window Bot conversation stage:
- * - Minimal h-10 draggable top bar (glass-orb Tasks button + BotOrbButton aligned with Workspace, status, emergency Reset menu)
- * - Floating BotLiveTaskBar (renders only while active tasks exist)
+ * - Minimal h-10 draggable top bar (glass-orb Tasks button + BotOrbButton aligned with Workspace, status, session export)
+ * - Floating BotLiveTaskBar (renders only while active or queued-report tasks exist)
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
@@ -18,7 +18,6 @@ import {
   FolderKanban,
   Layers,
   MoreHorizontal,
-  RotateCcw,
   XCircle
 } from 'lucide-react'
 import { BotAvatar } from 'bot-avatars'
@@ -77,16 +76,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '../ui/alert-dialog'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -199,11 +188,8 @@ export const BotPage = memo(function BotPage({
   const toggleDrawer = useBotStore((s) => s.toggleDrawer)
   const setDraftInput = useBotStore((s) => s.setDraftInput)
   const retryLastMessage = useBotStore((s) => s.retryLastMessage)
-  const resetContext = useBotStore((s) => s.resetContext)
 
   const projects = useSessionsStore((s) => s.projects)
-  const [resetDialogOpen, setResetDialogOpen] = useState(false)
-  const [resetting, setResetting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const exportingRef = useRef(false)
   const mountedRef = useRef(true)
@@ -314,7 +300,7 @@ export const BotPage = memo(function BotPage({
     if (!visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (resetDialogOpen || drawerOpen) return
+      if (drawerOpen) return
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="popover-content"], [role="menu"]')) {
         return
       }
@@ -327,19 +313,7 @@ export const BotPage = memo(function BotPage({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [visible, resetDialogOpen, drawerOpen, closeBot])
-
-  const handleConfirmReset = useCallback(async () => {
-    setResetting(true)
-    try {
-      await resetContext()
-      setResetDialogOpen(false)
-    } catch (error) {
-      toast.error(failureMessage(error))
-    } finally {
-      setResetting(false)
-    }
-  }, [resetContext])
+  }, [visible, drawerOpen, closeBot])
 
   const handleRetryLastMessage = useCallback(() => {
     void retryLastMessage()
@@ -476,25 +450,6 @@ export const BotPage = memo(function BotPage({
               {t('sessions.export')}
             </TooltipContent>
           </Tooltip>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t('bot.actions.resetContext')}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <MoreHorizontal className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setResetDialogOpen(true)}>
-                <RotateCcw className="size-3.5" />
-                {t('bot.actions.resetContext')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </header>
 
@@ -587,24 +542,6 @@ export const BotPage = memo(function BotPage({
 
         <BotTaskDrawer active={visible} navigation={navigation} />
       </div>
-
-      {/* Emergency "Start fresh" confirmation dialog (cancel is ghost; destructive never auto-focused) */}
-      <AlertDialog open={visible && resetDialogOpen} onOpenChange={setResetDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('bot.actions.resetContextTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('bot.actions.resetContextDescription')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel variant="ghost" disabled={resetting}>
-              {t('common.cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction disabled={resetting} onClick={() => void handleConfirmReset()}>
-              {t('bot.actions.resetContextConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 })

@@ -3,7 +3,7 @@
  * Parse or I/O errors fail fast and never overwrite damaged files with defaults.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, appendFile, chmod } from 'node:fs/promises'
+import { mkdir, readFile, appendFile, chmod } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isThinkingLevel } from '../../shared/api'
 import {
@@ -248,19 +248,6 @@ export class BotStore {
       await appendFile(this.timelinePath, `${JSON.stringify(item)}\n`, { encoding: 'utf8', mode: 0o600 })
       await chmod(this.timelinePath, 0o600).catch(() => {})
       if (this.timelineCache !== null) this.timelineCache.push(item)
-    })
-  }
-
-  async archiveAndResetTimeline(archivedSessionId: string): Promise<void> {
-    await this.serialize(async () => {
-      await this.ensureDir()
-      const archivePath = join(this.dir, `timeline-${archivedSessionId}-${Date.now()}.jsonl`)
-      try {
-        await rename(this.timelinePath, archivePath)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
-      this.timelineCache = []
     })
   }
 }
