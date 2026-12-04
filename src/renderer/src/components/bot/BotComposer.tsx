@@ -17,6 +17,7 @@ import { baseName } from '../../../../shared/paths'
 import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/permissions'
 import { skillMentionText } from '../../../../shared/skill-mentions'
 import { useT } from '../../hooks/useT'
+import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { matchesShortcut } from '../../lib/shortcuts'
 import { cn } from '../../lib/utils'
@@ -469,6 +470,81 @@ export const BotComposer = memo(function BotComposer({
     issueMentions.length > 0
   )
   const canSend = hasDraft && !sending
+
+  // Report lightweight composer presence (`hasDraft` + throttled `typing`) so Bot never blurts out
+  // non-urgent task completions while the user is mid-thought or typing in the input box.
+  const [typing, setTyping] = useState(false)
+  const typingTimerRef = useRef<number | null>(null)
+  const lastTypingBeatRef = useRef(0)
+  const lastReportedActivityRef = useRef<{ hasDraft: boolean; typing: boolean }>({
+    hasDraft: false,
+    typing: false
+  })
+
+  useEffect(() => {
+    if (!isActive || !hasDraft) {
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current)
+        typingTimerRef.current = null
+      }
+      setTyping(false)
+    }
+  }, [isActive, hasDraft])
+
+  useEffect(() => {
+    if (!editor || !isActive) return
+    const dom = editor.view.dom
+    const markTyping = () => {
+      const now = performance.now()
+      setTyping(true)
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current)
+      }
+      typingTimerRef.current = window.setTimeout(() => {
+        typingTimerRef.current = null
+        setTyping(false)
+      }, 5_500)
+      if (now - lastTypingBeatRef.current >= 2_500) {
+        lastTypingBeatRef.current = now
+        lastReportedActivityRef.current = { hasDraft: true, typing: true }
+        void api?.bot?.setComposerActivity?.({ hasDraft: true, typing: true }).catch(() => {})
+      }
+    }
+    dom.addEventListener('input', markTyping)
+    dom.addEventListener('compositionstart', markTyping)
+    dom.addEventListener('compositionupdate', markTyping)
+    return () => {
+      dom.removeEventListener('input', markTyping)
+      dom.removeEventListener('compositionstart', markTyping)
+      dom.removeEventListener('compositionupdate', markTyping)
+    }
+  }, [editor, isActive])
+
+  useEffect(() => {
+    const effectiveDraft = Boolean(isActive && hasDraft)
+    const effectiveTyping = Boolean(isActive && hasDraft && typing)
+    const prev = lastReportedActivityRef.current
+    if (prev.hasDraft === effectiveDraft && prev.typing === effectiveTyping) return
+    lastReportedActivityRef.current = { hasDraft: effectiveDraft, typing: effectiveTyping }
+    if (effectiveTyping) {
+      lastTypingBeatRef.current = performance.now()
+    }
+    void api?.bot?.setComposerActivity?.({ hasDraft: effectiveDraft, typing: effectiveTyping }).catch(() => {})
+  }, [isActive, hasDraft, typing])
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current)
+        typingTimerRef.current = null
+      }
+      const prev = lastReportedActivityRef.current
+      if (prev.hasDraft || prev.typing) {
+        lastReportedActivityRef.current = { hasDraft: false, typing: false }
+        void api?.bot?.setComposerActivity?.({ hasDraft: false, typing: false }).catch(() => {})
+      }
+    }
+  }, [])
 
   const editorBody = (
     <>

@@ -18,6 +18,7 @@ import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
   isBotTaskActive,
+  type BotComposerActivity,
   type BotEvent,
   type BotImageAttachment,
   type BotManagedSessionInfo,
@@ -80,6 +81,7 @@ import { fileSettings } from '../pi/session-controls'
 import { registerBotShutdown, setCurrentBotSessionId } from './lifecycle'
 import { BotStore } from './store'
 import { BotNoticeQueue } from './notice-queue'
+import { BotSpeakingTiming } from './speaking-timing'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
 import { BotDispatcher, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
@@ -91,6 +93,7 @@ import { kanban } from '../kanban/service'
 export class BotService {
   readonly store: BotStore
   readonly noticeQueue: BotNoticeQueue
+  readonly speakingTiming: BotSpeakingTiming
   readonly taskManager: BotTaskManager
   readonly dispatcher: BotDispatcher
 
@@ -100,6 +103,7 @@ export class BotService {
   private initialization: Promise<void> | null = null
   private sessionWindow: BrowserWindow | null = null
   private currentSurface: BotSurface = 'workspace'
+  private activeTaskIds = new Set<string>()
   private unreadCount = 0
   private listeners = new Set<(event: BotEvent) => void>()
   private cleanups: Array<() => void> = []
@@ -143,6 +147,9 @@ export class BotService {
   ) {
     this.store = new BotStore(this.botDir)
     this.noticeQueue = new BotNoticeQueue(this.store.noticesFilePath)
+    this.speakingTiming = new BotSpeakingTiming({
+      hasActiveTasks: () => this.activeTaskIds.size > 0
+    })
     this.taskManager = new BotTaskManager({
       store: this.store,
       noticeQueue: this.noticeQueue,
@@ -186,10 +193,15 @@ export class BotService {
       cleanupSessionProcesses: (sessionId) => closeSessionProcesses(sessionId),
       restoreSessionCapabilities: (sessionId) => this.restoreManagedSession(sessionId),
       onTaskUpdated: (task) => {
+        if (isBotTaskActive(task.status)) this.activeTaskIds.add(task.taskId)
+        else this.activeTaskIds.delete(task.taskId)
         this.emit({ type: 'task_updated', task })
+        this.noticeQueue.notifyStateChanged()
       },
       onTasksReplaced: (tasks) => {
+        this.syncActiveTaskIds(tasks)
         this.emit({ type: 'tasks_replaced', tasks })
+        this.noticeQueue.notifyStateChanged()
       }
     })
 
@@ -199,15 +211,28 @@ export class BotService {
         await this.agentSession?.abort()
       },
       appendTimeline: (item) => this.appendTimelineAndBroadcast(item),
-      onStreamingChanged: (streaming, activityPhase) => {
+      onStreamingChanged: (streaming, activityPhase, reportingTaskIds) => {
         if (!streaming) {
           this.clearStreamingReplies(true)
         }
-        this.emit({ type: 'streaming_changed', streaming, activityPhase })
+        this.emit({
+          type: 'streaming_changed',
+          streaming,
+          activityPhase,
+          ...(reportingTaskIds?.length ? { reportingTaskIds } : {})
+        })
       },
       onActivityChanged: (activityPhase) => {
         this.emit({ type: 'activity_changed', activityPhase })
       },
+      onUserTurnStarted: () => {
+        this.speakingTiming.onUserTurnStarted()
+      },
+      onTaskTopicTouched: () => {
+        this.speakingTiming.onTaskTopicTouched()
+      },
+      claimPendingNotices: () => this.noticeQueue.claimPendingForUserTurn(),
+      settleClaimedNotices: (noticeIds, outcome) => this.noticeQueue.settleClaimedNotices(noticeIds, outcome),
       onUserIdle: () => {
         this.noticeQueue.notifyUserIdle()
       },
@@ -217,8 +242,21 @@ export class BotService {
 
     this.noticeQueue.setDeliverer({
       isUserBusy: () => this.dispatcher.isUserBusy(),
+      evaluateTiming: (pending, now) => this.speakingTiming.evaluate(pending, now),
+      onQueuedReportTasksChanged: (taskIds) => {
+        this.emit({ type: 'queued_reports_changed', taskIds })
+      },
       deliverBatch: (notices) => this.dispatcher.deliverNotices(notices)
     })
+  }
+
+  private syncActiveTaskIds(tasks: readonly BotTask[]): void {
+    this.activeTaskIds.clear()
+    for (const task of tasks) {
+      if (isBotTaskActive(task.status)) {
+        this.activeTaskIds.add(task.taskId)
+      }
+    }
   }
 
   private get workspaceDir(): string {
@@ -247,7 +285,8 @@ export class BotService {
       event.type !== 'reply_stream' &&
       event.type !== 'activity_changed' &&
       event.type !== 'streaming_changed' &&
-      event.type !== 'permission_changed'
+      event.type !== 'permission_changed' &&
+      event.type !== 'queued_reports_changed'
     ) {
       this.snapshotVersion += 1
     }
@@ -269,6 +308,7 @@ export class BotService {
     const state = await this.store.ensureState()
     setCurrentBotSessionId(state.sessionId)
     this.currentSurface = state.lastSurface
+    this.speakingTiming.setSurface(state.lastSurface)
 
     // Ensure Bot main session defaults to full-access on first initialization (only if not yet explicitly set).
     const perm = sessionPermission(state.sessionId)
@@ -277,6 +317,7 @@ export class BotService {
     }
 
     await this.taskManager.initialize()
+    this.syncActiveTaskIds(await this.taskManager.listTasks())
 
     // Hook into unified stop coordinator for live Bot-managed sessions.
     this.cleanups.push(
@@ -414,6 +455,9 @@ export class BotService {
         },
         onSideEffect: (toolName) => {
           this.dispatcher.markSideEffect(toolName)
+        },
+        onProjectTouched: (projectCwd) => {
+          this.dispatcher.recordTurnProject(projectCwd)
         },
         onTaskDelegated: (taskId, explicitIssueNumbers) => {
           const linked = [
@@ -685,6 +729,9 @@ export class BotService {
 
   private async appendTimelineAndBroadcast(item: BotTimelineItem): Promise<void> {
     await this.store.appendTimelineItem(item)
+    if (item.kind === 'assistant') {
+      this.speakingTiming.onAssistantReply()
+    }
     this.emit({ type: 'timeline_item', item })
 
     if (item.kind === 'assistant' || item.kind === 'system_fallback') {
@@ -1104,8 +1151,10 @@ export class BotService {
         timelineStart: timelinePage.start,
         timelineTotal: timelinePage.total,
         tasks,
+        queuedReportTaskIds: this.noticeQueue.queuedReportTaskIds(),
         streaming: this.dispatcher.isStreaming(),
         activityPhase: this.dispatcher.getActivityPhase(),
+        reportingTaskIds: this.dispatcher.getReportingTaskIds(),
         streamingReply: this.activeStreamingReply,
         unreadCount: this.unreadCount,
         approvals,
@@ -1123,15 +1172,22 @@ export class BotService {
   async setSurface(surface: BotSurface): Promise<BotState> {
     await this.initialize()
     this.currentSurface = surface
+    this.speakingTiming.setSurface(surface)
     if (surface === 'bot') {
       this.unreadCount = 0
     }
     const next = await this.store.updateState((s) => ({ ...s, lastSurface: surface }))
     this.emit({ type: 'state_changed', state: next })
+    this.noticeQueue.notifyStateChanged()
     if (surface === 'bot') {
       void this.syncControls()
     }
     return next
+  }
+
+  setComposerActivity(activity: BotComposerActivity): void {
+    this.speakingTiming.setComposerActivity(activity)
+    this.noticeQueue.notifyStateChanged()
   }
 
   async updatePreferences(patch: BotPreferencesPatch): Promise<BotState> {
@@ -1367,6 +1423,9 @@ export class BotService {
     }
 
     this.unreadCount = 0
+    this.speakingTiming.reset()
+    this.dispatcher.resetProjectFocus()
+    await this.noticeQueue.dismissPendingSilentNotices()
     this.emit({ type: 'state_changed', state: nextState })
     this.emit({ type: 'timeline_replaced', timeline: [] })
     return this.getSnapshot()

@@ -62,8 +62,10 @@ export interface BotStoreState {
   loadingOlderTimeline: boolean
   loadOlderTimelineError: string | null
   tasks: BotTask[]
+  queuedReportTaskIds: string[]
   streaming: boolean
   activityPhase: BotActivityPhase
+  reportingTaskIds: string[]
   streamingReply: BotStreamingReply | null
   unreadCount: number
   approvals: BotMirroredApproval[]
@@ -152,8 +154,10 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   loadingOlderTimeline: false,
   loadOlderTimelineError: null,
   tasks: [],
+  queuedReportTaskIds: [],
   streaming: false,
   activityPhase: 'waiting',
+  reportingTaskIds: [],
   streamingReply: null,
   unreadCount: 0,
   approvals: [],
@@ -235,8 +239,10 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         loadingOlderTimeline: false,
         loadOlderTimelineError: null,
         tasks: snapshot.tasks,
+        queuedReportTaskIds: snapshot.queuedReportTaskIds ?? [],
         streaming: snapshot.streaming,
         activityPhase: snapshot.activityPhase ?? 'waiting',
+        reportingTaskIds: snapshot.streaming ? (snapshot.reportingTaskIds ?? []) : [],
         streamingReply: snapshot.streamingReply ?? null,
         unreadCount: open ? 0 : snapshot.unreadCount,
         approvals: snapshot.approvals,
@@ -270,12 +276,14 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
             loadingOlderTimeline: false,
             loadOlderTimelineError: null,
             streamingReply: null,
+            reportingTaskIds: [],
             activityPhase: 'waiting'
           }
         case 'streaming_changed':
           return {
             streaming: event.streaming,
             activityPhase: event.streaming ? (event.activityPhase ?? 'waiting') : 'waiting',
+            reportingTaskIds: event.streaming ? (event.reportingTaskIds ?? []) : [],
             ...(event.streaming ? {} : { streamingReply: null })
           }
         case 'activity_changed':
@@ -296,6 +304,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         }
         case 'tasks_replaced':
           return { tasks: event.tasks }
+        case 'queued_reports_changed':
+          return { queuedReportTaskIds: event.taskIds }
         case 'approvals_changed': {
           // If the currently shown approval peek was resolved, dismiss it cleanly.
           let peek = prev.peek

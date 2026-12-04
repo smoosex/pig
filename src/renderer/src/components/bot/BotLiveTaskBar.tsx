@@ -4,7 +4,7 @@
  * and folds excess tasks into a +M capsule after 3 total slots.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight, LoaderCircle, Square } from 'lucide-react'
+import { ArrowUpRight, CheckCircle2, LoaderCircle, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { baseName } from '../../../../shared/paths'
 import type { BotTask } from '../../../../shared/bot'
@@ -29,11 +29,17 @@ export function BotLiveTaskBar({
 }) {
   const t = useT()
   const tasks = useBotStore((s) => s.tasks)
+  const queuedReportTaskIds = useBotStore((s) => s.queuedReportTaskIds)
   const stoppingTaskIds = useBotStore((s) => s.stoppingTaskIds)
   const stopTask = useBotStore((s) => s.stopTask)
   const setDrawerOpen = useBotStore((s) => s.setDrawerOpen)
 
   const liveTasks = useMemo(() => sortLiveBotTasks(tasks), [tasks])
+  const queuedTasks = useMemo(() => {
+    if (queuedReportTaskIds.length === 0) return []
+    const byId = new Map(tasks.map((item) => [item.taskId, item]))
+    return queuedReportTaskIds.map((id) => byId.get(id)).filter((item): item is BotTask => Boolean(item))
+  }, [queuedReportTaskIds, tasks])
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -42,10 +48,11 @@ export function BotLiveTaskBar({
     return () => clearInterval(timer)
   }, [liveTasks.length])
 
-  if (liveTasks.length === 0) return null
+  if (liveTasks.length === 0 && queuedTasks.length === 0) return null
 
-  const hasOverflow = liveTasks.length > 3
-  const visible = hasOverflow ? liveTasks.slice(0, 2) : liveTasks
+  const slotBudget = queuedTasks.length > 0 ? 2 : 3
+  const hasOverflow = liveTasks.length > slotBudget
+  const visible = hasOverflow ? liveTasks.slice(0, Math.max(1, slotBudget - 1)) : liveTasks
   const overflowCount = liveTasks.length - visible.length
 
   const handleStop = async (taskId: string) => {
@@ -143,6 +150,31 @@ export function BotLiveTaskBar({
           className="inline-flex h-8 shrink-0 items-center rounded-full border border-glass-card-border bg-glass-pane-background/75 px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent solid:border-border solid:bg-card"
         >
           {t('bot.tasksMoreCount', { count: overflowCount })}
+        </button>
+      ) : null}
+
+      {queuedTasks.length > 0 ? (
+        <button
+          type="button"
+          data-queued-report-capsule
+          onClick={() => setDrawerOpen(true, queuedTasks[0].taskId)}
+          className="inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-full border border-glass-card-border bg-glass-pane-background/75 px-3 text-xs text-foreground transition-colors hover:bg-accent solid:border-border solid:bg-card"
+        >
+          <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+          {queuedTasks.length === 1 ? (
+            <>
+              <span className="truncate font-medium">
+                {baseName(queuedTasks[0].projectCwd)} · {queuedTasks[0].title}
+              </span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {t('bot.tasksQueuedHint')}
+              </span>
+            </>
+          ) : (
+            <span className="truncate font-medium">
+              {t('bot.tasksQueuedSummary', { count: queuedTasks.length })}
+            </span>
+          )}
         </button>
       ) : null}
     </div>

@@ -1523,6 +1523,12 @@ export const en: Messages = {
     statusApproval: '{count} awaiting approval',
     statusThinking: 'Thinking…',
     statusApprovalContinuing: 'Approval submitted — "{title}" is continuing in the background…',
+    reportingCompletedOne: '"{title}" is done — putting the results together for you…',
+    reportingCompletedMany: '{count} tasks finished (including "{title}") — putting the summary together for you…',
+    reportingFailedOne: '"{title}" ran into an issue — gathering the details for you…',
+    reportingStoppedOne: '"{title}" stopped — summarizing where things stand…',
+    reportingSettledMany: '{count} tasks settled (including "{title}") — putting the summary together for you…',
+    reportingFallback: 'Task finished — putting the results together for you…',
     wait: {
       thinking1: 'Brain CPU is running hot crunching this…',
       thinking2: 'Two neurons are fiercely debating the best plan…',
@@ -1558,6 +1564,10 @@ export const en: Messages = {
     tasksFilterActive: 'Active',
     tasksFilterAll: 'All',
     tasksMoreCount: '+{count} more',
+    tasksQueuedHint: 'Done · queued',
+    tasksQueuedSummary: '{count} done · queued',
+    mergedTasksCompleted: '{count} tasks completed',
+    mergedTasksSettled: '{count} task outcomes',
     taskStatus: {
       starting: 'Preparing…',
       running: 'Running',

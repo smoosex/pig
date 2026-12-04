@@ -71,6 +71,19 @@ export function registerBotIpc(): void {
     return botService().setSurface(surface as BotSurface)
   })
 
+  ipcMain.handle('bot:composer-activity', async (event, rawActivity: unknown) => {
+    assertUiMainFrame(event)
+    ensureSubscribed()
+    if (!rawActivity || typeof rawActivity !== 'object' || Array.isArray(rawActivity)) {
+      throw new Error('Invalid bot composer activity')
+    }
+    const record = rawActivity as { hasDraft?: unknown; typing?: unknown }
+    if (typeof record.hasDraft !== 'boolean' || typeof record.typing !== 'boolean') {
+      throw new Error('Invalid bot composer activity flags')
+    }
+    botService().setComposerActivity({ hasDraft: record.hasDraft, typing: record.typing })
+  })
+
   ipcMain.handle('bot:update-preferences', async (event, rawPatch: unknown) => {
     assertUiMainFrame(event)
     ensureSubscribed()

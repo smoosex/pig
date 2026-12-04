@@ -324,6 +324,26 @@ async function fixture() {
   assert.equal(capsules.length, 2, 'renders 2 capsules when >3 active tasks exist')
   assert.ok(overflow, 'renders +M overflow capsule in the 3rd slot')
   assert.ok(overflow.textContent?.includes('2'), 'overflow capsule counts remaining 2 tasks')
+  assert.equal(barHost.querySelector('[data-queued-report-capsule]'), null, 'no queued-report capsule when queue is empty')
+
+  // Held-back completed tasks surface a calm queued-report capsule in BotLiveTaskBar and clear once delivered
+  const doneTask2 = makeTask({ taskId: 'done-2', status: 'completed', updatedAt: 6_000 })
+  await act(async () => {
+    useBotStore.setState({ tasks: [tasks[0], doneTask2] })
+    useBotStore.getState().applyEvent({ type: 'queued_reports_changed', taskIds: ['done', 'done-2'] })
+  })
+  const queuedCapsule = barHost.querySelector<HTMLButtonElement>('[data-queued-report-capsule]')
+  assert.ok(queuedCapsule, 'renders queued-report capsule when completed tasks are held back for conversation')
+  assert.ok(queuedCapsule.textContent?.includes('2'), 'summarizes count of held completed tasks')
+  await act(async () => { queuedCapsule.click() })
+  assert.equal(useBotStore.getState().drawerOpen, true)
+  assert.equal(useBotStore.getState().focusedTaskId, 'done')
+  await act(async () => {
+    useBotStore.setState({ drawerOpen: false, focusedTaskId: null })
+    useBotStore.getState().applyEvent({ type: 'queued_reports_changed', taskIds: [] })
+  })
+  assert.equal(barHost.querySelector('[data-queued-report-capsule]'), null, 'clears queued-report capsule once delivered')
+  await act(async () => { useBotStore.setState({ tasks }) })
 
   // 4. BotManagedBanner shows for active managed session and hides for unrelated session
   const bannerHost = document.createElement('div')
@@ -953,8 +973,8 @@ async function fixture() {
   assert.equal(assistantBubbles.length, 3, 'renders all three consecutive assistant bubbles')
   assert.equal(
     pageHost.querySelectorAll('[data-bot-assistant-header]').length,
-    1,
-    'renders avatar above only the first assistant message in a consecutive run'
+    3,
+    'renders avatar above every assistant message so consecutive frameless replies stay visually distinct'
   )
   for (const bubbleEl of assistantBubbles) {
     assert.ok(bubbleEl.classList.contains('w-full'), 'assistant reply stretches full column width beneath avatar')
@@ -1911,6 +1931,96 @@ async function botWindowFixture(): Promise<void> {
     })
     assert.equal(useBotStore.getState().timeline.length, 0, 'discards stale older page after reset')
     assert.equal(useBotStore.getState().timelineStart, 0)
+
+    // 6. Multi-task delivery (`>= 2` taskIds) folds cards behind a single summary disclosure; single-task stays expanded.
+    const tA = makeTask({
+      taskId: 'merge-a',
+      title: 'Fix parser',
+      status: 'completed',
+      latestReceipt: { summary: 'ok', changedFiles: [{ path: 'a.ts', status: 'modified', added: 12, removed: 4 }], totalAdded: 12, totalRemoved: 4, collectedAt: 100 }
+    })
+    const tB = makeTask({
+      taskId: 'merge-b',
+      title: 'Fix lexer',
+      status: 'completed',
+      latestReceipt: { summary: 'ok', changedFiles: [{ path: 'b.ts', status: 'modified', added: 8, removed: 3 }], totalAdded: 8, totalRemoved: 3, collectedAt: 100 }
+    })
+    const tSingle = makeTask({
+      taskId: 'single-c',
+      title: 'Single check',
+      status: 'completed'
+    })
+    await act(async () => {
+      useBotStore.setState({
+        tasks: [tA, tB, tSingle],
+        timeline: [
+          {
+            id: 'deliv-single',
+            kind: 'assistant',
+            messageType: 'delivery',
+            content: '单项检查完了。',
+            taskIds: ['single-c'],
+            createdAt: 2000
+          },
+          {
+            id: 'deliv-merged',
+            kind: 'assistant',
+            messageType: 'delivery',
+            content: '两件事都弄妥了！',
+            taskIds: ['merge-a', 'merge-b'],
+            createdAt: 2001
+          }
+        ],
+        timelineStart: 0
+      })
+    })
+    const singleRow = host.querySelector('[data-bot-row-id="deliv-single"]')!
+    const mergedRow = host.querySelector('[data-bot-row-id="deliv-merged"]')!
+    assert.equal(singleRow.querySelector('[data-bot-merged-tasks]'), null, 'single-task delivery renders card directly')
+    assert.ok(singleRow.textContent?.includes('Single check'))
+
+    const mergedTrigger = mergedRow.querySelector<HTMLButtonElement>('[data-bot-merged-tasks-trigger]')
+    assert.ok(mergedTrigger, 'multi-task delivery renders folded summary trigger')
+    assert.equal(mergedTrigger.getAttribute('aria-expanded'), 'false', 'multi-task cards start collapsed to avoid flooding chat')
+    assert.ok(mergedTrigger.textContent?.includes('+20') && mergedTrigger.textContent?.includes('−7'), 'aggregates diff counts across merged tasks')
+    assert.equal(mergedRow.textContent?.includes('Fix parser'), false)
+    await act(async () => { mergedTrigger.click() })
+    assert.equal(mergedTrigger.getAttribute('aria-expanded'), 'true')
+    assert.ok(mergedRow.textContent?.includes('Fix parser') && mergedRow.textContent?.includes('Fix lexer'), 'expanding reveals individual task cards')
+
+    // 7. Notice-reporting turn shows task-specific completion copy instead of playful WaitLine jokes.
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'streaming_changed',
+        streaming: true,
+        activityPhase: 'thinking',
+        reportingTaskIds: ['merge-a']
+      })
+    })
+    const reportingHint = host.querySelector('[data-bot-reporting-hint]')
+    assert.ok(reportingHint, 'renders task-reporting hint when reportingTaskIds is non-empty')
+    assert.equal(host.querySelector('[data-wait-line]'), null, 'suppresses generic WaitLine jokes during task report')
+    assert.ok(reportingHint.textContent?.includes('Fix parser'), 'names the completed task being reported')
+
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'streaming_changed',
+        streaming: true,
+        activityPhase: 'thinking',
+        reportingTaskIds: ['merge-a', 'merge-b']
+      })
+    })
+    assert.ok(host.querySelector('[data-bot-reporting-hint]')?.textContent?.includes('2'), 'summarizes multi-task report count')
+
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'streaming_changed',
+        streaming: true,
+        activityPhase: 'thinking'
+      })
+    })
+    assert.equal(host.querySelector('[data-bot-reporting-hint]'), null, 'normal user turn uses WaitLine instead of reporting hint')
+    assert.ok(host.querySelector('[data-wait-line]'))
   } finally {
     await act(async () => { root.unmount() })
     host.remove()

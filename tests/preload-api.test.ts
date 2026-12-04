@@ -127,6 +127,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.bot.getSnapshot()
   await api.bot.getTimelinePage({ before: 60, limit: 60 })
   await api.bot.setSurface('bot')
+  await api.bot.setComposerActivity({ hasDraft: true, typing: true })
   await api.bot.updatePreferences({ avatar: 'cat', delegateModel: { provider: 'openai', id: 'gpt-5' }, delegateThinkingLevel: 'high' })
   await api.bot.sendMessage({ text: 'hello' })
   await api.bot.retryLastMessage()
@@ -272,6 +273,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'bot:snapshot', args: [] },
     { channel: 'bot:timeline-page', args: [{ before: 60, limit: 60 }] },
     { channel: 'bot:set-surface', args: ['bot'] },
+    { channel: 'bot:composer-activity', args: [{ hasDraft: true, typing: true }] },
     { channel: 'bot:update-preferences', args: [{ avatar: 'cat', delegateModel: { provider: 'openai', id: 'gpt-5' }, delegateThinkingLevel: 'high' }] },
     { channel: 'bot:send', args: [{ text: 'hello' }] },
     { channel: 'bot:retry-last', args: [] },

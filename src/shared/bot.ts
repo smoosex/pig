@@ -225,6 +225,11 @@ export type BotTimelineItem =
 
 export type BotSurface = 'workspace' | 'bot'
 
+export interface BotComposerActivity {
+  hasDraft: boolean
+  typing: boolean
+}
+
 export type BotActivityPhase =
   | 'waiting'
   | 'thinking'
@@ -307,8 +312,12 @@ export interface BotSnapshot {
   /** Total persisted timeline item count. */
   timelineTotal?: number
   tasks: BotTask[]
+  /** Task IDs whose completed outcome is currently held back so active chat/typing is not interrupted. */
+  queuedReportTaskIds?: string[]
   streaming: boolean
   activityPhase?: BotActivityPhase
+  /** Non-empty while Bot is composing a reply for settled background task notice(s) rather than a fresh user prompt. */
+  reportingTaskIds?: string[]
   streamingReply?: BotStreamingReply | null
   unreadCount: number
   approvals: BotMirroredApproval[]
@@ -319,11 +328,17 @@ export interface BotSnapshot {
 export type BotEvent = { cursor?: number } & (
   | { type: 'timeline_item'; item: BotTimelineItem }
   | { type: 'timeline_replaced'; timeline: BotTimelineItem[] }
-  | { type: 'streaming_changed'; streaming: boolean; activityPhase?: BotActivityPhase }
+  | {
+      type: 'streaming_changed'
+      streaming: boolean
+      activityPhase?: BotActivityPhase
+      reportingTaskIds?: string[]
+    }
   | { type: 'activity_changed'; activityPhase: BotActivityPhase }
   | { type: 'reply_stream'; reply: BotStreamingReply | null }
   | { type: 'task_updated'; task: BotTask }
   | { type: 'tasks_replaced'; tasks: BotTask[] }
+  | { type: 'queued_reports_changed'; taskIds: string[] }
   | { type: 'approvals_changed'; approvals: BotMirroredApproval[] }
   | { type: 'peek'; message: BotPeekMessage }
   | { type: 'controls_changed'; controls: SessionControls | null }
@@ -383,6 +398,7 @@ export interface BotApi {
   getSnapshot: () => Promise<BotSnapshot>
   getTimelinePage: (options: { before: number; limit?: number }) => Promise<BotTimelinePage>
   setSurface: (surface: BotSurface) => Promise<BotState>
+  setComposerActivity: (activity: BotComposerActivity) => Promise<void>
   updatePreferences: (patch: BotPreferencesPatch) => Promise<BotState>
   sendMessage: (input: {
     text: string

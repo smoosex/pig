@@ -10,13 +10,16 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
+  CheckCircle2,
+  ChevronRight,
   Copy,
   Download,
   FileText,
   FolderKanban,
   Layers,
   MoreHorizontal,
-  RotateCcw
+  RotateCcw,
+  XCircle
 } from 'lucide-react'
 import { BotAvatar } from 'bot-avatars'
 import { toast } from 'sonner'
@@ -60,9 +63,11 @@ import { PastedTextChip } from '../PastedTextChip'
 import { PastedTextPreview } from '../PastedTextPreview'
 import { ShortcutKbd } from '../ShortcutKbd'
 import { userBubbleSurface } from '../turn/TurnMessages'
+import { FileChangeCounts } from '../turn/TurnFileChanges'
 import { WaitLine } from '../turn/WaitLine'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Button } from '../ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Message, MessageContent } from '../ui/message'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import {
@@ -186,6 +191,7 @@ export const BotPage = memo(function BotPage({
   const tasks = useBotStore((s) => s.tasks)
   const streaming = useBotStore((s) => s.streaming)
   const activityPhase = useBotStore((s) => s.activityPhase)
+  const reportingTaskIds = useBotStore((s) => s.reportingTaskIds)
   const streamingReply = useBotStore((s) => s.streamingReply)
   const approvals = useBotStore((s) => s.approvals)
   const drawerOpen = useBotStore((s) => s.drawerOpen)
@@ -548,6 +554,7 @@ export const BotPage = memo(function BotPage({
                   visibleStreamingReply={visibleStreamingReply}
                   streaming={streaming}
                   activityPhase={activityPhase}
+                  reportingTaskIds={reportingTaskIds}
                   resumedApprovalTask={!activeApprovalPrompt ? resumedApprovalTask : null}
                   onOpenAttachmentFile={handleOpenAttachmentFile}
                   onRetry={handleRetryLastMessage}
@@ -619,6 +626,7 @@ function BotTimelineViewport({
   visibleStreamingReply,
   streaming,
   activityPhase,
+  reportingTaskIds,
   resumedApprovalTask,
   onOpenAttachmentFile,
   onRetry
@@ -639,16 +647,35 @@ function BotTimelineViewport({
   visibleStreamingReply: BotStreamingReply | null
   streaming: boolean
   activityPhase: import('../../../../shared/bot').BotActivityPhase
+  reportingTaskIds: readonly string[]
   resumedApprovalTask: BotTask | null
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
   onRetry: () => void
 }) {
   const t = useT()
+  const reportingHintText = useMemo(() => {
+    if (!streaming || reportingTaskIds.length === 0) return null
+    const resolved = reportingTaskIds
+      .map((id) => tasksById.get(id))
+      .filter((item): item is BotTask => item !== undefined)
+    if (resolved.length === 0) return t('bot.reportingFallback')
+    if (resolved.length === 1) {
+      const only = resolved[0]
+      if (only.status === 'failed') return t('bot.reportingFailedOne', { title: only.title })
+      if (only.status === 'stopped' || only.status === 'interrupted') {
+        return t('bot.reportingStoppedOne', { title: only.title })
+      }
+      return t('bot.reportingCompletedOne', { title: only.title })
+    }
+    const allCompleted = resolved.every((item) => item.status === 'completed')
+    return allCompleted
+      ? t('bot.reportingCompletedMany', { title: resolved[0].title, count: resolved.length })
+      : t('bot.reportingSettledMany', { title: resolved[0].title, count: resolved.length })
+  }, [streaming, reportingTaskIds, tasksById, t])
   const {
     viewportRef,
     contentRef,
     visibleItems,
-    visibleStart,
     hasMoreAbove,
     hasMoreBelow,
     loadEarlier,
@@ -713,29 +740,21 @@ function BotTimelineViewport({
             </div>
           ) : null}
 
-          {visibleItems.map((item, offset) => {
-            const absoluteIndex = visibleStart + offset
-            return (
-              <BotTimelineRow
-                key={item.id}
-                item={item}
-                avatar={avatar}
-                grouped={
-                  absoluteIndex > 0 &&
-                  timeline[absoluteIndex - 1].kind === 'assistant' &&
-                  item.kind === 'assistant'
-                }
-                tasks={tasks}
-                projects={projects}
-                tasksById={tasksById}
-                latestCardItemByTaskId={latestCardItemByTaskId}
-                navigation={navigation}
-                registerRow={registerRow}
-                onOpenAttachmentFile={onOpenAttachmentFile}
-                onRetry={onRetry}
-              />
-            )
-          })}
+          {visibleItems.map((item) => (
+            <BotTimelineRow
+              key={item.id}
+              item={item}
+              avatar={avatar}
+              tasks={tasks}
+              projects={projects}
+              tasksById={tasksById}
+              latestCardItemByTaskId={latestCardItemByTaskId}
+              navigation={navigation}
+              registerRow={registerRow}
+              onOpenAttachmentFile={onOpenAttachmentFile}
+              onRetry={onRetry}
+            />
+          ))}
 
           {hasMoreBelow ? (
             <div data-bot-scroll-down className="py-2 text-center text-xs text-muted-foreground/60">
@@ -749,7 +768,6 @@ function BotTimelineViewport({
               reply={visibleStreamingReply}
               avatar={avatar}
               visible={visible}
-              grouped={timeline.length > 0 && timeline[timeline.length - 1].kind === 'assistant'}
               tasksById={tasksById}
               onOpenAttachmentFile={onOpenAttachmentFile}
             />
@@ -762,11 +780,19 @@ function BotTimelineViewport({
               className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
             >
               <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
-              <span className="text-xs text-muted-foreground motion-safe:animate-pulse">
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
                 {streaming ? (
-                  <WaitLine streaming phase={activityPhase} />
+                  reportingHintText ? (
+                    <span data-bot-reporting-hint className="shimmer">
+                      {reportingHintText}
+                    </span>
+                  ) : (
+                    <WaitLine streaming phase={activityPhase} />
+                  )
                 ) : (
-                  t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })
+                  <span className="motion-safe:animate-pulse">
+                    {t('bot.statusApprovalContinuing', { title: resumedApprovalTask!.title })}
+                  </span>
                 )}
               </span>
             </MessageScrollerItem>
@@ -782,14 +808,12 @@ function BotStreamingAssistantRow({
   reply,
   avatar,
   visible,
-  grouped,
   tasksById,
   onOpenAttachmentFile
 }: {
   reply: BotStreamingReply
   avatar: BotAvatarId
   visible: boolean
-  grouped: boolean
   tasksById: Map<string, BotTask>
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
 }) {
@@ -819,13 +843,11 @@ function BotStreamingAssistantRow({
   return (
     <MessageScrollerItem
       messageId={reply.id}
-      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5', grouped ? '-mt-2' : '')}
+      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5')}
     >
-      {!grouped ? (
-        <div data-bot-assistant-header className="flex items-center">
-          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
-        </div>
-      ) : null}
+      <div data-bot-assistant-header className="flex items-center">
+        <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
+      </div>
 
       <div data-bot-assistant-bubble data-bot-streaming-reply className="w-full min-w-0 space-y-2">
         <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
@@ -841,7 +863,6 @@ function BotStreamingAssistantRow({
 const BotTimelineRow = memo(function BotTimelineRow({
   item,
   avatar,
-  grouped,
   tasks,
   projects,
   tasksById,
@@ -853,7 +874,6 @@ const BotTimelineRow = memo(function BotTimelineRow({
 }: {
   item: BotTimelineItem
   avatar: BotAvatarId
-  grouped: boolean
   tasks: readonly BotTask[]
   projects: readonly { cwd: string; worktrees?: readonly { cwd: string; missing: boolean }[] }[]
   tasksById: Map<string, BotTask>
@@ -954,11 +974,13 @@ const BotTimelineRow = memo(function BotTimelineRow({
               <MarkdownText text={item.text} />
             </FileMentionProvider>
           </div>
-          {relatedTasks.length > 0 ? (
-            <div className="mt-2 flex flex-col gap-2">
-              {relatedTasks.map((task) => (
-                <BotTaskCard key={task.taskId} task={task} compact navigation={navigation} />
-              ))}
+          {relatedTasks.length === 1 ? (
+            <div className="mt-2">
+              <BotTaskCard task={relatedTasks[0]} compact navigation={navigation} />
+            </div>
+          ) : relatedTasks.length > 1 ? (
+            <div className="mt-2">
+              <BotMergedTaskGroup tasks={relatedTasks} navigation={navigation} />
             </div>
           ) : null}
         </div>
@@ -973,13 +995,11 @@ const BotTimelineRow = memo(function BotTimelineRow({
       ref={rowRef}
       messageId={item.id}
       data-bot-row-id={item.id}
-      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5', grouped ? '-mt-2' : '')}
+      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5')}
     >
-      {!grouped ? (
-        <div data-bot-assistant-header className="flex items-center">
-          <BotAvatar type={avatar} size={24} paused interactive={false} />
-        </div>
-      ) : null}
+      <div data-bot-assistant-header className="flex items-center">
+        <BotAvatar type={avatar} size={24} paused interactive={false} />
+      </div>
 
       <div data-bot-assistant-bubble className="w-full min-w-0 space-y-2">
         <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
@@ -1001,12 +1021,10 @@ const BotTimelineRow = memo(function BotTimelineRow({
           </div>
         ) : null}
 
-        {linkedTasks.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {linkedTasks.map((task) => (
-              <BotTaskCard key={task.taskId} task={task} compact navigation={navigation} />
-            ))}
-          </div>
+        {linkedTasks.length === 1 ? (
+          <BotTaskCard task={linkedTasks[0]} compact navigation={navigation} />
+        ) : linkedTasks.length > 1 ? (
+          <BotMergedTaskGroup tasks={linkedTasks} navigation={navigation} />
         ) : null}
 
         <BotMessageActions align="start" text={item.content} timestamp={item.createdAt} />
@@ -1014,6 +1032,80 @@ const BotTimelineRow = memo(function BotTimelineRow({
     </MessageScrollerItem>
   )
 })
+
+function BotMergedTaskGroup({
+  tasks,
+  navigation
+}: {
+  tasks: readonly BotTask[]
+  navigation: BotTaskNavigation
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const hasFailed = tasks.some((item) => item.status === 'failed')
+  const allCompleted = tasks.every((item) => item.status === 'completed')
+  const projects = [...new Set(tasks.map((item) => baseName(item.projectCwd)))].join(' · ')
+  let totalAdded = 0
+  let totalRemoved = 0
+  for (const item of tasks) {
+    if (item.mode !== 'write' || !item.latestReceipt) continue
+    totalAdded += item.latestReceipt.totalAdded
+    totalRemoved += item.latestReceipt.totalRemoved
+  }
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} data-bot-merged-tasks>
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          aria-expanded={open}
+          data-bot-merged-tasks-trigger
+          className={cn(
+            'flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors',
+            'border-glass-card-border bg-glass-pane-background/70 hover:bg-accent/50 solid:border-border solid:bg-card/85 solid:hover:bg-accent/60'
+          )}
+        >
+          {hasFailed ? (
+            <XCircle className="size-3.5 shrink-0 text-destructive" />
+          ) : (
+            <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+          )}
+          <span className="shrink-0 font-medium text-foreground">
+            {allCompleted
+              ? t('bot.mergedTasksCompleted', { count: tasks.length })
+              : t('bot.mergedTasksSettled', { count: tasks.length })}
+          </span>
+          {projects ? (
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {projects}
+            </span>
+          ) : (
+            <span className="flex-1" />
+          )}
+          {totalAdded > 0 || totalRemoved > 0 ? (
+            <FileChangeCounts
+              file={{ added: totalAdded, removed: totalRemoved, unknownOperations: 0 }}
+              className="shrink-0 text-[11px]"
+            />
+          ) : null}
+          <ChevronRight
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              open && 'rotate-90'
+            )}
+          />
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        <div className="flex flex-col gap-2">
+          {tasks.map((task) => (
+            <BotTaskCard key={task.taskId} task={task} compact navigation={navigation} />
+          ))}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
 
 function BotAttachmentChip({
   attachment,

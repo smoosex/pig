@@ -60,6 +60,7 @@ export interface BotToolsHost {
   consumeStreamingReplyId?: (toolCallId: string) => string | undefined
   onSendMessage: (item: Extract<BotTimelineItem, { kind: 'assistant' }>) => Promise<void>
   onSideEffect: (toolName: string) => void
+  onProjectTouched?: (projectCwd: string) => void
   onTaskDelegated?: (taskId: string, issueNumbers?: number[]) => void
 }
 
@@ -299,6 +300,7 @@ export function createBotExtension(host: BotToolsHost) {
           }
           host.onSideEffect('bot_open_project')
           const opened = await host.openProject(params.path, guard.check)
+          host.onProjectTouched?.(opened.cwd)
           return jsonResult({ ok: true, project: opened })
         } finally {
           guard.dispose()
@@ -316,6 +318,7 @@ export function createBotExtension(host: BotToolsHost) {
         if (!host.requestMoveProject) throw new Error('Move project dialog is unavailable in this session')
         host.onSideEffect('bot_request_move_project')
         const opened = await host.requestMoveProject(params)
+        host.onProjectTouched?.(opened.cwd)
         return jsonResult({ ok: true, ...opened })
       }
     }))
@@ -398,6 +401,7 @@ export function createBotExtension(host: BotToolsHost) {
             ...(params.issueNumbers?.length ? { issueNumbers: params.issueNumbers } : {})
           }
           const ack = await host.taskManager.delegateTask(input, guard.mode, guard.check)
+          host.onProjectTouched?.(ack.projectCwd)
           host.onTaskDelegated?.(ack.taskId, params.issueNumbers)
           return jsonResult(ack)
         } finally {
@@ -434,6 +438,7 @@ export function createBotExtension(host: BotToolsHost) {
         const params = assertValid(taskIdSchema, rawParams, 'bot_get_task')
         const task = await host.taskManager.getTask(params.taskId)
         if (!task) throw new Error(`Bot task not found: ${params.taskId}`)
+        host.onProjectTouched?.(task.projectCwd)
         return jsonResult({ task })
       }
     }))
@@ -448,6 +453,7 @@ export function createBotExtension(host: BotToolsHost) {
         const params = assertValid(taskIdSchema, rawParams, 'bot_inspect_task')
         const task = await host.taskManager.getTask(params.taskId)
         if (!task) throw new Error(`Bot task not found: ${params.taskId}`)
+        host.onProjectTouched?.(task.projectCwd)
         const details = await host.inspectTaskSession(task)
         return jsonResult({ taskId: task.taskId, status: task.status, workspace: task.workspace, ...details })
       }
@@ -462,6 +468,7 @@ export function createBotExtension(host: BotToolsHost) {
         const params = assertValid(taskIdSchema, rawParams, 'bot_stop_task')
         host.onSideEffect('bot_stop_task')
         const { task, runId, receipt } = await host.taskManager.stopTaskFromTool(params.taskId)
+        host.onProjectTouched?.(task.projectCwd)
         return jsonResult({ ok: true, taskId: task.taskId, status: task.status, runId, receipt })
       }
     }))
@@ -479,6 +486,7 @@ export function createBotExtension(host: BotToolsHost) {
           modelOverride: params.modelOverride,
           thinkingOverride: params.thinkingOverride
         })
+        host.onProjectTouched?.(ack.projectCwd)
         return jsonResult(ack)
       }
     }))

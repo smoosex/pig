@@ -18,7 +18,8 @@ import type {
 import { isFileMentionAt, isFileMentionShape, rangesAreDisjoint, type FileMention } from '../../shared/file-mentions'
 import { isInlinePastedTextAttachments, utf8ByteLength } from '../../shared/pasted-text'
 import { classifyBotToolPhase, type BotToolHintAttributes } from './projection'
-import { BOT_REPROMPT_NO_MESSAGE, formatNoticesPrompt } from './prompt'
+import { isSilentNoticeKind } from './notice-queue'
+import { BOT_REPROMPT_NO_MESSAGE, formatNoticesPrompt, formatUserTurnWithFocusPrompt } from './prompt'
 
 export interface BotPromptRequest {
   text: string
@@ -31,9 +32,16 @@ export interface BotDispatcherDeps {
   sendPrompt: (req: BotPromptRequest) => Promise<void>
   abortCurrent: () => Promise<void>
   appendTimeline: (item: BotTimelineItem) => Promise<void>
-  onStreamingChanged: (streaming: boolean, activityPhase: BotActivityPhase) => void
+  onStreamingChanged: (streaming: boolean, activityPhase: BotActivityPhase, reportingTaskIds?: string[]) => void
   onActivityChanged?: (activityPhase: BotActivityPhase) => void
   onUserIdle: () => void
+  onUserTurnStarted?: () => void
+  onTaskTopicTouched?: () => void
+  claimPendingNotices?: () => Promise<BotNotice[]>
+  settleClaimedNotices?: (
+    noticeIds: readonly string[],
+    outcome: { state: 'delivered' | 'fallback' | 'failed' | 'deferred'; error?: string }
+  ) => Promise<void>
   onDeliveryState?: (taskId: string, runId: string, state: 'delivered' | 'fallback' | 'failed', noticeId?: string, error?: string) => Promise<void>
 }
 
@@ -44,6 +52,8 @@ interface ActiveTurn {
   userTexts: string[]
   images: BotImageAttachment[]
   textAttachments: BotTextAttachment[]
+  explicitProjects: string[]
+  touchedProjects: string[]
   notices: BotNotice[]
   hasSideEffect: boolean
   sentMessageCount: number
@@ -59,6 +69,16 @@ const TERMINAL_NOTICE_KINDS = new Set<BotNotice['kind']>([
   'task_stopped_by_user',
   'task_taken_over',
   'task_interrupted'
+])
+
+const BOT_TASK_TOPIC_TOOLS = new Set<string>([
+  'bot_start_task',
+  'bot_followup_task',
+  'bot_list_tasks',
+  'bot_get_task',
+  'bot_inspect_task',
+  'bot_stop_task',
+  'bot_cleanup_worktree'
 ])
 
 function formatUserInputText(
@@ -88,14 +108,18 @@ export class BotDispatcher {
   private activeTurn: ActiveTurn | null = null
   private visibleStreaming = false
   private activityPhase: BotActivityPhase = 'waiting'
+  private lastReportingKey = ''
   private turnSeq = 0
   private pendingPreemptInputs: Array<{
     text: string
     images?: BotImageAttachment[]
     textAttachments?: BotTextAttachment[]
+    projectMentions?: string[]
   }> = []
   private runPromise: Promise<void> | null = null
   private noticePromise: Promise<unknown> | null = null
+  private activeChatProjects: string[] = []
+  private interjectedReportProjects: string[] = []
 
   constructor(private readonly deps: BotDispatcherDeps) {}
 
@@ -107,21 +131,47 @@ export class BotDispatcher {
     }
   }
 
+  private computeReportingTaskIds(): string[] {
+    if (!this.activeTurn || this.activeTurn.kind !== 'notice') return []
+    return [...new Set(this.activeTurn.notices.map((n) => n.taskId).filter(Boolean))]
+  }
+
   private setVisibleStreaming(next: boolean, phase?: BotActivityPhase): void {
     if (!next) {
       if (!this.visibleStreaming) {
         this.activityPhase = 'waiting'
+        this.lastReportingKey = ''
         return
       }
       this.visibleStreaming = false
       this.activityPhase = 'waiting'
+      this.lastReportingKey = ''
       this.deps.onStreamingChanged(false, 'waiting')
       return
     }
+    const reportingIds = this.computeReportingTaskIds()
+    const reportingKey = reportingIds.join('\0')
     if (!this.visibleStreaming) {
       this.visibleStreaming = true
       this.activityPhase = phase ?? 'waiting'
-      this.deps.onStreamingChanged(true, this.activityPhase)
+      this.lastReportingKey = reportingKey
+      this.deps.onStreamingChanged(
+        true,
+        this.activityPhase,
+        reportingIds.length > 0 ? reportingIds : undefined
+      )
+      return
+    }
+    if (reportingKey !== this.lastReportingKey) {
+      this.lastReportingKey = reportingKey
+      if (phase !== undefined) {
+        this.activityPhase = phase
+      }
+      this.deps.onStreamingChanged(
+        true,
+        this.activityPhase,
+        reportingIds.length > 0 ? reportingIds : undefined
+      )
       return
     }
     if (phase !== undefined && this.activityPhase !== phase) {
@@ -142,8 +192,25 @@ export class BotDispatcher {
     return this.activityPhase
   }
 
+  getReportingTaskIds(): string[] {
+    return this.visibleStreaming ? this.computeReportingTaskIds() : []
+  }
+
   isTurnActive(): boolean {
     return Boolean(this.activeTurn && !this.activeTurn.preempted)
+  }
+
+  /** Records a project directory touched by a tool during the active user turn for deictic disambiguation. */
+  recordTurnProject(projectCwd: string): void {
+    if (!projectCwd || !this.activeTurn || this.activeTurn.preempted || this.activeTurn.kind !== 'user') return
+    if (!this.activeTurn.touchedProjects.includes(projectCwd)) {
+      this.activeTurn.touchedProjects.push(projectCwd)
+    }
+  }
+
+  resetProjectFocus(): void {
+    this.activeChatProjects = []
+    this.interjectedReportProjects = []
   }
 
   /** Marks that a `send_message` call has streamed user-visible text, preventing burst-preemption from wiping it. */
@@ -161,6 +228,9 @@ export class BotDispatcher {
   /** Called as soon as a non-`send_message` tool call begins streaming its arguments (`toolcall_start`). */
   markToolPreparation(toolName: string, annotations?: BotToolHintAttributes, namespace?: string): void {
     if (!this.activeTurn || this.activeTurn.preempted || toolName === 'send_message') return
+    if (this.activeTurn.kind === 'user' && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
+      this.deps.onTaskTopicTouched?.()
+    }
     if (this.visibleStreaming) {
       this.setActivityPhase(classifyBotToolPhase(toolName, annotations, namespace))
     }
@@ -170,6 +240,9 @@ export class BotDispatcher {
   markSideEffect(toolName: string): void {
     if (!this.activeTurn) return
     this.activeTurn.hasSideEffect = true
+    if (this.activeTurn.kind === 'user' && !this.activeTurn.preempted && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
+      this.deps.onTaskTopicTouched?.()
+    }
     if (toolName === 'send_message') {
       this.activeTurn.sentMessageCount++
       this.activeTurn.repliedSinceLastInput = true
@@ -200,6 +273,9 @@ export class BotDispatcher {
    */
   markToolActivity(toolName: string, annotations?: BotToolHintAttributes, namespace?: string): void {
     if (!this.activeTurn || this.activeTurn.preempted || toolName === 'send_message') return
+    if (this.activeTurn.kind === 'user' && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
+      this.deps.onTaskTopicTouched?.()
+    }
     const phase = classifyBotToolPhase(toolName, annotations, namespace)
     if (toolName === 'bot_start_task' || toolName === 'bot_followup_task') {
       if (this.visibleStreaming) this.setActivityPhase(phase)
@@ -257,7 +333,11 @@ export class BotDispatcher {
       createdAt: Date.now()
     }
     await this.deps.appendTimeline(userItem)
-    const promptText = formatUserInputText(cleanText, input.projectMentions, input.issueMentions)
+    this.deps.onUserTurnStarted?.()
+    const normalizedProjects = input.projectMentions
+      ? [...new Set(input.projectMentions.filter(Boolean))]
+      : []
+    const promptText = formatUserInputText(cleanText, normalizedProjects, input.issueMentions)
     // Inline composer attachments already live inside `cleanText`; omit them from prompt attachments so
     // `sendToBotSession` never appends `[Attached text]` a second time after header formatting or burst merges.
     const promptAttachments = inlineAttachments ? undefined : input.textAttachments
@@ -269,13 +349,19 @@ export class BotDispatcher {
         this.pendingPreemptInputs.push({
           text: promptText,
           images: input.images,
-          textAttachments: promptAttachments
+          textAttachments: promptAttachments,
+          projectMentions: normalizedProjects
         })
         void this.deps.abortCurrent().catch(() => {})
         return userItem
       }
       if (this.activeTurn.kind === 'user' && this.activeTurn.hasSideEffect) {
         // Side effect already landed: steer seamlessly without duplicating tool calls or bubbles.
+        for (const cwd of normalizedProjects) {
+          if (!this.activeTurn.explicitProjects.includes(cwd)) {
+            this.activeTurn.explicitProjects.push(cwd)
+          }
+        }
         this.activeTurn.repliedSinceLastInput = false
         this.setVisibleStreaming(true, 'waiting')
         void this.deps.sendPrompt({
@@ -288,7 +374,8 @@ export class BotDispatcher {
           const fallbackInput = {
             text: promptText,
             images: input.images,
-            textAttachments: promptAttachments
+            textAttachments: promptAttachments,
+            projectMentions: normalizedProjects
           }
           if (this.activeTurn) {
             this.pendingPreemptInputs.push(fallbackInput)
@@ -296,7 +383,8 @@ export class BotDispatcher {
             this.runPromise = this.runUserBurst(
               [fallbackInput.text],
               fallbackInput.images ? [...fallbackInput.images] : [],
-              fallbackInput.textAttachments ? [...fallbackInput.textAttachments] : []
+              fallbackInput.textAttachments ? [...fallbackInput.textAttachments] : [],
+              normalizedProjects
             )
           }
         })
@@ -308,7 +396,8 @@ export class BotDispatcher {
       this.pendingPreemptInputs.push({
         text: promptText,
         images: input.images,
-        textAttachments: promptAttachments
+        textAttachments: promptAttachments,
+        projectMentions: normalizedProjects
       })
       return userItem
     }
@@ -316,7 +405,8 @@ export class BotDispatcher {
     const work = this.runUserBurst(
       [promptText],
       input.images ? [...input.images] : [],
-      promptAttachments ? [...promptAttachments] : []
+      promptAttachments ? [...promptAttachments] : [],
+      normalizedProjects
     )
     this.runPromise = work
     return userItem
@@ -339,22 +429,45 @@ export class BotDispatcher {
   private async runUserBurst(
     texts: string[],
     images: BotImageAttachment[],
-    textAttachments: BotTextAttachment[]
+    textAttachments: BotTextAttachment[],
+    explicitProjects: string[] = []
   ): Promise<void> {
     let currentTexts = [...texts]
     let currentImages = [...images]
     let currentAttachments = [...textAttachments]
+    let currentExplicitProjects = [...new Set(explicitProjects)]
+    let carriedNotices: BotNotice[] = []
+
+    const deferCarriedNotices = async (error?: string) => {
+      if (carriedNotices.length === 0) return
+      const ids = carriedNotices.map((n) => n.noticeId)
+      carriedNotices = []
+      await this.deps.settleClaimedNotices?.(ids, { state: 'deferred', error })
+    }
 
     this.setVisibleStreaming(true)
     try {
       while (true) {
+        const newlyClaimed = (await this.deps.claimPendingNotices?.()) ?? []
+        if (newlyClaimed.length > 0) {
+          const seen = new Set(carriedNotices.map((n) => n.noticeId))
+          for (const item of newlyClaimed) {
+            if (!seen.has(item.noticeId)) {
+              seen.add(item.noticeId)
+              carriedNotices.push(item)
+            }
+          }
+        }
+
         const turn: ActiveTurn = {
           id: ++this.turnSeq,
           kind: 'user',
           userTexts: currentTexts,
           images: currentImages,
           textAttachments: currentAttachments,
-          notices: [],
+          explicitProjects: currentExplicitProjects,
+          touchedProjects: [],
+          notices: carriedNotices,
           hasSideEffect: false,
           sentMessageCount: 0,
           repliedSinceLastInput: false,
@@ -363,11 +476,16 @@ export class BotDispatcher {
         this.activeTurn = turn
         this.setVisibleStreaming(true, 'waiting')
         const mergedText = currentTexts.filter(Boolean).join('\n\n')
+        const promptWithNotices = formatUserTurnWithFocusPrompt(mergedText, carriedNotices, {
+          hasExplicitMention: currentExplicitProjects.length > 0,
+          priorChatProjects: this.activeChatProjects,
+          interjectedProjects: this.interjectedReportProjects
+        })
 
         let runError: string | null = null
         try {
           await this.deps.sendPrompt({
-            text: mergedText,
+            text: promptWithNotices,
             images: currentImages.length ? currentImages : undefined,
             textAttachments: currentAttachments.length ? currentAttachments : undefined
           })
@@ -384,11 +502,17 @@ export class BotDispatcher {
           for (const d of drained) {
             if (d.images?.length) currentImages.push(...d.images)
             if (d.textAttachments?.length) currentAttachments.push(...d.textAttachments)
+            for (const cwd of d.projectMentions ?? []) {
+              if (!currentExplicitProjects.includes(cwd)) currentExplicitProjects.push(cwd)
+            }
           }
           continue
         }
 
-        if (turn.preempted) break
+        if (turn.preempted) {
+          await deferCarriedNotices()
+          break
+        }
 
         // Layer 2 safeguard: at most 1 internal reprompt if model finished without sending a visible reply.
         if (!runError && !turn.repliedSinceLastInput) {
@@ -407,8 +531,42 @@ export class BotDispatcher {
             currentTexts.push(input.text)
             currentImages.push(...(input.images ?? []))
             currentAttachments.push(...(input.textAttachments ?? []))
+            for (const cwd of input.projectMentions ?? []) {
+              if (!currentExplicitProjects.includes(cwd)) currentExplicitProjects.push(cwd)
+            }
           }
           continue
+        }
+
+        if (turn.preempted) {
+          await deferCarriedNotices()
+          break
+        }
+
+        if (carriedNotices.length > 0) {
+          if (turn.repliedSinceLastInput) {
+            const settled = carriedNotices.splice(0)
+            await this.deps.settleClaimedNotices?.(
+              settled.map((n) => n.noticeId),
+              { state: 'delivered' }
+            )
+            for (const notice of settled) {
+              if (!isSilentNoticeKind(notice.kind)) {
+                await this.deps.onDeliveryState?.(notice.taskId, notice.runId, 'delivered', notice.noticeId)
+              }
+            }
+          } else {
+            await deferCarriedNotices(runError ?? undefined)
+          }
+        }
+
+        if (turn.repliedSinceLastInput) {
+          if (turn.explicitProjects.length > 0) {
+            this.activeChatProjects = [...turn.explicitProjects]
+          } else if (turn.touchedProjects.length > 0) {
+            this.activeChatProjects = [...turn.touchedProjects]
+          }
+          this.interjectedReportProjects = []
         }
 
         // Layer 3 safeguard: explicit system fallback card — never leak raw internal reasoning.
@@ -432,11 +590,15 @@ export class BotDispatcher {
           currentTexts = drained.map((d) => d.text)
           currentImages = drained.flatMap((d) => d.images ?? [])
           currentAttachments = drained.flatMap((d) => d.textAttachments ?? [])
+          currentExplicitProjects = [...new Set(drained.flatMap((d) => d.projectMentions ?? []))]
           continue
         }
         break
       }
     } finally {
+      if (carriedNotices.length > 0) {
+        await deferCarriedNotices().catch(() => {})
+      }
       this.activeTurn = null
       this.runPromise = null
       this.setVisibleStreaming(false)
@@ -461,6 +623,8 @@ export class BotDispatcher {
       userTexts: [],
       images: [],
       textAttachments: [],
+      explicitProjects: [],
+      touchedProjects: [],
       notices,
       hasSideEffect: false,
       sentMessageCount: 0,
@@ -497,12 +661,24 @@ export class BotDispatcher {
       }
 
       // If user sent messages during notice handling, kick off the queued user burst immediately.
+      const recordInterjectedProjects = () => {
+        for (const notice of notices) {
+          if (notice.projectCwd && !this.interjectedReportProjects.includes(notice.projectCwd)) {
+            this.interjectedReportProjects.push(notice.projectCwd)
+          }
+        }
+      }
+      if (turn.sentMessageCount > 0) {
+        recordInterjectedProjects()
+      }
+
       if (this.pendingPreemptInputs.length > 0) {
         const drained = this.pendingPreemptInputs.splice(0)
         this.runPromise = this.runUserBurst(
           drained.map((d) => d.text),
           drained.flatMap((d) => d.images ?? []),
-          drained.flatMap((d) => d.textAttachments ?? [])
+          drained.flatMap((d) => d.textAttachments ?? []),
+          [...new Set(drained.flatMap((d) => d.projectMentions ?? []))]
         )
       }
 
@@ -543,6 +719,7 @@ export class BotDispatcher {
           createdAt: Date.now()
         }
         await this.deps.appendTimeline(fallbackCard)
+        recordInterjectedProjects()
         for (const notice of notices) {
           await this.deps.onDeliveryState?.(notice.taskId, notice.runId, 'fallback', notice.noticeId, runError ?? undefined)
         }

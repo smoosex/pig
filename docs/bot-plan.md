@@ -103,7 +103,7 @@ $PIG_DIR/bot/
         - UI 显示「正在停止」，直到提交与运行真正 settle 后再落盘 `status = 'stopped'`。
         - 保留 worktree 中已产生的文件修改与会话历史，绝不自动回滚；迟到事件不得将任务翻回 `completed`。
      3. 终结瞬间由宿主生成一条 **`task_stopped_by_user`** Notice 推入 Bot 主会话队列，内容包含：`taskId`、`runId`、`sessionId`、`worktreePath`、`branch`、`stopOrigin: 'user'`、停止时采集的轻量工作区快照（如已改动文件数与路径列表，来自 `git status` / `pig-file-change-v1`）。
-     4. Notice 附带明确协议约束：**用户已手动停止本次执行，不得擅自换 Session 重跑或继续写入**；Bot 用自己的口吻通过 `send_message` 告知用户已停下、当前保留了哪些半成品，并等待下一步指示。
+     4. Notice 附带明确协议约束：**用户已手动停止本次执行，不得擅自换 Session 重跑或继续写入**；该回执作为静默背景态留存于队列，不在用户未开口时单起一轮消息刷屏，待用户下一轮对话时一并注入上下文供 Bot 知情承接。
 3. **显式接管（在 Bot Session 中继续手动对话）**：
    - 运行期间沿用 `session-control-lock.ts` 阻止并发输入。
    - 若用户要在该 worktree Session 中直接输入对话：
@@ -195,7 +195,7 @@ Bot 主会话复用 `createSessionRuntime`（不另造 Agent 循环），运行�
 4. **明确不采用「双模型快慢嘴」**
    - 拒绝在主 Bot 前再套一层独立小模型抢答：两张嘴极易脱离宿主账本乱打包票，且会造成人格口吻割裂。单模型配合上述 3 层机制即可做到低延迟且事实与人格完全一致。
 
-### 5.4 Notice 路由与串行投递（参考 Superagent `Effects` / `Notices`）
+### 5.4 Notice 分级与择机投递（对话状态驱动，防打断与防刷屏）
 
 ```text
 后台 Session / 异步启动失败 / UI 停止 / 审批状态变化
@@ -204,19 +204,23 @@ Bot 主会话复用 `createSessionRuntime`（不另造 Agent 循环），运行�
   BotTaskManager（更新 tasks.json，幂等防迟到覆盖）
         │
         ▼
-  BotNoticeQueue（持久化 notices.jsonl + 合并策略）
-        │  - 仅关键事件入队：completed / failed / start_failed / stopped_by_user / taken_over / blocked_approval / interrupted
-        │  - 普通中间进度仅更新任务面板，不入队
-        │  - 用户优先：若 Bot 正在处理用户消息或发生连发抢占，Notice 在队头静默等待本轮用户流 settle 后再按序投递，绝不抢占打断用户对话
-        │  - 同时完成的关联回执可在队头合并为一批，避免刷屏
+  BotNoticeQueue + BotSpeakingTiming（持久化 notices.jsonl + 三级紧急度 + 四信号择机）
+        │  - 紧急级（task_failed / task_start_failed）：仅避开当前流式帧与活跃击键（6s），立即放行
+        │  - 静默知情级（task_blocked_approval / task_taken_over / task_stopped_by_user）：
+        │    UI 已有原生镜像审批卡或抽屉状态反馈，不单独唤醒 LLM 发气泡；随下一轮用户消息作为背景态注入并消解（审批放行或上下文重置时自动清理陈旧待决项）
+        │  - 常规交付级（task_completed / task_interrupted / task_stopped）：
+        │    ① 直连等待态（派活或查询任务后未开启无关新话题，且输入框空闲）：兄弟任务运行中留 2.5s 合并窗、全部落定留 250ms 微合并窗后立即合并汇报
+        │    ② 热聊 / 打字态（Bot 页输入框有草稿或近 6s 有击键，或派活后开启了其他话题且距最近对话活动 < 15s）：压入待汇报托盘（UI 顶栏静默亮起「已完成 · 待汇报」胶囊），绝不插嘴
+        │    ③ 双出口释放：用户发下一句话时顺嘴捎带（同轮先答当前话题再顺带交差），或停聊满 15s 且输入框为空时一次性打包唤醒合并汇报
         ▼
-  Bot 主会话（promptSession literal 入口，标记为 host-notice）
+  Bot 主会话（独立批次汇报 或 用户轮顺嘴捎带）
         │
         ▼
-  Bot 消化回执 → 调用 send_message 以自身口吻向用户汇报 → 标记 delivery = delivered
+  Bot 调用 send_message（多任务合并为一句话总结 + 折叠卡片组） → 标记 delivery = delivered
 ```
 
 - **防死循环与防重复**：Notice 投递带唯一 `noticeId`；若 Bot 本轮未调用 `send_message`，按 §5.1 的三层防漏机制最多补调 1 次；终结事件（含停止、接管）补调仍无果或模型调用报错时，由宿主直接落一条轻量系统交付卡并标记 `delivery.state = 'fallback'`，不无限重试，且任务面板始终显示真实最新结果。
+- **多项目指代防串台**：`BotDispatcher` 追踪最近一轮用户对话涉及的项目（显式 `@项目`／Issue 关联项目及本轮 `bot_*` 工具触达的 `projectCwd`）与跨项目独立插播汇报的 `projectCwd`。顺嘴捎带时强制隔离 `<host_notice>`（禁止将用户未见回执中的旧项目绑定为“这个项目”）；当上一轮同时聊了多个项目或刚发生跨项目汇报插播且用户新消息未显式点名时，自动附带 `<system_reminder>` 焦点消歧提示，要求对存在歧义的 `mode: 'write'` 写任务先用一句话确认目标仓库。
 
 ### 5.5 权限边界、模型分工与单时间线契约
 

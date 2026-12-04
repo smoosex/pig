@@ -1520,6 +1520,12 @@ export const zh = {
     statusApproval: '{count} 项需要确认',
     statusThinking: '正在琢磨…',
     statusApprovalContinuing: '已提交审批决定，后台任务「{title}」正在继续执行…',
+    reportingCompletedOne: '「{title}」已完成，我这就整理好跟你说…',
+    reportingCompletedMany: '「{title}」等 {count} 项任务已完成，我这就整理好跟你说…',
+    reportingFailedOne: '「{title}」出了点状况，我这就把原因理清楚跟你说…',
+    reportingStoppedOne: '「{title}」已停下，我这就把当前进展跟你说…',
+    reportingSettledMany: '「{title}」等 {count} 项任务已有结果，我这就汇总跟你说…',
+    reportingFallback: '任务已完成，我这就整理好跟你说…',
     wait: {
       thinking1: '大脑 CPU 正在冒烟推演中…',
       thinking2: '两颗神经元正在激烈辩论最优解…',
@@ -1555,6 +1561,10 @@ export const zh = {
     tasksFilterActive: '进行中',
     tasksFilterAll: '全部',
     tasksMoreCount: '+{count} 个任务',
+    tasksQueuedHint: '已完成 · 待汇报',
+    tasksQueuedSummary: '已完成 {count} 项 · 待汇报',
+    mergedTasksCompleted: '已完成 {count} 项任务',
+    mergedTasksSettled: '{count} 项任务回执',
     taskStatus: {
       starting: '准备中…',
       running: '运行中',

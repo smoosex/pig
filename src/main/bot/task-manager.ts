@@ -754,6 +754,10 @@ export class BotTaskManager {
       }
       return { tasks, result: null }
     })
+    await this.deps.noticeQueue.dismissPendingSilentNotices({
+      sessionId,
+      kinds: ['task_blocked_approval']
+    })
     if (updated) this.deps.onTaskUpdated?.(updated)
   }
 
