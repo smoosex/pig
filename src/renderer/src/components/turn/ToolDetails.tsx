@@ -11,9 +11,9 @@ import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Separator } from '../ui/separator'
-import { Chevron, disclosureButton, Rail, VerbLabel } from './ProcessChrome'
+import { Chevron, disclosureButton, ToolStepIcon, VerbLabel } from './ProcessChrome'
 import { useT } from '../../hooks/useT'
-import { editList, splitReadOutput, toolClusterLabel, toolInput } from './tool-output'
+import { editList, splitReadOutput, toolInput } from './tool-output'
 import { NestedToolCalls } from './NestedToolCalls'
 import { SpawnToolBody } from '../subagents/SubagentLinks'
 import { useFollowScroll } from './useFollowScroll'
@@ -125,11 +125,13 @@ export const ToolRow = memo(function ToolRow({ step, active, live, nestedCall }:
   const bashCommand = step.name === 'bash' && typeof step.args.command === 'string' ? step.args.command : ''
   const read = step.name === 'read' && !failed ? splitReadOutput(output) : undefined
   const nested = step.result?.nestedCalls ?? step.partialResult?.nestedCalls
+  const activeStep = Boolean(active && !step.result)
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
       <CollapsibleTrigger asChild>
         <Button type="button" variant="ghost" size="sm" className={disclosureButton}>
-          <VerbLabel text={toolStepLabel(step, t)} failed={failed} active={active && !step.result} />
+          <ToolStepIcon name={step.name} failed={failed} active={activeStep} />
+          <VerbLabel text={toolStepLabel(step, t)} failed={failed} active={activeStep} />
           {nestedCall ? (
             <Badge variant={failed ? 'destructive' : 'secondary'}>
               {t(nestedCall.status === 'ok' ? 'mcp.success' : `mcp.${nestedCall.status}`)}
@@ -143,7 +145,7 @@ export const ToolRow = memo(function ToolRow({ step, active, live, nestedCall }:
           <Chevron open={open} />
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="px-1 pt-1">
+      <CollapsibleContent className="pl-6 pr-1 pt-1">
         {step.name === 'spawn' ? (
           <>
             <SpawnToolBody toolCallId={step.id} />
@@ -199,7 +201,13 @@ export const ToolRow = memo(function ToolRow({ step, active, live, nestedCall }:
   previous.nestedCall === next.nestedCall
 )
 
-export const BashRow = memo(function BashRow({ message }: { message: BashExecutionMessage }) {
+export const BashRow = memo(function BashRow({
+  message,
+  active = false
+}: {
+  message: BashExecutionMessage
+  active?: boolean
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const failed = message.cancelled || (message.exitCode ?? 0) !== 0
@@ -207,64 +215,13 @@ export const BashRow = memo(function BashRow({ message }: { message: BashExecuti
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
       <CollapsibleTrigger asChild>
         <Button type="button" variant="ghost" size="sm" className={disclosureButton}>
-          <VerbLabel text={t('tool.run', { command: message.command })} failed={failed} />
+          <ToolStepIcon name="bash" failed={failed} active={active} />
+          <VerbLabel text={t('tool.run', { command: message.command })} failed={failed} active={active} />
           <Chevron open={open} />
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="px-1 pt-1">
-        <ToolPanel input={`$ ${message.command}`} output={message.output} />
-      </CollapsibleContent>
-    </Collapsible>
-  )
-})
-
-export const ToolCluster = memo(function ToolCluster({ steps }: { steps: ToolStep[] }) {
-  const t = useT()
-  const [open, setOpen] = useState(false)
-  if (steps.length === 1) return <ToolRow step={steps[0]} />
-  const failed = steps.some((step) => !!step.result?.isError)
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
-      <CollapsibleTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className={disclosureButton}>
-          <VerbLabel text={toolClusterLabel(steps, t)} failed={failed} />
-          <Chevron open={open} />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <Rail>
-          <div className="flex min-w-0 flex-col">
-            {steps.map((step) => (
-              <ToolRow key={step.id} step={step} />
-            ))}
-          </div>
-        </Rail>
-      </CollapsibleContent>
-    </Collapsible>
-  )
-})
-
-export const BashCluster = memo(function BashCluster({ messages }: { messages: BashExecutionMessage[] }) {
-  const t = useT()
-  const [open, setOpen] = useState(false)
-  if (messages.length === 1) return <BashRow message={messages[0]} />
-  const failed = messages.some((message) => message.cancelled || (message.exitCode ?? 0) !== 0)
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
-      <CollapsibleTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className={disclosureButton}>
-          <VerbLabel text={t('tool.runMany', { n: messages.length })} failed={failed} />
-          <Chevron open={open} />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <Rail>
-          <div className="flex min-w-0 flex-col">
-            {messages.map((message, i) => (
-              <BashRow key={i} message={message} />
-            ))}
-          </div>
-        </Rail>
+      <CollapsibleContent className="pl-6 pr-1 pt-1">
+        <ToolPanel input={`$ ${message.command}`} output={message.output} follow={open && active} />
       </CollapsibleContent>
     </Collapsible>
   )

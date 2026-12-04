@@ -41,6 +41,7 @@ async function runFixture(scenario: string): Promise<void> {
       }))
       mock.module('../src/renderer/src/components/turn/TurnProcess', () => ({
         ProcessOutline: () => null,
+        LiveProcessList: () => null,
         ProcessList: () => null
       }))
       const { TurnView } = await import('../src/renderer/src/components/TurnView')
@@ -96,6 +97,7 @@ async function runFixture(scenario: string): Promise<void> {
       }))
       mock.module('thinking-orbs', () => ({ ThinkingOrb: () => null }))
       const { groupTurns } = await import('../src/renderer/src/chat/turns')
+      const { ToolRow } = await import('../src/renderer/src/components/turn/ToolDetails')
       const { ProcessOutline } = await import('../src/renderer/src/components/turn/TurnProcess')
       const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
       const user: PigUserMessage = { role: 'user', content: 'read files', timestamp: 1000 }
@@ -117,11 +119,20 @@ async function runFixture(scenario: string): Promise<void> {
       }
       const partial = { content: [{ type: 'text' as const, text: 'partial output' }] }
       const first = groupTurns([user, request, completed], true, {}, { pending: partial })[0]
-      const render = async (turn: Turn) => {
+      const renderRows = async (turn: Turn) => {
+        const steps = turn.process.flatMap((item) => (item.kind === 'tools' ? item.tools : []))
+        const current = steps.findLastIndex((step) => !step.result)
         await act(async () => {
-          root.render(createElement(TooltipProvider, null, createElement(ProcessOutline, {
-            items: turn.process, streaming: turn.streaming, waitingForModel: turn.waitingForModel
-          })))
+          root.render(createElement(TooltipProvider, null,
+            steps.map((step, i) =>
+              createElement(ToolRow, {
+                key: step.id,
+                step,
+                active: turn.streaming && i === current,
+                live: turn.streaming && !step.result
+              })
+            )
+          ))
         })
       }
       const trigger = (path: string) => {
@@ -130,7 +141,7 @@ async function runFixture(scenario: string): Promise<void> {
         assert.ok(button, `missing tool row: ${path}`)
         return button
       }
-      await render(first)
+      await renderRows(first)
       await act(async () => {
         trigger('completed.ts').click()
         trigger('pending.ts').click()
@@ -141,7 +152,7 @@ async function runFixture(scenario: string): Promise<void> {
       assert.ok(completedRenders > 0)
       assert.ok(pendingRenders > 0)
 
-      await render(groupTurns([user, request, completed], true, {}, {
+      await renderRows(groupTurns([user, request, completed], true, {}, {
         pending: { content: [{ type: 'text', text: 'partial output grows' }] }
       })[0])
       assert.equal(reads.get('completed.ts'), completedRenders,
@@ -155,7 +166,7 @@ async function runFixture(scenario: string): Promise<void> {
           type: 'toolCall', id: 'pending', name: 'read', arguments: { path: 'renamed.ts' }
         }]
       }
-      await render(groupTurns([user, changedRequest, completed], true, {}, { pending: partial })[0])
+      await renderRows(groupTurns([user, changedRequest, completed], true, {}, { pending: partial })[0])
       assert.ok(trigger('renamed.ts').querySelector('.shimmer'))
       assert.equal(reads.get('completed.ts'), completedRenders)
       assert.equal(reads.get('renamed.ts'), 1)
@@ -164,7 +175,7 @@ async function runFixture(scenario: string): Promise<void> {
         role: 'toolResult', timestamp: 2500, toolCallId: 'pending', toolName: 'read',
         content: [{ type: 'text', text: 'final output' }], isError: false
       }
-      await render(groupTurns([user, changedRequest, completed, finished], true)[0])
+      await renderRows(groupTurns([user, changedRequest, completed, finished], true)[0])
       assert.equal(reads.get('completed.ts'), completedRenders)
       assert.equal(trigger('renamed.ts').querySelector('.shimmer'), null)
       assert.match(container.textContent ?? '', /final output/)
@@ -173,15 +184,14 @@ async function runFixture(scenario: string): Promise<void> {
       const text = { type: 'text' as const, text: 'answer' }
       const answer: AssistantMessage = { ...request, timestamp: 3000, stopReason: 'stop', content: [text] }
       const messages = [user, changedRequest, completed, finished, answer]
-      await render(groupTurns(messages, true)[0])
+      await renderRows(groupTurns(messages, true)[0])
       text.text += ' grows'
       const growing = groupTurns(messages, true)[0]
       assert.ok(first.process[0].kind === 'tools')
       assert.ok(growing.process[0].kind === 'tools')
       assert.notStrictEqual(first.process[0].tools[0], growing.process[0].tools[0],
         'groupTurns recreates ToolStep wrappers')
-      await render(growing)
-      assert.match(container.textContent ?? '', /answer grows/)
+      await renderRows(growing)
       assert.equal(reads.get('completed.ts'), completedRenders,
         'subsequent answer text must not render completed tool rows')
       assert.equal(reads.get('renamed.ts'), finishedRenders)
@@ -189,11 +199,41 @@ async function runFixture(scenario: string): Promise<void> {
       const failed: ToolResultMessage = {
         ...completed, content: [{ type: 'text', text: 'replacement error' }], isError: true
       }
-      await render(groupTurns([user, changedRequest, failed, finished, answer], true)[0])
+      await renderRows(groupTurns([user, changedRequest, failed, finished, answer], true)[0])
       assert.equal(reads.get('completed.ts'), completedRenders + 1, 'changed results must render')
       assert.equal(reads.get('renamed.ts'), finishedRenders)
       assert.ok(trigger('completed.ts').querySelector('.text-destructive'))
       assert.match(container.textContent ?? '', /replacement error/)
+
+      // Verify three-zone ProcessOutline skips re-rendering its work row while follow-up text streams.
+      reads.clear()
+      const leadMsg: AssistantMessage = {
+        ...request,
+        timestamp: 1200,
+        content: [
+          { type: 'text', text: 'Lead plan' },
+          { type: 'toolCall', id: 'completed', name: 'read', arguments: { path: 'completed.ts' } }
+        ]
+      }
+      const followText = { type: 'text' as const, text: 'Follow-up step' }
+      const followMsg: AssistantMessage = { ...request, timestamp: 3200, stopReason: 'pending', content: [followText] }
+      const outlineMessages = [user, leadMsg, completed, followMsg]
+      const renderOutline = async () => {
+        const turn = groupTurns(outlineMessages, true)[0]
+        await act(async () => {
+          root.render(createElement(TooltipProvider, null, createElement(ProcessOutline, {
+            items: turn.process, streaming: turn.streaming, waitingForModel: turn.waitingForModel
+          })))
+        })
+      }
+      await renderOutline()
+      const outlineReads = reads.get('completed.ts')!
+      assert.equal(outlineReads, 1)
+      followText.text += ' grows smoothly'
+      await renderOutline()
+      assert.match(container.textContent ?? '', /Follow-up step grows smoothly/)
+      assert.equal(reads.get('completed.ts'), outlineReads,
+        'streaming follow-up text deltas must not re-render OutlineWorkRow')
     } else {
       throw new Error(`unknown fixture: ${scenario}`)
     }

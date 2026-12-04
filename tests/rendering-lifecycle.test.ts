@@ -204,6 +204,7 @@ async function fixture(scenario: string): Promise<void> {
       let processRenders = 0
       mock.module('../src/renderer/src/components/turn/TurnProcess', () => ({
         ProcessOutline: () => { processRenders++; return createElement('div', { 'data-process': '' }) },
+        LiveProcessList: () => { processRenders++; return createElement('div', { 'data-process': '' }) },
         ProcessList: () => { processRenders++; return createElement('div', { 'data-process': '' }) }
       }))
       mock.module('../src/renderer/src/components/turn/TurnMessages', () => ({ UserBubble: () => null, Answer: () => null }))
@@ -211,6 +212,7 @@ async function fixture(scenario: string): Promise<void> {
       window.setInterval = ((callback: () => void) => { ticks.push(callback); return ticks.length }) as typeof window.setInterval
       window.clearInterval = () => {}
       const { TurnView } = await import('../src/renderer/src/components/TurnView')
+      const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
       const streaming = scenario === 'turn-timer'
       const turn = { id: 'history', streaming, waitingForModel: streaming, hasProcess: true, process: [], answer: [], startedAt: 0, endedAt: 1000 }
       let requested = deferred<void>()
@@ -219,12 +221,18 @@ async function fixture(scenario: string): Promise<void> {
         await act(async () => { root.render(createElement(TurnView, { turn, onNeedProcess: load })) })
         if (scenario === 'turn-timer') {
           const before = processRenders
+          assert.equal(ticks.length, 0, 'streaming TurnView mounts no top elapsed timer')
           now = 5000
           await act(async () => { for (const tick of ticks) tick() })
           assert.equal(processRenders, before)
-          assert.match(container.textContent ?? '', /5/)
+          await act(async () => {
+            root.render(createElement(TooltipProvider, null, createElement(TurnView, {
+              turn: { ...turn, streaming: false, answer: [{ type: 'text', text: 'done' }], endedAt: 5000 }
+            })))
+          })
+          assert.match(container.querySelector('[data-slot="assistant-message-footer"]')?.textContent ?? '', /5/)
         } else {
-          const button = () => container.querySelector<HTMLButtonElement>('button')!
+          const button = () => container.querySelector<HTMLButtonElement>('button[data-turn-process-trigger]')!
           await act(async () => { button().click() })
           await act(async () => { requested.reject(new Error('Process load failed')); await Promise.resolve() })
           assert.match(container.querySelector('[role="alert"]')?.textContent ?? '', /Process load failed/)

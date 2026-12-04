@@ -248,11 +248,17 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
 
   let hasProcess = false
   const workBlocks = [false]
+  const workBlockCounts: Array<Record<string, number>> = [{}]
+  const seenToolCallIds = new Set<string>()
   let blockHasRetainedWork = false
   const markNonTextWork = () => {
     hasProcess = true
     workBlocks[workBlocks.length - 1] = true
     blockHasRetainedWork = true
+  }
+  const addBlockTool = (name: string) => {
+    const counts = workBlockCounts[workBlockCounts.length - 1]
+    counts[name] = (counts[name] ?? 0) + 1
   }
   let answer: DisplayAnswer[] = []
   const compactions: DisplayCompaction[] = []
@@ -289,6 +295,13 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
         }
         if (block.type === 'toolCall') {
           markNonTextWork()
+          if (typeof block.name === 'string' && block.name) {
+            const callId = typeof block.id === 'string' ? block.id : undefined
+            if (!callId || !seenToolCallIds.has(callId)) {
+              if (callId) seenToolCallIds.add(callId)
+              addBlockTool(block.name)
+            }
+          }
           return
         }
         const item = asAnswer(block, sessionId, entry.id, index)
@@ -325,7 +338,22 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
     ) {
       // The leading standalone command has its own card, not an assistant work header.
       if (bash && i === 0) hasProcess = true
-      else markNonTextWork()
+      else {
+        markNonTextWork()
+        if (message.role === 'bashExecution') {
+          addBlockTool('bash')
+        } else if (
+          message.role === 'toolResult' &&
+          typeof message.toolName === 'string' &&
+          message.toolName
+        ) {
+          const callId = typeof message.toolCallId === 'string' ? message.toolCallId : undefined
+          if (!callId || !seenToolCallIds.has(callId)) {
+            if (callId) seenToolCallIds.add(callId)
+            addBlockTool(message.toolName)
+          }
+        }
+      }
     }
     if (message.role === 'branchSummary') {
       branchSummaries.push({
@@ -352,6 +380,8 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
       })
       if (i < lastAssistant) {
         workBlocks.push(false)
+        workBlockCounts.push({})
+        seenToolCallIds.clear()
         blockHasRetainedWork = false
       }
     }
@@ -371,6 +401,7 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
     compactions,
     branchSummaries,
     workBlocks,
+    workBlockCounts,
     errorMessage,
     startedAt,
     endedAt,

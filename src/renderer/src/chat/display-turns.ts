@@ -59,6 +59,7 @@ export function toTurn(
     compactions: display.compactions.map((landmark) => ({ kind: 'compaction' as const, ...landmark })),
     branchSummaries: display.branchSummaries,
     workBlocks: display.workBlocks,
+    workBlockCounts: display.workBlockCounts,
     answer: display.answer.map((block) =>
       block.type === 'text'
         ? block

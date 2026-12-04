@@ -1,29 +1,4 @@
-import type { Translate } from '../../../../shared/i18n'
 import type { ToolStep } from '../../chat/turns'
-
-export function toolClusterLabel(steps: ToolStep[], t: Translate): string {
-  const n = steps.length
-  switch (steps[0].name) {
-    case 'read':
-      return t('tool.readMany', { n })
-    case 'write':
-      return t('tool.writeMany', { n })
-    case 'edit':
-      return t('tool.editMany', { n })
-    case 'bash':
-      return t('tool.runMany', { n })
-    case 'ls':
-      return t('tool.listMany', { n })
-    case 'fffind':
-    case 'find':
-      return t('tool.findMany', { n })
-    case 'ffgrep':
-    case 'grep':
-      return t('tool.searchMany', { n })
-    default:
-      return t('tool.callMany', { name: steps[0].name, n })
-  }
-}
 
 export function toolInput(step: ToolStep): string {
   const command = typeof step.args.command === 'string' ? step.args.command : undefined

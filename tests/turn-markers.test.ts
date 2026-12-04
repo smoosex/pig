@@ -1,7 +1,7 @@
 import { mock, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { buildTurn, groupTurns } from '../src/renderer/src/chat/turns'
-import type { CompactionItem, ProcessItem, ToolStep, Turn } from '../src/renderer/src/chat/turns'
+import type { ProcessItem, ToolStep, Turn } from '../src/renderer/src/chat/turns'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function runFixture(name: string): Promise<void> {
@@ -12,12 +12,13 @@ async function runFixture(name: string): Promise<void> {
   // Renderer modules must evaluate after DOM/IPC installation and the ThinkingOrb mock.
   const { Activity, act, createElement } = await import('react')
   mock.module('thinking-orbs', () => ({
-    ThinkingOrb: ({ size, state, theme, className }: Record<string, unknown>) =>
+    ThinkingOrb: ({ size, state, theme, paused, className }: Record<string, unknown>) =>
       createElement('span', {
         'data-testid': 'thinking-orb',
         'data-size': size,
         'data-state': state,
         'data-theme': theme,
+        'data-paused': String(Boolean(paused)),
         className
       })
   }))
@@ -75,15 +76,16 @@ async function runFixture(name: string): Promise<void> {
       ))
     })
   }
-  const separator = () => {
-    const button = container.querySelector<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')
+  const processTrigger = () => {
+    const button = container.querySelector<HTMLButtonElement>('button[data-turn-process-trigger]')
     assert.ok(button)
     return button
   }
+  const bottomCollapse = () => container.querySelector<HTMLButtonElement>('button[data-process-collapse-bottom]')
   const shimmerText = () => [...container.querySelectorAll('.shimmer')].map((el) => el.textContent)
-  const glowingIcons = () =>
-    [...container.querySelectorAll<HTMLElement>('.step-icon-glow[data-active="true"]')]
-      .map((el) => el.getAttribute('data-icon-kind'))
+  const activeOrb = () =>
+    container.querySelector<HTMLElement>('[data-testid="thinking-orb"][data-paused="false"]')
+  const activeOrbState = () => activeOrb()?.getAttribute('data-state') ?? null
   const readTool = (id: string, done = false): ToolStep => ({
     id,
     name: 'read',
@@ -103,58 +105,54 @@ async function runFixture(name: string): Promise<void> {
   try {
     if (name === 'wait') {
       await render(makeTurn({ waitingForModel: true }))
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working')
+      assert.equal(activeOrbState(), 'composing')
+      assert.ok(container.textContent?.trim(), 'initial wait still displays witty WaitLine copy')
       // Pig themes with the root `dark` class alone; an orb resolved from prefers-color-scheme
       // would paint dark ink on a light palette when the appearance is forced to light.
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-theme'), 'light')
+      assert.equal(activeOrb()?.getAttribute('data-theme'), 'light')
       document.documentElement.classList.add('dark')
       await act(async () => {})
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-theme'), 'dark')
+      assert.equal(activeOrb()?.getAttribute('data-theme'), 'dark')
       document.documentElement.classList.remove('dark')
       await render(makeTurn({ errorMessage: 'aborted' }))
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+      assert.equal(activeOrb(), null)
       await render(makeTurn({ streaming: false }))
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+      assert.equal(activeOrb(), null)
     } else if (name === 'thinking') {
+      const { ThinkingRow } = await import('../src/renderer/src/components/turn/ProcessText')
+      await render(makeTurn({ process: [{ kind: 'thinking', text: '', durationMs: 0, live: true }] }))
+      assert.deepEqual(shimmerText(), ['思考中...'])
+      assert.equal(activeOrbState(), 'composing')
+
       const process: ProcessItem[] = [{ kind: 'thinking', text: '完整思考正文', durationMs: 0, live: true }]
       await render(makeTurn({ process }))
-      assert.deepEqual(shimmerText(), ['思考中...'])
-      assert.deepEqual(glowingIcons(), ['thinking'])
+      assert.equal(container.querySelector('[data-outline-work]')?.textContent, '思考中 · 完整思考正文')
+      assert.deepEqual(shimmerText(), ['完整思考正文'])
+      assert.equal(activeOrbState(), 'composing')
       assert.equal(container.querySelector('.shimmer')!.classList.contains('shimmer-once'), false)
       assert.equal(container.querySelector('.shimmer')!.children.length, 0)
       assert.equal(container.querySelector('.shimmer svg'), null)
+      assert.equal(container.querySelectorAll('[data-outline-work]').length, 1)
+      assert.ok(container.querySelector('[data-outline-work]')!.className.includes('h-7'))
       assert.equal(container.querySelector('pre'), null)
-      const live = [...container.querySelectorAll('button')].find((button) => button.textContent?.startsWith('思考中'))!
-      assert.ok(live)
-      assert.equal(live.getAttribute('aria-expanded'), 'false')
-      await act(async () => { live.click() })
-      assert.equal(live.getAttribute('aria-expanded'), 'true')
-      const liveBody = container.querySelector('pre')!
-      assert.equal(liveBody.textContent, '完整思考正文')
-      assert.equal(liveBody.closest('.shimmer'), null)
-      assert.ok(liveBody.className.includes('max-h-60'))
-      Object.defineProperty(liveBody, 'scrollHeight', { value: 1_000, configurable: true })
-      Object.defineProperty(liveBody, 'clientHeight', { value: 0, configurable: true })
-      await act(async () => {
-        liveBody.scrollTop = 0
-        liveBody.dispatchEvent(new Event('scroll'))
-      })
-      await render(makeTurn({ process: [{ ...process[0], text: '完整思考正文，继续推理' } as ProcessItem] }))
-      const scrolled = container.querySelector('pre')!
-      assert.equal(scrolled.scrollTop, 0)
-      Object.defineProperty(scrolled, 'scrollHeight', { value: 2_000, configurable: true })
-      await act(async () => {
-        scrolled.scrollTop = 2_000
-        scrolled.dispatchEvent(new Event('scroll'))
-      })
-      await render(makeTurn({ process: [{ ...process[0], text: '完整思考正文，继续推理。' } as ProcessItem] }))
-      assert.equal(container.querySelector('pre')!.scrollTop, 2_000)
+
       await render(makeTurn({ process: [{ ...process[0], durationMs: 1_000, live: false } as ProcessItem] }))
       assert.deepEqual(shimmerText(), [])
-      assert.deepEqual(glowingIcons(), [])
-      const thinking = [...container.querySelectorAll('button')].find((button) => button.textContent?.startsWith('已思考'))!
+      assert.equal(activeOrb(), null)
+      assert.equal(container.querySelector('[data-outline-work]')?.textContent, '已思考 1 秒 · 完整思考正文')
+
+      // Settled turn opens ProcessList where ThinkingRow shows truncated preview and remains expandable.
+      await render(makeTurn({ streaming: false, process: [{ ...process[0], durationMs: 1_000, live: false } as ProcessItem] }))
+      assert.equal(processTrigger().textContent, '已思考 1 秒')
+      await act(async () => { await Bun.sleep(350); processTrigger().click() })
+      assert.ok(bottomCollapse(), 'expanded settled process shows bottom collapse button')
+      const thinking = [...container.querySelectorAll<HTMLButtonElement>('button:not([data-turn-process-trigger])')]
+        .find((button) => button.textContent?.startsWith('已思考'))!
       assert.ok(thinking)
-      // Expanding a live thought keeps it open once it settles.
+      assert.equal(thinking.textContent, '已思考 1 秒 · 完整思考正文')
+      assert.ok(thinking.querySelector('[data-step-icon="thinking"] svg'), 'ThinkingRow carries its leading Brain icon')
+      assert.equal(thinking.getAttribute('aria-expanded'), 'false')
+      await act(async () => { thinking.click() })
       assert.equal(thinking.getAttribute('aria-expanded'), 'true')
       assert.equal(container.querySelector('pre')?.textContent, '完整思考正文')
       await act(async () => { thinking.click() })
@@ -166,12 +164,50 @@ async function runFixture(name: string): Promise<void> {
           ?.getAttribute('data-state'),
         'closed'
       )
-      await act(async () => { thinking.click() })
-      assert.equal(container.querySelector('pre')?.textContent, '完整思考正文')
+
+      // Direct ThinkingRow keeps live follow-scroll behavior intact.
+      const rowHost = document.createElement('div')
+      document.body.append(rowHost)
+      const rowRoot = createRoot(rowHost)
+      try {
+        await act(async () => {
+          rowRoot.render(createElement(ThinkingRow, { text: '完整思考正文', live: true, streaming: true }))
+        })
+        const liveBtn = rowHost.querySelector('button')!
+        await act(async () => { liveBtn.click() })
+        const liveBody = rowHost.querySelector('pre')!
+        assert.equal(liveBody.textContent, '完整思考正文')
+        assert.equal(liveBody.closest('.shimmer'), null)
+        assert.ok(liveBody.className.includes('max-h-60'))
+        Object.defineProperty(liveBody, 'scrollHeight', { value: 1_000, configurable: true })
+        Object.defineProperty(liveBody, 'clientHeight', { value: 0, configurable: true })
+        await act(async () => {
+          liveBody.scrollTop = 0
+          liveBody.dispatchEvent(new Event('scroll'))
+        })
+        await act(async () => {
+          rowRoot.render(createElement(ThinkingRow, { text: '完整思考正文，继续推理', live: true, streaming: true }))
+        })
+        const scrolled = rowHost.querySelector('pre')!
+        assert.equal(scrolled.scrollTop, 0)
+        Object.defineProperty(scrolled, 'scrollHeight', { value: 2_000, configurable: true })
+        await act(async () => {
+          scrolled.scrollTop = 2_000
+          scrolled.dispatchEvent(new Event('scroll'))
+        })
+        await act(async () => {
+          rowRoot.render(createElement(ThinkingRow, { text: '完整思考正文，继续推理。', live: true, streaming: true }))
+        })
+        assert.equal(rowHost.querySelector('pre')!.scrollTop, 2_000)
+      } finally {
+        await act(async () => { rowRoot.unmount() })
+        rowHost.remove()
+      }
     } else if (name === 'thinking-segments') {
       const first = { type: 'thinking' as const, thinking: '第一段思考' }
       const second = { type: 'thinking' as const, thinking: '第二段思考' }
-      const thoughts = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      const workRow = () => container.querySelector<HTMLElement>('[data-outline-work]')
+      const thoughts = () => [...container.querySelectorAll<HTMLButtonElement>('button:not([data-turn-process-trigger])')]
         .filter((button) => /^(思考中|已思考)/.test(button.textContent ?? ''))
       for (const withTools of [false, true]) {
         const prefix: Message[] = withTools
@@ -187,56 +223,61 @@ async function runFixture(name: string): Promise<void> {
             ...sourceRequest, timestamp: 4_000, stopReason: 'stop', content,
             streamEvent: { type, contentIndex }
           }], true, durations)[0])
-          assert.equal(thoughts().length, 1)
+          assert.equal(container.querySelectorAll('[data-outline-work]').length, 1)
         }
         await show([first], 'thinking_delta', 0, {})
-        assert.deepEqual(shimmerText(), ['思考中...'])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+        assert.equal(workRow()?.textContent, '思考中 · 第一段思考')
+        assert.deepEqual(shimmerText(), ['第一段思考'])
+        assert.equal(activeOrbState(), 'composing')
         await show([first], 'thinking_end', 0, { '4000:0': 15_000 })
-        assert.equal(thoughts()[0].textContent, '已思考 15 秒')
+        assert.equal(workRow()?.textContent, '已思考 15 秒 · 第一段思考')
         assert.deepEqual(shimmerText(), [])
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         await show([first, { type: 'thinking', thinking: '' }], 'thinking_start', 1, { '4000:0': 15_000 })
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         await show([first, second], 'thinking_delta', 1, { '4000:0': 15_000 })
-        assert.deepEqual(shimmerText(), ['思考中...'], 'elapsed time from the first piece cannot settle the second')
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
-        if (thoughts()[0].getAttribute('aria-expanded') === 'false') {
-          await act(async () => { thoughts()[0].click() })
-        }
-        assert.equal(container.querySelector('pre')?.textContent, '第一段思考\n\n第二段思考')
+        assert.deepEqual(shimmerText(), ['第一段思考 第二段思考'], 'elapsed time from the first piece cannot settle the second')
+        assert.equal(activeOrbState(), 'composing')
         const durations = { '4000:0': 15_000, '4000:1': 13_000 }
         await show([first, second], 'thinking_end', 1, durations)
-        assert.equal(thoughts()[0].textContent, '已思考 28 秒')
+        assert.equal(workRow()?.textContent, '已思考 28 秒 · 第一段思考 第二段思考')
         assert.deepEqual(shimmerText(), [])
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         await show([first, second], 'thinking_end', 1, { '4000:0': 100, '4000:1': 100 })
-        assert.equal(thoughts()[0].textContent, '已思考 1 秒', 'the duration floor applies once to the merged row')
+        assert.equal(workRow()?.textContent, '已思考 1 秒 · 第一段思考 第二段思考', 'the duration floor applies once to the merged row')
         const invisible = { type: 'thinking' as const, thinking: '' }
         await show([first, second, invisible], 'thinking_start', 2, durations)
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'), 'invisible thoughts still need a waiting indicator')
+        assert.equal(activeOrbState(), 'composing', 'invisible thoughts still keep an active orb')
         await show([first, second, invisible], 'thinking_end', 2, durations)
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         const reasoning = [first, second, invisible, invisible]
         await show(reasoning, 'thinking_start', 3, durations)
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         await show([...reasoning, { type: 'text', text: '' }], 'text_start', 4, durations)
-        assert.ok(container.querySelector('[data-testid="thinking-orb"]'))
+        assert.equal(activeOrbState(), 'composing')
         const content: typeof sourceRequest.content = [...reasoning, { type: 'text', text: '最终回答' }]
-        await show(content, 'text_delta', 4, durations)
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+        await render(groupTurns([...prefix, {
+          ...sourceRequest, timestamp: 4_000, stopReason: 'stop', content,
+          streamEvent: { type: 'text_delta', contentIndex: 4 }
+        }], true, durations)[0])
+        assert.equal(processTrigger().getAttribute('aria-expanded'), 'false',
+          'reasoning collapses immediately once final answer starts streaming')
+        assert.equal(processTrigger().textContent, withTools ? '读取了 1 个文件' : '已思考 28 秒')
+        assert.ok(container.textContent?.includes('最终回答'))
+        assert.equal(activeOrb(), null)
         await render(groupTurns([...prefix, { ...sourceRequest, timestamp: 4_000, content }], false, durations)[0])
-        await act(async () => { await Bun.sleep(350); separator().click() })
+        assert.equal(processTrigger().textContent, withTools ? '读取了 1 个文件' : '已思考 28 秒')
+        await act(async () => { await Bun.sleep(350); processTrigger().click() })
+        assert.equal(container.textContent?.includes('read ×'), false, 'no intermediate ActivityGroup wrapper')
         if (withTools) {
-          const group = [...container.querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.includes('read ×'))
-          assert.ok(group)
-          await act(async () => { group.click() })
+          assert.ok(container.textContent?.includes('completed.ts'), 'tool rows are directly visible upon expanding')
         }
         assert.equal(thoughts().length, 1, 'the historical process keeps the same merged row')
-        assert.equal(thoughts()[0].textContent, '已思考 28 秒')
+        assert.equal(thoughts()[0].textContent, '已思考 28 秒 · 第一段思考 第二段思考')
+        await act(async () => { thoughts()[0].click() })
+        assert.equal(container.querySelector('pre')?.textContent, '第一段思考\n\n第二段思考')
         assert.deepEqual(shimmerText(), [])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+        assert.equal(activeOrb(), null)
       }
     } else if (name === 'tools') {
       const process: ProcessItem[] = [
@@ -246,44 +287,45 @@ async function runFixture(name: string): Promise<void> {
       ]
       await render(makeTurn({ process }))
       assert.equal(shimmerText().length, 1)
-      assert.deepEqual(glowingIcons(), ['file'])
+      assert.equal(activeOrbState(), 'solving')
       assert.ok(shimmerText()[0]?.includes('current.ts'))
       const shimmer = container.querySelector('.shimmer')!
       assert.equal(shimmer.classList.contains('shimmer-once'), false)
       assert.equal(shimmer.previousElementSibling?.textContent, '读取')
       assert.equal(shimmer.previousElementSibling?.classList.contains('shimmer'), false)
       assert.ok(shimmer.parentElement?.classList.contains('truncate'))
-      assert.equal(shimmer.closest('button')?.getAttribute('aria-expanded'), 'false')
-      const summaries = [...container.querySelectorAll('[data-slot="marker-content"]')]
-        .filter((header) => header.textContent?.startsWith('read ×'))
-      assert.deepEqual(summaries.map((header) => header.textContent), ['read × 1', 'read × 3'])
-      for (const header of summaries) assert.equal(header.querySelector('.shimmer'), null)
+      assert.equal(container.querySelector('[data-outline-lead]'), null, 'post-tool text is never hoisted above work')
+      const followUp = container.querySelector<HTMLElement>('[data-outline-followup]')!
+      const workRows = container.querySelectorAll<HTMLElement>('[data-outline-work]')
+      assert.equal(followUp.textContent?.trim(), '继续检查')
+      assert.equal(workRows.length, 1, 'live outline renders only one fixed-height work row')
+      assert.ok(workRows[0].compareDocumentPosition(followUp) & Node.DOCUMENT_POSITION_FOLLOWING, 'work stays above post-tool text')
+      assert.equal(container.textContent?.includes('previous.ts'), false)
+      assert.equal(container.textContent?.includes('done.ts'), false)
       await render(makeTurn({ process, errorMessage: 'request failed' }))
       assert.deepEqual(shimmerText(), [])
-      assert.deepEqual(glowingIcons(), [])
+      assert.equal(activeOrb(), null)
       assert.ok(container.textContent?.includes('current.ts'))
     } else if (name === 'tool-wait') {
       const messages: Message[] = [sourceUser, sourceRequest]
       await render(groupTurns(messages, true)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+      assert.equal(activeOrbState(), 'solving')
       messages.push(sourceResult)
       await render(groupTurns(messages, true)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working')
+      assert.equal(activeOrbState(), 'solving', 'post-tool model wait keeps the displayed tool orb instead of shaping')
       assert.deepEqual(shimmerText(), [], 'completed tools and their old trailing text stay settled')
       assert.ok(container.textContent?.includes('pre-tool text'))
 
       const nextAssistant = { ...sourceRequest, timestamp: 4_000, content: [] }
       await render(groupTurns([...messages, nextAssistant], true)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working')
-      const newOutputs: typeof sourceRequest.content = [
-        { type: 'thinking', thinking: 'new reasoning' },
-        { type: 'text', text: 'new assistant output' },
-        { type: 'toolCall', id: 'next', name: 'read', arguments: { path: '/project/next.ts' } }
-      ]
-      for (const output of newOutputs) {
-        await render(groupTurns([...messages, { ...nextAssistant, content: [output] }], true)[0])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null, `new ${output.type} replaces waiting`)
-      }
+      assert.equal(activeOrbState(), 'solving')
+      await render(groupTurns([...messages, { ...nextAssistant, content: [{ type: 'thinking', thinking: 'new reasoning' }] }], true)[0])
+      assert.equal(activeOrbState(), 'composing', 'new thinking switches orb to composing')
+      await render(groupTurns([...messages, { ...nextAssistant, content: [{ type: 'text', text: 'new assistant output' }] }], true)[0])
+      assert.equal(activeOrb(), null, 'new text pauses completed work orb')
+      await render(groupTurns([...messages, { ...nextAssistant, content: [{ type: 'toolCall', id: 'next', name: 'web_search', arguments: { query: 'pig' } }] }], true)[0])
+      assert.equal(activeOrbState(), 'solving', 'all tool calls unify on solving orb')
+
       const parallel: typeof sourceRequest = {
         ...sourceRequest,
         content: [
@@ -292,12 +334,11 @@ async function runFixture(name: string): Promise<void> {
         ]
       }
       await render(groupTurns([sourceUser, parallel, { ...sourceResult, toolCallId: 'fast' }], true)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null, 'another pending tool is not a model wait')
-      assert.deepEqual(glowingIcons(), ['bash'])
+      assert.equal(activeOrbState(), 'solving', 'another pending tool keeps its active solving orb')
       await render(groupTurns([...messages, { ...nextAssistant, errorMessage: 'aborted' }], true)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+      assert.equal(activeOrb(), null)
       await render(groupTurns(messages, false)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+      assert.equal(activeOrb(), null)
     } else if (name === 'retry-tool-wait') {
       const failed: typeof sourceRequest = {
         ...sourceRequest, stopReason: 'error', errorMessage: 'context length exceeded',
@@ -318,34 +359,34 @@ async function runFixture(name: string): Promise<void> {
       const fast = { ...sourceResult, timestamp: 4_500, toolCallId: 'fast' }
       const messages: Message[] = [sourceUser, failed, retried, fast]
       await render(groupTurns(messages, true, {}, {}, compactions)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null, 'the reused ID still belongs to a pending retry tool')
+      assert.equal(activeOrbState(), 'solving', 'the reused ID still belongs to a pending retry tool')
 
       messages.push({ ...sourceResult, timestamp: 5_000, toolCallId: 'reused' })
       await render(groupTurns(messages, true, {}, {}, compactions)[0])
-      const orb = container.querySelector('[data-testid="thinking-orb"]')
-      assert.equal(orb?.getAttribute('data-state'), 'working')
+      const orb = activeOrb()
+      assert.equal(orb?.getAttribute('data-state'), 'solving')
       assert.deepEqual(shimmerText(), [])
-      const headers = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-      assert.equal(headers[0].parentElement?.contains(orb), false, 'the failed attempt is not active')
-      assert.ok(headers.at(-1)?.parentElement?.contains(orb), 'waiting belongs to the retry interval')
-      if (headers[0].getAttribute('aria-expanded') === 'false') await act(async () => { headers[0].click() })
+      const priorTrigger = container.querySelector<HTMLButtonElement>('button[data-turn-process-trigger]')!
+      assert.equal(priorTrigger.parentElement?.contains(orb), false, 'the failed attempt is not active')
+      assert.ok(container.querySelector('[data-process-outline]')?.contains(orb), 'waiting belongs to the retry interval')
+      if (priorTrigger.getAttribute('aria-expanded') === 'false') await act(async () => { priorTrigger.click() })
       assert.ok(container.textContent?.includes('failed.ts'), 'the unexecuted call remains visible as history')
       assert.deepEqual(shimmerText(), [], 'opening the failed attempt does not reactivate its calls')
 
       await render(groupTurns([...messages, { ...sourceRequest, timestamp: 6_000, content: [] }], true, {}, {}, compactions)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working')
+      assert.equal(activeOrbState(), 'solving')
       for (const stopReason of ['error', 'aborted'] as const) {
         await render(groupTurns([
           sourceUser, { ...failed, errorMessage: undefined, stopReason }, ...messages.slice(2)
         ], true, {}, {}, compactions)[0])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working', `${stopReason} calls are unexecuted even without an error message`)
+        assert.equal(activeOrbState(), 'solving', `${stopReason} calls are unexecuted even without an error message`)
       }
       const healthy: typeof sourceRequest = {
         ...failed, errorMessage: undefined, stopReason: 'toolUse',
         content: [{ type: 'toolCall', id: 'prior-healthy', name: 'read', arguments: { path: '/project/prior-healthy.ts' } }]
       }
       await render(groupTurns([sourceUser, healthy, ...messages.slice(2)], true, {}, {}, compactions)[0])
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null, 'compaction does not abandon unfinished healthy calls')
+      assert.equal(activeOrb(), null, 'compaction does not abandon unfinished healthy calls')
     } else if (name === 'compaction-wait') {
       const originalNow = Date.now
       const originalInterval = window.setInterval.bind(window)
@@ -373,45 +414,41 @@ async function runFixture(name: string): Promise<void> {
           workMsBefore: 2_000, endedAt: null, status: 'running' as const
         }
         await render(groupTurns(messages, true, {}, {}, [running])[0])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+        assert.equal(activeOrb(), null)
         assert.ok(container.textContent?.includes('正在压缩'))
-        assert.equal(container.querySelectorAll('[data-slot="marker"][data-variant="separator"]').length, 2,
-          'only the preceding work and compaction appear while the summary is running')
-        assert.ok(!container.textContent?.includes('tok/s'), 'earlier samples do not create a trailing work row during compaction')
+        assert.equal(container.querySelectorAll('button[data-turn-process-trigger]').length, 1,
+          'preceding work renders as a collapsed block while compaction runs')
+        assert.equal(container.querySelectorAll('[data-slot="marker"][data-variant="separator"]').length, 1,
+          'only the compaction landmark uses a separator')
+        assert.equal(container.querySelector('[data-process-outline]'), null)
         const done = { ...running, endedAt: 7_000, status: 'done' as const, summary: 'preserved context', tokensBefore: 42 }
         await render(groupTurns(messages, true, {}, {}, [done])[0])
-        const orb = container.querySelector('[data-testid="thinking-orb"]')
-        assert.equal(orb?.getAttribute('data-state'), 'working')
-        const headers = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-        assert.equal(headers.length, 3, 'old work, compaction, and the empty current interval')
-        assert.match(headers[2].textContent ?? '', /40\.0 tok\/s/, 'speed resumes in the post-compaction work header')
-        assert.ok(orb && headers[1].compareDocumentPosition(orb) & Node.DOCUMENT_POSITION_FOLLOWING)
-        assert.ok(headers[2].parentElement?.contains(orb), 'waiting belongs to the interval after compaction')
-        const frozenTitle = headers[0].textContent
-        const liveTitle = headers[2].textContent
-        now += 3_000
-        await act(async () => { for (const tick of ticks.values()) tick() })
-        assert.equal(headers[0].textContent, frozenTitle)
-        assert.notEqual(headers[2].textContent, liveTitle, 'only the current interval clock advances')
+        const orb = activeOrb()
+        assert.equal(orb?.getAttribute('data-state'), 'composing')
+        const priorWork = container.querySelector<HTMLButtonElement>('button[data-turn-process-trigger]')!
+        const compactionBtn = container.querySelector<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')!
+        const postOutline = container.querySelector<HTMLElement>('[data-process-outline]')!
+        assert.ok(priorWork && compactionBtn && postOutline, 'old work, compaction, and active post-compaction outline')
+        assert.ok(orb && compactionBtn.compareDocumentPosition(orb) & Node.DOCUMENT_POSITION_FOLLOWING)
+        assert.ok(postOutline.contains(orb), 'waiting belongs to the interval after compaction')
 
         const next = { ...sourceRequest, timestamp: 8_000, content: [{ type: 'text' as const, text: 'new assistant output' }] }
         await render(groupTurns([...messages, next], true, {}, {}, [done])[0])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
-        assert.ok(headers[2].parentElement?.textContent?.includes('new assistant output'))
-        assert.equal(headers[0].textContent, frozenTitle)
+        assert.equal(activeOrb(), null)
+        assert.ok(container.querySelector('[data-process-outline]')?.textContent?.includes('new assistant output'))
         await render(groupTurns([...messages, next], false, {}, {}, [done])[0])
-        assert.equal(container.querySelector('[data-testid="thinking-orb"]'), null)
+        assert.equal(activeOrb(), null)
       } finally {
         Date.now = originalNow
         window.setInterval = originalInterval
         window.clearInterval = originalClear
       }
     } else if (name === 'tool-live') {
+      const { ToolRow } = await import('../src/renderer/src/components/turn/ToolDetails')
       let steps: ToolStep[] = [
         { id: 'first', name: 'task', args: { command: 'echo first' } },
         { id: 'second', name: 'task', args: { command: 'echo second' } }
       ]
-      const buttons = () => [...container.querySelectorAll('button')].filter((button) => button.textContent?.includes('task'))
       const update = (step: ToolStep, text: string): ToolStep => ({
         ...step, partialResult: { content: [{ type: 'text', text }] }
       })
@@ -422,43 +459,85 @@ async function runFixture(name: string): Promise<void> {
           content: text ? [{ type: 'text', text }] : [], isError, timestamp: 3_000
         }
       })
-      await render(makeTurn({ process: [{ kind: 'tools', tools: steps }] }))
-      const [first, second] = buttons()
-      assert.equal(first.getAttribute('aria-expanded'), 'false')
-      assert.equal(second.getAttribute('aria-expanded'), 'false')
-      await act(async () => { first.click(); second.click() })
-      assert.equal(first.getAttribute('aria-expanded'), 'true')
-      assert.equal(second.getAttribute('aria-expanded'), 'true')
-      assert.ok(container.textContent?.includes('$ echo first'))
-      assert.ok(container.textContent?.includes('$ echo second'))
 
-      steps = [update(steps[0], 'first output'), update(steps[1], 'second output')]
+      // Live TurnView keeps a single h-7 work row and lifts trailing text without shimmering settled steps.
       await render(makeTurn({ process: [{ kind: 'tools', tools: steps }] }))
-      steps = [update(steps[0], 'first output\nnext line'), steps[1]]
-      await render(makeTurn({ process: [{ kind: 'tools', tools: steps }] }))
-      assert.equal(buttons()[0], first)
-      assert.equal(first.getAttribute('aria-expanded'), 'true')
-      assert.equal(second.getAttribute('aria-expanded'), 'true')
-      assert.equal([...container.querySelectorAll('pre')].filter((element) => element.textContent === 'first output').length, 0)
-      assert.ok(container.textContent?.includes('first output\nnext line'))
-      assert.ok(container.textContent?.includes('second output'))
+      assert.equal(container.querySelectorAll('[data-outline-work]').length, 1)
+      assert.equal(shimmerText().length, 1)
 
-      steps = [finish(steps[0], 'Command aborted', true), steps[1]]
-      await render(makeTurn({ process: [{ kind: 'tools', tools: steps }] }))
-      assert.equal(buttons()[0], first)
-      assert.equal(first.getAttribute('aria-expanded'), 'true')
-      assert.ok(first.querySelector('.text-destructive'))
-      assert.equal(first.querySelector('.shimmer'), null)
-      assert.ok(container.textContent?.includes('Command aborted'))
-      assert.equal(container.textContent?.includes('first output'), false)
-      steps = [steps[0], finish(steps[1], '')]
-      await render(makeTurn({ process: [{ kind: 'tools', tools: steps }, { kind: 'text', text: '继续回答' }] }))
-      assert.equal(buttons()[0], first)
-      assert.equal(buttons()[1], second)
-      assert.equal(first.getAttribute('aria-expanded'), 'true')
-      assert.equal(second.getAttribute('aria-expanded'), 'true')
-      assert.equal(container.textContent?.includes('second output'), false)
+      const settledSteps = [finish(steps[0], 'Command aborted', true), finish(steps[1], '')]
+      await render(makeTurn({ process: [{ kind: 'tools', tools: settledSteps }, { kind: 'text', text: '继续回答' }] }))
+      assert.equal(container.querySelector('[data-outline-lead]'), null)
+      assert.equal(container.querySelector('[data-outline-followup]')?.textContent?.trim(), '继续回答')
+      assert.equal(container.querySelectorAll('[data-outline-work]').length, 1)
+      assert.ok(
+        container.querySelector('[data-outline-work]')!.compareDocumentPosition(
+          container.querySelector('[data-outline-followup]')!
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        'tool row never renders underneath the streaming reply'
+      )
       assert.deepEqual(shimmerText(), [])
+
+      // Direct ToolRow preserves open disclosures through snapshots, error results and completion.
+      const rowHost = document.createElement('div')
+      document.body.append(rowHost)
+      const rowRoot = createRoot(rowHost)
+      const renderRows = async (currentSteps: ToolStep[], activeIdx: number) => {
+        await act(async () => {
+          rowRoot.render(createElement('div', null,
+            currentSteps.map((step, i) =>
+              createElement(ToolRow, {
+                key: step.id,
+                step,
+                active: i === activeIdx,
+                live: !step.result
+              })
+            )
+          ))
+        })
+      }
+      const buttons = () => [...rowHost.querySelectorAll('button')].filter((button) => button.textContent?.includes('task'))
+      try {
+        await renderRows(steps, 1)
+        const [first, second] = buttons()
+        assert.equal(first.getAttribute('aria-expanded'), 'false')
+        assert.equal(second.getAttribute('aria-expanded'), 'false')
+        await act(async () => { first.click(); second.click() })
+        assert.equal(first.getAttribute('aria-expanded'), 'true')
+        assert.equal(second.getAttribute('aria-expanded'), 'true')
+        assert.ok(rowHost.textContent?.includes('$ echo first'))
+        assert.ok(rowHost.textContent?.includes('$ echo second'))
+
+        steps = [update(steps[0], 'first output'), update(steps[1], 'second output')]
+        await renderRows(steps, 1)
+        steps = [update(steps[0], 'first output\nnext line'), steps[1]]
+        await renderRows(steps, 1)
+        assert.equal(buttons()[0], first)
+        assert.equal(first.getAttribute('aria-expanded'), 'true')
+        assert.equal(second.getAttribute('aria-expanded'), 'true')
+        assert.equal([...rowHost.querySelectorAll('pre')].filter((element) => element.textContent === 'first output').length, 0)
+        assert.ok(rowHost.textContent?.includes('first output\nnext line'))
+        assert.ok(rowHost.textContent?.includes('second output'))
+
+        steps = [finish(steps[0], 'Command aborted', true), steps[1]]
+        await renderRows(steps, 1)
+        assert.equal(buttons()[0], first)
+        assert.equal(first.getAttribute('aria-expanded'), 'true')
+        assert.ok(first.querySelector('.text-destructive'))
+        assert.equal(first.querySelector('.shimmer'), null)
+        assert.ok(rowHost.textContent?.includes('Command aborted'))
+        assert.equal(rowHost.textContent?.includes('first output'), false)
+        steps = [steps[0], finish(steps[1], '')]
+        await renderRows(steps, -1)
+        assert.equal(buttons()[0], first)
+        assert.equal(buttons()[1], second)
+        assert.equal(first.getAttribute('aria-expanded'), 'true')
+        assert.equal(second.getAttribute('aria-expanded'), 'true')
+        assert.equal(rowHost.textContent?.includes('second output'), false)
+      } finally {
+        await act(async () => { rowRoot.unmount() })
+        rowHost.remove()
+      }
     } else if (name === 'failure') {
       const running: ProcessItem = {
         kind: 'bash',
@@ -474,10 +553,10 @@ async function runFixture(name: string): Promise<void> {
       }
       await render(makeTurn({ process: [running] }))
       assert.equal(shimmerText().length, 1)
-      assert.deepEqual(glowingIcons(), ['bash'])
+      assert.equal(activeOrbState(), 'solving')
       await render(makeTurn({ process: [{ ...running, message: { ...running.message, exitCode: 0 } }] }))
       assert.deepEqual(shimmerText(), [])
-      assert.deepEqual(glowingIcons(), [])
+      assert.equal(activeOrb(), null)
       for (const cancelled of [false, true]) {
         const process: ProcessItem[] = [{
           kind: 'bash',
@@ -493,33 +572,37 @@ async function runFixture(name: string): Promise<void> {
         }]
         await render(makeTurn({ process }))
         assert.deepEqual(shimmerText(), [])
-        assert.deepEqual(glowingIcons(), [])
-        assert.ok(container.querySelector('[data-slot="marker"] .text-destructive'))
+        assert.equal(activeOrb(), null)
+        assert.ok(container.querySelector('[data-outline-work] .text-destructive'))
       }
     } else if (name === 'finish') {
       const turn = makeTurn({ process: [{ kind: 'tools', tools: [readTool('current')] }] })
       await render(turn)
-      const liveRow = container.querySelector('.shimmer')!.closest('button')
+      assert.equal(container.querySelector('[data-variant="separator"]'), null, 'no top separator bar')
+      assert.equal(container.querySelector('[data-turn-process-trigger]'), null, 'compact streaming has no top header')
+      const liveRow = container.querySelector<HTMLElement>('[data-outline-work]')
       const content = container.querySelector<HTMLElement>('[data-slot="collapsible-content"]')!
       await act(async () => { await Bun.sleep(30) })
       await render({ ...turn, streaming: false })
-      assert.equal(separator().getAttribute('aria-expanded'), 'false')
-      assert.ok(separator().textContent?.startsWith('耗时'))
+      assert.equal(container.querySelector('[data-variant="separator"]'), null)
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'false')
+      assert.equal(processTrigger().textContent, '读取了 1 个文件')
       assert.equal(content.getAttribute('data-state'), 'closed')
       assert.ok(content.classList.contains('duration-300'))
       assert.equal(liveRow?.isConnected, true)
       assert.deepEqual(shimmerText(), [])
-      assert.deepEqual(glowingIcons(), [])
+      assert.equal(activeOrb(), null)
       await render(turn)
       await act(async () => { await Bun.sleep(350) })
-      assert.equal(separator().getAttribute('aria-expanded'), 'true')
+      assert.equal(container.querySelector('[data-turn-process-trigger]'), null)
       assert.equal(shimmerText().length, 1)
       await render({ ...turn, streaming: false })
       await act(async () => { await Bun.sleep(350) })
       assert.deepEqual(shimmerText(), [])
       assert.equal(container.textContent?.includes('正在使用工具'), false)
-      await act(async () => { separator().click() })
-      assert.equal(separator().getAttribute('aria-expanded'), 'true')
+      await act(async () => { processTrigger().click() })
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'true')
+      assert.ok(bottomCollapse())
       assert.deepEqual(shimmerText(), [])
     } else if (name === 'command-continuation') {
       const { useSessionsStore } = await import('../src/renderer/src/stores/sessions')
@@ -564,25 +647,24 @@ async function runFixture(name: string): Promise<void> {
           actions.appendLiveMessage('repair', { role: 'user', content: 'Implement findings', timestamp: now })
           actions.appendLiveMessage('repair', { role: 'assistant', timestamp: now, content: [{ type: 'thinking', thinking: 'Planning the repair' }] } as Parameters<typeof actions.appendLiveMessage>[1])
         })
-        assert.equal(ticks.size, 1)
-        assert.equal(separator().getAttribute('aria-expanded'), 'true')
-        assert.ok(separator().classList.contains('pointer-events-none'))
-        assert.deepEqual(shimmerText(), ['思考中...'])
-        await act(async () => { separator().click() })
-        assert.equal(separator().getAttribute('aria-expanded'), 'true')
-        now += 1_400
-        await act(async () => { for (const tick of ticks.values()) tick() })
-        assert.equal(separator().textContent, '已工作 1 秒')
-        now += 3_000
-        await act(async () => { for (const tick of ticks.values()) tick() })
-        assert.equal(separator().textContent, '已工作 4 秒')
-        await act(async () => { actions.setStreaming('repair', false) })
-        assert.equal(ticks.size, 0)
+        assert.equal(ticks.size, 0, 'no top elapsed separator timer runs while streaming')
+        assert.equal(container.querySelector('[data-variant="separator"]'), null)
+        assert.equal(container.querySelector('[data-outline-work]')?.textContent, '思考中 · Planning the repair')
+        assert.deepEqual(shimmerText(), ['Planning the repair'])
+        // Expandable during streaming, and collapsible from the bottom button.
+        await act(async () => { container.querySelector<HTMLButtonElement>('[data-outline-work]')!.click() })
+        assert.equal(processTrigger().getAttribute('aria-expanded'), 'true')
+        assert.ok(bottomCollapse())
+        await act(async () => { bottomCollapse()!.click() })
+        assert.equal(container.querySelector('[data-turn-process-trigger]'), null)
+        now += 4_400
+        await act(async () => {
+          actions.appendLiveMessage('repair', { role: 'assistant', timestamp: now, content: [{ type: 'text', text: 'Repair applied.' }] } as Parameters<typeof actions.appendLiveMessage>[1])
+          actions.setStreaming('repair', false)
+        })
         assert.deepEqual(shimmerText(), [])
-        assert.equal(separator().getAttribute('aria-expanded'), 'false')
-        now += 5_000
-        await act(async () => { await Bun.sleep(0) })
-        assert.equal(separator().textContent, '耗时 4 秒')
+        assert.equal(processTrigger().getAttribute('aria-expanded'), 'false')
+        assert.equal(container.querySelector('[data-slot="assistant-message-footer"] > span')?.textContent, '耗时 4 秒')
       } finally {
         Date.now = originalNow
         window.setInterval = originalInterval
@@ -594,9 +676,10 @@ async function runFixture(name: string): Promise<void> {
         { kind: 'compaction', text: '- 保留这条记忆', tokensBefore: 523_400, afterAnswer: false, workMsBefore: 0, durationMs: 0 }
       ]
       await render(makeTurn({ process, streaming: false }))
+      assert.equal(container.querySelectorAll('button[data-turn-process-trigger]').length, 1)
       const markers = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-      assert.equal(markers.length, 2)
-      const compaction = markers[1]
+      assert.equal(markers.length, 1)
+      const compaction = markers[0]
       assert.equal(compaction.getAttribute('aria-expanded'), 'false')
       assert.ok(compaction.textContent?.includes('上下文已压缩'))
       assert.ok(compaction.textContent?.includes('压缩前 523.4k tokens'))
@@ -626,7 +709,7 @@ async function runFixture(name: string): Promise<void> {
         streaming: true,
         waitingForModel: true
       }))
-      assert.equal(container.querySelector('[data-testid="thinking-orb"]')?.getAttribute('data-state'), 'working')
+      assert.equal(activeOrbState(), 'composing')
       // A compaction that arrived after the answer reads below it, not above the work.
       await render(makeTurn({
         process: [
@@ -657,8 +740,9 @@ async function runFixture(name: string): Promise<void> {
         streaming: false
       }))
       const notices = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-      assert.equal(notices.length, 2, 'the work header and one landmark, not the projection copy too')
-      await act(async () => { notices[1].click(); await Bun.sleep(0) })
+      assert.equal(container.querySelectorAll('button[data-turn-process-trigger]').length, 1)
+      assert.equal(notices.length, 1, 'only one landmark, not the projection copy too')
+      await act(async () => { notices[0].click(); await Bun.sleep(0) })
       assert.ok(container.textContent?.includes('流内压缩'))
       assert.equal(container.textContent?.includes('投影压缩'), false)
       // A process that carries no landmark of its own is a partial one: it must not swallow the
@@ -672,8 +756,9 @@ async function runFixture(name: string): Promise<void> {
         streaming: false
       }))
       const partial = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-      assert.equal(partial.length, 2, 'the work header and the projection landmark')
-      await act(async () => { partial[1].click(); await Bun.sleep(0) })
+      assert.equal(container.querySelectorAll('button[data-turn-process-trigger]').length, 1)
+      assert.equal(partial.length, 1, 'the projection landmark stays visible alongside the work trigger')
+      await act(async () => { partial[0].click(); await Bun.sleep(0) })
       assert.ok(container.textContent?.includes('投影压缩'))
     } else if (name === 'branch-summary') {
       const { displayTurnsFromEntries, turnMessagesFromEntries } = await import('../src/main/pi/session-display-model')
@@ -698,8 +783,7 @@ async function runFixture(name: string): Promise<void> {
         requested.push(id)
         root.render(createElement(TooltipProvider, null, createElement(TurnView, { turn: toTurn(display, process), onNeedProcess: load })))
       }
-      const workHeaders = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"]')]
-        .filter((button) => button.textContent?.includes('耗时'))
+      const workHeaders = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-turn-process-trigger]')]
       const summaryHeaders = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"]')]
         .filter((button) => button.textContent?.includes('分支摘要'))
       await render(canonical)
@@ -771,15 +855,13 @@ async function runFixture(name: string): Promise<void> {
           for (const turn of [toTurn(display, []), toTurn(display, canonical.process), canonical]) {
             await render(turn)
             const markers = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"]')]
-              .filter((button) => !button.textContent?.includes('耗时'))
             assert.deepEqual(markers.map((button) => button.textContent?.startsWith('分支摘要') ? '分支摘要' : '上下文已压缩'), expected)
             const text = container.textContent!
             if (resumed) assert.ok(text.indexOf('后续回答') > text.lastIndexOf(expected.at(-1)!))
             else assert.ok(text.indexOf('回答正文') < text.indexOf(expected[0]))
             assert.ok(markers.every((button) => button.closest('[data-slot="collapsible-content"]') === null))
             if (resumed && turn.process.length > 0) {
-              const work = [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"]')]
-                .find((button) => button.textContent?.includes('耗时'))!
+              const work = container.querySelector<HTMLButtonElement>('button[data-turn-process-trigger]')!
               assert.ok(work)
               if (work.getAttribute('aria-expanded') === 'false') await act(async () => { work.click(); await Bun.sleep(0) })
               const body = document.getElementById(work.getAttribute('aria-controls')!)!
@@ -824,10 +906,12 @@ async function runFixture(name: string): Promise<void> {
           createElement(TurnView, { turn: toTurn(display, process), onNeedProcess: load })
         ))
       }
-      const headers = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-        .filter((button) => button.textContent?.includes('耗时'))
+      const headers = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-turn-process-trigger]')]
       const assertUnloaded = () => {
-        assert.deepEqual(headers().map((button) => button.textContent), retryText ? ['耗时 1 秒'] : ['耗时 1 秒', '耗时 3 秒'])
+        assert.deepEqual(
+          headers().map((button) => button.textContent),
+          retryText ? ['读取了 1 个文件'] : ['读取了 1 个文件', '读取了 1 个文件']
+        )
         assert.ok(headers().every((button) => button.getAttribute('aria-expanded') === 'false'))
         assert.ok(container.textContent?.includes('上下文已压缩'))
         assert.ok(container.textContent?.includes('最后回答'))
@@ -860,19 +944,26 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(requested.length, 1)
     } else if (name === 'compaction-empty-blocks') {
       const compaction = (workMsBefore: number) => ({ kind: 'compaction' as const, text: '压缩', tokensBefore: 42, afterAnswer: false, workMsBefore, durationMs: 1_000 })
-      const markers = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
+      const blockRows = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-turn-process-trigger], button[data-slot="marker"][data-variant="separator"]')]
       await render(makeTurn({ streaming: false, hasProcess: true, workBlocks: [true, false], compactions: [compaction(1_000)] }))
-      assert.deepEqual(markers().map((button) => button.textContent?.startsWith('耗时')), [true, false])
+      assert.deepEqual(blockRows().map((button) => button.hasAttribute('data-turn-process-trigger')), [true, false])
       const landmarks = [compaction(0), compaction(1_000)]
-      const turn = makeTurn({ streaming: false, hasProcess: true, workBlocks: [false, false, true], compactions: landmarks, endedAt: 9_000 })
+      const turn = makeTurn({
+        streaming: false,
+        hasProcess: true,
+        workBlocks: [false, false, true],
+        compactions: landmarks,
+        answer: [{ type: 'text', text: 'done' }],
+        endedAt: 9_000
+      })
       await render(turn)
-      assert.deepEqual(markers().map((button) => button.textContent?.startsWith('耗时')), [false, false, true])
-      assert.equal(markers()[2].textContent, '耗时 6 秒')
+      assert.deepEqual(blockRows().map((button) => button.hasAttribute('data-turn-process-trigger')), [false, false, true])
+      assert.equal(container.querySelector('[data-slot="assistant-message-footer"] > span')?.textContent, '耗时 6 秒')
       await render({ ...turn, process: [...landmarks, { kind: 'tools', tools: [readTool('after', true)] }] })
-      assert.equal(markers()[2].textContent, '耗时 6 秒')
+      assert.equal(container.querySelector('[data-slot="assistant-message-footer"] > span')?.textContent, '耗时 6 秒')
       await render(makeTurn({ streaming: false, hasProcess: false, workBlocks: [false], compactions: [{ ...compaction(0), afterAnswer: true }] }))
-      assert.equal(markers().length, 1)
-      assert.equal(container.textContent?.includes('耗时'), false)
+      assert.equal(blockRows().length, 1)
+      assert.equal(container.querySelector('button[data-turn-process-trigger]'), null)
     } else if (name === 'compaction-ids') {
       await render(makeTurn({
         streaming: true,
@@ -882,9 +973,10 @@ async function runFixture(name: string): Promise<void> {
           { kind: 'tools', tools: [readTool('second', true)] }
         ]
       }))
+      await act(async () => { processTrigger().click() })
       const ids = [...container.querySelectorAll<HTMLElement>('[id]')].map((element) => element.id)
       assert.equal(new Set(ids).size, ids.length, ids.join(','))
-      const controls = separator().getAttribute('aria-controls')
+      const controls = processTrigger().getAttribute('aria-controls')
       assert.ok(controls)
       assert.equal(document.querySelectorAll(`[id="${controls}"]`).length, 1)
     } else if (name === 'compaction-live') {
@@ -903,14 +995,10 @@ async function runFixture(name: string): Promise<void> {
       await render(makeTurn({
         process: [{ kind: 'tools', tools: [readTool('before', true)] }, running]
       }))
-      // While the summary is being written the work before it keeps the total it froze at, and the
-      // compaction itself is the one thing still counting.
-      const headers = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-slot="marker"][data-variant="separator"]')]
-        .filter((button) => /^(已工作|耗时)/.test(button.textContent ?? ''))
-      assert.equal(headers().length, 1, 'the work before the summary has a header of its own')
-      assert.ok(headers()[0].textContent?.startsWith('已工作 2 秒'), headers()[0].textContent ?? '')
+      const headers = () => [...container.querySelectorAll<HTMLButtonElement>('button[data-turn-process-trigger]')]
+      assert.equal(headers().length, 1, 'the work before the summary has a collapsed trigger of its own')
       assert.deepEqual(shimmerText(), ['上下文接近上限，正在压缩'])
-      assert.equal(container.querySelectorAll('button[data-slot="marker"]').length, 1, 'a summary in progress has nothing to open')
+      assert.equal(container.querySelectorAll('button[data-slot="marker"]').length, 0, 'a summary in progress has nothing to open')
       const row = container.querySelector<HTMLElement>('[data-slot="marker"][data-variant="separator"]:not(button)')
       assert.ok(row?.textContent?.includes('上下文接近上限，正在压缩'), row?.textContent ?? '')
       assert.ok(row?.textContent?.includes('3 秒'), `the summary counts its own time: ${row?.textContent}`)
@@ -931,15 +1019,13 @@ async function runFixture(name: string): Promise<void> {
           done,
           { kind: 'tools', tools: [readTool('after', true)] }
         ],
+        answer: [{ type: 'text', text: 'done' }],
         workedMs: 5_000,
         streaming: false
       }))
-      // Two blocks of work, each with a header of its own: the first keeps the time it ended at,
-      // the second carries on from it with the summary's own time left out.
       assert.deepEqual(shimmerText(), [])
+      assert.equal(container.querySelector('[data-slot="assistant-message-footer"] > span')?.textContent, '耗时 4 秒')
       const [first, second] = headers()
-      assert.ok(first.textContent?.startsWith('耗时 2 秒'), first.textContent ?? '')
-      assert.ok(second.textContent?.startsWith('耗时 4 秒'), second.textContent ?? '')
       assert.equal(first.getAttribute('aria-expanded'), 'false')
       assert.equal(second.getAttribute('aria-expanded'), 'false')
       await act(async () => { second.click(); await Bun.sleep(0) })
@@ -959,6 +1045,7 @@ async function runFixture(name: string): Promise<void> {
       const generation = (
         outputTokens: number, durationMs: number, models = ['synthetic/synthetic'], measuredCalls = 1, totalCalls = 1
       ) => ({ outputTokens, durationMs, models, measuredCalls, totalCalls })
+      const usage = { input: 50, output: 40, cacheRead: 0, cacheWrite: 0, total: 90, calls: 3 }
       const first = { ...sourceRequest, generation: generation(10, 500) }
       const second = {
         ...sourceRequest,
@@ -969,14 +1056,25 @@ async function runFixture(name: string): Promise<void> {
       const skipped = { ...sourceRequest, timestamp: 2_100, content: [], generation: generation(0, 0, [], 0, 1) }
       const turn = buildTurn([sourceUser, first, sourceResult, skipped, second], false)
       assert.deepEqual(turn.generation, generation(40, 1_000, ['synthetic/synthetic'], 2, 3))
-      await render({ ...turn, id: 'tps', workedMs: 3_000 })
-      const speed = separator().querySelector<HTMLElement>('[title]')!
-      assert.equal(speed.textContent?.trim(), '· 40.0 tok/s · 2/3 次调用')
-      assert.match(speed.title, /流式输出速度估算.*仅统计正文.*不包含首字等待和工具执行时间/)
-      assert.match(speed.querySelector<HTMLElement>('[title]')!.title, /共调用模型 3 次，其中 2 次采样可靠/)
 
-      // A model switch mid-turn sums two models' samples into one figure, so the legend has to name
-      // both rather than present the blend as a single model's decode speed.
+      const openUsagePopover = async (label = '用量') => {
+        const usageBtn = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+        await act(async () => {
+          usageBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+          usageBtn.click()
+          await Bun.sleep(0)
+        })
+        const content = document.querySelector('[data-slot="popover-content"]')!.textContent ?? ''
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+        return content
+      }
+
+      await render({ ...turn, id: 'tps', usage, workedMs: 3_000 })
+      assert.equal(container.querySelector('[data-variant="separator"]'), null, 'no top separator bar for timing/tps')
+      assert.equal(container.querySelector('[data-slot="assistant-message-footer"]')?.textContent?.includes('tok/s'), false)
+      const popoverText = await openUsagePopover()
+      assert.ok(popoverText.includes('Token/秒40.0'), popoverText)
+
       const mixed = buildTurn([
         sourceUser,
         { ...first, generation: generation(10, 500, ['a/one']) },
@@ -985,41 +1083,6 @@ async function runFixture(name: string): Promise<void> {
         { ...second, generation: generation(30, 500, ['b/two']) }
       ], false)
       assert.deepEqual(mixed.generation, generation(40, 1_000, ['a/one', 'b/two'], 2, 3))
-      await render({ ...mixed, id: 'tps-mixed', workedMs: 3_000 })
-      const mixedSpeed = separator().querySelector<HTMLElement>('[title]')!
-      assert.equal(mixedSpeed.textContent?.trim(), '· 40.0 tok/s · 2/3 次调用')
-      assert.match(mixedSpeed.title, /本轮切换过模型（a\/one \/ b\/two）/)
-
-      await render(makeTurn({
-        answer: [{ type: 'text', text: 'plain answer' }],
-        streaming: false,
-        workedMs: 2_000,
-        generation: generation(20, 500)
-      }))
-      const standalone = container.querySelector<HTMLElement>('[data-slot="marker"][data-variant="separator"]')!
-      assert.match(standalone.textContent ?? '', /耗时 2 秒.*40.0 tok\/s/)
-      assert.equal(container.querySelector('[data-slot="assistant-message-footer"]')?.textContent?.includes('tok/s'), false,
-        'the reply footer shows only the duration')
-      assert.equal(standalone.tagName, 'DIV')
-      assert.equal(container.querySelector('button[data-slot="marker"]'), null)
-
-      const compacted: CompactionItem = {
-        kind: 'compaction', text: 'summary', tokensBefore: 100,
-        afterAnswer: false, workMsBefore: 1_000, durationMs: 500
-      }
-      await render(makeTurn({
-        process: [{ kind: 'tools', tools: [readTool('before-summary', true)] }, compacted],
-        answer: [{ type: 'text', text: 'answer after summary' }],
-        streaming: false,
-        workedMs: 3_000,
-        generation: generation(20, 500)
-      }))
-      const markers = [...container.querySelectorAll<HTMLElement>('[data-slot="marker"]')]
-      const summaryIndex = markers.findIndex((row) => row.textContent?.includes('上下文已压缩'))
-      const tpsIndex = markers.findIndex((row) => row.textContent?.includes('40.0 tok/s'))
-      assert.ok(summaryIndex >= 0)
-      assert.ok(tpsIndex > summaryIndex, 'TPS follows a compaction when no trailing work header exists')
-      assert.equal(markers[0].textContent?.includes('tok/s'), false)
 
       for (const [outputTokens, durationMs, expectedSpeed] of [
         [7, 500, null],
@@ -1034,27 +1097,29 @@ async function runFixture(name: string): Promise<void> {
       ] as const) {
         await render(makeTurn({
           process: [{ kind: 'tools', tools: [readTool('sample', true)] }],
+          answer: [{ type: 'text', text: 'sample answer' }],
+          usage,
           streaming: false,
           workedMs: 1_000,
           generation: generation(outputTokens, durationMs)
         }))
-        assert.equal(separator().textContent?.includes('tok/s'), expectedSpeed !== null)
-        if (expectedSpeed !== null) assert.ok(separator().textContent?.includes(`${expectedSpeed} tok/s`))
+        const details = await openUsagePopover()
+        assert.equal(details.includes('Token/秒'), expectedSpeed !== null)
+        if (expectedSpeed !== null) assert.ok(details.includes(`Token/秒${expectedSpeed}`), details)
       }
 
       await render(makeTurn({
         answer: [{ type: 'text', text: 'buffered answer' }],
+        usage,
         streaming: false,
         generation: generation(0, 0, [], 0, 1)
       }))
-      assert.equal(container.textContent?.includes('tok/s'), false)
       assert.equal(container.querySelector('[data-slot="marker"][data-variant="separator"]'), null)
+      assert.equal((await openUsagePopover()).includes('Token/秒'), false)
 
       await act(async () => { useSettingsStore.setState({ localeSetting: 'en', locale: 'en' }) })
-      await render({ ...turn, id: 'tps-en', workedMs: 3_000 })
-      const english = separator().querySelector<HTMLElement>('[title]')!
-      assert.equal(english.textContent?.trim(), '· 40.0 tok/s · 2/3 calls')
-      assert.match(english.title, /^Estimated streamed output speed/)
+      await render({ ...turn, id: 'tps-en', usage, workedMs: 3_000 })
+      assert.ok((await openUsagePopover('Usage')).includes('Tokens/sec40.0'))
     } else if (name === 'user-timestamp') {
       const timestamp = new Date(2026, 8, 28, 22, 57, 11).getTime()
       await render(makeTurn({
@@ -1283,12 +1348,12 @@ async function runFixture(name: string): Promise<void> {
           createElement(Activity, { mode, children: createElement(TurnView, { turn: current, onNeedProcess }) })))
       })
       await show('visible')
-      const button = separator()
+      const button = processTrigger()
       await act(async () => { button.click() })
       assert.equal(button.getAttribute('aria-expanded'), 'true')
       await show('hidden')
       await show('visible')
-      assert.equal(separator(), button)
+      assert.equal(processTrigger(), button)
       assert.equal(button.getAttribute('aria-expanded'), 'true', 'a retained turn keeps its disclosure')
       assert.deepEqual(requests, [], 'loaded work is reused')
       const refreshed = { ...turn, process: [] }
@@ -1297,10 +1362,10 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(button.getAttribute('aria-expanded'), 'true')
       assert.deepEqual(requests, [turn.id], 'an expanded turn reads its work again after a history refresh')
       await show('visible')
-      assert.match(container.textContent ?? '', /read × 1/)
+      assert.match(container.textContent ?? '', /saved\.ts/)
       assert.deepEqual(requests, [turn.id], 'restored work is reused')
       await show('visible', { ...turn, id: 'new-turn' })
-      assert.equal(separator().getAttribute('aria-expanded'), 'false', 'a different turn starts collapsed')
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'false', 'a different turn starts collapsed')
     } else if (name === 'disclosure') {
       let requested: string | undefined
       let release!: () => void
@@ -1309,27 +1374,14 @@ async function runFixture(name: string): Promise<void> {
         requested = id
         await pending
       })
-      const button = separator()
+      assert.equal(container.querySelector('[data-variant="separator"]'), null, 'no separator line on work disclosure')
+      const button = processTrigger()
       assert.equal(button.type, 'button')
       assert.equal(button.tabIndex, 0)
-      assert.equal(button.children.length, 1)
       assert.equal(container.querySelector('button button'), null)
       assert.equal(button.getAttribute('aria-expanded'), 'false')
       assert.equal(button.getAttribute('aria-controls'), null)
-      for (const name of [
-        'text-xs', 'hover:bg-transparent', 'aria-expanded:bg-transparent',
-        'solid:hover:bg-transparent', 'solid:aria-expanded:bg-transparent',
-        'solid:hover:aria-expanded:bg-transparent', 'solid:dark:hover:bg-transparent',
-        'solid:dark:aria-expanded:bg-transparent', 'solid:dark:hover:aria-expanded:bg-transparent',
-        'solid:hover:text-muted-foreground', 'solid:aria-expanded:text-muted-foreground'
-      ]) {
-        assert.ok(button.classList.contains(name))
-      }
-      assert.equal(button.classList.contains('hover:bg-muted'), false)
-      assert.equal(button.classList.contains('aria-expanded:bg-muted'), false)
-      assert.equal(button.classList.contains('solid:hover:bg-muted'), false)
-      assert.equal(button.classList.contains('solid:aria-expanded:bg-muted'), false)
-      assert.equal(button.classList.contains('solid:dark:hover:bg-muted/50'), false)
+      assert.equal(bottomCollapse(), null)
       button.focus()
       assert.equal(document.activeElement, button)
       await act(async () => { button.click() })
@@ -1341,9 +1393,317 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(button.getAttribute('aria-expanded'), 'true')
       const contentId = button.getAttribute('aria-controls')
       assert.ok(contentId && document.getElementById(contentId))
-      await act(async () => { button.click() })
+      assert.ok(bottomCollapse(), 'expanded work block renders bottom collapse button')
+      await act(async () => { bottomCollapse()!.click() })
       assert.equal(button.getAttribute('aria-expanded'), 'false')
+      assert.equal(bottomCollapse(), null)
       assert.deepEqual(shimmerText(), [])
+    } else if (name === 'outline-three-zones') {
+      // 1. Empty text before real lead text is ignored; first non-empty text pins to the top with no separator.
+      await render(makeTurn({
+        process: [
+          { kind: 'text', text: '   \n  ' },
+          { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+          { kind: 'tools', tools: [readTool('step-a')] }
+        ]
+      }))
+      const lead = () => container.querySelector<HTMLElement>('[data-outline-lead]')
+      const work = () => container.querySelector<HTMLElement>('[data-outline-work]')
+      const followUp = () => container.querySelector<HTMLElement>('[data-outline-followup]')
+      const exiting = () => container.querySelector<HTMLElement>('[data-outline-followup-exiting]')
+
+      assert.equal(container.querySelector('[data-variant="separator"]'), null)
+      assert.equal(lead()?.textContent?.trim(), '我先读取对话，确认做到哪一步。')
+      assert.equal(container.querySelectorAll('[data-outline-work]').length, 1)
+      assert.ok(work()?.className.includes('h-7'))
+      assert.equal(work()?.tagName, 'BUTTON', 'live work row is clickable to expand reasoning')
+      assert.ok(work()?.textContent?.includes('step-a.ts'))
+      assert.equal(followUp(), null, 'no follow-up slot before a second non-empty text')
+
+      // 2. Second non-empty text appears below the single h-7 work row; lead text stays pinned above.
+      const multiStepProcess: ProcessItem[] = [
+        { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+        { kind: 'tools', tools: [readTool('step-a', true)] },
+        { kind: 'text', text: '已确认前序步骤，准备对比改动。' },
+        { kind: 'tools', tools: [readTool('step-b', true), readTool('step-c')] }
+      ]
+      await render(makeTurn({ process: multiStepProcess }))
+      assert.equal(lead()?.textContent?.trim(), '我先读取对话，确认做到哪一步。')
+      assert.equal(container.querySelectorAll('[data-outline-work]').length, 1, 'multiple tools still occupy a single row')
+      assert.ok(work()?.textContent?.includes('step-c.ts'))
+      assert.equal(followUp()?.textContent?.trim(), '已确认前序步骤，准备对比改动。')
+      assert.ok(lead()!.compareDocumentPosition(work()!) & Node.DOCUMENT_POSITION_FOLLOWING)
+      assert.ok(work()!.compareDocumentPosition(followUp()!) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+      // 2b. Streaming reasoning can be expanded mid-run, and collapsed from BOTH bottom and top buttons.
+      await act(async () => { (work() as HTMLButtonElement).click() })
+      assert.equal(container.querySelector('[data-process-outline]'), null)
+      assert.ok(container.querySelector('[data-live-process-list]'))
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'true')
+      assert.ok(bottomCollapse(), 'expanded streaming reasoning renders bottom collapse button')
+      assert.ok(container.textContent?.includes('step-a.ts'))
+      assert.ok(container.textContent?.includes('已确认前序步骤，准备对比改动。'))
+      await act(async () => { bottomCollapse()!.click() })
+      assert.ok(container.querySelector('[data-process-outline]'), 'bottom button collapses back to 3-zone outline')
+      assert.equal(bottomCollapse(), null)
+      await act(async () => { (work() as HTMLButtonElement).click() })
+      assert.ok(container.querySelector('[data-live-process-list]'))
+      await act(async () => { processTrigger().click() })
+      assert.ok(container.querySelector('[data-process-outline]'), 'top trigger also collapses back to 3-zone outline')
+
+      // 3. Empty or whitespace-only text never replaces the active follow-up text.
+      await render(makeTurn({
+        process: [
+          { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+          { kind: 'tools', tools: [readTool('step-a', true)] },
+          { kind: 'text', text: '已确认前序步骤，准备对比改动。' },
+          { kind: 'tools', tools: [readTool('step-b', true), readTool('step-c', true)] },
+          { kind: 'text', text: '' },
+          { kind: 'text', text: '   \n\t  ' }
+        ]
+      }))
+      assert.equal(followUp()?.textContent?.trim(), '已确认前序步骤，准备对比改动。')
+      assert.equal(exiting(), null)
+
+      // Even if a caller mutates the trailing follow-up text to empty in place, the previous text stays.
+      await render(makeTurn({
+        process: [
+          { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+          { kind: 'tools', tools: [readTool('step-a', true)] },
+          { kind: 'text', text: '   ' }
+        ]
+      }))
+      assert.equal(followUp()?.textContent?.trim(), '已确认前序步骤，准备对比改动。')
+
+      // 4. A new non-empty text smoothly crossfades over the previous follow-up text, then cleans up.
+      await render(makeTurn({
+        process: [
+          { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+          { kind: 'tools', tools: [readTool('step-a', true)] },
+          { kind: 'text', text: '已确认前序步骤，准备对比改动。' },
+          { kind: 'tools', tools: [readTool('step-b', true), readTool('step-c', true)] },
+          { kind: 'text', text: '三组改动已接上，正在补回归测试。' }
+        ]
+      }))
+      assert.equal(lead()?.textContent?.trim(), '我先读取对话，确认做到哪一步。')
+      assert.equal(followUp()?.textContent?.trim(), '三组改动已接上，正在补回归测试。')
+      assert.ok(followUp()?.classList.contains('outline-followup-enter'))
+      assert.equal(exiting()?.textContent?.trim(), '已确认前序步骤，准备对比改动。')
+      assert.equal(exiting()?.getAttribute('aria-hidden'), 'true')
+      assert.ok(exiting()?.classList.contains('outline-followup-exit'))
+
+      await act(async () => { await Bun.sleep(220) })
+      assert.equal(exiting(), null, 'exiting copy unmounts after crossfade completes')
+      assert.equal(container.textContent?.includes('已确认前序步骤，准备对比改动。'), false)
+
+      // 5. Final reply after tools or thinking NEVER renders a tool/thinking row at the bottom.
+      await render(makeTurn({
+        id: 'tools-then-final',
+        process: [
+          { kind: 'tools', tools: [readTool('step-a', true)] },
+          { kind: 'text', text: '这是无前导文本直接调用工具后的最终回复。' }
+        ]
+      }))
+      assert.equal(lead(), null)
+      assert.equal(followUp()?.textContent?.trim(), '这是无前导文本直接调用工具后的最终回复。')
+      assert.ok(work()!.compareDocumentPosition(followUp()!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        'tool row stays above final reply when tools preceded the first text')
+
+      await render(makeTurn({
+        id: 'thinking-then-final',
+        process: [
+          { kind: 'thinking', text: '思考分析', durationMs: 2_000, live: false },
+          { kind: 'text', text: '这是仅包含前置思考后的直接最终回复。' }
+        ]
+      }))
+      assert.equal(lead()?.textContent?.trim(), '这是仅包含前置思考后的直接最终回复。')
+      assert.ok(work()!.compareDocumentPosition(lead()!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        'settled pre-reply thinking stays above direct final reply, never at the bottom')
+
+      // 6. Settlement collapses cleanly into a comma-joined action summary and expanding reveals full ProcessList + bottom collapse button.
+      await render(makeTurn({
+        id: 'settled-three-zones',
+        streaming: false,
+        answer: [{ type: 'text', text: '最终答复正文。' }],
+        process: [
+          { kind: 'text', text: '我先读取对话，确认做到哪一步。' },
+          { kind: 'tools', tools: [readTool('step-a', true)] },
+          { kind: 'text', text: '已确认前序步骤，准备对比改动。' },
+          { kind: 'tools', tools: [readTool('step-b', true), readTool('step-c', true)] },
+          { kind: 'text', text: '三组改动已接上，正在补回归测试。' }
+        ]
+      }))
+      assert.equal(processTrigger().textContent, '读取了 3 个文件')
+      assert.equal(processTrigger().querySelectorAll('svg').length, 1, 'only trailing chevron svg, no leading icon')
+      await act(async () => { await Bun.sleep(350); processTrigger().click() })
+      assert.ok(container.textContent?.includes('我先读取对话，确认做到哪一步。'))
+      assert.ok(container.textContent?.includes('已确认前序步骤，准备对比改动。'))
+      assert.ok(container.textContent?.includes('三组改动已接上，正在补回归测试。'))
+      assert.ok(container.textContent?.includes('最终答复正文。'))
+      assert.ok(bottomCollapse())
+      await act(async () => { bottomCollapse()!.click() })
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'false')
+
+      // 7. Mixed tool categories format in canonical impact order matching design spec.
+      await render(makeTurn({
+        id: 'settled-summary-mixed',
+        streaming: false,
+        hasProcess: true,
+        workBlocks: [true],
+        workBlockCounts: [{ read: 23, grep: 3, find: 1, edit: 11, bash: 9 }],
+        answer: [{ type: 'text', text: '全部完成。' }]
+      }))
+      assert.equal(
+        processTrigger().textContent,
+        '运行了 9 条命令, 编辑了 11 个文件, 读取了 23 个文件, 搜索了 4 次'
+      )
+      await act(async () => { useSettingsStore.setState({ localeSetting: 'en', locale: 'en' }) })
+      assert.equal(
+        processTrigger().textContent,
+        'Ran 9 commands, edited 11 files, read 23 files, searched 4 times'
+      )
+      await act(async () => { useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' }) })
+
+      // 8. Two-state ThinkingOrb (`composing` for thinking/waiting, `solving` for everything else) & flat expanded rows.
+      for (const toolName of [
+        'grep',
+        'tool_search',
+        'web_search',
+        'edit',
+        'bash',
+        'process_list',
+        'web_fetch',
+        'spawn',
+        'codemode',
+        'read'
+      ] as const) {
+        await render(makeTurn({
+          id: `orb-${toolName}`,
+          process: [{ kind: 'tools', tools: [{ id: `t-${toolName}`, name: toolName, args: {} }] }]
+        }))
+        assert.equal(activeOrbState(), 'solving', `${toolName} uses solving orb while executing`)
+        await render(makeTurn({
+          id: `orb-wait-${toolName}`,
+          waitingForModel: true,
+          process: [{
+            kind: 'tools',
+            tools: [{
+              id: `t-${toolName}`,
+              name: toolName,
+              args: {},
+              result: {
+                role: 'toolResult',
+                toolCallId: `t-${toolName}`,
+                toolName,
+                content: [{ type: 'text', text: 'ok' }],
+                isError: false,
+                timestamp: 2_000
+              }
+            }]
+          }]
+        }))
+        assert.equal(activeOrbState(), 'solving', `${toolName} keeps solving orb while waiting for model`)
+      }
+
+      await render(makeTurn({
+        id: 'flat-codemode',
+        streaming: false,
+        answer: [{ type: 'text', text: '嘿嘿，这回签不一样啦！' }],
+        process: [
+          { kind: 'thinking', text: '分析签文', durationMs: 7_000, live: false },
+          {
+            kind: 'tools',
+            tools: [{
+              id: 'cm-1',
+              name: 'codemode',
+              args: { code: 'return 1' },
+              result: {
+                role: 'toolResult',
+                toolCallId: 'cm-1',
+                toolName: 'codemode',
+                content: [{ type: 'text', text: '1' }],
+                isError: false,
+                timestamp: 3_000
+              }
+            }]
+          }
+        ]
+      }))
+      await act(async () => { await Bun.sleep(350); processTrigger().click() })
+      assert.equal(container.textContent?.includes('codemode × 1'), false, 'secondary ActivityGroup wrapper is gone')
+      const stepButtons = [...container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="collapsible-content"] button:not([data-process-collapse-bottom])'
+      )]
+      assert.deepEqual(stepButtons.map((b) => b.textContent), ['已思考 7 秒 · 分析签文', '调用 codemode'])
+      assert.equal(stepButtons.every((b) => Boolean(b.querySelector('[data-step-icon] svg'))), true,
+        'every expanded step carries a leading icon')
+      await act(async () => { stepButtons[1].click() })
+      assert.ok(container.textContent?.includes('return 1'), 'individual tool row expands directly')
+
+      // 9. Streaming final answer collapses reasoning immediately instead of leaving `已思考 1 秒` stuck above it.
+      const streamStep1: Extract<Message, { role: 'assistant' }> = {
+        ...sourceRequest,
+        timestamp: 1_200,
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: '这一回我换几件没用过的家伙。' },
+          { type: 'toolCall', id: 'ts-1', name: 'tool_search', arguments: { query: 'kanban' } }
+        ]
+      }
+      const streamRes1: Extract<Message, { role: 'toolResult' }> = {
+        role: 'toolResult',
+        timestamp: 1_500,
+        toolCallId: 'ts-1',
+        toolName: 'tool_search',
+        content: [{ type: 'text', text: 'kanban_list' }],
+        isError: false
+      }
+      // 9a. OpenAI/Codex `final_answer` phase (`stopReason: 'stop'`) collapses on the very first token.
+      const codexFinal: Extract<Message, { role: 'assistant' }> = {
+        ...sourceRequest,
+        timestamp: 2_000,
+        stopReason: 'stop',
+        content: [
+          { type: 'thinking', thinking: '整理汇报' },
+          { type: 'text', text: '老大，这一轮用的东西看清楚了吗？' }
+        ],
+        streamEvent: { type: 'text_delta', contentIndex: 1 }
+      }
+      await render({
+        ...groupTurns([sourceUser, streamStep1, streamRes1, codexFinal], true, { '2000:0': 1_000 })[0],
+        id: 'live:codex-final'
+      })
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'false',
+        'reasoning block collapses immediately when final_answer starts streaming')
+      assert.equal(processTrigger().textContent, '搜索了 1 次')
+      assert.ok(container.textContent?.includes('老大，这一轮用的东西看清楚了吗？'))
+
+      // 9b. Pending streams (Claude/Gemini) keep brief commentary in outline, then collapse once structured body starts.
+      const pendingCommentary: Extract<Message, { role: 'assistant' }> = {
+        ...sourceRequest,
+        timestamp: 2_000,
+        stopReason: 'pending',
+        content: [{ type: 'text', text: '先检查看板列表。' }],
+        streamEvent: { type: 'text_delta', contentIndex: 0 }
+      }
+      await render({
+        ...groupTurns([sourceUser, streamStep1, streamRes1, pendingCommentary], true)[0],
+        id: 'live:pending-stream'
+      })
+      assert.equal(container.querySelector('[data-turn-process-trigger]'), null, 'brief pending commentary stays in 3-zone outline')
+      assert.equal(followUp()?.textContent?.trim(), '先检查看板列表。')
+
+      const pendingStructuredFinal: Extract<Message, { role: 'assistant' }> = {
+        ...pendingCommentary,
+        content: [{ type: 'text', text: '检查结果如下：\n- 第一项正常\n- 第二项正常' }]
+      }
+      await render({
+        ...groupTurns([sourceUser, streamStep1, streamRes1, pendingStructuredFinal], true)[0],
+        id: 'live:pending-stream'
+      })
+      assert.equal(processTrigger().getAttribute('aria-expanded'), 'false',
+        'structured pending answer promotes to <Answer> and collapses reasoning mid-stream')
+      assert.ok(container.textContent?.includes('第一项正常'))
     } else {
       assert.fail(`Unknown fixture: ${name}`)
     }
@@ -1381,7 +1741,8 @@ if (process.argv[2] === '--marker-fixture') {
     'user-actions': 'user toolbar has four actions and its more menu contains both copy formats and native fork',
     'reply-actions': 'reply toolbar copies the answer, regenerates the prompt, shows summed usage and forks at the reply',
     disclosure: 'separator stays one focusable button with lazy loading and no hover highlight',
-    'retained-disclosure': 'a retained turn keeps its disclosure while a different turn starts collapsed'
+    'retained-disclosure': 'a retained turn keeps its disclosure while a different turn starts collapsed',
+    'outline-three-zones': 'live outline pins lead text, locks 1-row work height, and smoothly replaces non-empty follow-up text'
   }
   for (const [name, title] of Object.entries(fixtures)) {
     test(title, async () => {

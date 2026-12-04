@@ -82,6 +82,7 @@ export interface Turn {
   branchSummaries?: DisplayTurn['branchSummaries']
   /** Persisted work layout, available before the process bodies are read. */
   workBlocks?: DisplayTurn['workBlocks']
+  workBlockCounts?: DisplayTurn['workBlockCounts']
   answer: AnswerBlock[]
   errorMessage?: string
   startedAt: number
@@ -229,6 +230,41 @@ function assistantWaitingForModel(message: AssistantMessage, thinkingDurations: 
   return block.type === 'text' && !block.text.trimEnd()
 }
 
+function pullTrailingAnswer(process: ProcessItem[], textBoundary: number): AnswerBlock[] {
+  const pulled: AnswerBlock[] = []
+  while (process.length > textBoundary && process[process.length - 1].kind === 'text') {
+    const item = process.pop() as Extract<ProcessItem, { kind: 'text' }>
+    pulled.unshift({ type: 'text', text: item.text })
+  }
+  return pulled
+}
+
+function hasFinalAnswerSignature(content: AssistantMessage['content']): boolean {
+  for (const block of content) {
+    if (block.type === 'text' && block.textSignature?.includes('"final_answer"')) return true
+  }
+  return false
+}
+
+/**
+ * Providers with explicit message phases (OpenAI / Codex Responses) mark `stopReason: 'stop'`
+ * as soon as `final_answer` starts. For `pending` streams (Anthropic / Gemini / Completions),
+ * promote once Markdown block structure or multi-paragraph length rules out brief commentary.
+ */
+function shouldPromoteStreamingAnswer(message: AssistantMessage, trailingText: string): boolean {
+  if (message.stopReason === 'stop' || message.stopReason === 'length' || hasFinalAnswerSignature(message.content)) {
+    return true
+  }
+  if (message.stopReason !== 'pending') return false
+  const trimmed = trailingText.trim()
+  if (!trimmed) return false
+  if (trimmed.length >= 220) return true
+  if (/^(?:#{1,6}\s|```)/m.test(trimmed)) return true
+  if (/\n\s*(?:[-*+]|\d+\.)\s+\S/.test(trimmed)) return true
+  if (/\n\s*\n\S/.test(trimmed) && trimmed.length >= 120) return true
+  return false
+}
+
 function consumeAssistant(
   process: ProcessItem[],
   message: AssistantMessage,
@@ -350,9 +386,9 @@ export function buildTurn(
           models: mergeGenerationModels(generation?.models, message.generation.models)
         }
       }
+      const failed = !!message.errorMessage || message.stopReason === 'error' || message.stopReason === 'aborted'
       if (streaming) {
         waitingForModel = assistantWaitingForModel(message, thinkingDurations)
-        const failed = !!message.errorMessage || message.stopReason === 'error' || message.stopReason === 'aborted'
         for (const block of message.content) {
           if (block.type === 'toolCall' && !failed) (pendingToolCalls ??= new Set<string>()).add(block.id)
         }
@@ -372,13 +408,23 @@ export function buildTurn(
       if (!streaming && isLast && (trailingIsAnswer || lastToolCallIndex(message.content) < 0)) {
         if (blocks.length) answer = blocks
         else if (!splitTrailing) {
-          const pulled: AnswerBlock[] = []
-          while (process.length > textBoundary && process[process.length - 1].kind === 'text') {
-            const item = process.pop() as Extract<ProcessItem, { kind: 'text' }>
-            pulled.unshift({ type: 'text', text: item.text })
-          }
-          answer = pulled
+          answer = pullTrailingAnswer(process, textBoundary)
         }
+      } else if (
+        streaming &&
+        isLast &&
+        !failed &&
+        !splitTrailing &&
+        trailingIsAnswer &&
+        !pendingToolCalls?.size &&
+        process.length > textBoundary &&
+        process[process.length - 1].kind === 'text' &&
+        shouldPromoteStreamingAnswer(
+          message,
+          (process[process.length - 1] as Extract<ProcessItem, { kind: 'text' }>).text
+        )
+      ) {
+        answer = pullTrailingAnswer(process, textBoundary)
       }
       // Pi keeps a failed attempt in raw history while a retry continues past it. Only the last
       // assistant message is still the turn's outcome, so an answer that recovered has no error.

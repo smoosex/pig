@@ -1,21 +1,21 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ChevronRight } from 'lucide-react'
+import { Activity, ChevronUp } from 'lucide-react'
 import { formatElapsed, renderKeyForTurn, type CompactionItem, type ProcessItem, type Turn } from '../chat/turns'
 import { MIN_GENERATION_DURATION_MS, MAX_REALISTIC_TPS } from '../../../shared/api'
-import type { Translate } from '../../../shared/i18n'
 import type { DisplayBranchSummary } from '../../../shared/api'
 import { useT } from '../hooks/useT'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
-import { Marker, MarkerContent } from './ui/marker'
 import { FileMentionProvider } from './FileMentionChip'
 import { Answer, UserBubble } from './turn/TurnMessages'
 import { AssistantMessageActions } from './turn/AssistantMessageActions'
 import { BashTurn } from './turn/BashTurn'
 import { CompactionNotice } from './turn/CompactionNotice'
 import { BranchSummaryNotice } from './turn/BranchSummaryNotice'
-import { ProcessList, ProcessOutline } from './turn/TurnProcess'
+import { Chevron, disclosureButton } from './turn/ProcessChrome'
+import { formatWorkBlockSummary } from './turn/process-model'
+import { LiveProcessList, ProcessList, ProcessOutline } from './turn/TurnProcess'
 import { useWorkBlockMs } from './turn/useWorkBlockMs'
 import { TurnFileChanges } from './turn/TurnFileChanges'
 import { failureMessage } from '../lib/ipc-error'
@@ -25,10 +25,8 @@ import { replyBookmarkId } from '../../../shared/bookmarks'
 
 /**
  * A mid-turn compaction splits the process: the work either side of it is rendered as its own block,
- * with the marker between them. Each block carries the work time the turn had reached when it ended,
- * so the clock the summary stopped carries on where it left off. Compactions that arrived after the
- * turn's answer are handed back separately, because they belong below the answer rather than inside
- * the work block.
+ * with the marker between them. Compactions that arrived after the turn's answer are handed back
+ * separately, because they belong below the answer rather than inside the work block.
  */
 type SummarySegment =
   | { kind: 'compaction'; item: CompactionItem }
@@ -74,43 +72,20 @@ function turnTps(turn: Turn): string | null {
   return Number.isFinite(tps) && tps > 0 && tps <= MAX_REALISTIC_TPS ? tps.toFixed(1) : null
 }
 
-/**
- * Tooltip for a turn's speed. A turn whose samples came from more than one model measures their
- * blend, so the legend names them instead of presenting the figure as one model's decode rate.
- */
-function tpsTooltip(t: Translate, turn: Turn): string {
-  const description = t('turn.tpsDescription')
-  const models = turn.generation?.models ?? []
-  return models.length > 1
-    ? `${description} · ${t('turn.tpsMixedModels', { models: models.join(' / ') })}`
-    : description
-}
-
-function WorkedLabel({ turn, landmarks, block, sessionId, speed = true }: {
+function WorkedLabel({
+  turn,
+  landmarks,
+  block,
+  sessionId
+}: {
   sessionId?: string
   turn: Turn
   landmarks: CompactionItem[]
   block: number
-  speed?: boolean
 }) {
   const t = useT()
-  // The clock lives in the label so a ticking timer re-renders this row and not the work below it.
   const workedMs = useWorkBlockMs(turn, landmarks, sessionId)
-  const tps = speed && block === landmarks.length ? turnTps(turn) : null
-  const generation = turn.generation
-  return (
-    <span className="flex items-center gap-1">
-      <span>{t(turn.streaming ? 'turn.worked' : 'turn.workedFor', { duration: formatElapsed(workedMs[block] ?? 0, t) })}</span>
-      {tps && generation ? (
-        <span className="tabular-nums" title={tpsTooltip(t, turn)}>
-          · {t('turn.tps', { value: tps })} ·{' '}
-          <span title={t('turn.tpsSamplesDescription', { measured: generation.measuredCalls, total: generation.totalCalls })}>
-            {t('turn.tpsSamples', { measured: generation.measuredCalls, total: generation.totalCalls })}
-          </span>
-        </span>
-      ) : null}
-    </span>
-  )
+  return <span>{t(turn.streaming ? 'turn.worked' : 'turn.workedFor', { duration: formatElapsed(workedMs[block] ?? 0, t) })}</span>
 }
 
 /** Coordinates lazy process loading and the transition from live work to an answer. */
@@ -126,6 +101,7 @@ function AgentTurnView({
   /** Off for the leftovers after a standalone command, which have no reply of their own. */
   actions?: boolean
 }) {
+  const t = useT()
   const bookmarked = useBookmarksStore(state => Boolean(sessionId && turn.replyEntryId &&
     state.items.some(item => item.id === replyBookmarkId(sessionId, turn.replyEntryId!))))
   const cwd = useSessionsStore((state) =>
@@ -164,13 +140,14 @@ function AgentTurnView({
     target.splice(index, 0, { kind: 'branchSummary', item })
   }
   const hasWork = blocks.some((segment) => segment.kind === 'work')
-  const showHeader = hasWork || turn.streaming || (!turn.workBlocks && Boolean(turn.hasProcess) && turn.process.length === 0)
-  const showBody = showHeader || blocks.length > 0
   const compacting = landmarks.some((item) => item.live?.status === 'running')
-  const modelActive = turn.streaming && !turn.errorMessage && !compacting
+  const answering = turn.streaming && turn.answer.length > 0
+  const modelActive = turn.streaming && !answering && !turn.errorMessage && !compacting
+  const showHeader = hasWork || modelActive || (!turn.workBlocks && Boolean(turn.hasProcess) && turn.process.length === 0)
+  const showBody = showHeader || blocks.length > 0
   let activeWorkIndex = -1
   if (modelActive) {
-    // An empty current interval still owns the live clock; never resume work before a landmark.
+    // An empty current interval still owns the live wait indicator; never resume work before a landmark.
     const last = blocks[blocks.length - 1]
     if (last?.kind !== 'work' || last.block !== landmarks.length) {
       blocks.push({ kind: 'work', items: [], block: landmarks.length })
@@ -179,21 +156,15 @@ function AgentTurnView({
   } else if (showHeader && !hasWork && blocks.length === 0) {
     blocks.push({ kind: 'work', items: [], block: 0 })
   }
-  const needsTrailingTps = !compacting && Boolean(turnTps(turn)) && !blocks.some(
-    (segment) => segment.kind === 'work' && segment.block === landmarks.length
-  )
+  const outlineActive = turn.streaming && !answering
   const [open, setOpen] = useState<Record<number, boolean>>({})
-  const [liveOutline, setLiveOutline] = useState(turn.streaming)
+  const [liveOutline, setLiveOutline] = useState(outlineActive)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const request = useRef(0)
 
   const identity = renderKeyForTurn(turn, turn.startedAt)
   const previousDisclosure = useRef({ identity, streaming: turn.streaming })
-  // Every block of work carries the total the turn had reached when it ended; a running turn keeps
-  // counting in its last one, and the blocks before a compaction keep the value it froze them at.
-  // Empty intervals still advance the clock, so identity and timing use the compaction interval.
-  const openAt = (block: number) => open[block] ?? turn.streaming
 
   useEffect(() => {
     request.current++
@@ -203,20 +174,21 @@ function AgentTurnView({
   }, [identity, turn.streaming])
 
   useEffect(() => {
-    // Activity reconnects effects when a saved pane returns. Reset disclosure only when the turn changes.
+    // Activity reconnects effects when a saved pane returns. Reset disclosure when the turn changes
+    // or when a settled turn restarts streaming so the new run starts in compact 3-zone mode.
     const previous = previousDisclosure.current
-    if (previous.identity !== identity || previous.streaming !== turn.streaming) {
-      previousDisclosure.current = { identity, streaming: turn.streaming }
+    if (previous.identity !== identity || (!previous.streaming && turn.streaming)) {
       setOpen((current) => Object.keys(current).length > 0 ? {} : current)
     }
-    if (turn.streaming) {
+    previousDisclosure.current = { identity, streaming: turn.streaming }
+    if (outlineActive) {
       setLiveOutline(true)
       return
     }
     if (!liveOutline) return
     const id = window.setTimeout(() => setLiveOutline(false), 300)
     return () => window.clearTimeout(id)
-  }, [identity, liveOutline, turn.streaming])
+  }, [identity, liveOutline, outlineActive, turn.streaming])
 
   const processId = !turn.streaming && turn.process.length === 0 && turn.id && !turn.id.startsWith('live:') ? turn.id : null
   const loadProcess = useCallback(async (): Promise<boolean> => {
@@ -242,21 +214,12 @@ function AgentTurnView({
   }, [loadProcess, restoreProcess])
 
   async function toggleProcess(index: number, next: boolean): Promise<void> {
-    if (turn.streaming) return
     if (!next) {
       request.current++
       setLoading(false)
-    } else if (processId && onNeedProcess && !await loadProcess()) return
+    } else if (!turn.streaming && processId && onNeedProcess && !await loadProcess()) return
     setOpen((current) => ({ ...current, [index]: next }))
   }
-
-  const trailingTps = needsTrailingTps ? (
-    <Marker variant="separator" className="text-xs text-muted-foreground">
-      <MarkerContent>
-        <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
-      </MarkerContent>
-    </Marker>
-  ) : null
 
   const showActions = actions && !turn.streaming &&
     (turn.answer.length > 0 || Boolean(turn.errorMessage) || Boolean(turn.usage))
@@ -268,61 +231,91 @@ function AgentTurnView({
         <div className="group/agent-reply">
           {showBody ? (
             <div className="mb-3">
-              {blocks.map((block, index) =>
-                block.kind === 'branchSummary' ? (
-                  <BranchSummaryNotice key={`branch-${index}`} text={block.item.text} />
-                ) : block.kind === 'compaction' ? (
-                  <CompactionNotice key={`compaction-${index}`} item={block.item} />
-                ) : (
-                  // One Collapsible per work block, each with its own header: they open independently,
-                  // and each gets its own content id (a single root reuses one id for every content).
+              {blocks.map((block, index) => {
+                if (block.kind === 'branchSummary') {
+                  return <BranchSummaryNotice key={`branch-${index}`} text={block.item.text} />
+                }
+                if (block.kind === 'compaction') {
+                  return <CompactionNotice key={`compaction-${index}`} item={block.item} />
+                }
+                const isExpanded = Boolean(open[block.block])
+                const isLiveInterval = outlineActive && !compacting && block.block === landmarks.length
+                const isCompactLive = isLiveInterval && !isExpanded
+                const collapsibleOpen = isExpanded || isCompactLive
+                const isActiveStream = index === activeWorkIndex
+
+                return (
+                  // One Collapsible per work block, each with its own trigger and unique content id.
                   <Collapsible
                     key={`work-${block.block}`}
-                    open={openAt(block.block)}
+                    open={collapsibleOpen}
                     onOpenChange={(next) => void toggleProcess(block.block, next)}
                   >
-                    <Marker variant="separator" asChild>
+                    {!isCompactLive ? (
                       <CollapsibleTrigger asChild>
                         <Button
                           type="button"
                           variant="ghost"
+                          size="sm"
+                          data-turn-process-trigger=""
                           disabled={loading}
-                          className={cn(
-                            'h-7 w-full justify-start gap-2 rounded-none px-0 text-xs font-normal text-muted-foreground before:min-w-4 after:min-w-4 hover:bg-transparent hover:text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground hover:aria-expanded:bg-transparent dark:hover:bg-transparent dark:aria-expanded:bg-transparent dark:hover:aria-expanded:bg-transparent solid:hover:bg-transparent solid:hover:text-muted-foreground solid:aria-expanded:bg-transparent solid:aria-expanded:text-muted-foreground solid:hover:aria-expanded:bg-transparent solid:dark:hover:bg-transparent solid:dark:aria-expanded:bg-transparent solid:dark:hover:aria-expanded:bg-transparent',
-                            turn.streaming && 'pointer-events-none'
-                          )}
+                          className={cn(disclosureButton, 'w-fit max-w-full px-1')}
                         >
-                          <MarkerContent className="flex shrink-0 items-center gap-1">
-                            <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={block.block} />
-                            <ChevronRight
-                              className={cn('size-3.5 transition-transform duration-150', openAt(block.block) && 'rotate-90')}
-                            />
-                          </MarkerContent>
+                          <span className="min-w-0 truncate">
+                            {formatWorkBlockSummary(block.items, turn.workBlockCounts?.[block.block], t)}
+                          </span>
+                          <Chevron open={isExpanded} />
                         </Button>
                       </CollapsibleTrigger>
-                    </Marker>
+                    ) : null}
                     <CollapsibleContent className={cn('duration-300', turn.streaming && 'overflow-visible')}>
-                      {liveOutline ? (
+                      {isCompactLive ? (
                         <ProcessOutline
                           items={block.items}
-                          streaming={index === activeWorkIndex}
-                          waitingForModel={index === activeWorkIndex && turn.waitingForModel}
+                          streaming={isActiveStream}
+                          waitingForModel={isActiveStream && turn.waitingForModel}
+                          onExpand={() => void toggleProcess(block.block, true)}
+                        />
+                      ) : isExpanded && turn.streaming ? (
+                        <LiveProcessList
+                          items={block.items}
+                          streaming={isActiveStream}
+                          waitingForModel={isActiveStream && turn.waitingForModel}
+                        />
+                      ) : liveOutline && !isExpanded && block.block === landmarks.length ? (
+                        <ProcessOutline
+                          items={block.items}
+                          streaming={false}
+                          waitingForModel={false}
+                          onExpand={() => void toggleProcess(block.block, true)}
                         />
                       ) : (
                         <ProcessList items={block.items} />
                       )}
+                      {isExpanded ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          data-process-collapse-bottom=""
+                          onClick={() => void toggleProcess(block.block, false)}
+                          className={cn(disclosureButton, 'mt-1 w-fit max-w-full px-1.5')}
+                        >
+                          <ChevronUp className="size-3.5 shrink-0" />
+                          <span>{t('turn.collapseProcess')}</span>
+                        </Button>
+                      ) : null}
                     </CollapsibleContent>
                   </Collapsible>
                 )
-              )}
-              {trailingTps}
+              })}
               {loadError ? <p role="alert" className="py-1 text-xs text-destructive">{loadError}</p> : null}
             </div>
-          ) : trailingTps ? <div className="mb-3">{trailingTps}</div> : null}
+          ) : null}
           <div data-bookmarked={bookmarked || undefined}
             className={cn(bookmarked && 'rounded-xl bg-primary/5 px-3 pt-3 pb-2 ring-1 ring-primary/15 shadow-sm')}>
-            {turn.streaming ? null : (
-              <Answer blocks={turn.answer} errorMessage={turn.errorMessage} />
+            {turn.streaming && turn.answer.length === 0 ? null : (
+              <Answer blocks={turn.answer} errorMessage={turn.errorMessage} streaming={turn.streaming} />
             )}
             {turn.streaming || !sessionId || !turn.id ? null : <TurnFileChanges sessionId={sessionId} turnId={turn.id} />}
             {/* The footer's negative margin is meant to eat an answer's bottom spacing, not these rows. */}
@@ -337,7 +330,7 @@ function AgentTurnView({
               <div data-slot="assistant-message-footer" className="-mt-2 flex h-7 items-center gap-3 px-1 text-xs text-muted-foreground">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <Activity className="size-3.5 shrink-0" />
-                  <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} speed={false} />
+                  <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
                 </span>
                 <AssistantMessageActions turn={turn} sessionId={sessionId} tps={turnTps(turn)} />
               </div>

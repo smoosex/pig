@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react'
-import { Brain, ChevronRight, FileText, SquareTerminal, Wrench, type LucideIcon } from 'lucide-react'
+import {
+  Bot,
+  Brain,
+  ChevronRight,
+  FilePenLine,
+  FileText,
+  FolderOpen,
+  Globe,
+  Search,
+  SquareTerminal,
+  Wrench,
+  type LucideIcon
+} from 'lucide-react'
 import { cn, hideScroll } from '../../lib/utils'
 import type { IconKind } from './process-model'
 
@@ -17,8 +29,88 @@ export function VerbLabel({ text, failed, active }: { text: string; failed?: boo
   )
 }
 
+export function ThinkingLabel({
+  title,
+  preview,
+  active
+}: {
+  title: string
+  preview: string
+  active?: boolean
+}) {
+  if (!preview) {
+    return (
+      <span className={cn('min-w-0 flex-1 truncate text-left', active && 'shimmer')}>
+        {title}
+      </span>
+    )
+  }
+  return (
+    <span className="min-w-0 flex-1 truncate text-left">
+      <span className="text-foreground">{title}</span>
+      <span className="text-muted-foreground">{' · '}</span>
+      <span className={cn('text-muted-foreground', active && 'shimmer')}>{preview}</span>
+    </span>
+  )
+}
+
 export function Chevron({ open }: { open: boolean }) {
   return <ChevronRight className={cn('shrink-0 transition-transform duration-150', open && 'rotate-90')} />
+}
+
+export function iconForToolName(name: string): LucideIcon {
+  if (name === 'bash' || name.startsWith('terminal') || name.startsWith('process')) return SquareTerminal
+  if (name === 'read' || name === 'memory_read' || name === 'session_read' || name === 'dream_history_read') {
+    return FileText
+  }
+  if (
+    name === 'edit' ||
+    name === 'write' ||
+    name === 'memory_add' ||
+    name === 'memory_edit' ||
+    name === 'kanban_create' ||
+    name === 'kanban_update'
+  ) {
+    return FilePenLine
+  }
+  if (
+    name === 'grep' ||
+    name === 'ffgrep' ||
+    name === 'find' ||
+    name === 'fffind' ||
+    name === 'tool_search' ||
+    name === 'web_search' ||
+    name === 'dream_history_search' ||
+    name.endsWith('_search')
+  ) {
+    return Search
+  }
+  if (name === 'ls' || name === 'session_list' || name === 'kanban_list') return FolderOpen
+  if (name === 'web_fetch' || name === 'web_read' || name.startsWith('browser')) return Globe
+  if (name === 'spawn') return Bot
+  return Wrench
+}
+
+export function ToolStepIcon({
+  name,
+  failed,
+  active
+}: {
+  name: string
+  failed?: boolean
+  active?: boolean
+}) {
+  const Icon = iconForToolName(name)
+  return (
+    <span data-step-icon={name} className="flex size-4 shrink-0 items-center justify-center">
+      <Icon
+        className={cn(
+          'size-3.5 shrink-0',
+          failed ? 'text-destructive' : active ? 'text-primary' : 'text-muted-foreground'
+        )}
+      />
+    </span>
+  )
 }
 
 const ICONS: Record<IconKind, LucideIcon> = {

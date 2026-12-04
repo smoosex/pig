@@ -24,7 +24,8 @@ async function runFixture(): Promise<void> {
   const { createRoot } = await import('react-dom/client')
   const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
   useSettingsStore.setState({ localeSetting: 'en', locale: 'en' })
-  const { ToolRow, BashRow, ToolCluster, BashCluster } = await import('../src/renderer/src/components/turn/ToolDetails')
+  const { ToolRow, BashRow } = await import('../src/renderer/src/components/turn/ToolDetails')
+  const { ProcessList } = await import('../src/renderer/src/components/turn/TurnProcess')
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
@@ -121,36 +122,30 @@ async function runFixture(): Promise<void> {
     assert.equal(panels()[0].querySelector('.max-h-80')?.classList.contains('bg-code-background'), false)
     assert.equal(panels()[0].querySelector('.token')?.textContent, 'file contents')
 
-    // ToolCluster and BashCluster expand with a guide rail line in front of items
+    // ProcessList renders individual ToolRow and BashRow items directly with leading step icons (no secondary cluster layer)
     await act(async () => {
-      root.render(createElement(ToolCluster, {
-        steps: [
-          { id: 'bash-c1', name: 'bash', args: { command: 'echo first' } },
-          { id: 'bash-c2', name: 'bash', args: { command: 'echo second' } }
+      root.render(createElement(ProcessList, {
+        items: [
+          {
+            kind: 'tools',
+            tools: [
+              { id: 'bash-c1', name: 'bash', args: { command: 'echo first' } },
+              { id: 'bash-c2', name: 'bash', args: { command: 'echo second' } }
+            ]
+          },
+          {
+            kind: 'bash',
+            message: { role: 'bashExecution', command: 'echo three', output: '3', exitCode: 0, cancelled: false, truncated: false, timestamp: 1 }
+          }
         ]
       }))
     })
-    const clusterBtn = container.querySelector('button')!
-    assert.equal(clusterBtn.textContent?.includes('Run 2 commands'), true)
-    await act(async () => { clusterBtn.click() })
-    const railLine = container.querySelector('[data-slot="collapsible-content"] .w-px')
-    assert.ok(railLine, 'expected Rail line inside ToolCluster')
-    assert.equal(container.querySelectorAll('[data-slot="collapsible-content"] button').length, 2)
-
-    await act(async () => {
-      root.render(createElement(BashCluster, {
-        messages: [
-          { role: 'bashExecution', command: 'echo one', output: '1', exitCode: 0, cancelled: false, truncated: false, timestamp: 1 },
-          { role: 'bashExecution', command: 'echo two', output: '2', exitCode: 0, cancelled: false, truncated: false, timestamp: 2 }
-        ]
-      }))
-    })
-    const bashClusterBtn = container.querySelector('button')!
-    assert.equal(bashClusterBtn.textContent?.includes('Run 2 commands'), true)
-    await act(async () => { bashClusterBtn.click() })
-    const bashRailLine = container.querySelector('[data-slot="collapsible-content"] .w-px')
-    assert.ok(bashRailLine, 'expected Rail line inside BashCluster')
-    assert.equal(container.querySelectorAll('[data-slot="collapsible-content"] button').length, 2)
+    const flatBtns = [...container.querySelectorAll('button')]
+    assert.equal(flatBtns.length, 3, 'all tool and bash steps render directly without an outer cluster button')
+    assert.equal(flatBtns.every((btn) => Boolean(btn.querySelector('[data-step-icon] svg'))), true, 'every step button carries a leading icon')
+    assert.equal(flatBtns[0].textContent?.includes('echo first'), true)
+    assert.equal(flatBtns[1].textContent?.includes('echo second'), true)
+    assert.equal(flatBtns[2].textContent?.includes('echo three'), true)
 
     // Streaming write code & generic JSON tool input auto-follow bottom, pause on scroll-up, and resume at bottom
     const writeId = 'write-live-1'

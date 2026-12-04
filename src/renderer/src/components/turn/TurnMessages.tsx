@@ -202,7 +202,15 @@ export const UserBubble = memo(function UserBubble({
   )
 })
 
-export const Answer = memo(function Answer({ blocks, errorMessage }: { blocks: AnswerBlock[]; errorMessage?: string }) {
+export const Answer = memo(function Answer({
+  blocks,
+  errorMessage,
+  streaming = false
+}: {
+  blocks: AnswerBlock[]
+  errorMessage?: string
+  streaming?: boolean
+}) {
   const t = useT()
   const linkRenderer = useContext(MarkdownLinkContext)
   const [preview, setPreview] = useState<string | null>(null)
@@ -211,7 +219,9 @@ export const Answer = memo(function Answer({ blocks, errorMessage }: { blocks: A
     <Message align="start" className="mb-4">
       <MessageContent className="w-fit max-w-9/10 gap-1.5 px-1">
         {blocks.map((block, i) => {
-          if (block.type === 'text') return <MarkdownText key={i} text={block.text} />
+          if (block.type === 'text') {
+            return <MarkdownText key={i} text={block.text} streaming={streaming && i === blocks.length - 1} />
+          }
           const src = turnImageSrc(block.image)
           if (!src) return null
           return (

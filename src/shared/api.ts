@@ -573,6 +573,8 @@ export interface DisplayTurn {
    * This layout travels with the summary so its headers do not depend on loading process bodies.
    */
   workBlocks: boolean[]
+  /** Per-interval tool call counts matching `workBlocks`, so settled summaries render before lazy loading. */
+  workBlockCounts?: Array<Record<string, number>>
   errorMessage?: string
   startedAt: number
   endedAt: number

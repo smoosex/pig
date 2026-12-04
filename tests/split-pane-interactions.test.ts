@@ -980,6 +980,8 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(field.value, '', 'an untitled session never starts renaming from its id')
     } else if (scenario === 'timers') {
       const { TurnView } = await import('../src/renderer/src/components/TurnView')
+      const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+      const { useWorkBlockMs } = await import('../src/renderer/src/components/turn/useWorkBlockMs')
       const { formatElapsed } = await import('../src/renderer/src/chat/turns')
       const { translate } = await import('../src/shared/i18n')
       const originalNow = Date.now
@@ -995,7 +997,7 @@ async function fixture(scenario: string): Promise<void> {
         const turn: Turn = {
           id: 'live:clock',
           process: [],
-          answer: [],
+          answer: [{ type: 'text', text: 'done' }],
           hasProcess: true,
           startedAt: 1_000,
           endedAt: 10_000,
@@ -1006,34 +1008,42 @@ async function fixture(scenario: string): Promise<void> {
           key: Parameters<typeof translate>[1],
           params?: Parameters<typeof translate>[2]
         ) => translate('en', key, params)
-        const label = (id: string) =>
-          host.querySelector(`[data-clock="${id}"] [data-slot="marker-content"]`)!.textContent
+        const LiveClockProbe = ({ sessionId }: { sessionId: string }) => {
+          const ms = useWorkBlockMs(turn, [], sessionId)
+          return h('span', { 'data-live-ms': sessionId }, t('turn.worked', { duration: formatElapsed(ms[0] ?? 0, t) }))
+        }
+        const liveLabel = (id: string) =>
+          host.querySelector(`[data-live-ms="${id}"]`)!.textContent
+        const footerLabel = (id: string) =>
+          host.querySelector(`[data-clock="${id}"] [data-slot="assistant-message-footer"] > span`)!.textContent
         await act(async () => {
           root.render(
             h(
               Fragment,
               null,
-              h('div', { 'data-clock': 'A' }, h(TurnView, { turn, sessionId: 'A' })),
-              h('div', { 'data-clock': 'B' }, h(TurnView, { turn, sessionId: 'B' }))
+              h(LiveClockProbe, { sessionId: 'A' }),
+              h(LiveClockProbe, { sessionId: 'B' })
             )
           )
         })
-        assert.equal(label('A'), t('turn.worked', { duration: formatElapsed(9_000, t) }))
-        assert.equal(label('B'), t('turn.worked', { duration: formatElapsed(3_000, t) }))
+        assert.equal(liveLabel('A'), t('turn.worked', { duration: formatElapsed(9_000, t) }))
+        assert.equal(liveLabel('B'), t('turn.worked', { duration: formatElapsed(3_000, t) }))
         await act(async () => {
           sessions.setState({ activeTabId: null })
         })
-        assert.equal(label('A'), t('turn.worked', { duration: formatElapsed(9_000, t) }))
+        assert.equal(liveLabel('A'), t('turn.worked', { duration: formatElapsed(9_000, t) }))
         await act(async () => {
           root.render(
             h(
-              'div',
-              { 'data-clock': 'A' },
-              h(TurnView, { turn: { ...turn, streaming: false }, sessionId: 'A' })
+              TooltipProvider,
+              null,
+              h('div', { 'data-clock': 'A' }, h(TurnView, { turn: { ...turn, streaming: false }, sessionId: 'A' })),
+              h('div', { 'data-clock': 'B' }, h(TurnView, { turn: { ...turn, streaming: false }, sessionId: 'B' }))
             )
           )
         })
-        assert.equal(label('A'), t('turn.workedFor', { duration: formatElapsed(15_000, t) }))
+        assert.equal(footerLabel('A'), t('turn.workedFor', { duration: formatElapsed(15_000, t) }))
+        assert.equal(footerLabel('B'), t('turn.workedFor', { duration: formatElapsed(1_000, t) }))
       } finally {
         Date.now = originalNow
       }
