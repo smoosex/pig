@@ -1098,4 +1098,50 @@ describe('BotTaskManager and BotNoticeQueue', () => {
     await nonGit.manager.waitForLaunch(unconfirmedInPlace.runId)
     expect((await nonGit.manager.getTask(unconfirmedInPlace.taskId))?.status).toBe('failed')
   })
+
+  test('BotStore persists message reactions in sidecar reactions.json without rewriting timeline.jsonl or shifting page cursors', async () => {
+    const { store } = await makeFixture()
+    await store.appendTimelineItem({ id: 'u-1', kind: 'user', text: '辛苦啦', createdAt: 100 })
+    await store.appendTimelineItem({ id: 'a-1', kind: 'assistant', messageType: 'text', content: '随时找我！', createdAt: 101 })
+    await store.appendTimelineItem({ id: 'fb-1', kind: 'system_fallback', reason: 'no_message', text: 'fallback', createdAt: 102 })
+
+    const beforeRaw = await readFile(join(store.dir, 'timeline.jsonl'), 'utf8')
+
+    await store.mutateMessageReactions('u-1', (current) => [
+      ...current,
+      { emoji: '🫡', actor: 'bot', createdAt: 200 }
+    ])
+    await store.mutateMessageReactions('a-1', (current) => [
+      ...current,
+      { emoji: '❤️', actor: 'user', createdAt: 201 }
+    ])
+
+    const afterRaw = await readFile(join(store.dir, 'timeline.jsonl'), 'utf8')
+    expect(afterRaw).toBe(beforeRaw)
+
+    const reloaded = new BotStore(store.dir)
+    const page = await reloaded.readTimelinePage({ limit: 2, before: 2 })
+    expect(page.start).toBe(0)
+    expect(page.total).toBe(3)
+    expect(page.items[0].kind === 'user' && page.items[0].reactions).toEqual([
+      { emoji: '🫡', actor: 'bot', createdAt: 200 }
+    ])
+    expect(page.items[1].kind === 'assistant' && page.items[1].reactions).toEqual([
+      { emoji: '❤️', actor: 'user', createdAt: 201 }
+    ])
+
+    // Toggling off removes empty key cleanly
+    await reloaded.mutateMessageReactions('a-1', () => [])
+    const afterClear = await reloaded.readTimeline()
+    expect(afterClear[1].kind === 'assistant' && afterClear[1].reactions).toBeUndefined()
+
+    // Rejects unknown or system_fallback targets
+    await expect(reloaded.mutateMessageReactions('missing', (c) => c)).rejects.toThrow(/not found/)
+    await expect(reloaded.mutateMessageReactions('fb-1', (c) => c)).rejects.toThrow(/not found/)
+
+    // Corrupt reactions.json fails fast without overwriting
+    const brokenStore = new BotStore(store.dir)
+    await writeFile(join(store.dir, 'reactions.json'), '{corrupt', 'utf8')
+    await expect(brokenStore.readTimeline()).rejects.toThrow()
+  })
 })

@@ -111,6 +111,32 @@ export function isBotAvatarId(value: unknown): value is BotAvatarId {
   return typeof value === 'string' && (BOT_AVATAR_TYPES as readonly string[]).includes(value)
 }
 
+/** Curated Tapback emoji set shared by user reactions and Bot `send_message` / `react_message`. */
+export const BOT_REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥', '🎉', '🫡', '👀', '🤔'] as const
+
+export type BotReactionEmoji = (typeof BOT_REACTION_EMOJIS)[number]
+
+export function isBotReactionEmoji(value: unknown): value is BotReactionEmoji {
+  return typeof value === 'string' && (BOT_REACTION_EMOJIS as readonly string[]).includes(value)
+}
+
+export type BotReactionActor = 'user' | 'bot'
+
+export interface BotMessageReaction {
+  emoji: BotReactionEmoji
+  actor: BotReactionActor
+  createdAt: number
+}
+
+export interface BotReplyReference {
+  id: string
+  kind: 'user' | 'assistant'
+  excerpt: string
+  partial?: boolean
+  taskIds?: string[]
+  projectCwds?: string[]
+}
+
 export interface BotPreferencesPatch {
   avatar?: BotAvatarId
   delegateModel?: BotModelOverride | null
@@ -202,6 +228,8 @@ export type BotTimelineItem =
       fileMentions?: FileMention[]
       projectMentions?: string[]
       issueMentions?: number[]
+      replyTo?: BotReplyReference
+      reactions?: BotMessageReaction[]
       createdAt: number
     }
   | {
@@ -211,6 +239,7 @@ export type BotTimelineItem =
       content: string
       taskIds?: string[]
       attachments?: BotAttachmentItem[]
+      reactions?: BotMessageReaction[]
       createdAt: number
     }
   | {
@@ -328,6 +357,7 @@ export interface BotSnapshot {
 export type BotEvent = { cursor?: number } & (
   | { type: 'timeline_item'; item: BotTimelineItem }
   | { type: 'timeline_replaced'; timeline: BotTimelineItem[] }
+  | { type: 'reaction_updated'; messageId: string; reactions: BotMessageReaction[] }
   | {
       type: 'streaming_changed'
       streaming: boolean
@@ -407,7 +437,9 @@ export interface BotApi {
     fileMentions?: FileMention[]
     projectMentions?: string[]
     issueMentions?: number[]
+    replyTo?: BotReplyReference
   }) => Promise<BotTimelineItem>
+  toggleReaction: (messageId: string, emoji: BotReactionEmoji) => Promise<BotMessageReaction[]>
   retryLastMessage: () => Promise<BotTimelineItem | null>
   abortCurrentTurn: () => Promise<void>
   setPermissionMode: (mode: PermissionMode) => Promise<PermissionMode>

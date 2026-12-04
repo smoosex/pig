@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -18,6 +18,8 @@ import {
   FolderKanban,
   Layers,
   MoreHorizontal,
+  Reply,
+  SmilePlus,
   XCircle
 } from 'lucide-react'
 import { BotAvatar } from 'bot-avatars'
@@ -32,10 +34,14 @@ import {
 import { isFileMentionAt } from '../../../../shared/file-mentions'
 import { baseName } from '../../../../shared/paths'
 import {
+  BOT_REACTION_EMOJIS,
   DEFAULT_BOT_AVATAR,
   isBotTaskActive,
   type BotAttachmentItem,
   type BotAvatarId,
+  type BotMessageReaction,
+  type BotReactionEmoji,
+  type BotReplyReference,
   type BotStreamingReply,
   type BotTask,
   type BotTimelineItem
@@ -64,10 +70,11 @@ import { ShortcutKbd } from '../ShortcutKbd'
 import { userBubbleSurface } from '../turn/TurnMessages'
 import { FileChangeCounts } from '../turn/TurnFileChanges'
 import { WaitLine } from '../turn/WaitLine'
-import { Bubble, BubbleContent } from '../ui/bubble'
+import { Bubble, BubbleContent, BubbleReactions } from '../ui/bubble'
 import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Message, MessageContent } from '../ui/message'
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import {
   DropdownMenu,
@@ -95,6 +102,42 @@ import { useBotTimelineScroll } from './useBotTimelineScroll'
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 /** Overrides MessageScrollerItem's `content-visibility: auto` (`contain: paint`) so bubble/card shadows and rings are never clipped. */
 const unclippedItem = '[content-visibility:visible] [contain-intrinsic-size:none]'
+const MAX_INLINE_REACTION_EMOJIS = 3
+const REACTION_CUTOUT_GAP = 3
+const REACTION_MASK_PAD = 28
+const REACTION_RIGHT_OFFSET = 12
+const REACTION_OVERHANG_RATIO = 0.58
+
+/**
+ * 3D Glass/Solid surface for Bot's incoming `Bubble`:
+ * - Glass shares `userBubbleSurface`'s 3D bevel & shadow (`shadow-glass-bubble` + `--glass-popover-sheen`)
+ *   with a lighter frosted fill (`bg-glass-button-background`) to distinguish speaker roles.
+ * - Solid uses `bg-muted`.
+ */
+const botBubbleSurface =
+  'max-w-9/10 **:data-[slot=bubble-content]:rounded-2xl **:data-[slot=bubble-content]:bg-glass-button-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:px-3.5 **:data-[slot=bubble-content]:py-2.5 **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble **:data-[slot=bubble-content]:transition-[background-color,box-shadow] **:data-[slot=bubble-content]:duration-200 **:data-[slot=bubble-content]:motion-reduce:transition-none solid:**:data-[slot=bubble-content]:bg-muted solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-foreground solid:**:data-[slot=bubble-content]:shadow-none'
+
+/**
+ * Carves a real 3px transparent stadium-pill pocket out of the bubble's bottom-right corner so
+ * `BubbleReactions` nests coplanarly into the bubble instead of floating on top of it.
+ */
+function buildReactionCutoutMaskStyle(size: { width: number; height: number } | null): CSSProperties | undefined {
+  if (!size || size.width <= 0 || size.height <= 0) return undefined
+  const cw = Math.round((size.width + REACTION_CUTOUT_GAP * 2) * 100) / 100
+  const ch = Math.round((size.height + REACTION_CUTOUT_GAP * 2) * 100) / 100
+  const rx = ch / 2
+  const cr = REACTION_MASK_PAD + REACTION_RIGHT_OFFSET - REACTION_CUTOUT_GAP
+  const cb = Math.round((REACTION_MASK_PAD - REACTION_OVERHANG_RATIO * size.height - REACTION_CUTOUT_GAP) * 100) / 100
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${cw}' height='${ch}'><rect width='${cw}' height='${ch}' rx='${rx}' ry='${rx}' fill='black'/></svg>`
+  const maskUrl = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+  return {
+    maskImage: `linear-gradient(#000, #000), ${maskUrl}`,
+    maskSize: `100% 100%, ${cw}px ${ch}px`,
+    maskPosition: `0 0, right ${cr}px bottom ${cb}px`,
+    maskRepeat: 'no-repeat, no-repeat',
+    maskComposite: 'exclude'
+  }
+}
 
 export interface BotWorkspaceJumpOptions {
   cwd: string
@@ -153,6 +196,95 @@ export function resolveWorkspaceFileTarget(
     }
   }
   return best ? { cwd: best.cwd, relativePath: best.relativePath } : null
+}
+
+function buildBotReplyReference(
+  item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>,
+  tasksById: Map<string, BotTask>,
+  fallbackImageLabel: string
+): BotReplyReference {
+  const taskIds =
+    item.kind === 'assistant' && item.taskIds?.length
+      ? [...new Set(item.taskIds)]
+      : undefined
+  const projectCwds =
+    item.kind === 'assistant'
+      ? [
+          ...new Set(
+            (item.taskIds ?? [])
+              .map((id) => tasksById.get(id)?.projectCwd)
+              .filter((cwd): cwd is string => Boolean(cwd))
+          )
+        ]
+      : item.projectMentions?.length
+        ? [...new Set(item.projectMentions)]
+        : item.replyTo?.projectCwds?.length
+          ? [...new Set(item.replyTo.projectCwds)]
+          : []
+
+  let fullText = ''
+  if (item.kind === 'assistant') {
+    fullText = markdownToPlainText(item.content).replace(/\s+/g, ' ').trim()
+    if (!fullText && item.attachments?.length) {
+      fullText = item.attachments.map((att) => att.name).join(', ')
+    }
+  } else {
+    const normalized = (item.textAttachments ?? []).map((att) => ({
+      ...att,
+      byteSize: att.byteSize ?? utf8ByteLength(att.text)
+    }))
+    const hasInline =
+      (normalized.length > 0 && isInlinePastedTextAttachments(item.text, normalized)) ||
+      Boolean(item.fileMentions?.some((m) => isFileMentionAt(item.text, m)))
+    const source = !hasInline && normalized.length > 0 ? composePromptText(item.text, normalized) : item.text
+    fullText = source.replace(/\s+/g, ' ').trim()
+    if (!fullText && item.issueMentions?.length) {
+      fullText = item.issueMentions.map((n) => `#${n}`).join(' ')
+    }
+    if (!fullText && item.images?.length) {
+      fullText = fallbackImageLabel
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && selection.anchorNode && selection.focusNode) {
+      const rowEl = Array.from(document.querySelectorAll<HTMLElement>('[data-bot-row-id]')).find(
+        (el) => el.dataset.botRowId === item.id
+      )
+      const quotable = rowEl?.querySelector('[data-bot-quotable]')
+      if (
+        quotable &&
+        quotable.contains(selection.anchorNode) &&
+        quotable.contains(selection.focusNode)
+      ) {
+        const selected = selection.toString().replace(/\s+/g, ' ').trim()
+        if (selected.length > 0) {
+          const partial = !fullText || selected.length < fullText.length
+          const excerpt = selected.length > 280 ? `${selected.slice(0, 280).trimEnd()}…` : selected
+          selection.removeAllRanges()
+          return {
+            id: item.id,
+            kind: item.kind,
+            excerpt,
+            ...(partial ? { partial: true } : {}),
+            ...(taskIds?.length ? { taskIds } : {}),
+            ...(projectCwds.length ? { projectCwds } : {})
+          }
+        }
+      }
+    }
+  }
+
+  const fallbackExcerpt = fullText || fallbackImageLabel
+  const excerpt = fallbackExcerpt.length > 200 ? `${fallbackExcerpt.slice(0, 200).trimEnd()}…` : fallbackExcerpt
+  return {
+    id: item.id,
+    kind: item.kind,
+    excerpt,
+    ...(taskIds?.length ? { taskIds } : {}),
+    ...(projectCwds.length ? { projectCwds } : {})
+  }
 }
 
 export const BotPage = memo(function BotPage({
@@ -306,6 +438,11 @@ export const BotPage = memo(function BotPage({
       }
       const active = document.activeElement
       if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement || (active instanceof HTMLElement && active.isContentEditable)) {
+        return
+      }
+      if (useBotStore.getState().replyTarget) {
+        event.preventDefault()
+        useBotStore.getState().clearReplyTarget()
         return
       }
       event.preventDefault()
@@ -618,6 +755,7 @@ function BotTimelineViewport({
     loadEarlier,
     requestOlderAtTop,
     jumpToLatest,
+    scrollToMessage,
     onScroll,
     registerRow
   } = useBotTimelineScroll({
@@ -627,6 +765,81 @@ function BotTimelineViewport({
     loadingOlder,
     onLoadOlder
   })
+
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null)
+  const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!visible || typeof document === 'undefined' || typeof window === 'undefined') {
+      setSelectedRowId(null)
+      return
+    }
+    const updateSelection = () => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) {
+        setSelectedRowId((prev) => (prev === null ? prev : null))
+        return
+      }
+      const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement
+      const focusEl = sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode.parentElement
+      const anchorQuotable = anchorEl?.closest('[data-bot-quotable]')
+      const focusQuotable = focusEl?.closest('[data-bot-quotable]')
+      if (anchorQuotable && anchorQuotable === focusQuotable && sel.toString().trim().length > 0) {
+        const nextId = anchorQuotable.closest('[data-bot-row-id]')?.getAttribute('data-bot-row-id') ?? null
+        setSelectedRowId((prev) => (prev === nextId ? prev : nextId))
+      } else {
+        setSelectedRowId((prev) => (prev === null ? prev : null))
+      }
+    }
+    document.addEventListener('selectionchange', updateSelection)
+    return () => document.removeEventListener('selectionchange', updateSelection)
+  }, [visible])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+      }
+    }
+  }, [])
+
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: BotReactionEmoji) => {
+      void useBotStore.getState().toggleReaction(messageId, emoji).catch((error) => {
+        toast.error(t('turn.messageActionFailed'), { description: failureMessage(error) })
+      })
+    },
+    [t]
+  )
+
+  const handleReplyToItem = useCallback(
+    (item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>) => {
+      const reference = buildBotReplyReference(item, tasksById, t('turn.imageMessage'))
+      setSelectedRowId(null)
+      useBotStore.getState().setReplyTarget(reference)
+    },
+    [tasksById, t]
+  )
+
+  const handleJumpToMessage = useCallback(
+    (targetId: string) => {
+      const found = scrollToMessage(targetId)
+      if (!found) {
+        toast.info(t('bot.actions.quotedMissing'))
+        return
+      }
+      setHighlightedRowId(targetId)
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null
+        setHighlightedRowId((prev) => (prev === targetId ? null : prev))
+      }, 1500)
+    },
+    [scrollToMessage, t]
+  )
 
   return (
     <MessageScroller className="min-h-0 flex-1 py-2">
@@ -687,8 +900,13 @@ function BotTimelineViewport({
               tasksById={tasksById}
               latestCardItemByTaskId={latestCardItemByTaskId}
               navigation={navigation}
+              hasSelection={selectedRowId === item.id}
+              isHighlighted={highlightedRowId === item.id}
               registerRow={registerRow}
               onOpenAttachmentFile={onOpenAttachmentFile}
+              onToggleReaction={handleToggleReaction}
+              onReply={handleReplyToItem}
+              onJumpToMessage={handleJumpToMessage}
               onRetry={onRetry}
             />
           ))}
@@ -780,19 +998,29 @@ function BotStreamingAssistantRow({
   return (
     <MessageScrollerItem
       messageId={reply.id}
-      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5')}
+      className={unclippedItem}
     >
-      <div data-bot-assistant-header className="flex items-center">
-        <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
-      </div>
-
-      <div data-bot-assistant-bubble data-bot-streaming-reply className="w-full min-w-0 space-y-2">
-        <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
-          <FileMentionProvider value={mentionContext}>
-            <MarkdownText text={reply.content} streaming />
-          </FileMentionProvider>
+      <Message align="start" className="group/bot-reply">
+        <div data-bot-assistant-header className="mt-1.5 shrink-0 self-start">
+          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
         </div>
-      </div>
+
+        <MessageContent className="gap-1.5">
+          <Bubble
+            variant="muted"
+            align="start"
+            data-bot-assistant-bubble
+            data-bot-streaming-reply
+            className={botBubbleSurface}
+          >
+            <BubbleContent data-bot-assistant-body className="max-w-full">
+              <FileMentionProvider value={mentionContext}>
+                <MarkdownText text={reply.content} streaming />
+              </FileMentionProvider>
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </Message>
     </MessageScrollerItem>
   )
 }
@@ -805,8 +1033,13 @@ const BotTimelineRow = memo(function BotTimelineRow({
   tasksById,
   latestCardItemByTaskId,
   navigation,
+  hasSelection,
+  isHighlighted,
   registerRow,
   onOpenAttachmentFile,
+  onToggleReaction,
+  onReply,
+  onJumpToMessage,
   onRetry
 }: {
   item: BotTimelineItem
@@ -816,11 +1049,18 @@ const BotTimelineRow = memo(function BotTimelineRow({
   tasksById: Map<string, BotTask>
   latestCardItemByTaskId: Map<string, string>
   navigation: BotTaskNavigation
+  hasSelection: boolean
+  isHighlighted: boolean
   registerRow: (id: string, element: HTMLDivElement | null) => void
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
+  onToggleReaction: (messageId: string, emoji: BotReactionEmoji) => void
+  onReply: (item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>) => void
+  onJumpToMessage: (targetId: string) => void
   onRetry: () => void
 }) {
   const t = useT()
+  const [reactionOpen, setReactionOpen] = useState(false)
+  const [reactionPillSize, setReactionPillSize] = useState<{ width: number; height: number } | null>(null)
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow(item.id, element), [registerRow, item.id])
 
   const mentionScope = useMemo(() => {
@@ -870,7 +1110,18 @@ const BotTimelineRow = memo(function BotTimelineRow({
   }, [item, latestCardItemByTaskId, onOpenAttachmentFile, tasksById])
 
   if (item.kind === 'user') {
-    return <BotUserRow item={item} rowRef={rowRef} onOpenAttachmentFile={onOpenAttachmentFile} />
+    return (
+      <BotUserRow
+        item={item}
+        rowRef={rowRef}
+        hasSelection={hasSelection}
+        isHighlighted={isHighlighted}
+        onOpenAttachmentFile={onOpenAttachmentFile}
+        onToggleReaction={onToggleReaction}
+        onReply={onReply}
+        onJumpToMessage={onJumpToMessage}
+      />
+    )
   }
 
   if (item.kind === 'system_fallback') {
@@ -926,46 +1177,118 @@ const BotTimelineRow = memo(function BotTimelineRow({
   }
 
   const { linkedTasks, preferredCwds, context: assistantMentionContext } = mentionScope!
+  const hasReactions = Boolean(item.reactions?.length)
+  const cutoutStyle = hasReactions ? buildReactionCutoutMaskStyle(reactionPillSize) : undefined
+  const cutoutRimNode =
+    hasReactions && reactionPillSize && reactionPillSize.width > 0 ? (
+      <span
+        aria-hidden="true"
+        style={{
+          width: reactionPillSize.width + REACTION_CUTOUT_GAP * 2 + 2,
+          height: reactionPillSize.height + REACTION_CUTOUT_GAP * 2 + 2,
+          right: REACTION_RIGHT_OFFSET - REACTION_CUTOUT_GAP - 1,
+          bottom: -(REACTION_OVERHANG_RATIO * reactionPillSize.height) - REACTION_CUTOUT_GAP - 1
+        }}
+        className="pointer-events-none absolute rounded-full ring-1 ring-inset ring-glass-card-border solid:hidden"
+      />
+    ) : null
+  const assistantBubbleContent = (
+    <BubbleContent data-bot-assistant-body data-bot-quotable className="pointer-events-auto relative w-full max-w-full border-0">
+      <FileMentionProvider value={assistantMentionContext}>
+        <MarkdownText text={item.content} />
+      </FileMentionProvider>
+      {cutoutRimNode}
+    </BubbleContent>
+  )
 
   return (
     <MessageScrollerItem
       ref={rowRef}
       messageId={item.id}
       data-bot-row-id={item.id}
-      className={cn(unclippedItem, 'group/bot-reply flex flex-col items-start gap-1.5')}
+      data-bot-highlighted={isHighlighted ? '' : undefined}
+      className={cn(
+        unclippedItem,
+        'rounded-xl transition-colors duration-300 motion-reduce:transition-none',
+        isHighlighted && 'bg-primary/6 px-2 py-1.5 ring-2 ring-primary/40'
+      )}
     >
-      <div data-bot-assistant-header className="flex items-center">
-        <BotAvatar type={avatar} size={24} paused interactive={false} />
-      </div>
-
-      <div data-bot-assistant-bubble className="w-full min-w-0 space-y-2">
-        <div data-bot-assistant-body className="text-sm leading-relaxed text-foreground">
-          <FileMentionProvider value={assistantMentionContext}>
-            <MarkdownText text={item.content} />
-          </FileMentionProvider>
+      <Message align="start" className="group/bot-reply">
+        <div data-bot-assistant-header className="mt-1.5 shrink-0 self-start">
+          <BotAvatar type={avatar} size={24} paused interactive={false} />
         </div>
 
-        {item.attachments?.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {item.attachments.map((att) => (
-              <BotAttachmentChip
-                key={att.path}
-                attachment={att}
-                target={resolveWorkspaceFileTarget(att.path, preferredCwds, projects, tasks)}
-                onOpenFile={onOpenAttachmentFile}
+        <MessageContent className="gap-1.5">
+          <Bubble
+            variant="muted"
+            align="start"
+            data-bot-assistant-bubble
+            className={cn(
+              botBubbleSurface,
+              hasReactions && 'mb-3.5'
+            )}
+          >
+            <div
+              data-bot-bubble-anchor
+              style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
+              className={cn('relative w-fit max-w-full min-w-0', hasReactions && 'min-w-18')}
+            >
+              {hasReactions ? (
+                <div data-bot-bubble-cutout style={cutoutStyle} className="pointer-events-none box-content w-full p-7 -m-7">
+                  {assistantBubbleContent}
+                </div>
+              ) : (
+                assistantBubbleContent
+              )}
+
+              <BotBubbleReactions
+                messageId={item.id}
+                tone="assistant"
+                reactions={item.reactions}
+                onSizeChange={setReactionPillSize}
+                onToggleReaction={onToggleReaction}
+                onOpenPicker={() => setReactionOpen(true)}
               />
-            ))}
-          </div>
-        ) : null}
+            </div>
+          </Bubble>
 
-        {linkedTasks.length === 1 ? (
-          <BotTaskCard task={linkedTasks[0]} compact navigation={navigation} />
-        ) : linkedTasks.length > 1 ? (
-          <BotMergedTaskGroup tasks={linkedTasks} navigation={navigation} />
-        ) : null}
+          {item.attachments?.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {item.attachments.map((att) => (
+                <BotAttachmentChip
+                  key={att.path}
+                  attachment={att}
+                  target={resolveWorkspaceFileTarget(att.path, preferredCwds, projects, tasks)}
+                  onOpenFile={onOpenAttachmentFile}
+                />
+              ))}
+            </div>
+          ) : null}
 
-        <BotMessageActions align="start" text={item.content} timestamp={item.createdAt} />
-      </div>
+          {linkedTasks.length === 1 ? (
+            <div className="w-full max-w-xl">
+              <BotTaskCard task={linkedTasks[0]} compact navigation={navigation} />
+            </div>
+          ) : linkedTasks.length > 1 ? (
+            <div className="w-full max-w-xl">
+              <BotMergedTaskGroup tasks={linkedTasks} navigation={navigation} />
+            </div>
+          ) : null}
+
+          <BotMessageActions
+            align="start"
+            messageId={item.id}
+            text={item.content}
+            timestamp={item.createdAt}
+            reactions={item.reactions}
+            reactionOpen={reactionOpen}
+            onReactionOpenChange={setReactionOpen}
+            hasSelection={hasSelection}
+            onToggleReaction={onToggleReaction}
+            onReply={() => onReply(item)}
+          />
+        </MessageContent>
+      </Message>
     </MessageScrollerItem>
   )
 })
@@ -1115,14 +1438,152 @@ function BotAttachmentChip({
   )
 }
 
+function BotBubbleReactions({
+  messageId,
+  tone,
+  reactions,
+  onSizeChange,
+  onToggleReaction,
+  onOpenPicker
+}: {
+  messageId: string
+  tone: 'user' | 'assistant'
+  reactions: readonly BotMessageReaction[] | undefined
+  onSizeChange?: (size: { width: number; height: number } | null) => void
+  onToggleReaction: (messageId: string, emoji: BotReactionEmoji) => void
+  onOpenPicker?: () => void
+}) {
+  const t = useT()
+  const pillRef = useRef<HTMLDivElement>(null)
+  const lastSizeRef = useRef<{ width: number; height: number } | null>(null)
+  const groups = useMemo(() => {
+    if (!reactions?.length) return []
+    const map = new Map<BotReactionEmoji, { emoji: BotReactionEmoji; count: number; userReacted: boolean; botReacted: boolean }>()
+    for (const entry of reactions) {
+      const existing = map.get(entry.emoji)
+      if (existing) {
+        existing.count += 1
+        if (entry.actor === 'user') existing.userReacted = true
+        if (entry.actor === 'bot') existing.botReacted = true
+      } else {
+        map.set(entry.emoji, {
+          emoji: entry.emoji,
+          count: 1,
+          userReacted: entry.actor === 'user',
+          botReacted: entry.actor === 'bot'
+        })
+      }
+    }
+    return [...map.values()]
+  }, [reactions])
+
+  useLayoutEffect(() => {
+    if (!onSizeChange) return
+    if (groups.length === 0) {
+      if (lastSizeRef.current !== null) {
+        lastSizeRef.current = null
+        onSizeChange(null)
+      }
+      return
+    }
+    const el = pillRef.current
+    if (!el) return
+    const update = () => {
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      const prev = lastSizeRef.current
+      if (prev && prev.width === width && prev.height === height) return
+      lastSizeRef.current = { width, height }
+      onSizeChange({ width, height })
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [groups.length, reactions?.length, onSizeChange])
+
+  if (groups.length === 0) return null
+
+  const totalCount = reactions?.length ?? 0
+  const visibleGroups = groups.slice(0, MAX_INLINE_REACTION_EMOJIS)
+  const extraCount = totalCount - visibleGroups.length
+  const hasOverflowEmojis = groups.length > MAX_INLINE_REACTION_EMOJIS
+
+  return (
+    <BubbleReactions
+      ref={pillRef}
+      side="bottom"
+      align="end"
+      data-bot-reactions
+      className={cn(
+        'right-3 translate-y-[58%] gap-0.5 border-transparent bg-[image:var(--glass-popover-sheen)] text-glass-prompt-foreground shadow-glass-bubble ring-0 has-[button]:h-6.5 has-[button]:min-w-7.5 has-[button]:px-1.5 has-[button]:py-0.5 solid:bg-none solid:shadow-none solid:ring-0',
+        tone === 'assistant'
+          ? 'bg-glass-button-background solid:bg-muted solid:text-foreground'
+          : 'bg-glass-popover-background solid:bg-user-message-background solid:text-user-message-foreground'
+      )}
+    >
+      {visibleGroups.map((group) => (
+        <button
+          key={group.emoji}
+          type="button"
+          data-bot-reaction-pill={group.emoji}
+          data-user-reacted={group.userReacted ? '' : undefined}
+          data-bot-reacted={group.botReacted ? '' : undefined}
+          aria-pressed={group.userReacted}
+          aria-label={t('bot.actions.toggleReaction', { emoji: group.emoji })}
+          onClick={() => onToggleReaction(messageId, group.emoji)}
+          className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded-full text-sm leading-none transition-transform duration-150 hover:scale-115 hover:bg-foreground/8 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring focus-visible:outline-none motion-reduce:transition-none"
+        >
+          {group.emoji}
+        </button>
+      ))}
+      {extraCount > 0 ? (
+        hasOverflowEmojis && onOpenPicker ? (
+          <button
+            type="button"
+            data-bot-reaction-overflow
+            aria-label={t('bot.actions.react')}
+            onClick={onOpenPicker}
+            className="cursor-pointer rounded-full px-0.5 text-xs leading-none font-medium tabular-nums text-foreground/85 transition-colors hover:text-foreground focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring focus-visible:outline-none"
+          >
+            +{extraCount}
+          </button>
+        ) : (
+          <span
+            data-bot-reaction-count
+            className="px-0.5 text-xs leading-none font-medium tabular-nums text-foreground/85"
+          >
+            +{extraCount}
+          </span>
+        )
+      ) : null}
+    </BubbleReactions>
+  )
+}
+
 function BotMessageActions({
+  messageId,
   text,
   timestamp,
-  align
+  align,
+  reactions,
+  reactionOpen: controlledReactionOpen,
+  onReactionOpenChange,
+  hasSelection,
+  onToggleReaction,
+  onReply
 }: {
+  messageId: string
   text: string
   timestamp: number
   align: 'start' | 'end'
+  reactions?: readonly BotMessageReaction[]
+  reactionOpen?: boolean
+  onReactionOpenChange?: (open: boolean) => void
+  hasSelection: boolean
+  onToggleReaction: (messageId: string, emoji: BotReactionEmoji) => void
+  onReply: () => void
 }) {
   const t = useT()
   const locale = useSettingsStore((state) => state.locale)
@@ -1143,6 +1604,16 @@ function BotMessageActions({
   const fullTimestamp = timestampFormat.format(timestamp)
   const { copied, copy } = useCopyFeedback(text)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [uncontrolledReactionOpen, setUncontrolledReactionOpen] = useState(false)
+  const reactionOpen = controlledReactionOpen ?? uncontrolledReactionOpen
+  const setReactionOpen = onReactionOpenChange ?? setUncontrolledReactionOpen
+  const userReactionSet = useMemo(() => {
+    const set = new Set<BotReactionEmoji>()
+    for (const entry of reactions ?? []) {
+      if (entry.actor === 'user') set.add(entry.emoji)
+    }
+    return set
+  }, [reactions])
 
   async function copyContent(format: 'markdown' | 'plain' = 'markdown'): Promise<void> {
     try {
@@ -1151,6 +1622,8 @@ function BotMessageActions({
       toast.error(t('turn.messageActionFailed'), { description: failureMessage(error) })
     }
   }
+
+  const replyLabel = hasSelection ? t('bot.actions.quoteSelection') : t('bot.actions.quoteReply')
 
   const timeNode = (
     <Tooltip>
@@ -1177,14 +1650,88 @@ function BotMessageActions({
     <div
       data-bot-message-actions={align}
       className={cn(
-        '-mt-1 flex h-6 items-center gap-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 motion-reduce:transition-none',
+        'relative z-20 -mt-1 flex h-6 items-center gap-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 motion-reduce:transition-none',
         align === 'end'
           ? 'justify-end group-hover/user-message:opacity-100 group-focus-within/user-message:opacity-100'
           : 'justify-start group-hover/bot-reply:opacity-100 group-focus-within/bot-reply:opacity-100',
-        (menuOpen || copied) && 'opacity-100'
+        (menuOpen || reactionOpen || copied || hasSelection) && 'opacity-100'
       )}
     >
       {align === 'end' ? timeNode : null}
+
+      <Popover open={reactionOpen} onOpenChange={setReactionOpen}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                data-bot-react-trigger
+                aria-label={t('bot.actions.react')}
+              >
+                <SmilePlus />
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={4}>
+            {t('bot.actions.react')}
+          </TooltipContent>
+        </Tooltip>
+        <PopoverContent
+          side="top"
+          align={align}
+          sideOffset={6}
+          data-bot-reaction-picker
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          className="w-auto flex-row items-center gap-0.5 rounded-full p-1"
+        >
+          {BOT_REACTION_EMOJIS.map((emoji) => {
+            const active = userReactionSet.has(emoji)
+            return (
+              <button
+                key={emoji}
+                type="button"
+                data-bot-reaction-option={emoji}
+                aria-pressed={active}
+                aria-label={t('bot.actions.toggleReaction', { emoji })}
+                onClick={() => {
+                  onToggleReaction(messageId, emoji)
+                  setReactionOpen(false)
+                }}
+                className={cn(
+                  'flex size-7 cursor-pointer items-center justify-center rounded-full text-base leading-none transition-transform duration-150 hover:scale-115 hover:bg-accent active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring focus-visible:outline-none motion-reduce:transition-none',
+                  active && 'bg-primary/15 ring-1 ring-primary/40'
+                )}
+              >
+                {emoji}
+              </button>
+            )
+          })}
+        </PopoverContent>
+      </Popover>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-bot-reply-button
+            data-selection-active={hasSelection ? '' : undefined}
+            aria-label={replyLabel}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onReply}
+            className={cn(hasSelection && 'text-primary hover:text-primary')}
+          >
+            <Reply />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={4}>
+          {replyLabel}
+        </TooltipContent>
+      </Tooltip>
+
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -1235,14 +1782,28 @@ function BotMessageActions({
 function BotUserRow({
   item,
   rowRef,
-  onOpenAttachmentFile
+  hasSelection,
+  isHighlighted,
+  onOpenAttachmentFile,
+  onToggleReaction,
+  onReply,
+  onJumpToMessage
 }: {
   item: Extract<BotTimelineItem, { kind: 'user' }>
   rowRef: (element: HTMLDivElement | null) => void
+  hasSelection: boolean
+  isHighlighted: boolean
   onOpenAttachmentFile?: (cwd: string, relativePath: string, line?: number | null) => void
+  onToggleReaction: (messageId: string, emoji: BotReactionEmoji) => void
+  onReply: (item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>) => void
+  onJumpToMessage: (targetId: string) => void
 }) {
   const t = useT()
   const [preview, setPreview] = useState<string | null>(null)
+  const [reactionOpen, setReactionOpen] = useState(false)
+  const [reactionPillSize, setReactionPillSize] = useState<{ width: number; height: number } | null>(null)
+  const hasReactions = Boolean(item.reactions?.length)
+  const cutoutStyle = hasReactions ? buildReactionCutoutMaskStyle(reactionPillSize) : undefined
   const images = (item.images ?? []).flatMap((image, i) => {
     const src = image.data && image.mimeType ? `data:${image.mimeType};base64,${image.data}` : null
     return src ? [{ key: i, src }] : []
@@ -1273,117 +1834,227 @@ function BotUserRow({
     [projectMentions, onOpenAttachmentFile]
   )
   const hasTextBubble =
+    Boolean(item.replyTo) ||
     projectMentions.length > 0 ||
     issueMentions.length > 0 ||
     Boolean(inlineSegments?.length) ||
     legacyAttachments.length > 0 ||
     item.text.length > 0
   const copyText = legacyAttachments.length > 0 ? composePromptText(item.text, legacyAttachments) : item.text
+  const cutoutRimNode =
+    hasReactions && reactionPillSize && reactionPillSize.width > 0 ? (
+      <span
+        aria-hidden="true"
+        style={{
+          width: reactionPillSize.width + REACTION_CUTOUT_GAP * 2 + 2,
+          height: reactionPillSize.height + REACTION_CUTOUT_GAP * 2 + 2,
+          right: REACTION_RIGHT_OFFSET - REACTION_CUTOUT_GAP - 1,
+          bottom: -(REACTION_OVERHANG_RATIO * reactionPillSize.height) - REACTION_CUTOUT_GAP - 1
+        }}
+        className="pointer-events-none absolute rounded-full ring-1 ring-inset ring-glass-card-border solid:hidden"
+      />
+    ) : null
+  const userBubbleContent = hasTextBubble ? (
+    <BubbleContent className="pointer-events-auto relative flex w-full max-w-full flex-col gap-1.5 border-0 px-3.5 py-2.5">
+      {item.replyTo ? (
+        <button
+          type="button"
+          data-bot-reply-quote={item.replyTo.id}
+          aria-label={t('bot.actions.jumpToQuoted')}
+          onClick={() => onJumpToMessage(item.replyTo!.id)}
+          className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border-l-2 border-primary/70 bg-glass-button-background/70 px-2.5 py-1.5 text-left text-xs shadow-2xs ring-1 ring-glass-card-border transition-colors hover:bg-glass-button-hover-background/85 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring focus-visible:outline-none motion-reduce:transition-none solid:bg-foreground/6 solid:shadow-none solid:ring-0 solid:hover:bg-foreground/10"
+        >
+          <span className="flex items-center gap-1.5 font-medium text-foreground">
+            <span>
+              {item.replyTo.kind === 'assistant'
+                ? t('bot.composer.replyingToBot')
+                : t('bot.composer.replyingToYou')}
+            </span>
+            {item.replyTo.partial ? (
+              <span className="rounded-sm bg-primary/14 px-1 py-0.5 text-[10px] font-medium text-primary">
+                {t('bot.composer.replyingToSelection')}
+              </span>
+            ) : null}
+          </span>
+          <span className="line-clamp-2 break-words text-muted-foreground">
+            {item.replyTo.excerpt}
+          </span>
+        </button>
+      ) : null}
+      {projectMentions.length > 0 || issueMentions.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {projectMentions.map((cwd) => (
+            <span
+              key={`proj:${cwd}`}
+              className="inline-flex h-5 max-w-60 items-center gap-1 rounded-md border border-glass-button-border bg-glass-button-background bg-[image:var(--glass-button-sheen)] px-1.5 text-xs font-medium text-glass-prompt-foreground shadow-glass-button solid:border-transparent solid:bg-secondary solid:bg-none solid:text-secondary-foreground solid:shadow-none"
+            >
+              <FolderKanban className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 truncate">@{baseName(cwd)}</span>
+            </span>
+          ))}
+          {issueMentions.map((num) => (
+            <IssueMentionChip key={`issue:${num}`} number={num} className="h-5 max-w-60" />
+          ))}
+        </div>
+      ) : null}
+      {inlineSegments ? (
+        <FileMentionContext.Provider value={mentionContext}>
+          <div className="whitespace-pre-wrap break-words">
+            {inlineSegments.map((segment, index) =>
+              segment.type === 'text' ? (
+                <span key={index}>{renderTextWithIssueChips(segment.text)}</span>
+              ) : segment.type === 'file' ? (
+                <FileMentionChip key={index} path={segment.path} opensFile />
+              ) : segment.type === 'attachment' ? (
+                <PastedTextChip key={segment.attachment.id} attachment={segment.attachment} />
+              ) : (
+                <span key={index}>{segment.text}</span>
+              )
+            )}
+          </div>
+        </FileMentionContext.Provider>
+      ) : (
+        <>
+          {legacyAttachments.map((attachment) => (
+            <PastedTextPreview
+              key={attachment.id}
+              text={attachment.text}
+              byteSize={attachment.byteSize}
+              title={attachment.filename}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto w-full min-w-0 max-w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal"
+              >
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-xs font-medium">
+                    <FileText data-icon="inline-start" />
+                    <span>{attachment.filename ?? t('composer.pastedText')}</span>
+                  </span>
+                  <span className="line-clamp-3 max-h-15 block overflow-hidden whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                    {attachment.text}
+                  </span>
+                  <span className="mt-1 block text-[10px] text-muted-foreground">
+                    UTF-8 {formatPastedTextSize(attachment.byteSize)}
+                  </span>
+                </span>
+              </Button>
+            </PastedTextPreview>
+          ))}
+          {item.text ? (
+            <div className="whitespace-pre-wrap break-words">{renderTextWithIssueChips(item.text)}</div>
+          ) : null}
+        </>
+      )}
+      {cutoutRimNode}
+    </BubbleContent>
+  ) : null
 
   return (
-    <MessageScrollerItem ref={rowRef} messageId={item.id} data-bot-row-id={item.id} className={unclippedItem}>
+    <MessageScrollerItem
+      ref={rowRef}
+      messageId={item.id}
+      data-bot-row-id={item.id}
+      data-bot-highlighted={isHighlighted ? '' : undefined}
+      className={cn(
+        unclippedItem,
+        'rounded-xl transition-colors duration-300 motion-reduce:transition-none',
+        isHighlighted && 'bg-primary/6 px-2 py-1.5 ring-2 ring-primary/40'
+      )}
+    >
       <Message align="end" className="group/user-message">
         <MessageContent className="w-fit max-w-9/10 gap-1.5">
           {images.length > 0 ? (
-            <div className="flex flex-wrap justify-end gap-1.5">
-              {images.map(({ key, src }) => (
-                <Button
-                  key={key}
-                  type="button"
-                  variant="ghost"
-                  className="block h-auto rounded-md p-0 hover:bg-transparent"
-                  aria-label={t('composer.previewImage')}
-                  onClick={() => setPreview(src)}
-                >
-                  <img
-                    src={src}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-10 max-w-16 cursor-pointer rounded-md object-cover"
-                  />
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {hasTextBubble ? (
-            <Bubble align="end" data-bot-user-bubble className={userBubbleSurface}>
-              <BubbleContent
-                className={cn(
-                  'flex max-w-full flex-col gap-1.5',
-                  (Boolean(inlineSegments) || legacyAttachments.length > 0) && 'border-border'
-                )}
-              >
-                {projectMentions.length > 0 || issueMentions.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {projectMentions.map((cwd) => (
-                      <span
-                        key={`proj:${cwd}`}
-                        className="inline-flex h-5 max-w-60 items-center gap-1 rounded-md border border-glass-button-border bg-glass-button-background bg-[image:var(--glass-button-sheen)] px-1.5 text-xs font-medium text-glass-prompt-foreground shadow-glass-button solid:border-transparent solid:bg-secondary solid:bg-none solid:text-secondary-foreground solid:shadow-none"
-                      >
-                        <FolderKanban className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span className="min-w-0 truncate">@{baseName(cwd)}</span>
-                      </span>
-                    ))}
-                    {issueMentions.map((num) => (
-                      <IssueMentionChip key={`issue:${num}`} number={num} className="h-5 max-w-60" />
-                    ))}
-                  </div>
-                ) : null}
-                {inlineSegments ? (
-                  <FileMentionContext.Provider value={mentionContext}>
-                    <div className="whitespace-pre-wrap break-words">
-                      {inlineSegments.map((segment, index) =>
-                        segment.type === 'text' ? (
-                          <span key={index}>{renderTextWithIssueChips(segment.text)}</span>
-                        ) : segment.type === 'file' ? (
-                          <FileMentionChip key={index} path={segment.path} opensFile />
-                        ) : segment.type === 'attachment' ? (
-                          <PastedTextChip key={segment.attachment.id} attachment={segment.attachment} />
-                        ) : (
-                          <span key={index}>{segment.text}</span>
-                        )
-                      )}
-                    </div>
-                  </FileMentionContext.Provider>
-                ) : (
-                  <>
-                    {legacyAttachments.map((attachment) => (
-                      <PastedTextPreview
-                        key={attachment.id}
-                        text={attachment.text}
-                        byteSize={attachment.byteSize}
-                        title={attachment.filename}
-                      >
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="h-auto w-full min-w-0 max-w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal"
-                        >
-                          <span className="min-w-0">
-                            <span className="flex items-center gap-1.5 text-xs font-medium">
-                              <FileText data-icon="inline-start" />
-                              <span>{attachment.filename ?? t('composer.pastedText')}</span>
-                            </span>
-                            <span className="line-clamp-3 max-h-15 block overflow-hidden whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                              {attachment.text}
-                            </span>
-                            <span className="mt-1 block text-[10px] text-muted-foreground">
-                              UTF-8 {formatPastedTextSize(attachment.byteSize)}
-                            </span>
-                          </span>
-                        </Button>
-                      </PastedTextPreview>
-                    ))}
-                    {item.text ? (
-                      <div className="whitespace-pre-wrap break-words">{renderTextWithIssueChips(item.text)}</div>
-                    ) : null}
-                  </>
-                )}
-              </BubbleContent>
+            <Bubble
+              variant="ghost"
+              align="end"
+              className={cn('w-fit', !hasTextBubble && hasReactions && 'mb-3.5 min-w-18')}
+            >
+              <div className="flex flex-wrap justify-end gap-1.5">
+                {images.map(({ key, src }) => (
+                  <Button
+                    key={key}
+                    type="button"
+                    variant="ghost"
+                    className="block h-auto rounded-md p-0 hover:bg-transparent"
+                    aria-label={t('composer.previewImage')}
+                    onClick={() => setPreview(src)}
+                  >
+                    <img
+                      src={src}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="h-10 max-w-16 cursor-pointer rounded-md object-cover"
+                    />
+                  </Button>
+                ))}
+              </div>
+              {!hasTextBubble ? (
+                <BotBubbleReactions
+                  messageId={item.id}
+                  tone="user"
+                  reactions={item.reactions}
+                  onToggleReaction={onToggleReaction}
+                  onOpenPicker={() => setReactionOpen(true)}
+                />
+              ) : null}
             </Bubble>
           ) : null}
-          <BotMessageActions align="end" text={copyText} timestamp={item.createdAt} />
+          {hasTextBubble ? (
+            <Bubble
+              align="end"
+              data-bot-user-bubble
+              data-bot-quotable
+              className={cn(
+                userBubbleSurface,
+                '**:data-[slot=bubble-content]:rounded-2xl **:data-[slot=bubble-content]:bg-glass-popover-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble solid:**:data-[slot=bubble-content]:bg-user-message-background solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-user-message-foreground solid:**:data-[slot=bubble-content]:shadow-none',
+                hasReactions && 'mb-3.5'
+              )}
+            >
+              <div
+                data-bot-bubble-anchor
+                style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
+                className={cn(
+                  'relative w-fit max-w-full min-w-0 group-data-[align=end]/bubble:self-end',
+                  hasReactions && 'min-w-18'
+                )}
+              >
+                {hasReactions ? (
+                  <div
+                    data-bot-bubble-cutout
+                    style={cutoutStyle}
+                    className="pointer-events-none box-content w-full p-7 -m-7"
+                  >
+                    {userBubbleContent}
+                  </div>
+                ) : (
+                  userBubbleContent
+                )}
+                <BotBubbleReactions
+                  messageId={item.id}
+                  tone="user"
+                  reactions={item.reactions}
+                  onSizeChange={setReactionPillSize}
+                  onToggleReaction={onToggleReaction}
+                  onOpenPicker={() => setReactionOpen(true)}
+                />
+              </div>
+            </Bubble>
+          ) : null}
+          <BotMessageActions
+            align="end"
+            messageId={item.id}
+            text={copyText}
+            timestamp={item.createdAt}
+            reactions={item.reactions}
+            reactionOpen={reactionOpen}
+            onReactionOpenChange={setReactionOpen}
+            hasSelection={hasSelection}
+            onToggleReaction={onToggleReaction}
+            onReply={() => onReply(item)}
+          />
           <ImagePreview src={preview} onClose={() => setPreview(null)} />
         </MessageContent>
       </Message>

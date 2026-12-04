@@ -1031,4 +1031,152 @@ describe('Bot speaking timing, piggybacking, and urgency tiers', () => {
     expect(streamTransitions.some((s) => s.streaming && s.reporting === undefined)).toBe(true)
     expect(streamTransitions.at(-1)).toEqual({ streaming: false, reporting: undefined })
   })
+
+  test('emoji-only react_message satisfies user sign-offs cleanly while notice/reportable turns still require send_message', async () => {
+    const timeline: BotTimelineItem[] = []
+    const prompts: string[] = []
+    let mode: 'emoji_only' | 'silent' = 'emoji_only'
+
+    let dispatcher!: BotDispatcher
+    dispatcher = new BotDispatcher({
+      sendPrompt: async (req) => {
+        prompts.push(req.text)
+        if (mode === 'emoji_only') {
+          dispatcher.markSideEffect('react_message')
+        }
+      },
+      abortCurrent: async () => {},
+      appendTimeline: async (item) => { timeline.push(item) },
+      onStreamingChanged: () => {},
+      onUserIdle: () => {}
+    })
+
+    // 1. User closing banter: Bot reacts via react_message without send_message -> zero reprompt, zero fallback card!
+    const landed = await dispatcher.handleUserMessage({ text: '辛苦啦，我先去忙了！' })
+    expect(dispatcher.getLatestUserMessageId()).toBe(landed.id)
+    await dispatcher.waitForIdle()
+    expect(prompts).toHaveLength(1)
+    expect(timeline.filter((i) => i.kind === 'system_fallback')).toHaveLength(0)
+
+    // 2. Notice delivery turn: react_message alone is NOT enough -> triggers reprompt and delivery_fallback!
+    prompts.length = 0
+    const outcome = await dispatcher.deliverNotices([
+      {
+        noticeId: 'n-emoji-insufficient',
+        kind: 'task_completed',
+        taskId: 't-1',
+        runId: 'r-1',
+        projectCwd: '/repo/pig',
+        summary: 'Tests green',
+        createdAt: 100,
+        state: 'delivering'
+      }
+    ])
+    expect(prompts).toHaveLength(2)
+    expect(outcome.state).toBe('fallback')
+    expect(timeline.some((i) => i.kind === 'system_fallback' && i.reason === 'delivery_fallback')).toBe(true)
+
+    // 3. Piggybacked reportable task notice on a user turn also requires send_message (not just react_message).
+    const piggyPrompts: string[] = []
+    let piggyCall = 0
+    let piggyD!: BotDispatcher
+    piggyD = new BotDispatcher({
+      sendPrompt: async (req) => {
+        piggyPrompts.push(req.text)
+        piggyCall++
+        if (piggyCall === 1) {
+          piggyD.markSideEffect('react_message')
+        } else {
+          piggyD.markSideEffect('send_message')
+        }
+      },
+      abortCurrent: async () => {},
+      appendTimeline: async () => {},
+      onStreamingChanged: () => {},
+      onUserIdle: () => {},
+      claimPendingNotices: async () =>
+        piggyCall === 0
+          ? [{
+              noticeId: 'n-piggy-req',
+              kind: 'task_completed',
+              taskId: 't-piggy',
+              runId: 'r-piggy',
+              projectCwd: '/repo/pig',
+              summary: 'Done',
+              createdAt: 200,
+              state: 'delivering'
+            }]
+          : []
+    })
+    await piggyD.handleUserMessage({ text: '好嘞' })
+    await piggyD.waitForIdle()
+    expect(piggyPrompts).toHaveLength(2)
+  })
+
+  test('folds pending user reactions silently into next turn reminder and inherits project focus from replyTo quotes', async () => {
+    const timeline: BotTimelineItem[] = []
+    const prompts: string[] = []
+
+    let dispatcher!: BotDispatcher
+    dispatcher = new BotDispatcher({
+      sendPrompt: async (req) => {
+        prompts.push(req.text)
+        dispatcher.markSideEffect('send_message')
+      },
+      abortCurrent: async () => {},
+      appendTimeline: async (item) => { timeline.push(item) },
+      onStreamingChanged: () => {},
+      onUserIdle: () => {}
+    })
+
+    // User clicks ❤️ on a-1, clicks 😂 on a-2, then toggles 😂 OFF before speaking -> zero immediate LLM prompts!
+    dispatcher.recordUserReaction({
+      messageId: 'a-1',
+      targetKind: 'assistant',
+      emoji: '❤️',
+      excerpt: '批量渲染分片已经改好啦',
+      active: true
+    })
+    dispatcher.recordUserReaction({
+      messageId: 'a-2',
+      targetKind: 'assistant',
+      emoji: '😂',
+      excerpt: '乌龟网速',
+      active: true
+    })
+    dispatcher.recordUserReaction({
+      messageId: 'a-2',
+      targetKind: 'assistant',
+      emoji: '😂',
+      excerpt: '乌龟网速',
+      active: false
+    })
+    expect(prompts).toHaveLength(0)
+
+    // User sends a partial-selection quote reply referencing a delivery message from `/repo/lumina` without typing @lumina
+    const userItem = await dispatcher.handleUserMessage({
+      text: '顺手把这里的单测框架也搭起来吧',
+      replyTo: {
+        id: 'a-1',
+        kind: 'assistant',
+        excerpt: 'frontend/package.json 里连测试脚本都没有',
+        partial: true,
+        taskIds: ['task-lumina-1'],
+        projectCwds: ['/repo/lumina']
+      }
+    })
+    await dispatcher.waitForIdle()
+
+    expect(userItem.kind === 'user' && userItem.replyTo?.partial).toBe(true)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('[Replying to your earlier message (selected excerpt) [related taskIds: task-lumina-1] [related projects: /repo/lumina]: "frontend/package.json 里连测试脚本都没有"]')
+    expect(prompts[0]).toContain('reacted ❤️ to your message "批量渲染分片已经改好啦"')
+    expect(prompts[0]).not.toContain('😂')
+
+    // Subsequent unmentioned deictic follow-up automatically resolves to `/repo/lumina` inherited from the quote!
+    await dispatcher.handleUserMessage({ text: '再看看这个项目的 tsconfig' })
+    await dispatcher.waitForIdle()
+    expect(prompts[1]).toContain('Most recently discussed project is /repo/lumina')
+    expect(prompts[1]).not.toContain('reacted ❤️')
+  })
 })

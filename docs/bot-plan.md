@@ -26,7 +26,8 @@ $PIG_DIR/bot/
 ├── state.json            # 0600，Bot 主会话引用、独立模型/思考偏好、归档记录与上次所在视图 lastSurface（原子写入）
 ├── sessions/             # Bot 主会话持久化 JSONL（与 state.sessionId 严格绑定，重启续接上下文与权限）
 ├── tasks.json            # 0600，BotTask 与 BotRun 账本（原子写入，含 schema version）
-├── timeline.jsonl        # 0600，Bot 页面用户可见单时间线记录
+├── timeline.jsonl        # 0600，Bot 页面用户可见单时间线记录（含用户 replyTo 引用元数据）
+├── reactions.json        # 0600，按消息 ID 索引的双向精选 Emoji 回应记录（原子写入，避免重写 timeline.jsonl 并保持分页索引稳定）
 └── notices.jsonl         # 0600，待投递 / 已投递给 Bot 主会话的宿主 Notice 队列
 ```
 
@@ -125,7 +126,8 @@ Bot 主会话复用 `createSessionRuntime`（不另造 Agent 循环），运行�
        - `type: 'text'`：`content`（Markdown 正文，Bot 第一人称口吻）
        - `type: 'delivery'`：`content` + `taskIds`（绑定真实宿主任务/worktree/diff 跳转卡片，由宿主校验 `taskId` 存在且归属当前 Bot，防止幻觉引用）
        - `type: 'attachment'`：本地文件路径列表（宿主校验路径合法与可读，独立文件卡片渲染，不混入正文）
-   - 每次 `send_message` 调用经校验后持久化为 Bot 聊天时间线的结构化消息记录（可独立于内部推理日志投影，确保刷新/重启后 Bot 页只呈现真实发出的气泡、真实审批卡与必要的系统兜底卡）。
+   - 每次 `send_message` 调用经校验后持久化为 Bot 聊天时间线的结构化消息记录（可独立于内部推理日志投影，确保刷新/重启后 Bot 页只呈现真实发出的气泡、真实审批卡与必要的系统兜底卡）；支持可选 `reactToUser` 在同一轮零额外工具往返地给用户最新消息贴一枚精选 Emoji 回应，另提供轻量 `react_message` 工具允许在寒暄收尾或简短致谢场景下仅贴表情自然结轮（不触发零发言补调与兜底卡，但后台任务汇报轮及捎带可汇报任务结果时仍强制要求 `send_message`）。
+   - 用户对气泡点击精选 Emoji 回应时仅原子更新 `reactions.json` 并广播 `reaction_updated`，**不立即唤醒 LLM**，而是在下一轮用户消息进入时将最新表情反馈静默合流进 `<system_reminder>`（发送前取消的表情自动抵消）；用户引用某条消息或局部选中文本（`replyTo`）回复时，自动前置 `[Replying to ...]` 上下文并在未显式 `@项目` 时继承被引用消息关联的 `projectCwds` 焦点。
    - **三层防漏与兜底（参考 Grok Bot）**：
      1. **事前防漏**：`send_message` 工具通过 `promptSnippet` / `promptGuidelines` 在 `<tools>` 与 `<rules>` 中声明“仅有 `send_message` 发送的内容对用户可见”，同时 Bot 扩展在 `context_with_system` 中将最后一条用户输入后的 `persona-mood` 动态收口为唯一一条融合了实时心情（若有 `SOUL.md`）与 `send_message` / `bot_start_task` 约束的 `[Style reminder: ...]`（不污染持久化的用户消息 JSONL）。
      2. **事中纠偏**：若一整轮彻底结束（不再调用任何工具）时 `send_message` 调用次数为 `0`（模型忘了调工具或只在内部写了文本），宿主立刻注入一次内部纠偏提醒（*"make a real `send_message` tool call, not plain text"*），**最多补调 1 次**，严防死循环。

@@ -11,9 +11,12 @@ import {
   type BotActivityPhase,
   type BotEvent,
   type BotImageAttachment,
+  type BotMessageReaction,
   type BotMirroredApproval,
   type BotPeekMessage,
   type BotPreferencesPatch,
+  type BotReactionEmoji,
+  type BotReplyReference,
   type BotSnapshot,
   type BotState,
   type BotStreamingReply,
@@ -21,6 +24,7 @@ import {
   type BotTextAttachment,
   type BotTimelineItem
 } from '../../../shared/bot'
+import type { FileMention } from '../../../shared/file-mentions'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import { elementCenterOrigin, requestBotRadialReveal } from '../lib/radial-reveal'
@@ -77,6 +81,8 @@ export interface BotStoreState {
   draftProjectMentions: string[]
   draftIssueMentions: number[]
   draftRevision: number
+  replyTarget: BotReplyReference | null
+  replyFocusSeq: number
 
   init: (options?: { restoreSurface?: boolean }) => Promise<void>
   loadOlderTimeline: () => Promise<void>
@@ -92,14 +98,19 @@ export interface BotStoreState {
   setDraftProjectMentions: (cwds: string[]) => void
   setDraftIssueMentions: (numbers: number[]) => void
   addDraftIssueMention: (number: number) => void
+  setReplyTarget: (target: BotReplyReference | null) => void
+  clearReplyTarget: () => void
 
   sendMessage: (input: {
     text: string
     images?: BotImageAttachment[]
     textAttachments?: BotTextAttachment[]
+    fileMentions?: FileMention[]
     projectMentions?: string[]
     issueMentions?: number[]
+    replyTo?: BotReplyReference
   }) => Promise<void>
+  toggleReaction: (messageId: string, emoji: BotReactionEmoji) => Promise<void>
   retryLastMessage: () => Promise<void>
   abortCurrentTurn: () => Promise<void>
   setPermissionMode: (mode: PermissionMode) => Promise<void>
@@ -130,6 +141,26 @@ export function getBotOrbAnchor(): HTMLElement | null {
 function upsertTimeline(list: BotTimelineItem[], item: BotTimelineItem): BotTimelineItem[] {
   if (list.some((existing) => existing.id === item.id)) return list
   return [...list, item]
+}
+
+function setItemReactions(
+  list: BotTimelineItem[],
+  messageId: string,
+  reactions: BotMessageReaction[]
+): BotTimelineItem[] {
+  const idx = list.findIndex((item) => item.id === messageId)
+  if (idx === -1) return list
+  const target = list[idx]
+  if (target.kind !== 'user' && target.kind !== 'assistant') return list
+  const next = list.slice()
+  if (reactions.length > 0) {
+    next[idx] = { ...target, reactions }
+  } else {
+    const clone = { ...target }
+    delete clone.reactions
+    next[idx] = clone
+  }
+  return next
 }
 
 function upsertTask(list: BotTask[], task: BotTask): BotTask[] {
@@ -168,6 +199,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   draftProjectMentions: [],
   draftIssueMentions: [],
   draftRevision: 0,
+  replyTarget: null,
+  replyFocusSeq: 0,
 
   init: async (options) => {
     if (get().loaded) return
@@ -276,7 +309,12 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
             loadOlderTimelineError: null,
             streamingReply: null,
             reportingTaskIds: [],
-            activityPhase: 'waiting'
+            activityPhase: 'waiting',
+            replyTarget: null
+          }
+        case 'reaction_updated':
+          return {
+            timeline: setItemReactions(prev.timeline, event.messageId, event.reactions)
           }
         case 'streaming_changed':
           return {
@@ -389,6 +427,11 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
       : [...prev.draftIssueMentions, number],
     draftRevision: prev.draftRevision + 1
   })),
+  setReplyTarget: (replyTarget) => set((prev) => ({
+    replyTarget,
+    replyFocusSeq: replyTarget ? prev.replyFocusSeq + 1 : prev.replyFocusSeq
+  })),
+  clearReplyTarget: () => set({ replyTarget: null }),
 
   sendMessage: async (input) => {
     try {
@@ -399,6 +442,32 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
       }))
     } catch (error) {
       set({ error: failureMessage(error) })
+      throw error
+    }
+  },
+
+  toggleReaction: async (messageId, emoji) => {
+    const target = get().timeline.find((item) => item.id === messageId)
+    if (!target || (target.kind !== 'user' && target.kind !== 'assistant')) return
+    const previousReactions = target.reactions ?? []
+    const hasExisting = previousReactions.some((entry) => entry.actor === 'user' && entry.emoji === emoji)
+    const optimistic: BotMessageReaction[] = hasExisting
+      ? previousReactions.filter((entry) => !(entry.actor === 'user' && entry.emoji === emoji))
+      : [...previousReactions, { emoji, actor: 'user', createdAt: Date.now() }]
+    set((prev) => ({
+      timeline: setItemReactions(prev.timeline, messageId, optimistic)
+    }))
+    try {
+      const confirmed = await api.bot.toggleReaction(messageId, emoji)
+      set((prev) => ({
+        timeline: setItemReactions(prev.timeline, messageId, confirmed),
+        error: null
+      }))
+    } catch (error) {
+      set((prev) => ({
+        timeline: setItemReactions(prev.timeline, messageId, previousReactions),
+        error: failureMessage(error)
+      }))
       throw error
     }
   },

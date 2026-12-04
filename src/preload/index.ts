@@ -57,6 +57,7 @@ const api: SessionApi = {
     setComposerActivity: (activity) => ipcRenderer.invoke('bot:composer-activity', activity),
     updatePreferences: (patch) => ipcRenderer.invoke('bot:update-preferences', patch),
     sendMessage: (input) => ipcRenderer.invoke('bot:send', input),
+    toggleReaction: (messageId, emoji) => ipcRenderer.invoke('bot:toggle-reaction', messageId, emoji),
     retryLastMessage: () => ipcRenderer.invoke('bot:retry-last'),
     abortCurrentTurn: () => ipcRenderer.invoke('bot:abort'),
     setPermissionMode: (mode) => ipcRenderer.invoke('bot:set-permission', mode),

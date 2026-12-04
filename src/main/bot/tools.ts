@@ -9,7 +9,13 @@ import { defineTool, type ExtensionAPI, type ExtensionContext } from '@earendil-
 import { THINKING_LEVELS } from '../../shared/api'
 import type { PermissionMode } from '../../shared/permissions'
 import { restrictPermissionMode } from '../permissions/mode'
-import type { BotDelegateTaskInput, BotTask, BotTimelineItem } from '../../shared/bot'
+import {
+  BOT_REACTION_EMOJIS,
+  type BotDelegateTaskInput,
+  type BotReactionEmoji,
+  type BotTask,
+  type BotTimelineItem
+} from '../../shared/bot'
 import { BOT_SYSTEM_PROMPT, buildBotStyleReminder } from './prompt'
 import { resolveBotAttachments, stripHiddenBotTags } from './projection'
 import type { BotTaskManager } from './task-manager'
@@ -19,7 +25,7 @@ const PERSONA_MOOD_RE = /^\[Style reminder: Let your SOUL set the tone, and let 
 export const SEND_MESSAGE_PROMPT_SNIPPET =
   'Send a visible message to the user (the ONLY user-visible output channel in this session)'
 export const SEND_MESSAGE_PROMPT_GUIDELINES = [
-  'Plain assistant text is private internal reasoning and is NEVER visible to the user; only content sent with `send_message` can be seen by the user.'
+  'Plain assistant text is private internal reasoning and is NEVER visible to the user; only content sent with `send_message` can be seen by the user (plus optional emoji tapbacks via `react_message` on brief closing sign-offs).'
 ]
 
 export const BOT_MAIN_DISABLED_TOOLS = {
@@ -59,6 +65,10 @@ export interface BotToolsHost {
   confirmAction: (title: string, message: string, ctx?: ExtensionContext, signal?: AbortSignal) => Promise<boolean>
   consumeStreamingReplyId?: (toolCallId: string) => string | undefined
   onSendMessage: (item: Extract<BotTimelineItem, { kind: 'assistant' }>) => Promise<void>
+  onReactMessage?: (input: {
+    emoji: BotReactionEmoji
+    messageId?: string
+  }) => Promise<{ messageId: string; emoji: BotReactionEmoji } | null>
   onSideEffect: (toolName: string) => void
   onProjectTouched?: (projectCwd: string) => void
   onTaskDelegated?: (taskId: string, issueNumbers?: number[]) => void
@@ -71,7 +81,18 @@ const sendMessageSchema = obj({
     description: 'Visible reply written strictly in your SOUL’s character, mood, catchphrases, and form of address for the user — even right after technical tool calls like bot_start_task, never slip into a dry engineer/assistant status-report voice.'
   }),
   taskIds: opt(arr(str({ minLength: 1 }))),
-  attachments: opt(arr(str({ minLength: 1 })))
+  attachments: opt(arr(str({ minLength: 1 }))),
+  reactToUser: opt(oneOf(BOT_REACTION_EMOJIS, {
+    description: 'Optional Tapback emoji reaction placed on the user’s latest message alongside this reply. Keep sparse (~10-20% of turns) for warm, celebratory, or playful moments.'
+  }))
+})
+
+const reactMessageSchema = obj({
+  emoji: oneOf(BOT_REACTION_EMOJIS),
+  messageId: opt(str({
+    minLength: 1,
+    description: 'Optional timeline message ID to react to; omit to react to the user’s latest message.'
+  }))
 })
 
 const newProjectSchema = obj({
@@ -260,8 +281,26 @@ export function createBotExtension(host: BotToolsHost) {
           createdAt: Date.now()
         }
         host.onSideEffect('send_message')
+        if (params.reactToUser && host.onReactMessage) {
+          await host.onReactMessage({ emoji: params.reactToUser })
+        }
         await host.onSendMessage(item)
         return jsonResult({ ok: true, messageId: item.id })
+      }
+    }))
+
+    pi.registerTool(defineTool({
+      name: 'react_message',
+      label: 'React to message with emoji',
+      description: 'Place a Tapback emoji reaction on a message (defaults to the user’s latest message when messageId is omitted). For brief closing banter or acknowledgments where a verbal bubble would feel redundant (e.g. "thanks, ttyl!", "got it"), you may call react_message alone to conclude your turn naturally without calling send_message. NEVER use react_message alone when the user asked a question, requested project work, or expects information.',
+      parameters: reactMessageSchema,
+      async execute(_id, rawParams) {
+        const params = assertValid(reactMessageSchema, rawParams, 'react_message')
+        if (!host.onReactMessage) throw new Error('Message reactions are unavailable in this session')
+        const reacted = await host.onReactMessage({ emoji: params.emoji, messageId: params.messageId })
+        if (!reacted) throw new Error('Target message not found for react_message')
+        host.onSideEffect('react_message')
+        return jsonResult({ ok: true, ...reacted })
       }
     }))
 

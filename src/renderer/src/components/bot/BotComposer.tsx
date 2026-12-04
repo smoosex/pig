@@ -8,7 +8,7 @@
  */
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, type Editor } from '@tiptap/react'
-import { ArrowUp, AtSign, Eye, FolderKanban, ShieldCheck, ShieldOff, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, AtSign, Eye, FolderKanban, Reply, ShieldCheck, ShieldOff, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ThinkingLevel } from '../../../../shared/api'
 import { fileMentionText } from '../../../../shared/file-mentions'
@@ -161,6 +161,10 @@ export const BotComposer = memo(function BotComposer({
   const setProjectMentions = useBotStore((s) => s.setDraftProjectMentions)
   const issueMentions = useBotStore((s) => s.draftIssueMentions)
   const setIssueMentions = useBotStore((s) => s.setDraftIssueMentions)
+  const replyTarget = useBotStore((s) => s.replyTarget)
+  const replyFocusSeq = useBotStore((s) => s.replyFocusSeq)
+  const setReplyTarget = useBotStore((s) => s.setReplyTarget)
+  const clearReplyTarget = useBotStore((s) => s.clearReplyTarget)
   const streaming = useBotStore((s) => s.streaming)
   const controls = useBotStore((s) => s.controls)
   const permissionMode = useBotStore((s) => s.permissionMode)
@@ -333,6 +337,12 @@ export const BotComposer = memo(function BotComposer({
     }
   }, [autoFocus, isActive, editor])
 
+  useEffect(() => {
+    if (replyFocusSeq > 0 && isActive && editor && !editor.isDestroyed) {
+      editor.commands.focus('end')
+    }
+  }, [replyFocusSeq, isActive, editor])
+
   const submit = useCallback(async () => {
     if (!editor || sending) return
     const serialized = document.getDraft()
@@ -352,6 +362,7 @@ export const BotComposer = memo(function BotComposer({
     const imagePayload = savedImages.map(({ mimeType, data }) => ({ mimeType, data }))
     const currentProjects = projectMentions
     const currentIssues = issueMentions
+    const currentReply = replyTarget
 
     document.clear()
     attachments.clear()
@@ -359,6 +370,7 @@ export const BotComposer = memo(function BotComposer({
     setStoreDraft('')
     setProjectMentions([])
     setIssueMentions([])
+    clearReplyTarget()
     const clearedRevision = useBotStore.getState().draftRevision
     setPicker(null)
     setSending(true)
@@ -370,7 +382,8 @@ export const BotComposer = memo(function BotComposer({
         ...(prompt.attachments.length ? { textAttachments: prompt.attachments } : {}),
         ...(prompt.mentions.length ? { fileMentions: prompt.mentions } : {}),
         ...(currentProjects.length ? { projectMentions: currentProjects } : {}),
-        ...(currentIssues.length ? { issueMentions: currentIssues } : {})
+        ...(currentIssues.length ? { issueMentions: currentIssues } : {}),
+        ...(currentReply ? { replyTo: currentReply } : {})
       })
     } catch (error) {
       if (
@@ -385,6 +398,9 @@ export const BotComposer = memo(function BotComposer({
         setStoreDraft(serialized.text)
         setProjectMentions(currentProjects)
         setIssueMentions(currentIssues)
+        if (currentReply && !useBotStore.getState().replyTarget) {
+          setReplyTarget(currentReply)
+        }
       }
       toast.error(failureMessage(error))
     } finally {
@@ -400,10 +416,13 @@ export const BotComposer = memo(function BotComposer({
     attachments,
     projectMentions,
     issueMentions,
+    replyTarget,
     sendMessage,
     setStoreDraft,
     setProjectMentions,
-    setIssueMentions
+    setIssueMentions,
+    setReplyTarget,
+    clearReplyTarget
   ])
 
   function selectChoice(choice: BotMentionChoice) {
@@ -435,6 +454,12 @@ export const BotComposer = memo(function BotComposer({
       event.preventDefault()
       event.stopPropagation()
       setPicker(null)
+      return true
+    }
+    if (!picker && replyTarget && event.key === 'Escape' && !draft.text.trim()) {
+      event.preventDefault()
+      event.stopPropagation()
+      clearReplyTarget()
       return true
     }
     if (mentionOpen) {
@@ -548,6 +573,45 @@ export const BotComposer = memo(function BotComposer({
 
   const editorBody = (
     <>
+      {replyTarget ? (
+        <div
+          data-bot-composer-reply={replyTarget.id}
+          className="mx-3 mt-2.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-glass-button-background/65 px-2.5 py-1.5 text-xs ring-1 ring-glass-card-border solid:bg-foreground/5 solid:ring-0"
+        >
+          <Reply className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="shrink-0 font-medium text-foreground">
+              {replyTarget.kind === 'assistant'
+                ? t('bot.composer.replyingToBot')
+                : t('bot.composer.replyingToYou')}
+            </span>
+            {replyTarget.partial ? (
+              <span
+                data-bot-composer-reply-partial
+                className="shrink-0 rounded-sm bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary"
+              >
+                {t('bot.composer.replyingToSelection')}
+              </span>
+            ) : null}
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {replyTarget.excerpt}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-bot-composer-reply-clear
+            aria-label={t('bot.composer.clearReply')}
+            onClick={() => {
+              clearReplyTarget()
+              editor?.commands.focus()
+            }}
+            className="shrink-0 rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground motion-reduce:transition-none"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      ) : null}
+
       {projectMentions.length > 0 || issueMentions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1 px-3.5 pt-3">
           {projectMentions.map((cwd) => {

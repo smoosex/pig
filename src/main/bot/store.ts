@@ -9,6 +9,8 @@ import { isThinkingLevel } from '../../shared/api'
 import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
+  isBotReactionEmoji,
+  type BotMessageReaction,
   type BotState,
   type BotSurface,
   type BotTask,
@@ -22,18 +24,26 @@ interface TasksFile {
   tasks: BotTask[]
 }
 
+interface ReactionsFile {
+  version: 1
+  reactions: Record<string, BotMessageReaction[]>
+}
+
 export class BotStore {
   private lock: Promise<unknown> = Promise.resolve()
   private readonly statePath: string
   private readonly tasksPath: string
   private readonly timelinePath: string
+  private readonly reactionsPath: string
   private readonly noticesPath: string
   private timelineCache: BotTimelineItem[] | null = null
+  private reactionsCache: Record<string, BotMessageReaction[]> | null = null
 
   constructor(readonly dir: string) {
     this.statePath = join(dir, 'state.json')
     this.tasksPath = join(dir, 'tasks.json')
     this.timelinePath = join(dir, 'timeline.jsonl')
+    this.reactionsPath = join(dir, 'reactions.json')
     this.noticesPath = join(dir, 'notices.jsonl')
   }
 
@@ -206,8 +216,8 @@ export class BotStore {
     return recovered
   }
 
-  async readTimeline(): Promise<BotTimelineItem[]> {
-    if (this.timelineCache !== null) return this.timelineCache.slice()
+  private async readRawTimeline(): Promise<BotTimelineItem[]> {
+    if (this.timelineCache !== null) return this.timelineCache
     try {
       const content = await readFile(this.timelinePath, 'utf8')
       const items: BotTimelineItem[] = []
@@ -217,14 +227,87 @@ export class BotStore {
         items.push(JSON.parse(trimmed) as BotTimelineItem)
       }
       this.timelineCache = items
-      return items.slice()
+      return items
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         this.timelineCache = []
-        return []
+        return this.timelineCache
       }
       throw error
     }
+  }
+
+  private async readReactionsMap(): Promise<Record<string, BotMessageReaction[]>> {
+    if (this.reactionsCache !== null) return this.reactionsCache
+    try {
+      const raw = JSON.parse(await readFile(this.reactionsPath, 'utf8')) as Partial<ReactionsFile>
+      if (
+        !raw ||
+        typeof raw !== 'object' ||
+        Array.isArray(raw) ||
+        raw.version !== 1 ||
+        !raw.reactions ||
+        typeof raw.reactions !== 'object' ||
+        Array.isArray(raw.reactions)
+      ) {
+        throw new Error('Invalid bot reactions.json')
+      }
+      const normalized: Record<string, BotMessageReaction[]> = {}
+      for (const [messageId, entries] of Object.entries(raw.reactions)) {
+        if (!messageId.trim() || !Array.isArray(entries)) {
+          throw new Error('Invalid bot reactions.json')
+        }
+        const validated: BotMessageReaction[] = []
+        for (const entry of entries) {
+          if (
+            !entry ||
+            typeof entry !== 'object' ||
+            !isBotReactionEmoji(entry.emoji) ||
+            (entry.actor !== 'user' && entry.actor !== 'bot') ||
+            typeof entry.createdAt !== 'number' ||
+            !Number.isFinite(entry.createdAt)
+          ) {
+            throw new Error('Invalid bot reactions.json')
+          }
+          validated.push({ emoji: entry.emoji, actor: entry.actor, createdAt: entry.createdAt })
+        }
+        if (validated.length > 0) {
+          normalized[messageId] = validated
+        }
+      }
+      this.reactionsCache = normalized
+      return normalized
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.reactionsCache = {}
+        return this.reactionsCache
+      }
+      throw error
+    }
+  }
+
+  private attachReactions(
+    items: readonly BotTimelineItem[],
+    reactionsMap: Record<string, BotMessageReaction[]>
+  ): BotTimelineItem[] {
+    return items.map((item) => {
+      if (item.kind !== 'user' && item.kind !== 'assistant') return item
+      const reactions = reactionsMap[item.id]
+      if (reactions?.length) {
+        return { ...item, reactions: reactions.map((entry) => ({ ...entry })) }
+      }
+      if ('reactions' in item && item.reactions !== undefined) {
+        const clone = { ...item }
+        delete clone.reactions
+        return clone
+      }
+      return item
+    })
+  }
+
+  async readTimeline(): Promise<BotTimelineItem[]> {
+    const [raw, reactionsMap] = await Promise.all([this.readRawTimeline(), this.readReactionsMap()])
+    return this.attachReactions(raw, reactionsMap)
   }
 
   async readTimelinePage(options?: { before?: number; limit?: number }): Promise<BotTimelinePage> {
@@ -245,9 +328,53 @@ export class BotStore {
   async appendTimelineItem(item: BotTimelineItem): Promise<void> {
     await this.serialize(async () => {
       await this.ensureDir()
-      await appendFile(this.timelinePath, `${JSON.stringify(item)}\n`, { encoding: 'utf8', mode: 0o600 })
+      let persisted = item
+      if ((persisted.kind === 'user' || persisted.kind === 'assistant') && 'reactions' in persisted) {
+        const clone = { ...persisted }
+        delete clone.reactions
+        persisted = clone
+      }
+      await appendFile(this.timelinePath, `${JSON.stringify(persisted)}\n`, { encoding: 'utf8', mode: 0o600 })
       await chmod(this.timelinePath, 0o600).catch(() => {})
-      if (this.timelineCache !== null) this.timelineCache.push(item)
+      if (this.timelineCache !== null) this.timelineCache.push(persisted)
+    })
+  }
+
+  async mutateMessageReactions(
+    messageId: string,
+    mutate: (
+      current: BotMessageReaction[],
+      item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>
+    ) => BotMessageReaction[]
+  ): Promise<{
+    item: Extract<BotTimelineItem, { kind: 'user' | 'assistant' }>
+    reactions: BotMessageReaction[]
+  }> {
+    return this.serialize(async () => {
+      const [rawTimeline, currentMap] = await Promise.all([
+        this.readRawTimeline(),
+        this.readReactionsMap()
+      ])
+      const target = rawTimeline.find((entry) => entry.id === messageId)
+      if (!target || (target.kind !== 'user' && target.kind !== 'assistant')) {
+        throw new Error(`Bot timeline message not found: ${messageId}`)
+      }
+      const current = currentMap[messageId] ?? []
+      const next = mutate(structuredClone(current), target)
+      const nextMap = structuredClone(currentMap)
+      if (next.length > 0) {
+        nextMap[messageId] = next
+      } else {
+        delete nextMap[messageId]
+      }
+      await this.ensureDir()
+      const payload: ReactionsFile = { version: 1, reactions: nextMap }
+      await writeFileAtomic(this.reactionsPath, `${JSON.stringify(payload, null, 2)}\n`)
+      this.reactionsCache = nextMap
+      return {
+        item: target,
+        reactions: structuredClone(next)
+      }
     })
   }
 }

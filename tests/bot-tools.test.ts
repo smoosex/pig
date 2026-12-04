@@ -23,6 +23,7 @@ function harness(opts: {
   const tools = new Map<string, { execute: Function; promptSnippet?: string; promptGuidelines?: string[] }>()
   const hooks = new Map<string, Function[]>()
   const sent: Array<Extract<BotTimelineItem, { kind: 'assistant' }>> = []
+  const reacted: Array<{ emoji: string; messageId?: string }> = []
   const sideEffects: string[] = []
   const permissionsChanged = new Set<() => void>()
   const confirms: Array<{ title: string; message: string }> = []
@@ -77,6 +78,10 @@ function harness(opts: {
       return opts.confirm ? opts.confirm(signal) : opts.confirmResult ?? true
     },
     onSendMessage: async (item) => { sent.push(item) },
+    onReactMessage: async (input) => {
+      reacted.push(input)
+      return { messageId: input.messageId ?? 'latest-user-1', emoji: input.emoji }
+    },
     onSideEffect: (name) => { sideEffects.push(name) }
   }
 
@@ -101,6 +106,7 @@ function harness(opts: {
     cleanedTasks,
     delegatedInputs,
     requestedMoves,
+    reacted,
     getActiveTools: () => [...activeTools],
     setMode: (next: PermissionMode, notify = true) => {
       mode = next
@@ -446,5 +452,36 @@ describe('Bot extension tools and §5.5 permission matrix', () => {
       projectCwd: '/repo/pig', title: 'Normal edit', intent: 'Use worktree by default', mode: 'write'
     })
     expect(h.delegatedInputs[2]?.inPlace).toBeUndefined()
+  })
+
+  test('send_message.reactToUser and standalone react_message enforce curated emoji set and side effects', async () => {
+    const h = harness({})
+    const sendTool = h.tools.get('send_message')!
+    const reactTool = h.tools.get('react_message')!
+    expect(reactTool).toBeDefined()
+
+    await sendTool.execute('sm-react', {
+      type: 'text',
+      content: '太棒啦！我马上跟进！',
+      reactToUser: '🎉'
+    })
+    expect(h.reacted).toEqual([{ emoji: '🎉' }])
+    expect(h.sent).toHaveLength(1)
+
+    const reactRes = await reactTool.execute('rm-1', { emoji: '🫡' })
+    expect(JSON.parse(reactRes.content[0].text)).toEqual({
+      ok: true,
+      messageId: 'latest-user-1',
+      emoji: '🫡'
+    })
+    expect(h.reacted).toEqual([{ emoji: '🎉' }, { emoji: '🫡', messageId: undefined }])
+    expect(h.sideEffects).toContain('react_message')
+
+    await expect(reactTool.execute('rm-bad', { emoji: '🦄' })).rejects.toThrow(/Invalid arguments/)
+    await expect(sendTool.execute('sm-bad', {
+      type: 'text',
+      content: 'hi',
+      reactToUser: '🦄'
+    })).rejects.toThrow(/Invalid arguments/)
   })
 })

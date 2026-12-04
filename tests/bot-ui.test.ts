@@ -946,14 +946,15 @@ async function fixture() {
   assert.equal(
     pageHost.querySelectorAll('[data-bot-assistant-header]').length,
     3,
-    'renders avatar above every assistant message so consecutive frameless replies stay visually distinct'
+    'renders avatar alongside every assistant Bubble'
   )
   for (const bubbleEl of assistantBubbles) {
-    assert.ok(bubbleEl.classList.contains('w-full'), 'assistant reply stretches full column width beneath avatar')
-    assert.ok(bubbleEl.parentElement?.classList.contains('flex-col'), 'stacks avatar above assistant reply instead of left-indenting')
+    assert.equal(bubbleEl.dataset.slot, 'bubble', 'assistant reply uses shadcn Bubble component')
+    assert.equal(bubbleEl.dataset.variant, 'muted', 'assistant Bubble uses muted variant')
+    assert.ok(bubbleEl.classList.contains('w-fit'), 'assistant Bubble hugs content width cleanly')
     const bodyEl = bubbleEl.querySelector<HTMLElement>('[data-bot-assistant-body]')!
-    assert.ok(bodyEl, 'renders frameless assistant Markdown body')
-    assert.equal(bodyEl.className.includes('border-glass-card-border'), false, 'omits heavy outer card border around assistant text')
+    assert.ok(bodyEl, 'renders assistant Markdown body inside BubbleContent')
+    assert.equal(bodyEl.dataset.slot, 'bubble-content')
   }
 
   // Message hover toolbars expose copy + timestamp on both user and assistant messages.
@@ -1748,6 +1749,9 @@ async function botWindowFixture(): Promise<void> {
   )
   const pageRequests: Array<{ before: number; limit?: number }> = []
   let deferNextPage: ((page: import('../src/shared/bot').BotTimelinePage) => void) | null = null
+  const reactionCalls: Array<{ messageId: string; emoji: string }> = []
+  let failNextReaction = false
+  const windowSends: Array<Parameters<import('../src/shared/bot').BotApi['sendMessage']>[0]> = []
 
   Object.assign(window, {
     api: {
@@ -1803,7 +1807,27 @@ async function botWindowFixture(): Promise<void> {
         },
         onEvent: () => noop,
         setSurface: async () => {},
-        updatePreferences: async () => ({})
+        setComposerActivity: async () => {},
+        updatePreferences: async () => ({}),
+        toggleReaction: async (messageId: string, emoji: import('../src/shared/bot').BotReactionEmoji) => {
+          reactionCalls.push({ messageId, emoji })
+          if (failNextReaction) {
+            failNextReaction = false
+            throw new Error('reaction write failed')
+          }
+          const current = useBotStore.getState().timeline.find((i) => i.id === messageId)
+          return (current && (current.kind === 'user' || current.kind === 'assistant') ? current.reactions : undefined) ?? []
+        },
+        sendMessage: async (input: Parameters<import('../src/shared/bot').BotApi['sendMessage']>[0]) => {
+          windowSends.push(input)
+          return {
+            id: `sent-${windowSends.length}`,
+            kind: 'user' as const,
+            text: input.text,
+            ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+            createdAt: 5000 + windowSends.length
+          }
+        }
       }
     }
   })
@@ -1993,6 +2017,185 @@ async function botWindowFixture(): Promise<void> {
     })
     assert.equal(host.querySelector('[data-bot-reporting-hint]'), null, 'normal user turn uses WaitLine instead of reporting hint')
     assert.ok(host.querySelector('[data-wait-line]'))
+
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'streaming_changed',
+        streaming: false,
+        activityPhase: 'waiting'
+      })
+    })
+
+    // 8. Bidirectional Tapback reactions via shadcn Bubble + BubbleReactions + full/partial quote-reply + jump-to-message.
+    const assistantBubble = host.querySelector<HTMLElement>('[data-bot-row-id="deliv-single"] [data-slot="bubble"][data-bot-assistant-bubble]')
+    assert.ok(assistantBubble, 'renders Bot reply inside shadcn Bubble component')
+
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'reaction_updated',
+        messageId: 'deliv-single',
+        reactions: [{ emoji: '👍', actor: 'bot', createdAt: 2100 }]
+      })
+    })
+    const bubbleReactions = host.querySelector<HTMLElement>('[data-bot-row-id="deliv-single"] [data-slot="bubble-reactions"]')
+    assert.ok(bubbleReactions, 'mounts shadcn BubbleReactions cluster onto Bot Bubble')
+    let pill = host.querySelector<HTMLButtonElement>('[data-bot-row-id="deliv-single"] [data-bot-reaction-pill="👍"]')
+    assert.ok(pill, 'renders Bot reaction inside BubbleReactions')
+    assert.equal(pill.hasAttribute('data-bot-reacted'), true)
+    assert.equal(pill.hasAttribute('data-user-reacted'), false)
+    assert.equal(host.querySelector('[data-bot-row-id="deliv-single"] [data-bot-reaction-count]'), null, 'single reaction omits +N suffix')
+
+    // User clicks existing emoji inside BubbleReactions -> joins reaction (+1 suffix)
+    await act(async () => { pill!.click() })
+    pill = host.querySelector<HTMLButtonElement>('[data-bot-row-id="deliv-single"] [data-bot-reaction-pill="👍"]')
+    assert.ok(pill)
+    assert.equal(pill.hasAttribute('data-user-reacted'), true)
+    assert.equal(pill.hasAttribute('data-bot-reacted'), true)
+    assert.equal(
+      host.querySelector('[data-bot-row-id="deliv-single"] [data-bot-reaction-count]')?.textContent?.trim(),
+      '+1',
+      'displays +N count inside BubbleReactions when multiple reactions exist beyond visible unique slots'
+    )
+    assert.deepEqual(reactionCalls.at(-1), { messageId: 'deliv-single', emoji: '👍' })
+
+    // 5 reactions across 5 emojis -> shows 3 inline emojis + "+2" overflow badge (matching BubbleReactions demo)
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'reaction_updated',
+        messageId: 'deliv-single',
+        reactions: [
+          { emoji: '👍', actor: 'user', createdAt: 2100 },
+          { emoji: '🔥', actor: 'user', createdAt: 2101 },
+          { emoji: '👀', actor: 'user', createdAt: 2102 },
+          { emoji: '❤️', actor: 'bot', createdAt: 2103 },
+          { emoji: '🎉', actor: 'bot', createdAt: 2104 }
+        ]
+      })
+    })
+    assert.equal(
+      host.querySelectorAll('[data-bot-row-id="deliv-single"] [data-bot-reaction-pill]').length,
+      3,
+      'caps inline emojis inside BubbleReactions to 3'
+    )
+    assert.equal(
+      host.querySelector('[data-bot-row-id="deliv-single"] [data-bot-reaction-overflow]')?.textContent?.trim(),
+      '+2',
+      'renders +2 overflow count for remaining reactions'
+    )
+
+    // Failed reaction toggle rolls back optimistic state cleanly
+    await act(async () => {
+      useBotStore.getState().applyEvent({
+        type: 'reaction_updated',
+        messageId: 'deliv-single',
+        reactions: [{ emoji: '👍', actor: 'bot', createdAt: 2100 }]
+      })
+    })
+    failNextReaction = true
+    await act(async () => {
+      await useBotStore.getState().toggleReaction('deliv-single', '🔥').catch(() => {})
+    })
+    assert.equal(
+      host.querySelector('[data-bot-row-id="deliv-single"] [data-bot-reaction-pill="🔥"]'),
+      null,
+      'rolls back optimistic reaction pill when IPC fails'
+    )
+
+    // Full-message quote (no selection) + clear button
+    const singleReplyBtn = host.querySelector<HTMLButtonElement>('[data-bot-row-id="deliv-single"] [data-bot-reply-button]')!
+    await act(async () => { singleReplyBtn.click() })
+    assert.deepEqual(useBotStore.getState().replyTarget, {
+      id: 'deliv-single',
+      kind: 'assistant',
+      excerpt: '单项检查完了。',
+      taskIds: ['single-c'],
+      projectCwds: ['/repo/pig']
+    })
+    assert.ok(host.querySelector('[data-bot-composer-reply="deliv-single"]'), 'renders quote preview bar in composer')
+    assert.equal(host.querySelector('[data-bot-composer-reply-partial]'), null, 'full quote omits partial badge')
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-bot-composer-reply-clear]')!.click()
+    })
+    assert.equal(useBotStore.getState().replyTarget, null)
+    assert.equal(host.querySelector('[data-bot-composer-reply]'), null)
+
+    // Partial text-selection quote inside `deliv-merged`
+    const mergedQuotable = host.querySelector<HTMLElement>('[data-bot-row-id="deliv-merged"] [data-bot-quotable]')!
+    const walker = document.createTreeWalker(mergedQuotable, NodeFilter.SHOW_TEXT)
+    const firstTextNode = walker.nextNode()
+    assert.ok(firstTextNode && firstTextNode.textContent && firstTextNode.textContent.length >= 3)
+    const sel = window.getSelection()!
+    const range = document.createRange()
+    range.setStart(firstTextNode, 0)
+    range.setEnd(firstTextNode, 3)
+    sel.removeAllRanges()
+    sel.addRange(range)
+    await act(async () => {
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    const mergedReplyBtn = host.querySelector<HTMLButtonElement>('[data-bot-row-id="deliv-merged"] [data-bot-reply-button]')!
+    assert.equal(mergedReplyBtn.hasAttribute('data-selection-active'), true, 'marks Reply button active when message text is selected')
+
+    await act(async () => { mergedReplyBtn.click() })
+    assert.deepEqual(useBotStore.getState().replyTarget, {
+      id: 'deliv-merged',
+      kind: 'assistant',
+      excerpt: '两件事',
+      partial: true,
+      taskIds: ['merge-a', 'merge-b'],
+      projectCwds: ['/repo/pig']
+    })
+    assert.ok(host.querySelector('[data-bot-composer-reply-partial]'), 'partial selection quote renders partial badge')
+
+    // Send reply -> forwards replyTo over IPC, clears composer quote bar, and renders clickable quote inside user bubble
+    await act(async () => {
+      useBotStore.getState().setDraftInput('顺手跑一下构建')
+    })
+    const sendBtn = host.querySelector<HTMLButtonElement>('[data-bot-composer] button[aria-label="发送"], [data-bot-composer] button[aria-label="Send"]')!
+    await act(async () => { sendBtn.click() })
+    assert.equal(windowSends.length, 1)
+    assert.deepEqual(windowSends[0].replyTo, {
+      id: 'deliv-merged',
+      kind: 'assistant',
+      excerpt: '两件事',
+      partial: true,
+      taskIds: ['merge-a', 'merge-b'],
+      projectCwds: ['/repo/pig']
+    })
+    assert.equal(host.querySelector('[data-bot-composer-reply]'), null, 'clears composer quote bar after sending')
+
+    // Prepend 35 older messages so `early-msg-0` sits outside the 24-item mounted tail slice, then click quote to jump & highlight!
+    const earlyItems: import('../src/shared/bot').BotTimelineItem[] = Array.from({ length: 35 }, (_, idx) => ({
+      id: `early-msg-${idx}`,
+      kind: idx % 2 === 0 ? 'assistant' : 'user',
+      ...(idx % 2 === 0
+        ? { messageType: 'text' as const, content: `Early message ${idx}` }
+        : { text: `Early user ${idx}` }),
+      createdAt: 500 + idx
+    })) as import('../src/shared/bot').BotTimelineItem[]
+    await act(async () => {
+      useBotStore.setState((prev) => ({
+        timeline: [
+          ...earlyItems,
+          ...prev.timeline,
+          {
+            id: 'quote-early-user',
+            kind: 'user',
+            text: '回看最早那条',
+            replyTo: { id: 'early-msg-0', kind: 'assistant', excerpt: 'Early message 0' },
+            createdAt: 6000
+          }
+        ]
+      }))
+    })
+    assert.equal(host.querySelector('[data-bot-row-id="early-msg-0"]'), null, 'early target starts unmounted outside tail slice')
+    const quoteCardBtn = host.querySelector<HTMLButtonElement>('[data-bot-row-id="quote-early-user"] [data-bot-reply-quote="early-msg-0"]')!
+    assert.ok(quoteCardBtn, 'renders clickable quote preview block inside user bubble')
+    await act(async () => { quoteCardBtn.click() })
+    const jumpedTarget = host.querySelector<HTMLElement>('[data-bot-row-id="early-msg-0"]')
+    assert.ok(jumpedTarget, 'clicking quote slides window to mount off-screen target row')
+    assert.equal(jumpedTarget.hasAttribute('data-bot-highlighted'), true, 'pulses highlight ring on jumped target row')
   } finally {
     await act(async () => { root.unmount() })
     host.remove()

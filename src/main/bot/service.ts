@@ -17,14 +17,18 @@ import type { SessionAgentTask } from '../../shared/session-agent'
 import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
+  isBotReactionEmoji,
   isBotTaskActive,
   type BotComposerActivity,
   type BotEvent,
   type BotImageAttachment,
   type BotManagedSessionInfo,
+  type BotMessageReaction,
   type BotMirroredApproval,
   type BotPeekMessage,
   type BotPreferencesPatch,
+  type BotReactionEmoji,
+  type BotReplyReference,
   type BotSnapshot,
   type BotState,
   type BotStreamingReply,
@@ -127,6 +131,7 @@ export class BotService {
     fileMentions?: FileMention[]
     projectMentions?: string[]
     issueMentions?: number[]
+    replyTo?: BotReplyReference
   } | null = null
   private activeTurnIssues = new Set<number>()
   private lastEmittedControlsKey: string | undefined = undefined
@@ -452,6 +457,9 @@ export class BotService {
         },
         onSendMessage: async (item) => {
           await this.appendTimelineAndBroadcast(item)
+        },
+        onReactMessage: async (input) => {
+          return this.applyBotReaction(input)
         },
         onSideEffect: (toolName) => {
           this.dispatcher.markSideEffect(toolName)
@@ -1281,6 +1289,7 @@ export class BotService {
     fileMentions?: FileMention[]
     projectMentions?: string[]
     issueMentions?: number[]
+    replyTo?: BotReplyReference
   }): Promise<BotTimelineItem> {
     await this.initialize()
     const combinedIssues = [
@@ -1308,6 +1317,68 @@ export class BotService {
     }
     this.lastUserMessage = enriched
     return this.dispatcher.handleUserMessage(enriched)
+  }
+
+  async toggleUserReaction(messageId: string, emoji: BotReactionEmoji): Promise<BotMessageReaction[]> {
+    await this.initialize()
+    if (!messageId.trim()) throw new Error('Timeline message id is required')
+    if (!isBotReactionEmoji(emoji)) throw new Error(`Invalid bot reaction emoji: ${String(emoji)}`)
+
+    let active = false
+    const { item, reactions } = await this.store.mutateMessageReactions(messageId.trim(), (current) => {
+      const existingIdx = current.findIndex((entry) => entry.actor === 'user' && entry.emoji === emoji)
+      if (existingIdx !== -1) {
+        active = false
+        return current.filter((_, idx) => idx !== existingIdx)
+      }
+      active = true
+      return [...current, { emoji, actor: 'user', createdAt: Date.now() }]
+    })
+
+    const rawText = item.kind === 'assistant' ? stripHiddenBotTags(item.content) : item.text
+    const excerpt = rawText.replace(/\s+/g, ' ').trim().slice(0, 80)
+    this.dispatcher.recordUserReaction({
+      messageId: item.id,
+      targetKind: item.kind,
+      emoji,
+      excerpt,
+      active
+    })
+    this.emit({ type: 'reaction_updated', messageId: item.id, reactions })
+    return reactions
+  }
+
+  private async applyBotReaction(input: {
+    emoji: BotReactionEmoji
+    messageId?: string
+  }): Promise<{ messageId: string; emoji: BotReactionEmoji } | null> {
+    if (!isBotReactionEmoji(input.emoji)) {
+      throw new Error(`Invalid bot reaction emoji: ${String(input.emoji)}`)
+    }
+    let targetId = input.messageId?.trim() || this.dispatcher.getLatestUserMessageId()
+    if (!targetId) {
+      const timeline = await this.store.readTimeline()
+      targetId = timeline.findLast((entry) => entry.kind === 'user')?.id ?? null
+    }
+    if (!targetId) return null
+
+    let changed = false
+    try {
+      const { item, reactions } = await this.store.mutateMessageReactions(targetId, (current) => {
+        if (current.some((entry) => entry.actor === 'bot' && entry.emoji === input.emoji)) {
+          return current
+        }
+        changed = true
+        return [...current, { emoji: input.emoji, actor: 'bot', createdAt: Date.now() }]
+      })
+      if (changed) {
+        this.emit({ type: 'reaction_updated', messageId: item.id, reactions })
+      }
+      return { messageId: item.id, emoji: input.emoji }
+    } catch {
+      if (input.messageId) throw new Error(`Timeline message not found: ${input.messageId}`)
+      return null
+    }
   }
 
   async retryLastMessage(): Promise<BotTimelineItem | null> {

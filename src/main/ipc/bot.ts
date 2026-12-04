@@ -6,7 +6,16 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } 
 import { isThinkingLevel } from '../../shared/api'
 import { isFileMentionShape, type FileMention } from '../../shared/file-mentions'
 import type { PermissionMode } from '../../shared/permissions'
-import { isBotAvatarId, type BotEvent, type BotImageAttachment, type BotPreferencesPatch, type BotSurface, type BotTextAttachment } from '../../shared/bot'
+import {
+  isBotAvatarId,
+  isBotReactionEmoji,
+  type BotEvent,
+  type BotImageAttachment,
+  type BotPreferencesPatch,
+  type BotReplyReference,
+  type BotSurface,
+  type BotTextAttachment
+} from '../../shared/bot'
 import { assertBrowserSender } from '../browser/validation'
 import { t } from '../i18n'
 import { sendToAllWindows } from './send'
@@ -15,6 +24,30 @@ import { botService } from '../bot/service'
 
 const VALID_SURFACES = new Set<BotSurface>(['workspace', 'bot'])
 const VALID_MODES = new Set<PermissionMode>(['read-only', 'default', 'full-access'])
+
+function sanitizeReplyReference(raw: unknown): BotReplyReference | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  if (typeof record.id !== 'string' || !record.id.trim()) return undefined
+  if (record.kind !== 'user' && record.kind !== 'assistant') return undefined
+  if (typeof record.excerpt !== 'string') return undefined
+  const excerpt = record.excerpt.replace(/\s+/g, ' ').trim().slice(0, 400)
+  if (!excerpt) return undefined
+  const taskIds = Array.isArray(record.taskIds)
+    ? [...new Set(record.taskIds.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))].slice(0, 20)
+    : []
+  const projectCwds = Array.isArray(record.projectCwds)
+    ? [...new Set(record.projectCwds.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))].slice(0, 20)
+    : []
+  return {
+    id: record.id.trim(),
+    kind: record.kind,
+    excerpt,
+    ...(record.partial === true ? { partial: true } : {}),
+    ...(taskIds.length > 0 ? { taskIds } : {}),
+    ...(projectCwds.length > 0 ? { projectCwds } : {})
+  }
+}
 
 function assertUiMainFrame(event: IpcMainInvokeEvent): BrowserWindow {
   const win = windowForEvent(event)
@@ -143,8 +176,10 @@ export function registerBotIpc(): void {
       fileMentions?: FileMention[]
       projectMentions?: string[]
       issueMentions?: number[]
+      replyTo?: unknown
     }
     if (typeof payload.text !== 'string') throw new Error('Message text must be a string')
+    const replyTo = sanitizeReplyReference(payload.replyTo)
     return botService().sendMessage({
       text: payload.text,
       images: Array.isArray(payload.images) ? payload.images : undefined,
@@ -157,8 +192,21 @@ export function registerBotIpc(): void {
         : undefined,
       issueMentions: Array.isArray(payload.issueMentions)
         ? payload.issueMentions.filter((item): item is number => typeof item === 'number' && Number.isSafeInteger(item) && item >= 1)
-        : undefined
+        : undefined,
+      ...(replyTo ? { replyTo } : {})
     })
+  })
+
+  ipcMain.handle('bot:toggle-reaction', async (event, messageId: unknown, emoji: unknown) => {
+    assertUiMainFrame(event)
+    ensureSubscribed()
+    if (typeof messageId !== 'string' || !messageId.trim()) {
+      throw new Error('Timeline message id is required')
+    }
+    if (!isBotReactionEmoji(emoji)) {
+      throw new Error('Invalid bot reaction emoji')
+    }
+    return botService().toggleUserReaction(messageId.trim(), emoji)
   })
 
   ipcMain.handle('bot:retry-last', async (event) => {

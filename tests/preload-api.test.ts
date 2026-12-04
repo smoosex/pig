@@ -130,6 +130,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.bot.setComposerActivity({ hasDraft: true, typing: true })
   await api.bot.updatePreferences({ avatar: 'cat', delegateModel: { provider: 'openai', id: 'gpt-5' }, delegateThinkingLevel: 'high' })
   await api.bot.sendMessage({ text: 'hello' })
+  await api.bot.toggleReaction('msg-1', '👍')
   await api.bot.retryLastMessage()
   await api.bot.abortCurrentTurn()
   await api.bot.setPermissionMode('full-access')
@@ -275,6 +276,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'bot:composer-activity', args: [{ hasDraft: true, typing: true }] },
     { channel: 'bot:update-preferences', args: [{ avatar: 'cat', delegateModel: { provider: 'openai', id: 'gpt-5' }, delegateThinkingLevel: 'high' }] },
     { channel: 'bot:send', args: [{ text: 'hello' }] },
+    { channel: 'bot:toggle-reaction', args: ['msg-1', '👍'] },
     { channel: 'bot:retry-last', args: [] },
     { channel: 'bot:abort', args: [] },
     { channel: 'bot:set-permission', args: ['full-access'] },

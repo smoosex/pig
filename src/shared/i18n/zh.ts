@@ -1588,6 +1588,12 @@ export const zh = {
       cleanupWorktree: '清理工作树',
       retry: '重试',
       dismiss: '关闭',
+      react: '添加表情',
+      toggleReaction: '回应 {emoji}',
+      quoteReply: '引用回复',
+      quoteSelection: '引用选中内容',
+      jumpToQuoted: '定位到原消息',
+      quotedMissing: '原消息在更早的历史记录中',
       cleanupDirtyTitle: '工作树仍有未保存或未合并的改动',
       cleanupDirtyDescription: '分支 {branch} 还有未提交改动或未合并提交，确定要永久删除吗？',
       cleanupConfirm: '永久删除'
@@ -1612,7 +1618,11 @@ export const zh = {
       send: '发送',
       stopTurn: '停止当前思考',
       permissionLabel: 'Bot 权限模式',
-      defaultHint: 'Enter 发送，Shift+Enter 换行'
+      defaultHint: 'Enter 发送，Shift+Enter 换行',
+      replyingToYou: '回复你的消息',
+      replyingToBot: '回复 Bot',
+      replyingToSelection: '局部引用',
+      clearReply: '取消引用'
     },
     empty: {
       greeting: '有什么事直接交给我吧！',

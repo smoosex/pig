@@ -1591,6 +1591,12 @@ export const en: Messages = {
       cleanupWorktree: 'Clean up worktree',
       retry: 'Retry',
       dismiss: 'Dismiss',
+      react: 'Add reaction',
+      toggleReaction: 'React with {emoji}',
+      quoteReply: 'Reply',
+      quoteSelection: 'Quote selection',
+      jumpToQuoted: 'Jump to original message',
+      quotedMissing: 'Original message is in older history',
       cleanupDirtyTitle: 'Worktree has uncommitted or unmerged changes',
       cleanupDirtyDescription: 'Branch {branch} still has uncommitted changes or unmerged commits. Permanently delete it?',
       cleanupConfirm: 'Delete permanently'
@@ -1615,7 +1621,11 @@ export const en: Messages = {
       send: 'Send',
       stopTurn: 'Stop current turn',
       permissionLabel: 'Bot permission mode',
-      defaultHint: 'Enter to send, Shift+Enter for newline'
+      defaultHint: 'Enter to send, Shift+Enter for newline',
+      replyingToYou: 'Replying to your message',
+      replyingToBot: 'Replying to Bot',
+      replyingToSelection: 'Selected excerpt',
+      clearReply: 'Cancel reply'
     },
     empty: {
       greeting: 'Tell me what you need!',

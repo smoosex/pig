@@ -53,6 +53,7 @@ export function useBotTimelineScroll({
   const windowChanging = useRef(false)
   const awaitingOlderPage = useRef(false)
   const pendingScrollToEnd = useRef(false)
+  const pendingScrollTargetId = useRef<string | null>(null)
   const lastScrollTop = useRef<number | null>(null)
   const loadedStart = useRef(timelineStart)
   const previousVisible = useRef(visible)
@@ -164,9 +165,25 @@ export function useBotTimelineScroll({
   useLayoutEffect(() => {
     if (pendingScrollToEnd.current) {
       pendingScrollToEnd.current = false
+      pendingScrollTargetId.current = null
       windowChanging.current = false
       pendingWindow.current = null
       scroller.scrollToEnd()
+      return
+    }
+    if (pendingScrollTargetId.current) {
+      const targetId = pendingScrollTargetId.current
+      const element = rowRefs.current.get(targetId)
+      if (element) {
+        pendingScrollTargetId.current = null
+        windowChanging.current = false
+        pendingWindow.current = null
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        element.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' })
+      }
       return
     }
     if (!windowChanging.current) return
@@ -316,6 +333,31 @@ export function useBotTimelineScroll({
     }
   }, [timeline.length, visibleStart])
 
+  const scrollToMessage = useCallback(
+    (messageId: string): boolean => {
+      const idx = timeline.findIndex((item) => item.id === messageId)
+      if (idx === -1) return false
+      scroller.pauseAutoScroll()
+      const element = rowRefs.current.get(messageId)
+      if (element && idx >= visibleStart && idx < visibleEnd) {
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        element.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' })
+        return true
+      }
+      const maxStart = Math.max(0, timeline.length - BOT_INITIAL_ITEMS)
+      const centeredStart = Math.max(0, Math.min(maxStart, idx - Math.floor(BOT_INITIAL_ITEMS / 2)))
+      pendingScrollTargetId.current = messageId
+      windowChanging.current = false
+      pendingWindow.current = null
+      setWindowOffset(centeredStart)
+      return true
+    },
+    [scroller, timeline, visibleEnd, visibleStart]
+  )
+
   const registerRow = useCallback((id: string, element: HTMLDivElement | null) => {
     if (element) rowRefs.current.set(id, element)
     else rowRefs.current.delete(id)
@@ -331,6 +373,7 @@ export function useBotTimelineScroll({
     loadEarlier,
     requestOlderAtTop,
     jumpToLatest,
+    scrollToMessage,
     onScroll,
     registerRow
   }

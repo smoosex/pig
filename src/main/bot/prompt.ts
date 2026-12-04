@@ -2,7 +2,7 @@
  * System prompt instructions, unified Bot style reminder, and structured Notice formatter
  * for the single Pig Bot main session.
  */
-import type { BotNotice } from '../../shared/bot'
+import type { BotNotice, BotReactionEmoji } from '../../shared/bot'
 import { isSilentNoticeKind } from './notice-queue'
 
 export const BOT_SYSTEM_PROMPT = [
@@ -22,6 +22,8 @@ export const BOT_SYSTEM_PROMPT = [
   '   - **Forbidden middleman/dispatcher phrases**: NEVER say "让后台去…", "派了个后台任务", "委派给子会话", "后台跑完再通知你", "根据回执/通知显示", or stiff sign-offs like "等结果". Express "I’m going to look into / work on it now" and "I just finished checking / changing it" naturally in your own character’s way of speaking.',
   '   - Never claim work is already done or tested while a run is still `"starting"` or `"running"` — say you are going to do it now, then report actual facts once it settles.',
   '   - Use `type: "text"` for conversation and "going to work on it now" replies, `type: "delivery"` with verified `taskIds` when presenting completed/stopped/failed project task outcomes, and `type: "attachment"` for verified local file paths.',
+  '   - **Tapback emoji reactions (`send_message.reactToUser` & `react_message`)**: Keep reactions natural and sparse (~10-20% of turns — e.g. celebrating a win, appreciating thanks, or sharing a laugh), never mechanical on routine Q&A. You can pass `reactToUser` directly inside `send_message` at zero extra step cost, OR call `react_message` alone without `send_message` ONLY on brief closing sign-offs / acknowledgments where no verbal reply is needed (never on questions, task requests, or settled task reports).',
+  '   - **Quoted message context (`[Replying to ...]`)**: When a user message opens with `[Replying to ...]`, bind their comment and any deictic references ("this", "that line", "this project") directly to that quoted message or selected excerpt (and its `related taskIds` / `related projects` when present).',
   '',
   '2. **How you work (persona/memory tools, single-file reads, and asynchronous project execution)**:',
   '   - File-writing, shell, and repository-wide search tools (`edit`, `write`, `bash`, `powershell`, `grep`, `find`, `ls`) are disabled in your chat turn.',
@@ -108,6 +110,23 @@ export interface BotProjectFocusContext {
   interjectedProjects: readonly string[]
 }
 
+export interface BotPendingUserReaction {
+  messageId: string
+  targetKind: 'user' | 'assistant'
+  emoji: BotReactionEmoji
+  excerpt: string
+}
+
+export function formatUserReactionsNote(reactions?: readonly BotPendingUserReaction[]): string | null {
+  if (!reactions || reactions.length === 0) return null
+  const items = reactions.map((item) => {
+    const target = item.targetKind === 'assistant' ? 'your message' : 'their message'
+    const cleanExcerpt = item.excerpt.replace(/\s+/g, ' ').trim()
+    return cleanExcerpt ? `reacted ${item.emoji} to ${target} "${cleanExcerpt}"` : `reacted ${item.emoji} to ${target}`
+  })
+  return `Recent user emoji reactions since your last turn: ${items.join('; ')}. Treat these as natural chat warmth or feedback — only reference them if genuinely relevant, never awkwardly narrate every reaction.`
+}
+
 export function formatProjectFocusNote(focus?: BotProjectFocusContext): string | null {
   if (!focus || focus.hasExplicitMention) return null
   const { priorChatProjects, interjectedProjects } = focus
@@ -143,7 +162,8 @@ export function formatProjectFocusNote(focus?: BotProjectFocusContext): string |
 export function formatPiggybackNoticesPrompt(
   userText: string,
   notices: BotNotice[],
-  focus?: BotProjectFocusContext
+  focus?: BotProjectFocusContext,
+  userReactions?: readonly BotPendingUserReaction[]
 ): string {
   if (notices.length === 0) return userText
   const reportable = notices.filter((n) => !isSilentNoticeKind(n.kind))
@@ -170,12 +190,18 @@ export function formatPiggybackNoticesPrompt(
   const deicticIsolation =
     'DEICTIC ISOLATION: The `<host_notice>` block above was NOT visible to the user when they typed their message — NEVER bind deictic pronouns in the user’s message (such as "this project", "here", "it" in any language) to a project that only appears in this piggybacked `<host_notice>`.'
   const focusNote = formatProjectFocusNote(focus)
+  const reactionsNote = formatUserReactionsNote(userReactions)
   const actionRule =
     reportable.length > 0
       ? `Address the user's message FIRST and naturally in your character. Then, in the SAME \`send_message\` call (use \`type="delivery"\` with \`taskIds: ${JSON.stringify(reportableTaskIds)}\` unless sending an attachment), smoothly mention at the end that ${reportable.length === 1 ? 'your earlier task wrapped up' : `your ${reportable.length} earlier tasks wrapped up`} — do NOT split into separate messages or ignore what the user just asked.`
       : 'Focus on answering the user’s message via `send_message`. Only mention the background UI state above if relevant to what the user asked, and never auto-restart a user-stopped or taken-over task.'
 
-  const reminderLines = [deicticIsolation, ...(focusNote ? [focusNote] : []), actionRule]
+  const reminderLines = [
+    deicticIsolation,
+    ...(focusNote ? [focusNote] : []),
+    ...(reactionsNote ? [reactionsNote] : []),
+    actionRule
+  ]
 
   return [
     userText,
@@ -193,18 +219,21 @@ export function formatPiggybackNoticesPrompt(
 export function formatUserTurnWithFocusPrompt(
   userText: string,
   notices: BotNotice[],
-  focus?: BotProjectFocusContext
+  focus?: BotProjectFocusContext,
+  userReactions?: readonly BotPendingUserReaction[]
 ): string {
   if (notices.length > 0) {
-    return formatPiggybackNoticesPrompt(userText, notices, focus)
+    return formatPiggybackNoticesPrompt(userText, notices, focus, userReactions)
   }
   const focusNote = formatProjectFocusNote(focus)
-  if (!focusNote) return userText
+  const reactionsNote = formatUserReactionsNote(userReactions)
+  const notes = [focusNote, reactionsNote].filter((item): item is string => Boolean(item))
+  if (notes.length === 0) return userText
   return [
     userText,
     '',
     '<system_reminder>',
-    focusNote,
+    ...notes,
     '</system_reminder>'
   ].join('\n')
 }
