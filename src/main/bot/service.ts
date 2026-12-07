@@ -87,7 +87,7 @@ import { BotStore } from './store'
 import { BotNoticeQueue } from './notice-queue'
 import { BotSpeakingTiming } from './speaking-timing'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
-import { BotDispatcher, type BotPromptRequest } from './dispatcher'
+import { BotDispatcher, BotSteerExpiredError, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
 import { projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from './projection'
 import { awaitCompactionBeforePrompt } from '../features/memory/proactive-compaction'
@@ -605,6 +605,10 @@ export class BotService {
   }
 
   private handleBotSessionEvent(session: AgentSession, event: AgentSessionEvent): void {
+    if (event.type === 'message_start' && event.message.role === 'user') {
+      this.dispatcher.markSteeredUserMessageStarted()
+      return
+    }
     if (event.type === 'message_update' && event.message.role === 'assistant') {
       const aEvent = event.assistantMessageEvent
       if (
@@ -679,6 +683,9 @@ export class BotService {
 
   private async sendToBotSession(req: BotPromptRequest): Promise<void> {
     const session = await this.ensureBotSession()
+    if (req.streamingBehavior === 'steer' && !session.isStreaming) {
+      throw new BotSteerExpiredError()
+    }
     const runtime = await startModelRuntime()
     const hasAvailableModel = Boolean(
       session.model &&
@@ -709,9 +716,21 @@ export class BotService {
       }
     }
     await awaitCompactionBeforePrompt(session.sessionId, session)
+    if (req.streamingBehavior === 'steer' && !session.isStreaming) {
+      throw new BotSteerExpiredError()
+    }
     await session.prompt(text, {
       ...(images?.length ? { images } : {}),
-      ...(req.streamingBehavior ? { streamingBehavior: req.streamingBehavior } : {})
+      ...(req.streamingBehavior ? { streamingBehavior: req.streamingBehavior } : {}),
+      // Never allow a late steer submission to start an unowned standalone run once the active
+      // prompt ends; throwing lets BotDispatcher queue it into the next formal user burst instead.
+      ...(req.streamingBehavior === 'steer'
+        ? {
+            beforeStart: () => {
+              throw new BotSteerExpiredError()
+            }
+          }
+        : {})
     })
   }
 

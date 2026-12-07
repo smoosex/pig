@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BotDispatcher, type BotPromptRequest } from '../src/main/bot/dispatcher'
+import { BotDispatcher, BotSteerExpiredError, type BotPromptRequest } from '../src/main/bot/dispatcher'
 import { BotNoticeQueue } from '../src/main/bot/notice-queue'
 import { BotSpeakingTiming, DEFAULT_QUIET_LULL_MS } from '../src/main/bot/speaking-timing'
 import { classifyBotToolPhase, projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from '../src/main/bot/projection'
@@ -473,6 +473,7 @@ describe('BotDispatcher', () => {
     expect(stripStreamingBotTags('<system_reminder>secret</system_reminder>收到啦 <system_rem')).toBe('收到啦 ')
     expect(stripStreamingBotTags('正常内容 <host_notice>未闭合隐藏块')).toBe('正常内容 ')
 
+    const streamingEvents: Array<{ streaming: boolean; phase: BotActivityPhase }> = []
     const phases: BotActivityPhase[] = []
     const prompts: BotPromptRequest[] = []
     let abortCount = 0
@@ -490,14 +491,28 @@ describe('BotDispatcher', () => {
           dispatcher.markToolActivity('bot_start_task')
           dispatcher.markStreamingReplyVisible()
           await hold.promise
+          // First reply lands while the steered follow-up is still queued: streaming must stay active.
           dispatcher.markSideEffect('send_message')
-          // Post-reply wind-down thinking must not resurrect visible streaming or phases
+          expect(dispatcher.isStreaming()).toBe(true)
+          expect(dispatcher.getActivityPhase()).toBe('waiting')
+          // SDK consumes the steered follow-up and begins reasoning for it.
+          dispatcher.markSteeredUserMessageStarted()
           dispatcher.markThinkingActivity()
+          expect(dispatcher.isStreaming()).toBe(true)
+          expect(dispatcher.getActivityPhase()).toBe('thinking')
+          // Second reply answers the follow-up; now streaming ends and post-reply wind-down stays quiet.
+          dispatcher.markSideEffect('send_message')
+          expect(dispatcher.isStreaming()).toBe(false)
+          dispatcher.markThinkingActivity()
+          expect(dispatcher.isStreaming()).toBe(false)
         }
       },
       abortCurrent: async () => { abortCount++ },
       appendTimeline: async () => {},
-      onStreamingChanged: (_streaming, phase) => { phases.push(phase) },
+      onStreamingChanged: (streaming, phase) => {
+        streamingEvents.push({ streaming, phase })
+        phases.push(phase)
+      },
       onActivityChanged: (phase) => { phases.push(phase) },
       onUserIdle: () => {}
     })
@@ -510,7 +525,65 @@ describe('BotDispatcher', () => {
 
     expect(abortCount).toBe(0)
     expect(prompts.some((p) => p.streamingBehavior === 'steer' && p.text.includes('补充一句要求'))).toBe(true)
-    expect(phases).toEqual(['waiting', 'thinking', 'tool_web', 'thinking', 'tool_delegate', 'waiting', 'waiting'])
+    expect(streamingEvents).toEqual([
+      { streaming: true, phase: 'waiting' },
+      { streaming: false, phase: 'waiting' }
+    ])
+    expect(phases).toEqual(['waiting', 'thinking', 'tool_web', 'thinking', 'tool_delegate', 'waiting', 'thinking', 'waiting'])
+  })
+
+  test('hands off an expired steer to a fresh user burst without dropping streaming or triggering a false reprompt', async () => {
+    const prompts: BotPromptRequest[] = []
+    const streamingHistory: Array<{ streaming: boolean; phase: BotActivityPhase }> = []
+    const phases: BotActivityPhase[] = []
+    const turnOneEnd = deferred()
+    const steerGate = deferred()
+    let primaryCount = 0
+
+    let dispatcher!: BotDispatcher
+    dispatcher = new BotDispatcher({
+      sendPrompt: async (req) => {
+        prompts.push(req)
+        if (req.streamingBehavior === 'steer') {
+          await steerGate.promise
+          throw new BotSteerExpiredError()
+        }
+        primaryCount++
+        if (primaryCount === 1) {
+          dispatcher.markSideEffect('bot_start_task')
+          dispatcher.markSideEffect('send_message')
+          await turnOneEnd.promise
+          return
+        }
+        expect(dispatcher.isStreaming()).toBe(true)
+        dispatcher.markThinkingActivity()
+        dispatcher.markSideEffect('send_message')
+      },
+      abortCurrent: async () => {},
+      appendTimeline: async () => {},
+      onStreamingChanged: (streaming, phase) => {
+        streamingHistory.push({ streaming, phase })
+        phases.push(phase)
+      },
+      onActivityChanged: (phase) => { phases.push(phase) },
+      onUserIdle: () => {}
+    })
+
+    await dispatcher.handleUserMessage({ text: '好' })
+    // Second message arrives right as turn 1 finishes; its async steer expires after turn 1 settles.
+    await dispatcher.handleUserMessage({ text: '来大姨妈吃什么好一些' })
+    turnOneEnd.resolve()
+    await Promise.resolve()
+    steerGate.resolve()
+    await dispatcher.waitForIdle()
+
+    expect(primaryCount).toBe(2)
+    expect(prompts.filter((p) => !p.streamingBehavior).map((p) => p.text)).toEqual([
+      expect.stringContaining('好'),
+      expect.stringContaining('来大姨妈吃什么好一些')
+    ])
+    expect(phases).toContain('thinking')
+    expect(streamingHistory.at(-1)).toEqual({ streaming: false, phase: 'waiting' })
   })
 })
 

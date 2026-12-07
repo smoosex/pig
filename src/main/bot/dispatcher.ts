@@ -27,6 +27,14 @@ import {
   type BotPendingUserReaction
 } from './prompt'
 
+/** Thrown by `sendPrompt` when a `steer` arrives after the underlying SDK run has already stopped streaming. */
+export class BotSteerExpiredError extends Error {
+  constructor() {
+    super('Bot session is no longer streaming for steer injection')
+    this.name = 'BotSteerExpiredError'
+  }
+}
+
 export interface BotPromptRequest {
   text: string
   images?: BotImageAttachment[]
@@ -64,6 +72,14 @@ interface ActiveTurn {
   hasSideEffect: boolean
   sentMessageCount: number
   repliedSinceLastInput: boolean
+  /** Steered inputs submitted to the active prompt that have not yet been consumed by the agent loop. */
+  pendingSteerCount: number
+  /** Whether a user-visible reply already landed before still-unconsumed steer inputs arrived. */
+  repliedBeforePendingSteer: boolean
+  /** True once the current `sendPrompt` call has returned and can no longer accept `steer` injections. */
+  promptSettled: boolean
+  /** Steer submissions still awaiting delivery; settled before post-prompt fallback/drain checks run. */
+  inFlightSteers: Set<Promise<void>>
   preempted: boolean
 }
 
@@ -281,6 +297,17 @@ export class BotDispatcher {
     }
   }
 
+  /** Called when the SDK agent loop consumes a queued steered user message (`message_start` with role `user`). */
+  markSteeredUserMessageStarted(): void {
+    if (!this.activeTurn || this.activeTurn.preempted) return
+    if (this.activeTurn.pendingSteerCount > 0) {
+      this.activeTurn.pendingSteerCount--
+      this.activeTurn.repliedBeforePendingSteer = false
+      this.activeTurn.repliedSinceLastInput = false
+      this.setVisibleStreaming(true, 'waiting')
+    }
+  }
+
   /** Called by Bot tools whenever a visible message, delegation, or write tool executes. */
   markSideEffect(toolName: string): void {
     if (!this.activeTurn) return
@@ -288,17 +315,30 @@ export class BotDispatcher {
     if (this.activeTurn.kind === 'user' && !this.activeTurn.preempted && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
       this.deps.onTaskTopicTouched?.()
     }
+    const hasPendingUserInput = this.activeTurn.pendingSteerCount > 0 || this.pendingPreemptInputs.length > 0
     if (toolName === 'send_message') {
       this.activeTurn.sentMessageCount++
-      this.activeTurn.repliedSinceLastInput = true
-      // Once the user-visible reply lands, hide the thinking indicator immediately so post-tool
-      // end-of-turn wind-down never flashes a ghost "Thinking…" state below the reply.
-      this.setVisibleStreaming(false)
+      if (!hasPendingUserInput) {
+        this.activeTurn.repliedSinceLastInput = true
+        // Once the user-visible reply lands, hide the thinking indicator immediately so post-tool
+        // end-of-turn wind-down never flashes a ghost "Thinking…" state below the reply.
+        this.setVisibleStreaming(false)
+      } else {
+        // This send_message answered the prior prompt while a newer user message is still queued;
+        // keep the waiting/thinking indicator active for the incoming reply instead of dropping streaming.
+        this.activeTurn.repliedBeforePendingSteer = true
+        this.setVisibleStreaming(true, 'waiting')
+      }
     } else if (toolName === 'react_message' && this.activeTurn.kind === 'user') {
       const hasReportableNotices = this.activeTurn.notices.some((n) => !isSilentNoticeKind(n.kind))
       if (!hasReportableNotices) {
-        this.activeTurn.repliedSinceLastInput = true
-        this.setVisibleStreaming(false)
+        if (!hasPendingUserInput) {
+          this.activeTurn.repliedSinceLastInput = true
+          this.setVisibleStreaming(false)
+        } else {
+          this.activeTurn.repliedBeforePendingSteer = true
+          this.setVisibleStreaming(true, 'waiting')
+        }
       }
     }
   }
@@ -417,22 +457,35 @@ export class BotDispatcher {
         void this.deps.abortCurrent().catch(() => {})
         return userItem
       }
-      if (this.activeTurn.kind === 'user' && this.activeTurn.hasSideEffect) {
+      if (this.activeTurn.kind === 'user' && this.activeTurn.hasSideEffect && !this.activeTurn.promptSettled) {
+        const turn = this.activeTurn
         // Side effect already landed: steer seamlessly without duplicating tool calls or bubbles.
         for (const cwd of effectiveProjects) {
-          if (!this.activeTurn.explicitProjects.includes(cwd)) {
-            this.activeTurn.explicitProjects.push(cwd)
+          if (!turn.explicitProjects.includes(cwd)) {
+            turn.explicitProjects.push(cwd)
           }
         }
-        this.activeTurn.repliedSinceLastInput = false
+        if (turn.pendingSteerCount === 0) {
+          turn.repliedBeforePendingSteer = turn.repliedSinceLastInput
+        }
+        turn.pendingSteerCount++
+        turn.repliedSinceLastInput = false
         this.setVisibleStreaming(true, 'waiting')
-        void this.deps.sendPrompt({
+        const steerPromise = this.deps.sendPrompt({
           text: promptText,
           images: input.images,
           textAttachments: promptAttachments,
           streamingBehavior: 'steer'
         }).catch((error) => {
-          console.error('Bot steer prompt failed; queueing follow-up burst:', error)
+          if (!(error instanceof BotSteerExpiredError)) {
+            console.error('Bot steer prompt failed; queueing follow-up burst:', error)
+          }
+          if (turn.pendingSteerCount > 0) {
+            turn.pendingSteerCount--
+            if (turn.pendingSteerCount === 0 && turn.repliedBeforePendingSteer) {
+              turn.repliedSinceLastInput = true
+            }
+          }
           const fallbackInput = {
             text: promptText,
             images: input.images,
@@ -441,6 +494,7 @@ export class BotDispatcher {
           }
           if (this.activeTurn) {
             this.pendingPreemptInputs.push(fallbackInput)
+            this.setVisibleStreaming(true, 'waiting')
           } else {
             this.runPromise = this.runUserBurst(
               [fallbackInput.text],
@@ -450,11 +504,15 @@ export class BotDispatcher {
             )
           }
         })
+        turn.inFlightSteers.add(steerPromise)
+        void steerPromise.finally(() => {
+          turn.inFlightSteers.delete(steerPromise)
+        })
         return userItem
       }
-      // Active notice turn already wrote <host_notice> into session history: let its fast send_message finish
-      // rather than aborting into a duplicate/half-baked context, then run the user burst immediately after.
-      this.setVisibleStreaming(true)
+      // Active notice turn or settling user turn: let the current prompt wrap cleanly, then run the
+      // queued user burst immediately after without starting an unowned orphan run.
+      this.setVisibleStreaming(true, 'waiting')
       this.pendingPreemptInputs.push({
         text: promptText,
         images: input.images,
@@ -555,6 +613,10 @@ export class BotDispatcher {
           hasSideEffect: false,
           sentMessageCount: 0,
           repliedSinceLastInput: false,
+          pendingSteerCount: 0,
+          repliedBeforePendingSteer: false,
+          promptSettled: false,
+          inFlightSteers: new Set(),
           preempted: false
         }
         this.activeTurn = turn
@@ -582,6 +644,11 @@ export class BotDispatcher {
           if (!turn.preempted) {
             runError = error instanceof Error ? error.message : String(error)
           }
+        } finally {
+          turn.promptSettled = true
+        }
+        while (turn.inFlightSteers.size > 0) {
+          await Promise.allSettled([...turn.inFlightSteers])
         }
 
         // If user sent follow-ups while thinking with zero side effects, merge and re-run cleanly.
@@ -606,11 +673,17 @@ export class BotDispatcher {
 
         // Layer 2 safeguard: at most 1 internal reprompt if model finished without sending a visible reply.
         if (!runError && !turn.repliedSinceLastInput) {
+          turn.promptSettled = false
           this.setVisibleStreaming(true, 'waiting')
           try {
             await this.deps.sendPrompt({ text: BOT_REPROMPT_NO_MESSAGE })
           } catch (error) {
             runError = error instanceof Error ? error.message : String(error)
+          } finally {
+            turn.promptSettled = true
+          }
+          while (turn.inFlightSteers.size > 0) {
+            await Promise.allSettled([...turn.inFlightSteers])
           }
         }
 
@@ -726,6 +799,10 @@ export class BotDispatcher {
       hasSideEffect: false,
       sentMessageCount: 0,
       repliedSinceLastInput: false,
+      pendingSteerCount: 0,
+      repliedBeforePendingSteer: false,
+      promptSettled: false,
+      inFlightSteers: new Set(),
       preempted: false
     }
     this.activeTurn = turn
