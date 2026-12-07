@@ -36,27 +36,30 @@ export function MemorySettings({
   const [defaults, setDefaults] = useState<Record<string, number>>({})
   const [error, setError] = useState<string>()
   const [reloadKey, setReloadKey] = useState(0)
-  const [busy, setBusy] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [savingState, setSavingState] = useState(false)
   const saving = useRef(false)
   const models = useModelCatalogStore((s) => s.models)
+  const busy = loading || savingState
 
   useEffect(() => {
     let active = true
-    setBusy(true)
+    setLoading(true)
     setError(undefined)
     void Promise.all([api.getObservationalMemorySettings(), api.getMemoryDefaults()]).then(
       ([value, fallback]) => { if (active) { setConfig(value); setDefaults(fallback) } },
       (failure) => { if (active) setError(failureMessage(failure)) }
-    ).finally(() => { if (active) setBusy(false) })
+    ).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [reloadKey])
 
-  useEffect(() => { onBusyChange?.(busy) }, [busy, onBusyChange])
+  // Only active writes or explicit reloads block closing settings; background premount reads do not.
+  useEffect(() => { onBusyChange?.(savingState || (loading && reloadKey > 0)) }, [savingState, loading, reloadKey, onBusyChange])
 
   const change = async (patch: MemorySettingsPatch) => {
     if (!config || busy || saving.current) return
     saving.current = true
-    setBusy(true)
+    setSavingState(true)
     setError(undefined)
     try {
       setConfig(await api.setObservationalMemorySettings(patch))
@@ -71,7 +74,7 @@ export function MemorySettings({
       }
     } finally {
       saving.current = false
-      setBusy(false)
+      setSavingState(false)
     }
   }
 

@@ -18,36 +18,39 @@ import { MemoryFileTree } from './MemoryFileTree'
 export function LongTermMemorySettings({ onBusyChange, onDirtyChange }: { onBusyChange?: (busy: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const t = useT()
   const [enabled, setEnabled] = useState<boolean>()
-  const [busy, setBusy] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [editorBusy, setEditorBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
+  const busy = loading || saving
+  const stateUnknown = enabled === undefined && (error !== undefined || !loading || reloadKey > 0)
   useEffect(() => { let active = true
-    setBusy(true); setError(undefined)
+    setLoading(true); setError(undefined)
     void api.getMemorySettings().then(
       value => { if (active) setEnabled(value.fileMemory?.enabled ?? true) },
       failure => { if (active) { setEnabled(undefined); setError(failureMessage(failure)) } }
-    ).finally(() => { if (active) setBusy(false) })
+    ).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [reloadKey])
-  useEffect(() => { onBusyChange?.(busy || editorBusy) }, [busy, editorBusy, onBusyChange])
+  useEffect(() => { onBusyChange?.(saving || (loading && reloadKey > 0) || editorBusy) }, [saving, loading, reloadKey, editorBusy, onBusyChange])
   const change = async (value: boolean) => {
-    setBusy(true); setError(undefined)
+    setSaving(true); setError(undefined)
     try { setEnabled((await api.setMemorySettings({ fileMemory: { enabled: value } })).fileMemory?.enabled ?? true) }
     catch (failure) {
       setEnabled(undefined); setError(failureMessage(failure))
       try { setEnabled((await api.getMemorySettings()).fileMemory?.enabled ?? true) }
       catch (reloadFailure) { setError(`${failureMessage(failure)}\n${t('longTerm.reloadFailed', { error: failureMessage(reloadFailure) })}`) }
     }
-    finally { setBusy(false) }
+    finally { setSaving(false) }
   }
   return <div className="flex flex-col gap-3">
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     <SettingsCard>
-      <SettingsRow title={t('longTerm.enabled')} description={enabled === undefined ? t('longTerm.stateUnknown') : t('longTerm.enabledHint')}>
+      <SettingsRow title={t('longTerm.enabled')} description={stateUnknown ? t('longTerm.stateUnknown') : t('longTerm.enabledHint')}>
         <div className="flex items-center gap-2">
-          {enabled === undefined ? <Button variant="outline" size="sm" disabled={busy} onClick={() => setReloadKey(value => value + 1)}>{t('longTerm.reload')}</Button> : null}
+          {stateUnknown ? <Button variant="outline" size="sm" disabled={busy} onClick={() => setReloadKey(value => value + 1)}>{t('longTerm.reload')}</Button> : null}
           <Switch aria-label={t('longTerm.enabled')} disabled={enabled === undefined || busy} checked={enabled ?? false} onCheckedChange={value => void change(value)} />
         </div>
       </SettingsRow>

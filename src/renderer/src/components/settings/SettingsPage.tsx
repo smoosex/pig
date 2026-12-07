@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, Bot, Brain, ChevronLeft, Component, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Webhook } from 'lucide-react'
 import { useT } from '../../hooks/useT'
@@ -11,18 +11,16 @@ import { ScrollArea } from '../ui/scroll-area'
 import { sidebarRowSurface, sidebarSurfaceHover } from '../sidebar/sidebar-surface'
 import { SidebarHoverHighlight } from '../sidebar/SidebarHoverHighlight'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog'
-
-const GeneralPane = lazy(() => import('./GeneralPane').then((m) => ({ default: m.GeneralPane })))
-const BotPane = lazy(() => import('./BotPane').then((m) => ({ default: m.BotPane })))
-const ThemePane = lazy(() => import('./ThemePane').then((m) => ({ default: m.ThemePane })))
-const ShortcutsPane = lazy(() => import('./ShortcutsPane').then((m) => ({ default: m.ShortcutsPane })))
-const ShortcutsResetAll = lazy(() => import('./ShortcutsPane').then((m) => ({ default: m.ShortcutsResetAll })))
-const ProvidersPane = lazy(() => import('./ProvidersPane').then((m) => ({ default: m.ProvidersPane })))
-const PluginsPane = lazy(() => import('./PluginsPane').then((m) => ({ default: m.PluginsPane })))
-const PersonaMemoryPane = lazy(() => import('./PersonaMemoryPane').then((m) => ({ default: m.PersonaMemoryPane })))
-const McpPane = lazy(() => import('./McpPane').then((m) => ({ default: m.McpPane })))
-const SkillsPane = lazy(() => import('./SkillsPane').then((m) => ({ default: m.SkillsPane })))
-const PermissionsPane = lazy(() => import('./PermissionsPane').then((m) => ({ default: m.PermissionsPane })))
+import { GeneralPane } from './GeneralPane'
+import { BotPane } from './BotPane'
+import { ThemePane } from './ThemePane'
+import { ShortcutsPane, ShortcutsResetAll } from './ShortcutsPane'
+import { ProvidersPane } from './ProvidersPane'
+import { PluginsPane } from './PluginsPane'
+import { PersonaMemoryPane } from './PersonaMemoryPane'
+import { McpPane } from './McpPane'
+import { SkillsPane } from './SkillsPane'
+import { PermissionsPane } from './PermissionsPane'
 
 const sections = [
   {
@@ -108,14 +106,17 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
   const t = useT()
   const [section, setSection] = useState<SettingsSection>('general')
   const [mountedSections, setMountedSections] = useState<ReadonlySet<SettingsSection>>(() => new Set(['general']))
-  const selectSection = (next: SettingsSection) => {
-    setSection(next)
+  const mountSection = (next: SettingsSection) => {
     setMountedSections((prev) => {
       if (prev.has(next)) return prev
       const updated = new Set(prev)
       updated.add(next)
       return updated
     })
+  }
+  const selectSection = (next: SettingsSection) => {
+    setSection(next)
+    mountSection(next)
   }
   const [featureDirty, setFeatureDirty] = useState(false)
   const [featureBusy, setFeatureBusy] = useState(false)
@@ -173,6 +174,8 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                     ? 'text-sidebar-accent-foreground'
                     : 'text-sidebar-foreground hover:text-sidebar-accent-foreground'
                 )}
+                onPointerEnter={() => mountSection(id)}
+                onFocus={() => mountSection(id)}
                 {...instantPress(() => selectSection(id))}
               >
                 <SectionIcon className="mt-0.5 size-4 shrink-0" />
@@ -218,11 +221,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                 <h1 className="text-base font-medium">{t(currentSection.title)}</h1>
                 <p className="text-xs text-muted-foreground">{t(currentSection.description)}</p>
               </div>
-              {'action' in currentSection ? (
-                <Suspense fallback={null}>
-                  <currentSection.action />
-                </Suspense>
-              ) : null}
+              {'action' in currentSection ? <currentSection.action /> : null}
             </div>
             {error ? (
               <p role="alert" className="text-sm text-destructive">
@@ -232,13 +231,11 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
             {sections.map(({ id, component: Pane }) =>
               mountedSections.has(id) ? (
                 <div key={id} className={section === id ? 'contents' : 'hidden'}>
-                  <Suspense fallback={null}>
-                    {id === 'persona-memory'
-                      ? <PersonaMemoryPane onDirtyChange={setFeatureDirty} onBusyChange={setFeatureBusy} />
-                      : id === 'bot'
-                        ? <BotPane active={active && section === 'bot'} />
-                        : <Pane />}
-                  </Suspense>
+                  {id === 'persona-memory'
+                    ? <PersonaMemoryPane onDirtyChange={setFeatureDirty} onBusyChange={setFeatureBusy} />
+                    : id === 'bot'
+                      ? <BotPane active={active && section === 'bot'} />
+                      : <Pane />}
                 </div>
               ) : null
             )}

@@ -17,6 +17,7 @@ async function fixture() {
     mood: { pleasantness: 0, activation: 0.5, energy: 0.5, feeling: 'Calm and rested', description: 'A steady mood', automatic: false, observer: { enabled: false }, history: [{ pleasantness: 0, activation: 0.5, energy: 0.5, feeling: 'Rested', trigger: 'Task completed', timestamp: 1700000000000 }] }
   }
   let getCount = 0
+  let initialRead: PromiseWithResolvers<PersonaSnapshot> | null = Promise.withResolvers<PersonaSnapshot>()
   let changed: (() => void) | undefined
   let saved: PersonaDocument | undefined
   let settle: ((value: PersonaSnapshot) => void) | undefined
@@ -24,7 +25,15 @@ async function fixture() {
   let applied: Parameters<PersonaApi['setMood']>[0] | undefined
   let observed: Parameters<PersonaApi['setObserver']>[0] | undefined
   const persona: PersonaApi = {
-    get: async () => { getCount++; return snapshot },
+    get: async () => {
+      getCount++
+      if (initialRead) {
+        const pending = initialRead
+        initialRead = null
+        return pending.promise
+      }
+      return snapshot
+    },
     saveFile: async (document) => {
       saved = document
       if (rejectSave) throw new Error('revision conflict')
@@ -75,8 +84,13 @@ async function fixture() {
     })
   }
   try {
+    const firstRead = initialRead!
     await act(async () => { root.render(h(TooltipProvider, null, h(PersonaSettings, { onDirtyChange: (value) => { dirty = value }, onBusyChange: (value) => { busy = value } }))) })
     assert.equal(getCount, 1)
+    assert.ok(host.querySelector('[role="status"]'), 'initial read renders skeleton instead of blank content')
+    assert.equal(busy, false, 'initial read does not report busy to block closing settings')
+    await act(async () => { firstRead.resolve(snapshot) })
+    assert.equal(host.querySelector('[role="status"]'), null)
     assert.equal(host.querySelector('textarea'), null, 'files do not render inline')
     assert.equal(host.querySelector('[role="tab"]'), null, 'file tabs are replaced by buttons')
     const configure = host.querySelector<HTMLButtonElement>('[aria-label="Configure Soul"]')!

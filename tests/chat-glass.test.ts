@@ -120,6 +120,15 @@ async function fixture(scenario: string): Promise<void> {
         const rail = (side: string) => host.querySelector<HTMLElement>(`[data-workspace-${side}-rail]`)!
         const sidebar = host.querySelector('[data-view="Sidebar"]')!
         const panel = host.querySelector('[data-view="WorkspacePanel"]')!
+        const workspaceContent = host.querySelector<HTMLElement>('[data-workspace-content]')!
+        let blankSettingsFrames = 0
+        const observer = new MutationObserver(() => {
+          if (workspaceContent.classList.contains('hidden') && !host.querySelector('[data-view="SettingsPage"]')) {
+            blankSettingsFrames++
+          }
+        })
+        observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })
+        try {
         for (const [leftHidden, rightHidden] of [[false, false], [false, true], [true, true], [true, false]]) {
           if ((sidebar.getAttribute('aria-hidden') === 'true') !== leftHidden) {
             await act(async () => browserShortcut('sidebar.toggleLeft'))
@@ -139,6 +148,10 @@ async function fixture(scenario: string): Promise<void> {
           assert.equal(host.querySelector('[data-view="WorkspacePanel"]'), panel)
           assert.equal(sidebar.getAttribute('aria-hidden'), String(leftHidden))
           assert.equal(panel.getAttribute('aria-hidden'), String(rightHidden))
+        }
+        assert.equal(blankSettingsFrames, 0, 'opening settings never hides the workspace before SettingsPage mounts')
+        } finally {
+          observer.disconnect()
         }
         return
       }

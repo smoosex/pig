@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createElement, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIsPresent } from 'motion/react'
@@ -80,7 +80,31 @@ const TerminalPanel = lazy(() => import('./components/terminal/TerminalPanel'))
 const BrowserPanel = lazy(() => import('./components/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
 const ChangesView = lazy(() => import('./components/diff/ChangesView').then((m) => ({ default: m.ChangesView })))
 const TurnDiffPanel = lazy(() => import('./components/diff/TurnDiffPanel').then((m) => ({ default: m.TurnDiffPanel })))
-const SettingsPage = lazy(() => import('./components/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+type SettingsPageComponent = typeof import('./components/settings/SettingsPage').SettingsPage
+let resolvedSettingsPage: SettingsPageComponent | null = null
+let settingsPageLoad: Promise<SettingsPageComponent> | null = null
+
+// Resolve the SettingsPage chunk outside React.lazy so opening Settings never commits a blank
+// Suspense fallback frame while the workspace and sidebar are already hidden.
+function loadSettingsPage(): Promise<SettingsPageComponent> {
+  if (resolvedSettingsPage) return Promise.resolve(resolvedSettingsPage)
+  if (!settingsPageLoad) {
+    settingsPageLoad = import('./components/settings/SettingsPage')
+      .then((m) => {
+        resolvedSettingsPage = m.SettingsPage
+        return m.SettingsPage
+      })
+      .catch((error) => {
+        settingsPageLoad = null
+        throw error
+      })
+  }
+  return settingsPageLoad
+}
+
+function preloadSettingsPage(): void {
+  void loadSettingsPage().catch(() => {})
+}
 const KanbanView = lazy(() => import('./components/kanban/KanbanView').then((m) => ({ default: m.KanbanView })))
 const KanbanIssueDialog = lazy(() => import('./components/kanban/KanbanIssueDialog').then((m) => ({ default: m.KanbanIssueDialog })))
 const DreamDialogHost = lazy(() => import('./components/settings/DreamSettings').then((m) => ({ default: m.DreamDialogHost })))
@@ -460,6 +484,53 @@ export default function App() {
   }, [syncAutoCollapsed])
   const { tab: sidebarTab, setTab: setSidebarTab, ready: sidebarReady, error: sidebarPrefsError } = useSidebarPreferences()
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsPage, setSettingsPage] = useState<SettingsPageComponent | null>(() => resolvedSettingsPage)
+  const appMountedRef = useRef(true)
+  const settingsTransitionSeqRef = useRef(0)
+  const settingsOpeningRef = useRef(false)
+  useEffect(() => {
+    appMountedRef.current = true
+    return () => {
+      appMountedRef.current = false
+      settingsTransitionSeqRef.current++
+      settingsOpeningRef.current = false
+    }
+  }, [])
+  const closeSettings = useCallback(() => {
+    settingsTransitionSeqRef.current++
+    settingsOpeningRef.current = false
+    setSettingsOpen(false)
+  }, [])
+  const openSettings = useCallback(() => {
+    if (resolvedSettingsPage) {
+      const Page = resolvedSettingsPage
+      settingsTransitionSeqRef.current++
+      settingsOpeningRef.current = false
+      setSettingsPage(() => Page)
+      setSettingsOpen(true)
+      return
+    }
+    if (settingsOpeningRef.current) return
+    const seq = ++settingsTransitionSeqRef.current
+    settingsOpeningRef.current = true
+    void loadSettingsPage().then(
+      (Page) => {
+        if (!appMountedRef.current || settingsTransitionSeqRef.current !== seq) return
+        settingsOpeningRef.current = false
+        setSettingsPage(() => Page)
+        setSettingsOpen(true)
+      },
+      (error: unknown) => {
+        if (!appMountedRef.current || settingsTransitionSeqRef.current !== seq) return
+        settingsOpeningRef.current = false
+        toast.error(failureMessage(error))
+      }
+    )
+  }, [])
+  const toggleSettings = useCallback(() => {
+    if (settingsOpen || settingsOpeningRef.current) closeSettings()
+    else openSettings()
+  }, [settingsOpen, closeSettings, openSettings])
   const botOpen = useBotStore((s) => s.open)
   const botLoaded = useBotStore((s) => s.loaded)
   const initBot = useBotStore((s) => s.init)
@@ -576,14 +647,14 @@ export default function App() {
       sidebarTab,
       setSidebarTab,
       setWorkspaceRestoreMode,
-      () => setSettingsOpen(false),
+      closeSettings,
       {
         sessionId: bot.state?.sessionId ?? null,
         openBot: () => bot.openBot(),
         closeBot: () => bot.closeBot()
       }
     )
-  }), [sidebarTab, setSidebarTab, setWorkspaceRestoreMode])
+  }), [closeSettings, sidebarTab, setSidebarTab, setWorkspaceRestoreMode])
 
   useEffect(() => {
     const selectStripTab = (action: (typeof TAB_SELECT_ACTIONS)[number]) => {
@@ -592,7 +663,7 @@ export default function App() {
       const slots = stripSlots(visibleTabsFor(openTabs, sidebarTab, currentProjectCwd), layout.groups)
       const slot = action === 'tab.selectLast' ? slots.at(-1) : slots[TAB_SELECT_ACTIONS.indexOf(action)]
       if (!slot) return
-      setSettingsOpen(false)
+      closeSettings()
       useSessionsStore.getState().setActive(slot.tabId)
       const pane = paneOfTab(layout.groups, slot.tabId)
       if (pane) layout.setActivePane(pane.id)
@@ -603,13 +674,13 @@ export default function App() {
       if (sessState.projectPickerOpen || sessState.relocateProjectTarget || sessState.moveProjectTarget) return
       switch (action) {
         case 'tab.close': {
-          if (settingsOpen) setSettingsOpen(false)
+          if (settingsOpen || settingsOpeningRef.current) closeSettings()
           else if (useBotStore.getState().open) useBotStore.getState().closeBot()
           else if (activeTabId) closeTab(activeTabId)
           break
         }
         case 'tab.new':
-          setSettingsOpen(false)
+          closeSettings()
           if (sidebarTab === 'kanban') {
             useKanbanStore.getState().openCreateDialog()
             break
@@ -620,14 +691,14 @@ export default function App() {
           break
         case 'project.add': void openProject(); break
         case 'bot.toggle':
-          setSettingsOpen(false)
+          closeSettings()
           useBotStore.getState().toggleBot()
           break
         case 'bot.toggleTasks':
           if (useBotStore.getState().open) useBotStore.getState().toggleDrawer()
           break
         case 'kanban.toggle':
-          setSettingsOpen(false)
+          closeSettings()
           if (useBotStore.getState().open) {
             useBotStore.getState().closeBot()
             switchSidebarTab('kanban')
@@ -638,7 +709,7 @@ export default function App() {
           }
           break
         case 'sidebar.toggleLeft': toggleLeftSidebar(); break
-        case 'settings.toggle': setSettingsOpen((open) => !open); break
+        case 'settings.toggle': toggleSettings(); break
         case 'sidebar.toggleRight': {
           if (!activeWorkspaceCwd) break
           toggleRightSidebar()
@@ -663,7 +734,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown, true)
       offBrowserShortcut()
     }
-  }, [activeTabId, activeWorkspaceCwd, closeTab, currentProjectCwd, openProject, settingsOpen, sidebarTab, autoCollapsed.left, autoCollapsed.right])
+  }, [activeTabId, activeWorkspaceCwd, closeSettings, closeTab, currentProjectCwd, openProject, settingsOpen, sidebarTab, toggleSettings, autoCollapsed.left, autoCollapsed.right])
 
   useEffect(() => {
     if (!sidebarReady || requestedWorkspaceRestore.current) return
@@ -730,7 +801,6 @@ export default function App() {
     (deferredRightPanelCwd === rightPanelCwd || knownProjectCwds.has(deferredRightPanelCwd))
       ? deferredRightPanelCwd
       : rightPanelCwd
-  const openSettings = useCallback(() => setSettingsOpen(true), [])
   const rightPanelDefaultTab =
     effectiveRightPanelCwd && knownProjectCwds.has(effectiveRightPanelCwd) ? 'changes' : 'files'
   const rightPanelHidden =
@@ -809,6 +879,27 @@ export default function App() {
     }
   }, [botMounted, startupSettled, botLoaded])
 
+  // Preload SettingsPage chunk while idle after startup settles so opening Settings swaps synchronously.
+  useEffect(() => {
+    if (!startupSettled) return
+    let idleId: number | undefined
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    const timer = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(() => preloadSettingsPage(), { timeout: 1000 })
+      } else {
+        preloadSettingsPage()
+      }
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      if (idleId !== undefined) win.cancelIdleCallback?.(idleId)
+    }
+  }, [startupSettled])
+
   const rightSurfaceOpen = Boolean(activeWorkspaceCwd) && !rightCollapsed
 
   useEffect(() => {
@@ -848,7 +939,7 @@ export default function App() {
   }, [setSidebarTab])
 
   const handleBotJumpToWorkspace = useCallback(({ cwd, projectCwd, sessionId, openChanges, openFilePath, openFileLine }: BotWorkspaceJumpOptions) => {
-    setSettingsOpen(false)
+    closeSettings()
     if (sidebarTabRef.current !== 'projects') switchSidebarTabRef.current('projects')
     void (async () => {
       const rootCwd = projectCwd ?? cwd
@@ -905,15 +996,15 @@ export default function App() {
         }
       }
     })()
-  }, [selectProjectCwd])
+  }, [closeSettings, selectProjectCwd])
 
   const toggleKanban = () => {
-    setSettingsOpen(false)
+    closeSettings()
     switchSidebarTab(sidebarTab === 'kanban' ? 'projects' : 'kanban')
   }
 
   const openExistingWorkspaceSession = useCallback(async (sessionId: string, cwd: string) => {
-    setSettingsOpen(false)
+    closeSettings()
     if (useBotStore.getState().open) useBotStore.getState().closeBot()
     const store = useSessionsStore.getState()
     const isOpenedProject = store.projects.some(
@@ -945,13 +1036,13 @@ export default function App() {
     if (meta && isOpenedProject) {
       await useSessionsStore.getState().openExisting(meta, 'project')
     }
-  }, [selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode, sidebarTab])
+  }, [closeSettings, selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode, sidebarTab])
 
   const kanbanCallbacks = useMemo(() => ({
     onStartInSession: (issue: KanbanIssue) => {
       void (async () => {
         try {
-          setSettingsOpen(false)
+          closeSettings()
           const store = useSessionsStore.getState()
           const openedProject = issue.projectCwd
             ? store.projects.find((p) => p.cwd === issue.projectCwd)
@@ -997,11 +1088,11 @@ export default function App() {
       })()
     },
     onSendToBot: (issue: KanbanIssue) => {
-      setSettingsOpen(false)
+      closeSettings()
       useBotStore.getState().addDraftIssueMention(issue.number)
       useBotStore.getState().openBot()
     }
-  }), [selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode])
+  }), [closeSettings, selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode])
 
   return (
     <TooltipProvider disableHoverableContent>
@@ -1034,7 +1125,7 @@ export default function App() {
         callbacks={kanbanCallbacks}
         isBoardVisible={sidebarTab === 'kanban' && !botOpen && !settingsOpen}
         onLocateInBoard={(issue) => {
-          setSettingsOpen(false)
+          closeSettings()
           if (useBotStore.getState().open) useBotStore.getState().closeBot()
           useKanbanStore.getState().setProjectScope(issue.projectCwd ?? 'unassigned')
           setSidebarTab('kanban')
@@ -1159,6 +1250,7 @@ export default function App() {
                       floating={leftCollapsed}
                       hidden={leftCollapsed && hoverSidebar !== 'left'}
                       onOpenSettings={openSettings}
+                      onPreloadSettings={preloadSettingsPage}
                       tab={sidebarTab}
                       onSwitchTab={switchSidebarTab}
                       preferencesError={sidebarPrefsError}
@@ -1185,11 +1277,9 @@ export default function App() {
                 </div>
               </>
             ) : null}
-            renderSettings={(navigationTarget, active) => (
-              <Suspense fallback={null}>
-                <SettingsPage navigationTarget={navigationTarget} active={active} onClose={() => setSettingsOpen(false)} />
-              </Suspense>
-            )}
+            renderSettings={(navigationTarget, active) =>
+              settingsPage ? createElement(settingsPage, { navigationTarget, active, onClose: closeSettings }) : null
+            }
           >
             <div
               data-content-surface

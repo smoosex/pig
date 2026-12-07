@@ -25,6 +25,7 @@ import { useProjectAction } from './sidebar/project-action'
 
 export const Sidebar = memo(function Sidebar({
   onOpenSettings,
+  onPreloadSettings,
   hidden = false,
   floating = false,
   tab,
@@ -32,6 +33,7 @@ export const Sidebar = memo(function Sidebar({
   preferencesError
 }: {
   onOpenSettings: () => void
+  onPreloadSettings?: () => void
   hidden?: boolean
   floating?: boolean
   tab: SidebarTab
@@ -106,6 +108,8 @@ export const Sidebar = memo(function Sidebar({
                 size="icon-sm"
                 className={cn('text-muted-foreground', sidebarSurfaceHover)}
                 aria-label={t('sidebar.settings')}
+                onPointerEnter={onPreloadSettings}
+                onFocus={onPreloadSettings}
                 {...instantPress(onOpenSettings)}
               >
                 <Settings />

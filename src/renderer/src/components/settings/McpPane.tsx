@@ -36,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { AddMcpDialog } from './AddMcpDialog'
 import { McpApprovalMenu, useMcpApprovals } from './McpApprovalMenu'
 import { McpIcon } from './McpIcon'
+import { SettingsCardSkeleton } from './SettingsFields'
 import { ToolSettingsFeedback } from './ToolSettingsFields'
 
 function McpAction({
@@ -139,7 +140,7 @@ export function McpPane() {
   const [approvals, setApprovals] = useMcpApprovals()
   const [query, setQuery] = useState('')
   const [market, setMarket] = useState<McpMarketResult>({ servers: [] })
-  const [searching, setSearching] = useState(false)
+  const [searching, setSearching] = useState(true)
   const [dialog, setDialog] = useState<{
     recipe?: McpMarketServer
     server?: McpServerView
@@ -151,23 +152,25 @@ export function McpPane() {
   const [testing, setTesting] = useState(() => new Set<string>())
   useEffect(() => {
     let current = true
-    const timer = window.setTimeout(
-      () => {
-        setSearching(true)
-        void api
-          .searchMcpMarket(query)
-          .then((result) => {
-            if (current) setMarket(result)
-          })
-          .catch((error) => {
-            if (current) setMarket({ servers: [], error: failureMessage(error) })
-          })
-          .finally(() => {
-            if (current) setSearching(false)
-          })
-      },
-      query ? 350 : 0
-    )
+    const runSearch = () => {
+      setSearching(true)
+      void api
+        .searchMcpMarket(query)
+        .then((result) => {
+          if (current) setMarket(result)
+        })
+        .catch((error) => {
+          if (current) setMarket({ servers: [], error: failureMessage(error) })
+        })
+        .finally(() => {
+          if (current) setSearching(false)
+        })
+    }
+    if (!query) {
+      runSearch()
+      return () => { current = false }
+    }
+    const timer = window.setTimeout(runSearch, 350)
     return () => {
       current = false
       window.clearTimeout(timer)
@@ -214,9 +217,7 @@ export function McpPane() {
           </Button>
         ) : null}
         {!loaded && !error ? (
-          <p role="status" className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-            <LoaderCircle className="size-4 animate-spin" />{t('mcp.loading')}
-          </p>
+          <SettingsCardSkeleton rows={2} label={t('mcp.loading')} />
         ) : null}
         {error && !loading ? <Button variant="outline" size="sm" className="self-start" onClick={() => void load()}>{t('common.retry')}</Button> : null}
         {loaded && !error && !state.servers.length ? (

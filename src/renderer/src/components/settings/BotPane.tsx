@@ -24,7 +24,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from '../ui/alert'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
-import { SettingsCard, SettingsRow } from './SettingsFields'
+import { SettingsCard, SettingsCardSkeleton, SettingsRow } from './SettingsFields'
 
 // Compile-time check keeping shared BotAvatarId aligned with the installed `bot-avatars` package.
 const _SUPPORTED_CHECK: readonly BotAvatarType[] = BOT_AVATAR_TYPES
@@ -151,10 +151,8 @@ export function BotPane({ active = true }: { active?: boolean }) {
       ) : null}
 
       {!ready ? (
-        loading ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t('bot.settings.loading')}
-          </p>
+        !storeError ? (
+          <SettingsCardSkeleton rows={3} label={t('bot.settings.loading')} />
         ) : null
       ) : (
         <>

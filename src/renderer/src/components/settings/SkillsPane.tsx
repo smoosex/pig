@@ -13,7 +13,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
 import { Switch } from '../ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
-import { SettingsCard } from './SettingsFields'
+import { SettingsCard, SettingsCardSkeleton } from './SettingsFields'
 import { McpIcon } from './McpIcon'
 import { AddSkillDialog, type AddSkillSource } from './AddSkillDialog'
 import { SkillDetailsDialog } from './SkillDetailsDialog'
@@ -60,6 +60,7 @@ function SkillUpdateActions({ skill, onUpdated, disabled }: { skill: SkillInfo; 
 export function SkillsPane() {
   const t = useT()
   const [inventory, setInventory] = useState<SkillInventory>({ skills: [], diagnostics: [] })
+  const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -80,7 +81,7 @@ export function SkillsPane() {
       const next = await api.listSkills()
       if (current === request.current) { setInventory(next); setLoadError(null) }
     } catch (failure) { if (current === request.current) setLoadError(failureMessage(failure)) }
-    finally { if (current === request.current) setLoading(false) }
+    finally { if (current === request.current) { setLoaded(true); setLoading(false) } }
   }, [])
   useEffect(() => {
     void load()
@@ -145,7 +146,7 @@ export function SkillsPane() {
       <Tabs value={tab} onValueChange={setTab}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList aria-label={t('skills.title')}>
-            <TabsTrigger value="installed">{t('skills.installed')}<span className="text-muted-foreground">{inventory.skills.length}</span></TabsTrigger>
+            <TabsTrigger value="installed">{t('skills.installed')}{loaded ? <span className="text-muted-foreground">{inventory.skills.length}</span> : null}</TabsTrigger>
             <TabsTrigger value="discover">{t('skills.discover')}</TabsTrigger>
           </TabsList>
           <div className="flex items-center gap-2">
@@ -160,8 +161,10 @@ export function SkillsPane() {
             <InputGroupInput aria-label={t('skills.search')} placeholder={t('skills.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
             <InputGroupAddon><Search /></InputGroupAddon>
           </InputGroup>
-          <p className="text-xs text-muted-foreground">{t('skills.count', { n: inventory.skills.length, enabled: inventory.skills.filter((skill) => skill.enabled && skill.available).length })}</p>
-          {loading && !inventory.skills.length ? <p role="status" className="text-xs text-muted-foreground">{t('skills.loading')}</p> : null}
+          {loaded ? (
+            <p className="text-xs text-muted-foreground">{t('skills.count', { n: inventory.skills.length, enabled: inventory.skills.filter((skill) => skill.enabled && skill.available).length })}</p>
+          ) : null}
+          {!loaded && loading && !loadError ? <SettingsCardSkeleton rows={3} label={t('skills.loading')} /> : null}
           {!loading && !shown.length ? <Empty className="min-h-52 border">
             <EmptyHeader><EmptyMedia variant="icon"><BookOpen /></EmptyMedia><EmptyTitle>{t(q ? 'skills.noMatches' : 'skills.empty')}</EmptyTitle><EmptyDescription>{t(q ? 'skills.noMatchesDescription' : 'skills.emptyDescription')}</EmptyDescription></EmptyHeader>
             {!q ? <EmptyContent><Button size="sm" variant="outline" onClick={() => setTab('discover')}>{t('skills.discover')}</Button></EmptyContent> : null}

@@ -19,7 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog'
 import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { SettingsCard, SettingsRow } from './SettingsFields'
+import { SettingsCard, SettingsCardSkeleton, SettingsRow } from './SettingsFields'
 
 type Draft = PersonaDocument & { saved: string }
 type Drafts = Partial<Record<PersonaFileName, Draft>>
@@ -43,6 +43,7 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
   const configureButton = useRef<HTMLButtonElement | null>(null)
   const models = useModelCatalogStore((state) => state.models)
   const [values, setValues] = useState<PersonaMoodValues>({ pleasantness: 0, activation: 0.5, energy: 0.5 })
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(false)
@@ -93,13 +94,13 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
     // This request has its own lifetime so StrictMode's first reply cannot hydrate a remount.
     let current = true
     locked.current = true
-    setBusy(true)
+    setLoading(true)
     void api.persona.get().then((next) => {
       if (current) accept(next, 'all')
     }, (failure) => {
       if (current) setError(failureMessage(failure))
     }).finally(() => {
-      if (current) { locked.current = false; setBusy(false) }
+      if (current) { locked.current = false; setLoading(false) }
     })
     return () => { current = false; mounted.current = false }
   }, [])
@@ -146,9 +147,9 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
   const failure = error && <Alert variant="destructive"><AlertTitle>{t('persona.error')}</AlertTitle><AlertDescription><p>{error}</p><p>{t('persona.errorHint')}</p></AlertDescription></Alert>
 
   return (
-    <div className="flex w-full flex-col gap-4" aria-busy={busy}>
+    <div className="flex w-full flex-col gap-4" aria-busy={busy || loading}>
       {!editing && failure}
-      {!snapshot && busy && <p role="status">{t('persona.loading')}</p>}
+      {!snapshot && loading && <SettingsCardSkeleton rows={5} label={t('persona.loading')} />}
       {snapshot && <>
         {actionsContainer === undefined ? actions : actionsContainer && createPortal(actions, actionsContainer)}
         <SettingsCard>

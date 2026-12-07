@@ -30,6 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { CustomModelDialog } from './CustomModelDialog'
 import { CustomProviderDialog } from './CustomProviderDialog'
 import { DiscoverModelsDialog, formatModelTokens } from './DiscoverModelsDialog'
+import { SettingsCardSkeleton } from './SettingsFields'
 
 export function CustomProvidersSection({ disabled = false }: { disabled?: boolean }) {
   const t = useT()
@@ -38,6 +39,7 @@ export function CustomProvidersSection({ disabled = false }: { disabled?: boolea
     error: null,
     runtimeError: null
   })
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [providerDialog, setProviderDialog] = useState<{ open: boolean; provider?: CustomProviderView }>({
@@ -57,6 +59,8 @@ export function CustomProvidersSection({ disabled = false }: { disabled?: boolea
       setActionError(null)
     } catch (err) {
       setActionError(failureMessage(err))
+    } finally {
+      setLoaded(true)
     }
   }, [])
 
@@ -369,6 +373,8 @@ export function CustomProvidersSection({ disabled = false }: { disabled?: boolea
             )
           })}
         </div>
+      ) : !loaded && !state.error && !actionError ? (
+        <SettingsCardSkeleton rows={2} />
       ) : !state.error ? (
         <Empty className="min-h-40 border">
           <EmptyHeader>

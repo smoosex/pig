@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
-import { SettingsCard, SettingsRow } from './SettingsFields'
+import { SettingsCard, SettingsCardSkeleton, SettingsRow } from './SettingsFields'
 import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
 import { WebSearchSettings } from './WebSearchSettings'
 import { SubagentSettings } from './SubagentSettings'
@@ -38,6 +38,7 @@ function thinkingOf(value: string | undefined): ThinkingLevel | null {
 export function PluginsPane() {
   const t = useT()
   const [plugins, setPlugins] = useState<PluginInfo[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [source, setSource] = useState('')
   const [installing, setInstalling] = useState(false)
   const [pickingPath, setPickingPath] = useState(false)
@@ -64,6 +65,8 @@ export function PluginsPane() {
       if (request === loadRequest.current) setPlugins(items)
     } catch (failure) {
       if (request === loadRequest.current) setError(failureMessage(failure))
+    } finally {
+      if (request === loadRequest.current) setLoaded(true)
     }
   }, [])
 
@@ -193,11 +196,15 @@ export function PluginsPane() {
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t('plugins.system')}</p>
-        <SettingsCard>{system.map(renderPlugin)}</SettingsCard>
+        {!loaded && !error ? <SettingsCardSkeleton rows={3} /> : <SettingsCard>{system.map(renderPlugin)}</SettingsCard>}
       </div>
       <div className="flex flex-col gap-3">
         <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t('plugins.installed')}</p>
-        {external.length ? <SettingsCard>{external.map(renderPlugin)}</SettingsCard> : <p className="text-sm text-muted-foreground">{t('plugins.none')}</p>}
+        {!loaded && !error
+          ? <SettingsCardSkeleton rows={1} />
+          : external.length
+            ? <SettingsCard>{external.map(renderPlugin)}</SettingsCard>
+            : <p className="text-sm text-muted-foreground">{t('plugins.none')}</p>}
         <p className="text-xs text-muted-foreground">{t('plugins.installWarning')} {t('plugins.configHint')}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Input className="min-w-52 flex-1" value={source} disabled={installing} placeholder={t('plugins.sourcePlaceholder')} onChange={(event) => setSource(event.target.value)} />

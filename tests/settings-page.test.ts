@@ -78,10 +78,28 @@ async function fixture(): Promise<void> {
     for (const [name] of panes.slice(1)) {
       assert.equal(host.querySelector(`[data-settings-pane="${name}"]`), null, `${name} stays unmounted until first visit`)
     }
+    const navButton = (key: (typeof panes)[number][1], desc: (typeof panes)[number][2]) =>
+      buttons.find((button) => button.textContent === `${translate('en', key)}${translate('en', desc)}`)!
+    // Hovering or focusing a section pre-mounts it hidden so clicking reveals ready content without switching early.
+    await act(async () => {
+      navButton('features.title', 'features.description').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    })
+    assert.equal(host.querySelector('h1')!.textContent, translate('en', 'settings.sectionGeneral'))
+    const premountedPersona = host.querySelector('[data-settings-pane="PersonaMemoryPane"]')
+    assert.ok(premountedPersona, 'pointerenter pre-mounts the hovered pane')
+    assert.equal(premountedPersona!.parentElement!.classList.contains('hidden'), true)
+    paneNodes.set('PersonaMemoryPane', premountedPersona)
+    await act(async () => {
+      navButton('permissions.title', 'permissions.description').focus()
+    })
+    assert.equal(host.querySelector('h1')!.textContent, translate('en', 'settings.sectionGeneral'))
+    const premountedPermissions = host.querySelector('[data-settings-pane="PermissionsPane"]')
+    assert.ok(premountedPermissions, 'focus pre-mounts the focused pane')
+    assert.equal(premountedPermissions!.parentElement!.classList.contains('hidden'), true)
+    paneNodes.set('PermissionsPane', premountedPermissions)
     for (const [name, key, desc] of [...panes, panes[0]]) {
       await act(async () => {
-        const text = `${translate('en', key)}${translate('en', desc)}`
-        buttons.find((button) => button.textContent === text)!.click()
+        navButton(key, desc).click()
       })
       assert.equal(host.querySelector('h1')!.textContent, translate('en', key))
       assert.equal(host.querySelector('[data-settings-surface]'), surface, 'navigation retains the shared glass backplate')

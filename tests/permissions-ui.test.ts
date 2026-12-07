@@ -269,6 +269,7 @@ async function fixture(scenario: Scenario) {
       const original = snapshot
       readSnapshot = () => stale.promise
       await render()
+      assert.ok(host.querySelector('[role="status"]'), 'pending initial read shows skeleton status instead of blank screen')
       snapshot = { ...snapshot, defaultMode: 'read-only', sandbox: { state: 'unavailable', detail: 'Updated sandbox status' } }
       readSnapshot = async () => snapshot
       await changed()

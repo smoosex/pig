@@ -7,7 +7,7 @@ import { api } from '../../ipc/api'
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
-import { SettingsCard, SettingsRow } from './SettingsFields'
+import { SettingsCard, SettingsCardSkeleton, SettingsRow } from './SettingsFields'
 
 /** A project is stored by its Git common directory; the repository folder reads better. */
 function projectLabel(root: string): string {
@@ -56,7 +56,25 @@ export function PermissionsPane() {
     })
   }
 
-  if (!snapshot) return error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null
+  if (!snapshot) {
+    if (error) return <p role="alert" className="text-xs text-destructive">{error}</p>
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <Heading>{t('permissions.sandbox')}</Heading>
+          <SettingsCardSkeleton rows={1} label={t('permissions.sandbox')} />
+        </div>
+        <div>
+          <Heading>{t('permissions.modes')}</Heading>
+          <SettingsCardSkeleton rows={1} />
+        </div>
+        <div>
+          <Heading>{t('permissions.hosts')}</Heading>
+          <SettingsCardSkeleton rows={2} />
+        </div>
+      </div>
+    )
+  }
   const { sandbox } = snapshot
   const hosts = [
     ...snapshot.domains.map((domain) => ({ project: null, label: t('permissions.allProjects'), domain })),
