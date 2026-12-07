@@ -457,6 +457,12 @@ export function bridgeEvents(
       const compacted = compactMessageUpdate(event)
       enriched = compacted.payload
       coalesceKey = compacted.coalesceKey
+    } else if (
+      event.type === 'tool_execution_update' &&
+      !event.parentToolCallId &&
+      typeof event.toolCallId === 'string'
+    ) {
+      coalesceKey = `tool:${event.toolCallId}`
     } else if (event.type === 'compaction_start' && event.reason === 'manual' && isProactiveMemoryCompaction(sessionId)) {
       enriched = { ...event, reason: 'memory' as const }
     } else if (event.type === 'message_end' && message?.role === 'assistant' && generation) {

@@ -9,12 +9,15 @@ import type {
   HistoryFileChangesResult,
   HistoryFileChangesSource
 } from './session-history-file-changes'
-import type { TurnSummary } from '../../shared/api'
+import type { DisplayTurn, SessionTokenStats, TurnSummary } from '../../shared/api'
 
 interface SessionHistoryOperations {
   tail: { input: { sessionId: string; cwd: string; path: string }; output: ReturnType<typeof openTail> }
   index: { input: { path: string }; output: { index: SessionFileIndex; summary: TurnSummary[] } }
   entry: { input: { path: string; row: SessionFileEntry }; output: SessionEntry | undefined }
+  turnWindow: { input: { sessionId: string; path: string; rows: SessionFileEntry[] }; output: DisplayTurn[] }
+  turnMessages: { input: { path: string; rows: SessionFileEntry[]; turnId: string }; output: unknown[] }
+  tokenStats: { input: { path: string; rows: SessionFileEntry[] }; output: SessionTokenStats }
   fileChanges: { input: HistoryFileChangesRequest; output: HistoryFileChangesResult }
 }
 
@@ -168,7 +171,10 @@ export function prewarmSessionHistory(): void {
 }
 
 export function readSessionHistory<T extends Exclude<Operation, 'fileChanges'>>(operation: T, input: SessionHistoryOperations[T]['input'], signal?: AbortSignal): Promise<SessionHistoryOperations[T]['output']> {
-  const lane = operation === 'tail' || operation === 'entry' ? foreground : background
+  const lane =
+    operation === 'tail' || operation === 'entry' || operation === 'turnWindow' || operation === 'turnMessages'
+      ? foreground
+      : background
   return lane.read(operation, input, signal)
 }
 

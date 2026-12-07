@@ -24,7 +24,8 @@ import type { MemorySession, PendingSession, SessionFileSession, SessionState } 
 import { isObservationalMemoryEnabledForCwd } from '../features/runtime'
 import { loadConfig, resolveCompactAfterTokens } from '../features/memory/config'
 import { memoryRuntime } from '../features/memory/runtime'
-import { readEntryById, readRows, readRowsStrict, type SessionFileEntry, type SessionFileIndex } from './session-jsonl'
+import { readEntryById, readRows, tokenStatsFromEntries, type SessionFileEntry, type SessionFileIndex } from './session-jsonl'
+import { readSessionHistory } from './session-history'
 import { sessionIndex } from './session-source'
 import { followUpMessagesForDisplay, steeringMessagesForDisplay } from './event-bridge'
 import {
@@ -295,28 +296,6 @@ function fileControls(
   }
 }
 
-/**
- * Lifetime spend of the whole session file, not of the current branch: abandoned branches and
- * entries before a compaction are counted too, which is what the usage popover reports.
- */
-function tokenStatsFromEntries(entries: SessionEntry[]): SessionTokenStats {
-  const tokens = { ...emptyTokens }
-  for (const entry of entries) {
-    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue
-    const usage = entry.message.usage
-    tokens.input += usage.input
-    tokens.output += usage.output
-    tokens.cacheRead += usage.cacheRead
-    tokens.cacheWrite += usage.cacheWrite
-  }
-  tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite
-  return tokens
-}
-
-/**
- * Whole-file lifetime spend, only on request: reading every assistant line costs about 250ms on
- * the largest session, and the popover that shows it is opened rarely. A pending file pays it once.
- */
 export async function tokenStatsFor(session: SessionState): Promise<SessionTokenStats> {
   if ('agentSession' in session) {
     return tokenStatsFromEntries(session.agentSession.sessionManager.getEntries())
@@ -327,10 +306,13 @@ export async function tokenStatsFor(session: SessionState): Promise<SessionToken
   return fileTokenStats({ path: session.path, index: await sessionIndex(session) }, session)
 }
 
-function fileTokenStats(file: IndexedFile, session: SessionFileSession): SessionTokenStats {
+async function fileTokenStats(file: IndexedFile, session: SessionFileSession): Promise<SessionTokenStats> {
   if (!session.tokens) {
     const rows = file.index.entries.filter(isAssistantRow)
-    session.tokens = tokenStatsFromEntries(readRowsStrict(file.path, rows))
+    session.tokens =
+      rows.length === 0
+        ? { ...emptyTokens }
+        : await readSessionHistory('tokenStats', { path: file.path, rows }, session.history?.signal)
   }
   return session.tokens
 }

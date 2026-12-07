@@ -15,6 +15,7 @@ import {
   readTurnEntries,
   turnRowsOf,
   turnSummaries,
+  turnWindowRows,
   SUMMARY_BYTES_CAP,
   type SessionFileEntry,
   type SessionFileIndex
@@ -112,10 +113,12 @@ export interface SessionSource {
   turnCount(): number
   /** Projected turns `[from, from + count)` of the branch. */
   turnWindow(from: number, count: number): DisplayTurn[]
+  turnWindowAsync?(from: number, count: number): Promise<DisplayTurn[]>
   /** One weight per turn, when the source can produce them without reading the conversation. */
   turnSummaries(): TurnSummary[] | undefined
   /** One turn's messages, read without projecting the rest of the branch. */
   turnMessages(turnId: string): unknown[]
+  turnMessagesAsync?(turnId: string): Promise<unknown[]>
 }
 
 /**
@@ -135,6 +138,23 @@ export function displayWindow(source: SessionSource): DisplayTurnsResult {
   }
 }
 
+export async function displayWindowAsync(source: SessionSource): Promise<DisplayTurnsResult> {
+  const totalTurns = source.turnCount()
+  const startIndex = Math.max(0, totalTurns - WINDOW_TURNS)
+  const size = totalTurns - startIndex
+  const [turns, summary] = await Promise.all([
+    source.turnWindowAsync ? source.turnWindowAsync(startIndex, size) : source.turnWindow(startIndex, size),
+    Promise.resolve(source.turnSummaries())
+  ])
+  return {
+    leafId: source.leafId(),
+    turns,
+    startIndex,
+    totalTurns,
+    ...(summary ? { summary } : {})
+  }
+}
+
 export function turnWindow(source: SessionSource, start: number, count: number): DisplayTurnsResult {
   const totalTurns = source.turnCount()
   const from = Math.min(Math.max(0, start), totalTurns)
@@ -142,6 +162,19 @@ export function turnWindow(source: SessionSource, start: number, count: number):
   return {
     leafId: source.leafId(),
     turns: source.turnWindow(from, size),
+    startIndex: from,
+    totalTurns
+  }
+}
+
+export async function turnWindowAsync(source: SessionSource, start: number, count: number): Promise<DisplayTurnsResult> {
+  const totalTurns = source.turnCount()
+  const from = Math.min(Math.max(0, start), totalTurns)
+  const size = Math.min(Math.max(0, count), totalTurns - from)
+  const turns = source.turnWindowAsync ? await source.turnWindowAsync(from, size) : source.turnWindow(from, size)
+  return {
+    leafId: source.leafId(),
+    turns,
     startIndex: from,
     totalTurns
   }
@@ -173,10 +206,14 @@ export function windowUpdate(
  */
 function summaryOfTurn(turn: DisplayTurn, entry: unknown): TurnSummary {
   const hasImages = (turn.user?.images.length ?? 0) > 0
-  const bytes = entry === undefined ? 0 : Buffer.byteLength(JSON.stringify(entry))
+  const bytes = hasImages
+    ? SUMMARY_BYTES_CAP
+    : entry === undefined
+      ? 0
+      : Math.min(Buffer.byteLength(JSON.stringify(entry)), SUMMARY_BYTES_CAP)
   return {
     id: turn.id,
-    bytes: hasImages ? SUMMARY_BYTES_CAP : Math.min(bytes, SUMMARY_BYTES_CAP),
+    bytes,
     hasImages
   }
 }
@@ -259,12 +296,22 @@ export function fileSource(index: SessionFileIndex, historySignal?: AbortSignal)
     entryById: (id) => readEntryById(index, id),
     turnCount: () => index.turnStarts.length,
     turnWindow: (from, count) => turnEntries(index, from, count),
+    turnWindowAsync: (from, count) => {
+      if (count <= 0) return Promise.resolve([])
+      const rows = turnWindowRows(index, from, Math.min(from + count, index.turnStarts.length))
+      return readSessionHistory('turnWindow', { sessionId: index.sessionId, path: index.path, rows }, historySignal)
+    },
     turnSummaries: () => indexSummaries.get(index) ?? turnSummaries(index),
     // One disclosure reads one turn's lines: the rest of the branch stays on disk.
     turnMessages: (turnId) => {
       const rows = turnRowsOf(index, turnId)
       if (!rows) throw new Error(`Turn not found: ${turnId}`)
       return turnMessagesFromEntries(readRows(index.path, rows), turnId)
+    },
+    turnMessagesAsync: (turnId) => {
+      const rows = turnRowsOf(index, turnId)
+      if (!rows) return Promise.reject(new Error(`Turn not found: ${turnId}`))
+      return readSessionHistory('turnMessages', { path: index.path, rows, turnId }, historySignal)
     }
   }
 }

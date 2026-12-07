@@ -1,6 +1,16 @@
 /** Reads session files and projects their display data in a worker thread. */
 import { parentPort } from 'node:worker_threads'
-import { indexSessionFile, readRowsStrict, readSessionHeader, turnSummaries, UnsupportedSessionFile } from './session-jsonl'
+import {
+  indexSessionFile,
+  readDisplayRowsStrict,
+  readRows,
+  readRowsStrict,
+  readSessionHeader,
+  tokenStatsFromEntries,
+  turnSummaries,
+  UnsupportedSessionFile
+} from './session-jsonl'
+import { displayTurnsFromEntries, turnMessagesFromEntries } from './session-display-model'
 import { openTail } from './session-source'
 import { readHistoryFileChanges } from './session-history-file-changes'
 import type { HistoryRead, HistoryReply } from './session-history'
@@ -26,6 +36,19 @@ function read(request: HistoryRead) {
       const entry = readRowsStrict(path, [row])[0]
       if (entry?.id !== row.id) throw new UnsupportedSessionFile(path, 'entry disagrees with the index')
       return entry
+    }
+    case 'turnWindow': {
+      const { sessionId, path, rows } = request.input
+      if (rows.length === 0) return []
+      return displayTurnsFromEntries(sessionId, readDisplayRowsStrict(path, rows))
+    }
+    case 'turnMessages': {
+      const { path, rows, turnId } = request.input
+      return turnMessagesFromEntries(readRows(path, rows), turnId)
+    }
+    case 'tokenStats': {
+      const { path, rows } = request.input
+      return tokenStatsFromEntries(readRowsStrict(path, rows))
     }
     case 'fileChanges':
       return readHistoryFileChanges(request.input)

@@ -16,14 +16,21 @@ export function readFileChangeRecord(value: unknown) {
   return value
 }
 
-/** A write records its output, not the file's unknown previous content. */
-export function writtenPatch(path: string, content: string): string {
+export function writtenPatchWithCount(path: string, content: string): { patch: string; added: number } {
   const lines = content.split(/\r?\n/)
   const newline = lines.at(-1) === ''
   if (newline) lines.pop()
   const body = lines.map((line) => `+${line}`)
   if (!newline) body.push('\\ No newline at end of file')
-  return [`--- /dev/null`, `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...body, ''].join('\n')
+  return {
+    patch: [`--- /dev/null`, `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...body, ''].join('\n'),
+    added: lines.length
+  }
+}
+
+/** A write records its output, not the file's unknown previous content. */
+export function writtenPatch(path: string, content: string): string {
+  return writtenPatchWithCount(path, content).patch
 }
 
 export function registerFileChangeRecorder(pi: ExtensionAPI): void {

@@ -1,6 +1,6 @@
 /** IPC views of a session's conversation, including recorded file changes. */
 import { sessionCwd, withSource } from './session-registry'
-import { displayWindow, turnWindow, type SessionSource } from './session-source'
+import { displayWindowAsync, turnWindowAsync, type SessionSource } from './session-source'
 import { readSessionFileChanges } from './session-history'
 import type { DisplayTurnsResult } from '../../shared/api'
 import type { SessionFileChangesSummary, TurnFileChangesResult } from '../../shared/file-change-api'
@@ -11,7 +11,7 @@ export { displayTurnsFromEntries } from './session-display-model'
 
 /** The tail of the branch, plus the turn weights the minimap needs for the turns it does not hold. */
 export async function getDisplayTurns(sessionId: string): Promise<DisplayTurnsResult> {
-  return withSource(sessionId, displayWindow)
+  return withSource(sessionId, displayWindowAsync)
 }
 
 /** Older turns for a reader who scrolled past the loaded window. */
@@ -20,12 +20,14 @@ export async function getTurnWindow(
   start: number,
   count: number
 ): Promise<DisplayTurnsResult> {
-  return withSource(sessionId, (source) => turnWindow(source, start, count))
+  return withSource(sessionId, (source) => turnWindowAsync(source, start, count))
 }
 
 /** One turn's process disclosure: read without projecting the rest of the branch. */
 export async function getTurnMessages(sessionId: string, turnId: string): Promise<unknown[]> {
-  return withSource(sessionId, (source) => source.turnMessages(turnId))
+  return withSource(sessionId, (source) =>
+    source.turnMessagesAsync ? source.turnMessagesAsync(turnId) : source.turnMessages(turnId)
+  )
 }
 
 function branchFileChanges(source: SessionSource, cwd: string, turnId?: string) {

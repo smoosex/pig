@@ -17,7 +17,7 @@
 import { appendFileSync, closeSync, openSync, readSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
-import type { TurnSummary } from '../../shared/api'
+import type { SessionTokenStats, TurnSummary } from '../../shared/api'
 import { PASTED_TEXT_CUSTOM_TYPE } from '../../shared/pasted-text'
 import { isHiddenEntryType } from './session-display-model'
 
@@ -52,7 +52,6 @@ const KEY_ID = Buffer.from('"id"')
 const KEY_PARENT = Buffer.from('"parentId"')
 const KEY_ROLE = Buffer.from('"role"')
 const ROLE_PROBE_LIMIT = 512
-const EMPTY = Buffer.alloc(0)
 /** How an image block starts in a written line: the SDK serializes `type` first. */
 const IMAGE_BLOCK = Buffer.from('"type":"image"')
 /** The attachment marker of a pasted text: that custom row belongs to the user message after it. */
@@ -88,6 +87,8 @@ export interface SessionFileEntry {
   pastedText?: boolean
   /** A `custom_message` that hides itself, so it neither opens a turn nor reaches the projection. */
   hidden?: boolean
+  /** Probed ISO timestamp for `toolResult` rows so display windows skip parsing multi-MB payloads. */
+  toolResultTimestamp?: string
 }
 
 export interface SessionFileIndex {
@@ -249,6 +250,10 @@ function rowFlags(line: Buffer, type: string, role: string | null): Partial<Sess
   const flags: Partial<SessionFileEntry> = {}
   if (type === 'custom' && line.includes(PASTED_TEXT_MARKER)) flags.pastedText = true
   if (type === 'message' && role === 'user' && line.includes(IMAGE_BLOCK)) flags.hasImages = true
+  if (type === 'message' && role === 'toolResult') {
+    const ts = probeToolResultTimestamp(line)
+    if (ts) flags.toolResultTimestamp = ts
+  }
   if (type === 'custom_message' && customMessageHidden(line)) flags.hidden = true
   return flags
 }
@@ -297,7 +302,7 @@ function scanLines(
   const fd = openSync(path, 'r')
   const buffer = Buffer.allocUnsafe(Math.min(SCAN_CHUNK, Math.max(4096, to - from)))
   let offset = from
-  let pending: Buffer = EMPTY
+  let pendingParts: Buffer[] = []
   let pendingStart = from
   try {
     while (offset < to) {
@@ -305,14 +310,16 @@ function scanLines(
       const read = readSync(fd, buffer, 0, limit, offset)
       if (read === 0) break
       let lineStart = 0
-      if (pending.length > 0) {
-        let newline = buffer.indexOf(0x0a, 0)
+      if (pendingParts.length > 0) {
+        const newline = buffer.indexOf(0x0a, 0)
         if (newline < 0 || newline >= read) {
-          pending = Buffer.concat([pending, buffer.subarray(0, read)])
+          pendingParts.push(Buffer.from(buffer.subarray(0, read)))
           offset += read
           continue
         }
-        onLine(Buffer.concat([pending, buffer.subarray(0, newline)]), pendingStart, offset + newline + 1)
+        pendingParts.push(buffer.subarray(0, newline))
+        onLine(Buffer.concat(pendingParts), pendingStart, offset + newline + 1)
+        pendingParts = []
         lineStart = newline + 1
       }
       let newline = lineStart < read ? buffer.indexOf(0x0a, lineStart) : -1
@@ -321,11 +328,15 @@ function scanLines(
         lineStart = newline + 1
         newline = lineStart < read ? buffer.indexOf(0x0a, lineStart) : -1
       }
-      pending = lineStart < read ? Buffer.from(buffer.subarray(lineStart, read)) : EMPTY
+      if (lineStart < read) {
+        pendingParts = [Buffer.from(buffer.subarray(lineStart, read))]
+      }
       pendingStart = offset + lineStart
       offset += read
     }
-    if (pending.length > 0) onLine(pending, pendingStart, to)
+    if (pendingParts.length > 0) {
+      onLine(pendingParts.length === 1 ? pendingParts[0]! : Buffer.concat(pendingParts), pendingStart, to)
+    }
   } finally {
     closeSync(fd)
   }
@@ -718,8 +729,51 @@ export function turnRowsOf(index: SessionFileIndex, turnId: string): SessionFile
   return index.branch.slice(pastedTextStart(index.branch, position), next)
 }
 
+export function readDisplayRowsStrict(path: string, rows: SessionFileEntry[]): SessionEntry[] {
+  const needed = rows.filter((row) => row.toolResultTimestamp === undefined)
+  const parsed = needed.length > 0 ? readRowsStrict(path, needed) : []
+  if (needed.length === rows.length) return parsed
+  let nextParsed = 0
+  const entries: SessionEntry[] = []
+  for (const row of rows) {
+    if (row.toolResultTimestamp !== undefined) {
+      entries.push({
+        type: 'message',
+        id: row.id,
+        parentId: row.parentId,
+        timestamp: row.toolResultTimestamp,
+        message: {
+          role: 'toolResult',
+          toolCallId: '',
+          toolName: '',
+          content: [],
+          isError: false,
+          timestamp: Date.parse(row.toolResultTimestamp)
+        }
+      })
+    } else {
+      entries.push(parsed[nextParsed++]!)
+    }
+  }
+  return entries
+}
+
 export function readTurnEntries(index: SessionFileIndex, from: number, to: number): SessionEntry[] {
-  return readRowsStrict(index.path, turnWindowRows(index, from, to))
+  return readDisplayRowsStrict(index.path, turnWindowRows(index, from, to))
+}
+
+export function tokenStatsFromEntries(entries: SessionEntry[]): SessionTokenStats {
+  const tokens: SessionTokenStats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+  for (const entry of entries) {
+    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue
+    const usage = entry.message.usage
+    tokens.input += usage.input
+    tokens.output += usage.output
+    tokens.cacheRead += usage.cacheRead
+    tokens.cacheWrite += usage.cacheWrite
+  }
+  tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite
+  return tokens
 }
 
 /** One entry by id, parsed on demand: what a `pig-image` URL needs and nothing more. */

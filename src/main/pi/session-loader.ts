@@ -1,4 +1,5 @@
-import { open, readdir, rm, rmdir, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, open, readdir, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import type { ProjectGroup, SessionMeta, SessionNameUpdate } from '../../shared/api'
@@ -192,6 +193,18 @@ type NameScan = { sessionId: string; path: string; size: number; dropped?: boole
  * that had no name is remembered as such: appending can only add one, so nothing but a rename has to
  * forget the entry again.
  */
+interface CachedMetaEntry {
+  mtimeMs: number
+  ctimeMs: number
+  mode: number
+  size: number
+  base: Omit<SessionMeta, 'name'>
+  prefixName: string | undefined
+}
+
+const SESSION_INFO_NEEDLE = Buffer.from('"session_info"')
+const MAX_META_CACHE = 4096
+const metaCache = new Map<string, CachedMetaEntry>()
 const sessionNames = new Map<string, string | undefined>()
 const nameScans: NameScan[] = []
 const nameListeners = new Set<(updates: SessionNameUpdate[]) => void>()
@@ -209,6 +222,7 @@ export function onSessionNamesResolved(listener: (updates: SessionNameUpdate[]) 
 
 /** A rename just appended a name, so a scan still running would report the name it replaced. */
 export function forgetSessionName(path: string): void {
+  metaCache.delete(path)
   sessionNames.delete(path)
   const queued = nameScans.findIndex((scan) => scan.path === path)
   if (queued >= 0) nameScans.splice(queued, 1)
@@ -263,20 +277,36 @@ async function findSessionName(filePath: string, size: number): Promise<string |
   const handle = await open(filePath, 'r')
   try {
     let cursor = size
-    let carry: string | null = null
+    let carry: Buffer = Buffer.alloc(0)
     while (cursor > 0) {
       const start = Math.max(0, cursor - NAME_READ_BYTES)
-      const buf = Buffer.allocUnsafe(cursor - start)
-      const { bytesRead } = await handle.read(buf, 0, buf.length, start)
-      const lines = buf.subarray(0, bytesRead).toString('utf8').split('\n')
-      // The head of a line that starts before this chunk completes the tail carried from the last one.
-      if (carry !== null) lines[lines.length - 1] += carry
-      carry = start > 0 ? (lines.shift() ?? '') : null
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        const line = lines[index]
-        if (!line.trim()) continue
-        const entry = parseEntry(line)
-        if (entry?.type === 'session_info') return entry.name?.trim() || undefined
+      const chunkLen = cursor - start
+      const buf = Buffer.allocUnsafe(chunkLen + carry.length)
+      const { bytesRead } = await handle.read(buf, 0, chunkLen, start)
+      if (carry.length > 0) carry.copy(buf, bytesRead)
+      const slice = buf.subarray(0, bytesRead + carry.length)
+      let body: Buffer
+      if (start > 0) {
+        const firstNewline = slice.indexOf(0x0a)
+        if (firstNewline < 0) {
+          carry = Buffer.from(slice)
+          cursor = start
+          continue
+        }
+        carry = Buffer.from(slice.subarray(0, firstNewline))
+        body = slice.subarray(firstNewline + 1)
+      } else {
+        carry = Buffer.alloc(0)
+        body = slice
+      }
+      if (body.indexOf(SESSION_INFO_NEEDLE) >= 0) {
+        const lines = body.toString('utf8').split('\n')
+        for (let index = lines.length - 1; index >= 0; index -= 1) {
+          const line = lines[index]!
+          if (!line.includes('"session_info"')) continue
+          const entry = parseEntry(line)
+          if (entry?.type === 'session_info') return entry.name?.trim() || undefined
+        }
       }
       cursor = start
     }
@@ -288,7 +318,24 @@ async function findSessionName(filePath: string, size: number): Promise<string |
 
 async function scanFile(filePath: string, deep: boolean): Promise<SessionMeta | null> {
   try {
-    const [st, lines] = await Promise.all([stat(filePath), readPrefix(filePath)])
+    const st = await stat(filePath)
+    const cached = metaCache.get(filePath)
+    if (
+      cached &&
+      cached.mtimeMs === st.mtimeMs &&
+      cached.ctimeMs === st.ctimeMs &&
+      cached.mode === st.mode &&
+      cached.size === st.size
+    ) {
+      await access(filePath, constants.R_OK)
+      const resolved =
+        !cached.prefixName && deep && st.size > PREFIX_BYTES
+          ? sessionNameOf(cached.base.id, filePath, st.size)
+          : cached.prefixName
+      return { ...cached.base, name: resolved }
+    }
+
+    const lines = await readPrefix(filePath)
     let id = ''
     let cwd = ''
     let parentSession = ''
@@ -332,23 +379,37 @@ async function scanFile(filePath: string, deep: boolean): Promise<SessionMeta | 
         firstMessageIsImage = prompt.image
       }
     }
-    // Past the prefix the name can still be there, appended long after the first message was written.
-    const resolved = !name && deep && st.size > PREFIX_BYTES ? sessionNameOf(id, filePath, st.size) : name
-    return {
+    const base: Omit<SessionMeta, 'name'> = {
       path: filePath,
       id,
       cwd,
       ...(parentSession ? { parentSession: resolve(parentSession) } : {}),
-      name: resolved,
       created,
       modified: st.mtime.toISOString(),
       size: st.size,
       firstMessage,
       firstMessageIsImage: firstMessageIsImage || undefined
     }
+    if (metaCache.size >= MAX_META_CACHE && !metaCache.has(filePath)) {
+      metaCache.delete(metaCache.keys().next().value!)
+    }
+    metaCache.set(filePath, {
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      mode: st.mode,
+      size: st.size,
+      base,
+      prefixName: name
+    })
+    // Past the prefix the name can still be there, appended long after the first message was written.
+    const resolved = !name && deep && st.size > PREFIX_BYTES ? sessionNameOf(id, filePath, st.size) : name
+    return { ...base, name: resolved }
   } catch (error) {
     // A file removed during the scan is absent, not unreadable. Other IO failures invalidate the scan.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      metaCache.delete(filePath)
+      return null
+    }
     throw error
   }
 }

@@ -74,6 +74,8 @@ export class LiveRunTracker {
   private thinkingDurations: Record<string, number> = {}
   private readonly thinkingStarts = new Map<string, ThinkingSpan>()
   private readonly thinkingCompleted = new Set<string>()
+  private readonly knownToolCalls = new Set<string>()
+  private readonly finishedToolCalls = new Set<string>()
 
   constructor(baseLeafId: string | null, streamStartedAt: number) {
     this.baseLeafId = baseLeafId
@@ -100,7 +102,9 @@ export class LiveRunTracker {
         const message = event.message
         if (message.role === 'toolResult' && typeof message.toolCallId === 'string') {
           delete this.toolUpdates[message.toolCallId]
+          this.finishedToolCalls.add(message.toolCallId)
         }
+        this.indexToolCalls(message)
         // Shallow wrapper during active streaming; `message_end` and `snapshot()` deep-clone once.
         this.messages.push({ ...message })
         break
@@ -110,6 +114,7 @@ export class LiveRunTracker {
         const message = event.message
         const streamEvent = assistantStreamEvent(event)
         this.recordThinking(message, streamEvent, perfNowMs)
+        this.indexToolCalls(message)
         const next: LiveMessage = message.role === 'assistant' && streamEvent
           ? { ...message, streamEvent }
           : { ...message }
@@ -121,7 +126,9 @@ export class LiveRunTracker {
         const message = event.message
         if (message.role === 'toolResult' && typeof message.toolCallId === 'string') {
           delete this.toolUpdates[message.toolCallId]
+          this.finishedToolCalls.add(message.toolCallId)
         }
+        this.indexToolCalls(message)
         if (message.role === 'assistant') {
           this.finishThinkingMessage(message.timestamp, perfNowMs)
         }
@@ -134,21 +141,9 @@ export class LiveRunTracker {
       case 'tool_execution_start':
       case 'tool_execution_end': {
         if (typeof event.parentToolCallId !== 'string') break
-        const parentToolCallId = event.parentToolCallId
-        const parent = this.messages
-          .flatMap((message) => {
-            if (message.role !== 'assistant' || !Array.isArray(message.content)) return []
-            return message.content.filter(
-              (item): item is { type: 'toolCall'; id: string } =>
-                Boolean(item) && typeof item === 'object' &&
-                (item as { type?: unknown }).type === 'toolCall' &&
-                typeof (item as { id?: unknown }).id === 'string'
-            )
-          })
-          .sort((a, b) => b.id.length - a.id.length)
-          .find((call) => call.id === parentToolCallId || parentToolCallId.startsWith(`${call.id}/`))
-        if (!parent || this.messages.some((msg) => msg.role === 'toolResult' && msg.toolCallId === parent.id)) break
-        const existing = this.toolUpdates[parent.id] ?? { content: [] }
+        const parentId = this.resolveParentToolCallId(event.parentToolCallId)
+        if (!parentId || this.finishedToolCalls.has(parentId)) break
+        const existing = this.toolUpdates[parentId] ?? { content: [] }
         const nestedCalls = nestedCallsForEvent(existing.nestedCalls, {
           type,
           toolCallId: typeof event.toolCallId === 'string' ? event.toolCallId : undefined,
@@ -159,7 +154,7 @@ export class LiveRunTracker {
           isError: event.isError === true
         })
         if (nestedCalls) {
-          this.toolUpdates[parent.id] = { ...existing, nestedCalls }
+          this.toolUpdates[parentId] = { ...existing, nestedCalls }
         }
         break
       }
@@ -280,7 +275,37 @@ export class LiveRunTracker {
     }
   }
 
+  private indexToolCalls(message: LiveMessage): void {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return
+    for (const item of message.content) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        (item as { type?: unknown }).type === 'toolCall' &&
+        typeof (item as { id?: unknown }).id === 'string'
+      ) {
+        this.knownToolCalls.add((item as { id: string }).id)
+      }
+    }
+  }
+
+  private resolveParentToolCallId(parentToolCallId: string): string | null {
+    if (this.knownToolCalls.has(parentToolCallId)) return parentToolCallId
+    let best: string | null = null
+    for (const id of this.knownToolCalls) {
+      if (parentToolCallId.startsWith(`${id}/`) && (best === null || id.length > best.length)) {
+        best = id
+      }
+    }
+    return best
+  }
+
   private upsertMessage(message: LiveMessage): void {
+    const lastIdx = this.messages.length - 1
+    if (lastIdx >= 0 && sameMessage(this.messages[lastIdx]!, message)) {
+      this.messages[lastIdx] = message
+      return
+    }
     const index = this.messages.findLastIndex((item) => sameMessage(item, message))
     if (index === -1) this.messages.push(message)
     else this.messages[index] = message
@@ -294,10 +319,18 @@ export class LiveRunTracker {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return
     const timestamp = message.timestamp
     const content = message.content as Array<{ type?: unknown; thinking?: unknown }>
-    content.forEach((block, contentIndex) => {
-      if (!block || block.type !== 'thinking') return
+    let lastNonThinkingIndex = -1
+    for (let i = content.length - 1; i >= 0; i--) {
+      if (content[i]?.type !== 'thinking') {
+        lastNonThinkingIndex = i
+        break
+      }
+    }
+    for (let contentIndex = 0; contentIndex < content.length; contentIndex++) {
+      const block = content[contentIndex]
+      if (!block || block.type !== 'thinking') continue
       const key = thinkingKey(timestamp, contentIndex)
-      if (this.thinkingCompleted.has(key)) return
+      if (this.thinkingCompleted.has(key)) continue
       const live =
         streamEvent != null &&
         streamEvent.contentIndex === contentIndex &&
@@ -306,13 +339,13 @@ export class LiveRunTracker {
         this.thinkingStarts.set(key, { messageTimestamp: timestamp, contentIndex, startedAt: perfNowMs })
       }
       const closed = streamEvent?.type === 'thinking_end' && streamEvent.contentIndex === contentIndex
-      const followed = content.slice(contentIndex + 1).some((item) => item?.type !== 'thinking')
-      if (!closed && !followed) return
+      const followed = lastNonThinkingIndex > contentIndex
+      if (!closed && !followed) continue
       const entry = this.thinkingStarts.get(key)
-      if (!entry) return
+      if (!entry) continue
       this.thinkingStarts.delete(key)
       this.finishThinking(entry, perfNowMs)
-    })
+    }
   }
 
   private finishThinking(entry: ThinkingSpan, endedAt: number): void {

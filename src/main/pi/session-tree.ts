@@ -342,13 +342,27 @@ function layoutVisible(visible: VisibleNode[], parentOf: Map<string, string | nu
   const visibleChildren = new Map<string | null, string[]>()
   visibleChildren.set(null, [])
 
+  const ancestorMemo = new Map<string, string | null>()
   const findVisibleAncestor = (id: string): string | null => {
-    let currentId = parentOf.get(id) ?? null
+    const startId = parentOf.get(id) ?? null
+    if (!startId) return null
+    const trail: string[] = []
+    let currentId: string | null = startId
+    let resolved: string | null = null
     while (currentId) {
-      if (visibleIds.has(currentId)) return currentId
+      if (visibleIds.has(currentId)) {
+        resolved = currentId
+        break
+      }
+      if (ancestorMemo.has(currentId)) {
+        resolved = ancestorMemo.get(currentId)!
+        break
+      }
+      trail.push(currentId)
       currentId = parentOf.get(currentId) ?? null
     }
-    return null
+    for (const hiddenId of trail) ancestorMemo.set(hiddenId, resolved)
+    return resolved
   }
 
   for (const node of visible) {

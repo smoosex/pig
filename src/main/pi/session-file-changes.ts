@@ -9,7 +9,7 @@ import type {
   SessionFileChanges
 } from '../../shared/session-file-changes'
 import { displayTurnOwners } from './session-display-model'
-import { FILE_CHANGE_ENTRY, readFileChangeRecord, writtenPatch } from './session-file-change-records'
+import { FILE_CHANGE_ENTRY, readFileChangeRecord, writtenPatchWithCount } from './session-file-change-records'
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -65,10 +65,15 @@ function operation(id: string, tool: 'edit' | 'write', details?: unknown): FileC
     Object.assign(result, counts(data.patch))
   } else if (typeof data?.diff === 'string') {
     result.diff = data.diff
-    const lines = data.diff.split(/\r?\n/)
-    result.added = lines.filter((line) => /^\+\s*\d+ /.test(line)).length
-    result.removed = lines.filter((line) => /^-\s*\d+ /.test(line)).length
-    result.unknown = result.added + result.removed === 0
+    let added = 0
+    let removed = 0
+    for (const line of data.diff.split(/\r?\n/)) {
+      if (/^\+\s*\d+ /.test(line)) added++
+      else if (/^-\s*\d+ /.test(line)) removed++
+    }
+    result.added = added
+    result.removed = removed
+    result.unknown = added + removed === 0
   }
   return result
 }
@@ -107,8 +112,8 @@ export function summarizeFileChangeEvidence(
     const content = object(args)?.content
     if (name === 'write' && op.unknown && !op.patch && !op.diff && typeof content === 'string') {
       if (content) {
-        const patch = writtenPatch(path, content)
-        Object.assign(op, { patch }, counts(patch))
+        const { patch, added } = writtenPatchWithCount(path, content)
+        Object.assign(op, { patch, added, removed: 0, unknown: false })
       } else Object.assign(op, { added: 0, removed: 0, unknown: false })
     }
     append(files, absolute, op)
