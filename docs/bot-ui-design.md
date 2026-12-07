@@ -242,7 +242,7 @@ Bot 页面收到关闭标签快捷键时返回工作区，不关闭隐藏标签�
 因为主界面没有常驻侧栏，按需抽屉承担完整任务台账与精准控制：
 
 - **开启方式**：点击顶栏 `BotTaskTriggerPill`、点击顶部活态任务条中的某张胶囊、或按快捷键。
-- **视觉定位**：从左侧滑入的浮动圆角面板（`w-90 max-w-[calc(100%-1rem)]`，紧贴左侧 `left-2`，距顶栏和底边各留 `8px` 间距），不挤压中轴对话区；Glass 下沿用 `data-sidebar-overlay` 悬浮质感（不用 `backdrop-filter`），Solid 下用 `bg-popover shadow-xl border border-border`。点击外部或按 `Esc` 收起。
+- **视觉定位**：从左侧滑入的浮动圆角面板（`w-90 max-w-[calc(100%-1rem)]`，`top-0 bottom-2 left-2` 与主内容卡外缘齐平），不挤压中轴对话区；Glass 下与工作区侧边栏 hover 覆层共用 `--glass-overlay-*` 半透明材质并同步裁剪底层 `[data-bot-stage]`（不用 `backdrop-filter`），Solid 下用 `bg-popover shadow-xl border border-border`。按 `Esc` 或再次点击触发器收起。
 - **信息分组**：
   1. **需要处理**（`blocked_approval`）：置顶高亮，支持直接展开定位到对话里的审批卡或跳转现场。
   2. **进行中**（`running` / `starting` / `stopping`）：`starting` 态随 `<50ms` Fast Ack 即刻入账并显示「准备 worktree 中…」，运行后显示实时阶段短语、分支名；提供「查看现场」「停止」「停止并接管」。

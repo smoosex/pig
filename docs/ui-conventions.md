@@ -43,4 +43,5 @@
 - glass 磨砂来自网页下面的原生材质（macOS vibrancy、Windows acrylic）。不要用 backdrop-filter 模糊透明窗口中的浮层／卡片／按钮，使用填充透明度、边缘高光和阴影表达层次；solid 可用 solid: 前缀保留模糊。
 - Chromium 的透明窗口 backdrop-filter 会把模糊结果叠在未模糊原内容上，甚至读回上一帧导致半截变色，参见 [Electron 问题](https://github.com/electron/electron/issues/19765) 与 [Chromium 问题](https://issues.chromium.org/issues/380416865)。
 - glass 对话框用 styles.css 的 :has() 给应用根 `[data-modal-blur-root]` 加 filter:blur(8px)，弹窗 portal 到 body 保持清晰；不要复用嵌套的 data-app-surface，否则重复模糊。
+- 全高侧边覆层（工作区左右 hover 侧栏 `data-sidebar-overlay` 与 Bot 任务抽屉 `BotTaskDrawer`）使用专用 `--glass-overlay-*` 半透明材质，并通过 `[data-overlay-clip]` 与侧栏边缘同步裁剪底层内容区，让原生 vibrancy 直接透出且不透字、不模糊未遮挡阅读区。
 - 原生网页不能靠 DOM z-index、overflow 或 filter 遮挡／裁剪，必须走 [浏览器](browser.md) 的视图隐藏、截帧交接和原生裁剪。

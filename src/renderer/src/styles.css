@@ -63,6 +63,9 @@
   --shadow-glass-inline-code: var(--glass-inline-code-shadow);
   --color-glass-popover-background: var(--glass-popover-background);
   --shadow-glass-popover: var(--glass-popover-shadow);
+  --color-glass-overlay-background: var(--glass-overlay-background);
+  --color-glass-overlay-border: var(--glass-overlay-border);
+  --shadow-glass-overlay: var(--glass-overlay-shadow);
   --shadow-glass-bubble: 0 0 0 1px var(--glass-card-border), var(--glass-card-shadow), var(--glass-card-edge-shadow);
   --color-glass-button-background: var(--glass-button-background);
   --color-glass-button-hover-background: var(--glass-button-hover-background);
@@ -574,6 +577,39 @@ html[data-bot-reveal] [data-app-surface] > [data-workspace-shell] {
    direct-child `:has(> ...)` prevents mutations inside `#root` from invalidating the root style. */
 html[data-surface-style='glass'] > body:has(> [data-slot='dialog-overlay'][data-state='open'], > [data-slot='alert-dialog-overlay'][data-state='open']) [data-modal-blur-root] {
   filter: blur(8px);
+}
+
+/* Full-height floating Glass side panels (hover sidebars & Bot task drawer) clip the covered edge
+   of the underlying stage in lockstep with their reveal so native vibrancy glows cleanly through
+   translucent glass without sharp underlying text bleeding through or blurring the uncovered view. */
+html[data-surface-style='glass'] [data-content-inner],
+html[data-surface-style='glass'] [data-bot-stage] {
+  clip-path: inset(0 0 0 0);
+}
+
+html[data-surface-style='glass'] [data-content-inner][data-overlay-clip='left'] {
+  clip-path: inset(0 0 0 min(15.5rem, 100%));
+  transition: clip-path 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-surface-style='glass'] [data-content-inner][data-overlay-clip='right'] {
+  clip-path: inset(0 min(15.5rem, 100%) 0 0);
+  transition: clip-path 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-surface-style='glass'] [data-bot-stage] {
+  transition: clip-path 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-surface-style='glass'] [data-bot-stage][data-overlay-clip='left'] {
+  clip-path: inset(0 0 0 min(22.5rem, 100%));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-surface-style='glass'] [data-content-inner][data-overlay-clip],
+  html[data-surface-style='glass'] [data-bot-stage] {
+    transition: none;
+  }
 }
 
 /* In-pane image preview replaces conversation children visually without unmounting scroll/editor state

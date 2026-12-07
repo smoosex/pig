@@ -199,9 +199,9 @@ export function BotTaskCard({
       <div
         data-bot-task-card={task.taskId}
         className={cn(
-          'rounded-xl border border-glass-card-border bg-glass-pane-background/70 px-3 py-2.5 text-xs transition-colors',
-          'solid:border-border solid:bg-card',
-          highlighted && 'ring-2 ring-primary/50'
+          'rounded-xl bg-glass-tab-active-background bg-(image:--glass-content-sheen) px-3 py-2.5 text-xs shadow-glass-card-edge ring-1 ring-glass-card-border transition-[background-color,box-shadow] duration-150',
+          'solid:bg-card solid:bg-none solid:shadow-none solid:ring-border',
+          highlighted && 'ring-2 ring-primary/50 solid:ring-primary/50'
         )}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -212,7 +212,7 @@ export function BotTaskCard({
           <span className="text-muted-foreground">·</span>
           <span className="truncate font-medium text-foreground/90">{projectName}</span>
           {task.workspace.branch ? (
-            <span className="ml-auto inline-flex max-w-44 shrink-0 items-center gap-1 truncate rounded-md bg-foreground/6 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            <span className="ml-auto inline-flex max-w-44 shrink-0 items-center gap-1 truncate rounded-full bg-glass-prompt-foreground/6 px-2 py-0.5 font-mono text-[11px] text-muted-foreground ring-1 ring-glass-card-border solid:rounded-md solid:bg-foreground/6 solid:px-1.5 solid:ring-0">
               <GitBranch className="size-3 shrink-0" />
               <span className="truncate">{task.workspace.branch}</span>
             </span>

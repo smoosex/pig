@@ -1094,6 +1094,10 @@ export default function App() {
     }
   }), [closeSettings, selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode])
 
+  const leftSidebarOverlayOpen = !settingsOpen && leftCollapsed && hoverSidebar === 'left'
+  const rightSidebarOverlayOpen = !settingsOpen && Boolean(activeWorkspaceCwd) && rightCollapsed && hoverSidebar === 'right'
+  const contentOverlayClip = leftSidebarOverlayOpen ? 'left' : rightSidebarOverlayOpen ? 'right' : undefined
+
   return (
     <TooltipProvider disableHoverableContent>
       <ThemeSync />
@@ -1237,14 +1241,14 @@ export default function App() {
               <>
                 <div
                   className={cn('flex shrink-0', leftCollapsed && 'absolute inset-y-0 left-0 z-30',
-                    leftCollapsed && hoverSidebar === 'left' && !settingsOpen && 'p-2',
+                    leftSidebarOverlayOpen && 'p-2',
                     leftCollapsed && hoverSidebar !== 'left' && 'pointer-events-none')}
                   onMouseMoveCapture={(event) => floatingSidebar.trackPointer('left', event)}
                 >
                   <div
-                    data-sidebar-overlay={leftCollapsed && hoverSidebar === 'left' && !settingsOpen ? '' : undefined}
-                    className={cn('flex', leftCollapsed && hoverSidebar === 'left' && !settingsOpen &&
-                      'overflow-hidden rounded-xl bg-glass-popover-background bg-(image:--glass-popover-sheen) shadow-glass-popover ring-1 ring-glass-content-border solid:bg-sidebar solid:bg-none solid:shadow-md solid:ring-0')}
+                    data-sidebar-overlay={leftSidebarOverlayOpen ? '' : undefined}
+                    className={cn('flex', leftSidebarOverlayOpen &&
+                      'overflow-hidden rounded-xl bg-glass-overlay-background bg-(image:--glass-overlay-sheen) shadow-glass-overlay ring-1 ring-glass-overlay-border solid:bg-sidebar solid:bg-none solid:shadow-md solid:ring-0')}
                   >
                     <Sidebar
                       floating={leftCollapsed}
@@ -1263,14 +1267,14 @@ export default function App() {
               <>
                 <div
                   className={cn('flex shrink-0', rightCollapsed && 'absolute inset-y-0 right-0 z-30',
-                    activeWorkspaceCwd && rightCollapsed && hoverSidebar === 'right' && 'p-2',
+                    rightSidebarOverlayOpen && 'p-2',
                     (!activeWorkspaceCwd || (rightCollapsed && hoverSidebar !== 'right')) && 'pointer-events-none')}
                   onMouseMoveCapture={(event) => floatingSidebar.trackPointer('right', event)}
                 >
                   <div
-                    data-sidebar-overlay={!settingsOpen && activeWorkspaceCwd && rightCollapsed && hoverSidebar === 'right' ? '' : undefined}
-                    className={cn('flex', !settingsOpen && activeWorkspaceCwd && rightCollapsed && hoverSidebar === 'right' &&
-                      'overflow-hidden rounded-xl bg-glass-popover-background bg-(image:--glass-popover-sheen) shadow-glass-popover ring-1 ring-glass-content-border solid:bg-sidebar solid:bg-none solid:shadow-md solid:ring-0')}
+                    data-sidebar-overlay={rightSidebarOverlayOpen ? '' : undefined}
+                    className={cn('flex', rightSidebarOverlayOpen &&
+                      'overflow-hidden rounded-xl bg-glass-overlay-background bg-(image:--glass-overlay-sheen) shadow-glass-overlay ring-1 ring-glass-overlay-border solid:bg-sidebar solid:bg-none solid:shadow-md solid:ring-0')}
                   >
                     {rightPanelElement}
                   </div>
@@ -1290,6 +1294,7 @@ export default function App() {
                 <div
                   data-content-inner
                   data-image-preview-surface
+                  data-overlay-clip={contentOverlayClip}
                   className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                 >
                   {sidebarTab === 'kanban' ? (

@@ -953,8 +953,11 @@ async function fixture() {
   const taskDrawer = pageHost.querySelector<HTMLElement>('[data-bot-task-drawer]')
   assert.ok(taskDrawer, 'renders task drawer when opened')
   assert.ok(taskDrawer.className.includes('left-2') && !taskDrawer.className.includes('right-2'), 'anchors task drawer on the left side')
+  assert.ok(taskDrawer.classList.contains('bg-glass-overlay-background') && taskDrawer.classList.contains('shadow-glass-overlay') && !taskDrawer.className.includes('backdrop-'), 'uses translucent glass overlay tokens without backdrop-filter')
+  assert.equal(pageHost.querySelector<HTMLElement>('[data-bot-stage]')?.getAttribute('data-overlay-clip'), 'left', 'clips underlying bot stage while drawer is open')
   await act(async () => { tasksTrigger.click() })
   assert.equal(useBotStore.getState().drawerOpen, false, 'clicking tasks trigger again closes task drawer')
+  assert.equal(pageHost.querySelector<HTMLElement>('[data-bot-stage]')?.getAttribute('data-overlay-clip'), null, 'clears bot stage clip once drawer closes')
 
   // Resolving the mirrored approval while task keeps running shows post-approval continuation hint
   await act(async () => {

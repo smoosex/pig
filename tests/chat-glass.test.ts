@@ -498,7 +498,8 @@ else {
           'tab-active-border', 'tab-active-shadow', 'composer-background', 'prompt-background', 'prompt-foreground',
           'border', 'highlight', 'shadow', 'code-gutter-background', 'card-border', 'card-shadow', 'card-edge-shadow',
           'button-background', 'button-hover-background', 'button-border', 'button-sheen', 'button-shadow',
-          'button-hover-shadow', 'primary-button-shadow', 'inline-code-shadow', 'popover-background', 'popover-sheen', 'badge-sheen', 'badge-shadow', 'switch-thumb', 'switch-thumb-sheen', 'switch-thumb-shadow', 'switch-track-sheen', 'switch-track-shadow', 'orb-background', 'orb-sheen', 'orb-shadow', 'popover-shadow'
+          'button-hover-shadow', 'primary-button-shadow', 'inline-code-shadow', 'popover-background', 'popover-sheen', 'badge-sheen', 'badge-shadow', 'switch-thumb', 'switch-thumb-sheen', 'switch-thumb-shadow', 'switch-track-sheen', 'switch-track-shadow', 'orb-background', 'orb-sheen', 'orb-shadow', 'popover-shadow',
+          'overlay-background', 'overlay-sheen', 'overlay-border', 'overlay-shadow'
         ]) assert.ok(values.get(`glass-${role}`)?.trim(), `${palette} ${appearance} defines glass-${role}`)
         if (materials.has(appearance)) assert.deepEqual(glass, materials.get(appearance), 'glass colors cannot follow the palette')
         else materials.set(appearance, glass)
@@ -519,6 +520,22 @@ else {
             }).join(''))
             const text = luminance(values.get('glass-prompt-foreground')!)
             assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} ${role} is readable over the neutral panel including its sheen`)
+          }
+        }
+        const overlaySheenStops = [...values.get('glass-overlay-sheen')!.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)]
+        assert.ok(overlaySheenStops.length > 0, 'overlay contrast includes the actual sheen colors')
+        {
+          const [, r, g, b, alpha] = values.get('glass-overlay-background')!.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)!
+          const panel = values.get('glass-prompt-background')!
+          for (const [, sr, sg, sb, sheen] of [['', '0', '0', '0', '0'], ...overlaySheenStops]) {
+            const background = luminance('#' + [r, g, b].map((channel, index) => {
+              const base = parseInt(panel.slice(index * 2 + 1, index * 2 + 3), 16)
+              const fill = Number(channel) * Number(alpha) + base * (1 - Number(alpha))
+              const sheenChannel = Number([sr, sg, sb][index])
+              return Math.round(fill * (1 - Number(sheen)) + sheenChannel * Number(sheen)).toString(16).padStart(2, '0')
+            }).join(''))
+            const text = luminance(values.get('glass-prompt-foreground')!)
+            assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} glass-overlay-background is readable over the neutral panel including its sheen`)
           }
         }
         const foreground = luminance(values.get('glass-prompt-foreground')!)
@@ -552,11 +569,12 @@ else {
       container.nodes?.filter((node) => node.type === 'decl').map((node) => [node.prop, node.value.trim()])
     )
     const tokens = declarations(theme)
-    for (const role of ['glass-background', 'glass-pane-background', 'glass-content-background', 'glass-content-border', 'glass-window-background', 'glass-composer-background', 'glass-prompt-background', 'glass-prompt-foreground', 'glass-border', 'glass-tab-bar-background', 'glass-tab-active-background', 'glass-tab-active-border', 'tab-bar-background', 'tab-active-background', 'tab-hover-background']) {
+    for (const role of ['glass-background', 'glass-pane-background', 'glass-content-background', 'glass-content-border', 'glass-overlay-background', 'glass-overlay-border', 'glass-window-background', 'glass-composer-background', 'glass-prompt-background', 'glass-prompt-foreground', 'glass-border', 'glass-tab-bar-background', 'glass-tab-active-background', 'glass-tab-active-border', 'tab-bar-background', 'tab-active-background', 'tab-hover-background']) {
       assert.equal(tokens.get(`--color-${role}`), `var(--${role})`)
     }
     assert.match(tokens.get('--shadow-glass-panel')!, /var\(--glass-shadow\)/)
     assert.equal(tokens.get('--shadow-glass-content'), 'var(--glass-content-shadow)')
+    assert.equal(tokens.get('--shadow-glass-overlay'), 'var(--glass-overlay-shadow)')
     assert.equal(tokens.get('--shadow-glass-tab-active'), 'var(--glass-tab-active-shadow)')
     const surface = css.nodes.find((node) => node.type === 'atrule' && node.name === 'utility' && node.params === 'glass-code-surface')
     assert.ok(surface?.type === 'atrule')

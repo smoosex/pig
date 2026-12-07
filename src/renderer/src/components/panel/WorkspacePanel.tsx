@@ -61,7 +61,7 @@ export function WorkspacePanel({
         hidden ? 'w-0' : 'w-62'
       )}
     >
-      <div className="flex w-62 shrink-0 flex-col pr-2">
+      <div className={cn('flex w-62 shrink-0 flex-col', floating ? 'px-2 pt-1' : 'pr-2')}>
         <header className="mb-1 flex h-9 shrink-0 items-center justify-center gap-2 pr-1 pl-1.5 whitespace-nowrap">
           <ToggleGroup
             type="single"

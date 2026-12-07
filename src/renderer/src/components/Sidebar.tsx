@@ -77,7 +77,7 @@ export const Sidebar = memo(function Sidebar({
         hidden ? 'w-0' : 'w-62'
       )}
     >
-      <div className="flex w-62 shrink-0 flex-col pl-2">
+      <div className={cn('flex w-62 shrink-0 flex-col', floating ? 'px-2' : 'pl-2')}>
         <ScrollArea
           onWheel={tab === 'projects' ? handleSpaceSwipe : undefined}
           className="min-h-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:hidden"
