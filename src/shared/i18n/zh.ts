@@ -1578,6 +1578,19 @@ export const zh = {
       taken_over: '已接管',
       interrupted: '已中断'
     },
+    taskStage: {
+      thinking: '思考中',
+      reading: '查看代码',
+      readingTarget: '查看 {detail}',
+      searching: '检索代码',
+      editing: '修改代码',
+      editingTarget: '编辑 {detail}',
+      running_command: '执行命令',
+      testing: '运行测试',
+      building: '构建检查',
+      browsing: '查阅网页',
+      subagent: '子任务处理'
+    },
     actions: {
       openSession: '打开会话',
       addProjectAndView: '添加项目并查看',

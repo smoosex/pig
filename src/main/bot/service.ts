@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { BrowserWindow } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { SessionManager, type AgentSession, type AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import { isThinkingLevel, type SessionControls, type ThinkingLevel } from '../../shared/api'
 import type { FileMention } from '../../shared/file-mentions'
@@ -86,6 +86,7 @@ import { registerBotShutdown, setCurrentBotSessionId } from './lifecycle'
 import { BotStore } from './store'
 import { BotNoticeQueue } from './notice-queue'
 import { BotSpeakingTiming } from './speaking-timing'
+import { BotProgressMonitor } from './progress-monitor'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
 import { BotDispatcher, BotSteerExpiredError, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
@@ -98,6 +99,7 @@ export class BotService {
   readonly store: BotStore
   readonly noticeQueue: BotNoticeQueue
   readonly speakingTiming: BotSpeakingTiming
+  readonly progressMonitor: BotProgressMonitor
   readonly taskManager: BotTaskManager
   readonly dispatcher: BotDispatcher
 
@@ -112,6 +114,7 @@ export class BotService {
   private listeners = new Set<(event: BotEvent) => void>()
   private cleanups: Array<() => void> = []
   private approvalRoutes = new Map<string, () => void>()
+  private progressUnsubs = new Map<string, () => void>()
   private restoringOverlays = new Map<string, Promise<void>>()
   private readonly fallbackTasks = new SessionTaskTracker({
     current: id => getLive(id)?.agentSession,
@@ -154,6 +157,17 @@ export class BotService {
     this.noticeQueue = new BotNoticeQueue(this.store.noticesFilePath)
     this.speakingTiming = new BotSpeakingTiming({
       hasActiveTasks: () => this.activeTaskIds.size > 0
+    })
+    this.progressMonitor = new BotProgressMonitor({
+      isWindowFocused: () => Boolean(BrowserWindow.getFocusedWindow()),
+      isBotBusy: () => this.dispatcher.isBusyForProgress() || this.noticeQueue.hasPendingSpeakable(),
+      onLiveProgressChanged: (taskId, progress) => {
+        this.emit({ type: 'task_progress_changed', taskId, progress })
+      },
+      onTrackedRunStopped: () => {
+        this.dispatcher.abortProgressCheckinIfStale((targets) => this.progressMonitor.hasActiveTargets(targets))
+      },
+      deliverCheckin: (items) => this.dispatcher.deliverProgressCheckin(items)
     })
     this.taskManager = new BotTaskManager({
       store: this.store,
@@ -198,13 +212,20 @@ export class BotService {
       cleanupSessionProcesses: (sessionId) => closeSessionProcesses(sessionId),
       restoreSessionCapabilities: (sessionId) => this.restoreManagedSession(sessionId),
       onTaskUpdated: (task) => {
+        const activeRun = task.runs.find((run) => run.runId === task.activeRunId)
         if (isBotTaskActive(task.status)) this.activeTaskIds.add(task.taskId)
         else this.activeTaskIds.delete(task.taskId)
+        if (!isBotTaskActive(task.status) || activeRun?.status === 'stopping') {
+          this.progressMonitor.stopTrackingTask(task.taskId)
+        } else {
+          this.progressMonitor.setTaskBlockedApproval(task.taskId, task.status === 'blocked_approval')
+        }
         this.emit({ type: 'task_updated', task })
         this.noticeQueue.notifyStateChanged()
       },
       onTasksReplaced: (tasks) => {
         this.syncActiveTaskIds(tasks)
+        this.progressMonitor.syncTasks(tasks)
         this.emit({ type: 'tasks_replaced', tasks })
         this.noticeQueue.notifyStateChanged()
       }
@@ -232,14 +253,20 @@ export class BotService {
       },
       onUserTurnStarted: () => {
         this.speakingTiming.onUserTurnStarted()
+        this.progressMonitor.onUserTurnStarted()
       },
       onTaskTopicTouched: () => {
         this.speakingTiming.onTaskTopicTouched()
+        this.progressMonitor.onTaskTopicTouched()
       },
       claimPendingNotices: () => this.noticeQueue.claimPendingForUserTurn(),
       settleClaimedNotices: (noticeIds, outcome) => this.noticeQueue.settleClaimedNotices(noticeIds, outcome),
       onUserIdle: () => {
         this.noticeQueue.notifyUserIdle()
+        this.progressMonitor.notifyBotIdle()
+      },
+      onProgressTurnEnded: () => {
+        this.clearStreamingReplies(true)
       },
       onDeliveryState: (taskId, runId, state, noticeId, error) =>
         this.taskManager.markDeliveryState(taskId, runId, state, { noticeId, error })
@@ -251,7 +278,13 @@ export class BotService {
       onQueuedReportTasksChanged: (taskIds) => {
         this.emit({ type: 'queued_reports_changed', taskIds })
       },
-      deliverBatch: (notices) => this.dispatcher.deliverNotices(notices)
+      deliverBatch: async (notices) => {
+        try {
+          return await this.dispatcher.deliverNotices(notices)
+        } finally {
+          this.progressMonitor.notifyBotIdle()
+        }
+      }
     })
   }
 
@@ -291,7 +324,8 @@ export class BotService {
       event.type !== 'activity_changed' &&
       event.type !== 'streaming_changed' &&
       event.type !== 'permission_changed' &&
-      event.type !== 'queued_reports_changed'
+      event.type !== 'queued_reports_changed' &&
+      event.type !== 'task_progress_changed'
     ) {
       this.snapshotVersion += 1
     }
@@ -314,6 +348,18 @@ export class BotService {
     setCurrentBotSessionId(state.sessionId)
     this.currentSurface = state.lastSurface
     this.speakingTiming.setSurface(state.lastSurface)
+    this.progressMonitor.setSurface(state.lastSurface)
+    this.progressMonitor.setWindowFocused(Boolean(BrowserWindow.getFocusedWindow()))
+    if (typeof app?.on === 'function') {
+      const onWindowFocus = () => this.progressMonitor.setWindowFocused(true)
+      const onWindowBlur = () => this.progressMonitor.setWindowFocused(Boolean(BrowserWindow.getFocusedWindow()))
+      app.on('browser-window-focus', onWindowFocus)
+      app.on('browser-window-blur', onWindowBlur)
+      this.cleanups.push(() => {
+        app.off?.('browser-window-focus', onWindowFocus)
+        app.off?.('browser-window-blur', onWindowBlur)
+      })
+    }
 
     // Ensure Bot main session defaults to full-access on first initialization (only if not yet explicitly set).
     const perm = sessionPermission(state.sessionId)
@@ -631,6 +677,10 @@ export class BotService {
         if (!block || block.type !== 'toolCall') return
         if (block.name === 'send_message') {
           if (!this.dispatcher.isTurnActive()) return
+          const isProgressTurn = this.dispatcher.isProgressCheckinTurn()
+          if (isProgressTurn && !this.progressMonitor.hasActiveTargets(this.dispatcher.progressCheckinTargets())) {
+            return
+          }
           const args = (block.arguments ?? {}) as Record<string, unknown>
           const rawContent = typeof args.content === 'string' ? args.content : ''
           const content = stripStreamingBotTags(rawContent)
@@ -640,10 +690,16 @@ export class BotService {
             entry = { id: randomUUID(), createdAt: Date.now() }
             this.streamingReplyIds.set(block.id, entry)
           }
-          const messageType = args.type === 'delivery' || args.type === 'attachment' ? args.type : 'text'
-          const taskIds = Array.isArray(args.taskIds)
-            ? args.taskIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-            : undefined
+          const messageType = isProgressTurn
+            ? 'text'
+            : args.type === 'delivery' || args.type === 'attachment'
+              ? args.type
+              : 'text'
+          const taskIds = isProgressTurn
+            ? undefined
+            : Array.isArray(args.taskIds)
+              ? args.taskIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+              : undefined
           this.dispatcher.markStreamingReplyVisible()
           this.pushStreamingReply(
             {
@@ -755,9 +811,28 @@ export class BotService {
   }
 
   private async appendTimelineAndBroadcast(item: BotTimelineItem): Promise<void> {
+    const isProgressTurn = item.kind === 'assistant' && this.dispatcher.isProgressCheckinTurn()
+    if (isProgressTurn) {
+      if (!this.progressMonitor.hasActiveTargets(this.dispatcher.progressCheckinTargets())) {
+        this.clearStreamingReplies(true)
+        return
+      }
+      const normalized: Extract<BotTimelineItem, { kind: 'assistant' }> = {
+        id: item.id,
+        kind: 'assistant',
+        messageType: 'text',
+        content: item.content,
+        createdAt: item.createdAt
+      }
+      await this.store.appendTimelineItem(normalized)
+      this.emit({ type: 'timeline_item', item: normalized, silent: true })
+      return
+    }
+
     await this.store.appendTimelineItem(item)
     if (item.kind === 'assistant') {
       this.speakingTiming.onAssistantReply()
+      this.progressMonitor.onAssistantReply()
     }
     this.emit({ type: 'timeline_item', item })
 
@@ -869,17 +944,40 @@ export class BotService {
     this.approvalRoutes.set(sessionId, releaseApprovalRoute)
 
     const tracker = this.backendTracker
+    const releaseProgressSub = () => {
+      const unsub = this.progressUnsubs.get(sessionId)
+      this.progressUnsubs.delete(sessionId)
+      unsub?.()
+    }
     let sessionTaskId: string
     try {
       sessionTaskId = tracker.start(controllerId, sessionId, live.agentSession, () => {
         const release = this.approvalRoutes.get(sessionId)
         this.approvalRoutes.delete(sessionId)
         release?.()
+        releaseProgressSub()
+        this.progressMonitor.stopTrackingRun(params.task.taskId, params.run.runId)
       })
     } catch (error) {
       this.approvalRoutes.delete(sessionId)
       releaseApprovalRoute()
       throw error
+    }
+    releaseProgressSub()
+    this.progressMonitor.trackRun({
+      taskId: params.task.taskId,
+      runId: params.run.runId,
+      sessionId,
+      projectCwd: params.task.projectCwd,
+      title: params.task.title,
+      mode: params.task.mode,
+      startedAt: params.run.startedAt
+    })
+    if (typeof live.agentSession.subscribe === 'function') {
+      const unsubProgress = live.agentSession.subscribe((event) => {
+        this.progressMonitor.recordSessionEvent(params.task.taskId, params.run.runId, event)
+      })
+      this.progressUnsubs.set(sessionId, unsubProgress)
     }
     const submission = promptSession(sessionId, { text: params.prompt }, {
       literal: true,
@@ -895,6 +993,11 @@ export class BotService {
   }
 
   private async restoreManagedSession(sessionId: string): Promise<void> {
+    const releaseProgress = this.progressUnsubs.get(sessionId)
+    if (releaseProgress) {
+      this.progressUnsubs.delete(sessionId)
+      releaseProgress()
+    }
     const releaseApproval = this.approvalRoutes.get(sessionId)
     if (releaseApproval) {
       this.approvalRoutes.delete(sessionId)
@@ -930,8 +1033,10 @@ export class BotService {
         }
       }
     }
+    const liveInspection = this.progressMonitor.getRunInspection(task.taskId)
     return {
       recentMessages,
+      ...(liveInspection ?? {}),
       diffSummary: current?.latestReceipt
         ? `${current.latestReceipt.changedFiles.length} files (+${current.latestReceipt.totalAdded}/-${current.latestReceipt.totalRemoved})`
         : undefined
@@ -1206,6 +1311,7 @@ export class BotService {
         timelineStart: timelinePage.start,
         timelineTotal: timelinePage.total,
         tasks,
+        taskProgress: this.progressMonitor.getLiveProgressSnapshot(),
         queuedReportTaskIds: this.noticeQueue.queuedReportTaskIds(),
         streaming: this.dispatcher.isStreaming(),
         activityPhase: this.dispatcher.getActivityPhase(),
@@ -1228,7 +1334,9 @@ export class BotService {
     await this.initialize()
     this.currentSurface = surface
     this.speakingTiming.setSurface(surface)
+    this.progressMonitor.setSurface(surface)
     if (surface === 'bot') {
+      this.progressMonitor.setWindowFocused(Boolean(BrowserWindow.getFocusedWindow()))
       this.unreadCount = 0
     }
     const next = await this.store.updateState((s) => ({ ...s, lastSurface: surface }))
@@ -1242,6 +1350,7 @@ export class BotService {
 
   setComposerActivity(activity: BotComposerActivity): void {
     this.speakingTiming.setComposerActivity(activity)
+    this.progressMonitor.setComposerActivity(activity)
     this.noticeQueue.notifyStateChanged()
   }
 
@@ -1559,8 +1668,11 @@ export class BotService {
     this.sessionWindow = null
     this.lastEmittedControlsKey = undefined
     this.noticeQueue.dispose()
+    this.progressMonitor.dispose()
     this.fallbackTasks.dispose()
     for (const cleanup of this.cleanups.splice(0)) cleanup()
+    for (const unsub of this.progressUnsubs.values()) unsub()
+    this.progressUnsubs.clear()
     for (const release of this.approvalRoutes.values()) release()
     this.approvalRoutes.clear()
     this.sessionUnsub?.()

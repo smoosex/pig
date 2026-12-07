@@ -198,7 +198,7 @@ Bot 页面铺满整个窗口内容区（无左侧栏、无右侧栏、无多标�
   - 超过 3 个活跃任务时，第 3 个槽位渲染 `+M 个任务` 折叠胶囊，点击直接打开右侧任务抽屉。
 - **单张胶囊内容**：
   - 左侧：状态指示（待审批琥珀点 / `starting` 准备中微脉动 / 运行中复用 `RunningSpinners` / 正在停止旋转）；
-  - 中部：`项目名 · 任务标题`（单行截断）+ 轻量实时状态或耗时（`starting` 态显示「准备中…」，运行后切为 `1m 12s`）；
+  - 中部：`项目名 · 任务标题`（单行截断）+ 轻量实时阶段短语（运行中实时展示如「查看 `ImagePreview.tsx`」「编辑 `service.ts`」「运行测试」「构建检查」等纯内存态阶段，悬停 Tooltip 显示完整标题与阶段）+ 耗时（`starting` 态显示「准备中…」，运行后切为 `1m 12s`）；
   - 右侧快捷动作（悬停/焦点或触控态显现）：
     - `ArrowUpRight`：**跳转现场**（`starting` 尚未就绪时暂置灰提示，会话就绪后收缩回工作区并聚焦对应 worktree Session）；
     - `Square`：**精确停止**（直接触发 `stopOrigin: 'user'`，变为「正在停止…」）；
@@ -245,7 +245,7 @@ Bot 页面收到关闭标签快捷键时返回工作区，不关闭隐藏标签�
 - **视觉定位**：从左侧滑入的浮动圆角面板（`w-90 max-w-[calc(100%-1rem)]`，紧贴左侧 `left-2`，距顶栏和底边各留 `8px` 间距），不挤压中轴对话区；Glass 下沿用 `data-sidebar-overlay` 悬浮质感（不用 `backdrop-filter`），Solid 下用 `bg-popover shadow-xl border border-border`。点击外部或按 `Esc` 收起。
 - **信息分组**：
   1. **需要处理**（`blocked_approval`）：置顶高亮，支持直接展开定位到对话里的审批卡或跳转现场。
-  2. **进行中**（`running` / `starting` / `stopping`）：`starting` 态随 `<50ms` Fast Ack 即刻入账并显示「准备 worktree 中…」，运行后显示实时耗时、分支名、阶段状态；提供「查看现场」「停止」「停止并接管」。
+  2. **进行中**（`running` / `starting` / `stopping`）：`starting` 态随 `<50ms` Fast Ack 即刻入账并显示「准备 worktree 中…」，运行后显示实时阶段短语、分支名；提供「查看现场」「停止」「停止并接管」。
   3. **最近记录**（`completed` / `stopped` / `taken_over` / `failed` / `interrupted`，最近 20 条）：显示最终状态、变更摘要与「打开会话」「查看变更」「继续 / 重试」。
 - **交互细节**：
   - 点击「停止」立即进入 `stopping`（按钮禁用并显示「正在停止…」），不立即假装完成，等后端 `stopOrigin: 'user'` 真正停稳后自动落入「最近记录」并由 Bot 发回执消息；

@@ -14,6 +14,7 @@ import {
   type BotDelegateTaskInput,
   type BotReactionEmoji,
   type BotTask,
+  type BotTaskLiveStage,
   type BotTimelineItem
 } from '../../shared/bot'
 import { BOT_SYSTEM_PROMPT, buildBotStyleReminder } from './prompt'
@@ -61,7 +62,15 @@ export interface BotToolsHost {
     suggestedFolderName?: string
     suggestedParentDir?: string
   }) => Promise<{ cwd: string; name: string; status: 'dialog_opened' }>
-  inspectTaskSession: (task: BotTask) => Promise<{ recentMessages: Array<{ role: string; text: string }>; diffSummary?: string }>
+  inspectTaskSession: (task: BotTask) => Promise<{
+    recentMessages: Array<{ role: string; text: string }>
+    diffSummary?: string
+    liveStage?: BotTaskLiveStage
+    liveDetail?: string
+    editedFiles?: string[]
+    recentSteps?: string[]
+    activeToolDurationMs?: number
+  }>
   confirmAction: (title: string, message: string, ctx?: ExtensionContext, signal?: AbortSignal) => Promise<boolean>
   consumeStreamingReplyId?: (toolCallId: string) => string | undefined
   onSendMessage: (item: Extract<BotTimelineItem, { kind: 'assistant' }>) => Promise<void>

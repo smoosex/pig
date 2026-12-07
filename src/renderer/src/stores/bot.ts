@@ -21,6 +21,7 @@ import {
   type BotState,
   type BotStreamingReply,
   type BotTask,
+  type BotTaskLiveProgress,
   type BotTextAttachment,
   type BotTimelineItem
 } from '../../../shared/bot'
@@ -66,6 +67,7 @@ export interface BotStoreState {
   loadingOlderTimeline: boolean
   loadOlderTimelineError: string | null
   tasks: BotTask[]
+  taskProgress: Record<string, BotTaskLiveProgress>
   queuedReportTaskIds: string[]
   streaming: boolean
   activityPhase: BotActivityPhase
@@ -184,6 +186,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   loadingOlderTimeline: false,
   loadOlderTimelineError: null,
   tasks: [],
+  taskProgress: {},
   queuedReportTaskIds: [],
   streaming: false,
   activityPhase: 'waiting',
@@ -271,6 +274,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         loadingOlderTimeline: false,
         loadOlderTimelineError: null,
         tasks: snapshot.tasks,
+        taskProgress: snapshot.taskProgress ?? {},
         queuedReportTaskIds: snapshot.queuedReportTaskIds ?? [],
         streaming: snapshot.streaming,
         activityPhase: snapshot.activityPhase ?? 'waiting',
@@ -297,7 +301,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
           return {
             timeline: upsertTimeline(prev.timeline, event.item),
             streamingReply: nextStreamingReply,
-            unreadCount: !prev.open && isAssistantOrFallback && !prev.timeline.some((item) => item.id === event.item.id) ? prev.unreadCount + 1 : prev.unreadCount
+            unreadCount: !prev.open && !event.silent && isAssistantOrFallback && !prev.timeline.some((item) => item.id === event.item.id) ? prev.unreadCount + 1 : prev.unreadCount
           }
         }
         case 'timeline_replaced':
@@ -333,14 +337,31 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         }
         case 'task_updated': {
           const stopping = { ...prev.stoppingTaskIds }
-          if (!isBotTaskActive(event.task.status)) delete stopping[event.task.taskId]
+          const nextProgress = { ...prev.taskProgress }
+          if (!isBotTaskActive(event.task.status)) {
+            delete stopping[event.task.taskId]
+            delete nextProgress[event.task.taskId]
+          }
           return {
             tasks: upsertTask(prev.tasks, event.task),
+            taskProgress: nextProgress,
             stoppingTaskIds: stopping
           }
         }
-        case 'tasks_replaced':
-          return { tasks: event.tasks }
+        case 'task_progress_changed': {
+          const nextProgress = { ...prev.taskProgress }
+          if (event.progress) nextProgress[event.taskId] = event.progress
+          else delete nextProgress[event.taskId]
+          return { taskProgress: nextProgress }
+        }
+        case 'tasks_replaced': {
+          const activeIds = new Set(event.tasks.filter((item) => isBotTaskActive(item.status)).map((item) => item.taskId))
+          const nextProgress: Record<string, BotTaskLiveProgress> = {}
+          for (const [taskId, entry] of Object.entries(prev.taskProgress)) {
+            if (activeIds.has(taskId)) nextProgress[taskId] = entry
+          }
+          return { tasks: event.tasks, taskProgress: nextProgress }
+        }
         case 'queued_reports_changed':
           return { queuedReportTaskIds: event.taskIds }
         case 'approvals_changed': {

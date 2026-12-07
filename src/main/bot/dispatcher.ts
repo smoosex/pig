@@ -23,9 +23,12 @@ import { isSilentNoticeKind } from './notice-queue'
 import {
   BOT_REPROMPT_NO_MESSAGE,
   formatNoticesPrompt,
+  formatProgressCheckinPrompt,
   formatUserTurnWithFocusPrompt,
-  type BotPendingUserReaction
+  type BotPendingUserReaction,
+  type BotProgressCheckinItem
 } from './prompt'
+import type { BotProgressCheckinOutcome } from './progress-monitor'
 
 /** Thrown by `sendPrompt` when a `steer` arrives after the underlying SDK run has already stopped streaming. */
 export class BotSteerExpiredError extends Error {
@@ -49,6 +52,7 @@ export interface BotDispatcherDeps {
   onStreamingChanged: (streaming: boolean, activityPhase: BotActivityPhase, reportingTaskIds?: string[]) => void
   onActivityChanged?: (activityPhase: BotActivityPhase) => void
   onUserIdle: () => void
+  onProgressTurnEnded?: () => void
   onUserTurnStarted?: () => void
   onTaskTopicTouched?: () => void
   claimPendingNotices?: () => Promise<BotNotice[]>
@@ -61,7 +65,7 @@ export interface BotDispatcherDeps {
 
 interface ActiveTurn {
   id: number
-  kind: 'user' | 'notice'
+  kind: 'user' | 'notice' | 'progress'
   /** Original user texts in this merged burst so preemption can re-send them together cleanly. */
   userTexts: string[]
   images: BotImageAttachment[]
@@ -69,6 +73,7 @@ interface ActiveTurn {
   explicitProjects: string[]
   touchedProjects: string[]
   notices: BotNotice[]
+  progressTargets?: Array<{ taskId: string; runId: string }>
   hasSideEffect: boolean
   sentMessageCount: number
   repliedSinceLastInput: boolean
@@ -151,6 +156,7 @@ export class BotDispatcher {
   }> = []
   private runPromise: Promise<void> | null = null
   private noticePromise: Promise<unknown> | null = null
+  private progressPromise: Promise<unknown> | null = null
   private activeChatProjects: string[] = []
   private interjectedReportProjects: string[] = []
   private latestUserMessageId: string | null = null
@@ -233,6 +239,28 @@ export class BotDispatcher {
 
   isTurnActive(): boolean {
     return Boolean(this.activeTurn && !this.activeTurn.preempted)
+  }
+
+  isBusyForProgress(): boolean {
+    return this.activeTurn !== null || this.pendingPreemptInputs.length > 0
+  }
+
+  isProgressCheckinTurn(): boolean {
+    return Boolean(this.activeTurn && !this.activeTurn.preempted && this.activeTurn.kind === 'progress')
+  }
+
+  progressCheckinTargets(): ReadonlyArray<{ taskId: string; runId: string }> {
+    return this.activeTurn?.kind === 'progress' ? (this.activeTurn.progressTargets ?? []) : []
+  }
+
+  /** Aborts an in-flight side-effect-free progress check-in when its target run stops or a real notice arrives. */
+  abortProgressCheckinIfStale(isStillValid?: (targets: ReadonlyArray<{ taskId: string; runId: string }>) => boolean): void {
+    const turn = this.activeTurn
+    if (!turn || turn.kind !== 'progress' || turn.preempted || turn.hasSideEffect) return
+    if (!isStillValid || !isStillValid(turn.progressTargets ?? [])) {
+      turn.preempted = true
+      void this.deps.abortCurrent().catch(() => {})
+    }
   }
 
   /** Records a project directory touched by a tool during the active user turn for deictic disambiguation. */
@@ -369,6 +397,7 @@ export class BotDispatcher {
     if (this.activeTurn.kind === 'user' && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
       this.deps.onTaskTopicTouched?.()
     }
+    if (this.activeTurn.kind === 'progress') return
     const phase = classifyBotToolPhase(toolName, annotations, namespace)
     if (toolName === 'bot_start_task' || toolName === 'bot_followup_task') {
       if (this.visibleStreaming) this.setActivityPhase(phase)
@@ -445,9 +474,13 @@ export class BotDispatcher {
     const promptAttachments = inlineAttachments ? undefined : input.textAttachments
 
     if (this.activeTurn) {
-      if (this.activeTurn.kind === 'user' && !this.activeTurn.hasSideEffect) {
-        // Side-effect-free thinking preemption: abort silently and merge user burst into one clean run.
+      if ((this.activeTurn.kind === 'user' || this.activeTurn.kind === 'progress') && !this.activeTurn.hasSideEffect) {
+        const wasProgress = this.activeTurn.kind === 'progress'
+        // Side-effect-free thinking preemption: abort silently and merge/run user input immediately.
         this.activeTurn.preempted = true
+        if (wasProgress) {
+          this.setVisibleStreaming(true, 'waiting')
+        }
         this.pendingPreemptInputs.push({
           text: promptText,
           images: input.images,
@@ -534,8 +567,8 @@ export class BotDispatcher {
 
   /** Wait until current active turn (and any merged preemption follow-up) finishes (useful in tests). */
   async waitForIdle(): Promise<void> {
-    while (this.noticePromise || this.runPromise) {
-      await (this.noticePromise ?? this.runPromise)
+    while (this.noticePromise || this.progressPromise || this.runPromise) {
+      await (this.noticePromise ?? this.progressPromise ?? this.runPromise)
     }
   }
 
@@ -784,6 +817,10 @@ export class BotDispatcher {
   async deliverNotices(notices: BotNotice[]): Promise<{ state: 'delivered' | 'fallback' | 'failed' | 'deferred'; error?: string }> {
     if (notices.length === 0) return { state: 'delivered' }
     if (this.activeTurn) {
+      if (this.activeTurn.kind === 'progress' && !this.activeTurn.hasSideEffect && !this.activeTurn.preempted) {
+        this.activeTurn.preempted = true
+        void this.deps.abortCurrent().catch(() => {})
+      }
       return { state: 'deferred' }
     }
 
@@ -910,6 +947,72 @@ export class BotDispatcher {
       if (this.noticePromise === tracked) this.noticePromise = null
     })
     this.noticePromise = tracked
+    return work
+  }
+
+  /**
+   * Deliver an ephemeral quiet-wait progress check-in while background tasks are still running.
+   * Never flashes WaitLine before `send_message`, never reprompts or emits a fallback card on silence/error,
+   * and immediately yields if the user sends a message or a real task notice arrives.
+   */
+  async deliverProgressCheckin(items: BotProgressCheckinItem[]): Promise<BotProgressCheckinOutcome> {
+    if (items.length === 0) return 'skipped'
+    if (this.activeTurn || this.pendingPreemptInputs.length > 0) {
+      return 'deferred'
+    }
+
+    const turn: ActiveTurn = {
+      id: ++this.turnSeq,
+      kind: 'progress',
+      userTexts: [],
+      images: [],
+      textAttachments: [],
+      explicitProjects: [],
+      touchedProjects: [],
+      notices: [],
+      progressTargets: items.map((item) => ({ taskId: item.taskId, runId: item.runId })),
+      hasSideEffect: false,
+      sentMessageCount: 0,
+      repliedSinceLastInput: false,
+      pendingSteerCount: 0,
+      repliedBeforePendingSteer: false,
+      promptSettled: false,
+      inFlightSteers: new Set(),
+      preempted: false
+    }
+    this.activeTurn = turn
+
+    const work = (async (): Promise<BotProgressCheckinOutcome> => {
+      try {
+        await this.deps.sendPrompt({ text: formatProgressCheckinPrompt(items) })
+      } catch {
+        // Ephemeral progress check-ins silently skip on errors without inserting fallback error cards.
+      } finally {
+        turn.promptSettled = true
+        this.activeTurn = null
+        this.deps.onProgressTurnEnded?.()
+      }
+
+      if (this.pendingPreemptInputs.length > 0) {
+        const drained = this.pendingPreemptInputs.splice(0)
+        this.runPromise = this.runUserBurst(
+          drained.map((d) => d.text),
+          drained.flatMap((d) => d.images ?? []),
+          drained.flatMap((d) => d.textAttachments ?? []),
+          [...new Set(drained.flatMap((d) => d.projectMentions ?? []))]
+        )
+        return turn.sentMessageCount > 0 ? 'delivered' : 'aborted'
+      }
+
+      this.deps.onUserIdle()
+      if (turn.sentMessageCount > 0) return 'delivered'
+      return turn.preempted ? 'aborted' : 'skipped'
+    })()
+
+    const tracked = work.finally(() => {
+      if (this.progressPromise === tracked) this.progressPromise = null
+    })
+    this.progressPromise = tracked
     return work
   }
 }

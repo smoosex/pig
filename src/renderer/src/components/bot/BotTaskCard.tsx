@@ -30,6 +30,7 @@ import { useBotStore } from '../../stores/bot'
 import { useSessionsStore } from '../../stores/sessions'
 import { FileChangeCounts } from '../turn/TurnFileChanges'
 import { SessionRunningOrb } from '../RunningSpinners'
+import { BotLiveStagePill } from './BotLiveTaskBar'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import {
@@ -81,6 +82,7 @@ export function BotTaskCard({
 }) {
   const t = useT()
   const stopping = useBotStore((s) => Boolean(s.stoppingTaskIds[task.taskId]))
+  const liveProgress = useBotStore((s) => (task.status === 'running' ? s.taskProgress[task.taskId] : undefined))
   const stopTask = useBotStore((s) => s.stopTask)
   const takeOverTask = useBotStore((s) => s.takeOverTask)
   const followupTask = useBotStore((s) => s.followupTask)
@@ -220,6 +222,12 @@ export function BotTaskCard({
         <p className={cn('mt-1 text-foreground/90 break-words', compact ? 'line-clamp-1 font-medium' : 'font-medium')}>
           {task.title}
         </p>
+
+        {!stopping && task.status === 'running' && liveProgress ? (
+          <div data-bot-task-live-stage className="mt-1.5">
+            <BotLiveStagePill progress={liveProgress} />
+          </div>
+        ) : null}
 
         {!compact && task.summary && task.summary !== task.title ? (
           <p className="mt-0.5 line-clamp-2 text-muted-foreground break-words">{task.summary}</p>

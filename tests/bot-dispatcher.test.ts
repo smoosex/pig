@@ -1252,4 +1252,87 @@ describe('Bot speaking timing, piggybacking, and urgency tiers', () => {
     expect(prompts[1]).toContain('Most recently discussed project is /repo/lumina')
     expect(prompts[1]).not.toContain('reacted ❤️')
   })
+
+  test('ephemeral progress check-in stays invisible before send_message, never reprompts/falls back, and yields immediately to user or notice', async () => {
+    const timeline: BotTimelineItem[] = []
+    const streamingEvents: boolean[] = []
+    const prompts: string[] = []
+    let abortCalls = 0
+    let progressEndedCalls = 0
+
+    let holdProgress = deferred()
+    let mode: 'silent' | 'error' | 'hold' | 'reply' = 'silent'
+
+    let dispatcher!: BotDispatcher
+    dispatcher = new BotDispatcher({
+      sendPrompt: async (req) => {
+        prompts.push(req.text)
+        if (mode === 'silent') return
+        if (mode === 'error') throw new Error('transient network timeout')
+        if (mode === 'hold') {
+          await holdProgress.promise
+          return
+        }
+        dispatcher.markSideEffect('send_message')
+      },
+      abortCurrent: async () => {
+        abortCalls++
+        holdProgress.resolve()
+      },
+      appendTimeline: async (item) => { timeline.push(item) },
+      onStreamingChanged: (streaming) => { streamingEvents.push(streaming) },
+      onProgressTurnEnded: () => { progressEndedCalls++ },
+      onUserIdle: () => {}
+    })
+
+    const checkinItem = {
+      taskId: 't-1',
+      runId: 'r-1',
+      title: 'Fix export perf',
+      projectCwd: '/repo/pig',
+      mode: 'write' as const,
+      elapsedMs: 65_000,
+      stage: 'testing' as const,
+      editedFiles: ['export.ts'],
+      recentSteps: ['edited export.ts', 'ran tests'],
+      checkinNumber: 1,
+      isFinalCheckin: false
+    }
+
+    // 1. Model chooses silence -> skipped, zero reprompt, zero fallback card, zero WaitLine streaming flash.
+    expect(await dispatcher.deliverProgressCheckin([checkinItem])).toBe('skipped')
+    expect(prompts).toHaveLength(1)
+    expect(timeline).toHaveLength(0)
+    expect(streamingEvents).toEqual([])
+
+    // 2. Model errors -> skipped silently, zero fallback error card.
+    mode = 'error'
+    expect(await dispatcher.deliverProgressCheckin([checkinItem])).toBe('skipped')
+    expect(timeline).toHaveLength(0)
+    expect(streamingEvents).toEqual([])
+
+    // 3. User sends a message while progress check-in is thinking -> preempted immediately and user turn runs cleanly!
+    mode = 'hold'
+    holdProgress = deferred()
+    const inFlight = dispatcher.deliverProgressCheckin([checkinItem])
+    await Bun.sleep(5)
+    expect(dispatcher.isProgressCheckinTurn()).toBe(true)
+
+    mode = 'reply'
+    await dispatcher.handleUserMessage({ text: '进度咋样了' })
+    expect(await inFlight).toBe('aborted')
+    await dispatcher.waitForIdle()
+    expect(abortCalls).toBe(1)
+    expect(prompts.at(-1)).toBe('进度咋样了')
+
+    // 4. Stale progress check-in aborts cleanly when target run stops or a real notice arrives.
+    mode = 'hold'
+    holdProgress = deferred()
+    const staleFlight = dispatcher.deliverProgressCheckin([checkinItem])
+    await Bun.sleep(5)
+    dispatcher.abortProgressCheckinIfStale(() => false)
+    expect(await staleFlight).toBe('aborted')
+    expect(abortCalls).toBe(2)
+    expect(progressEndedCalls).toBeGreaterThanOrEqual(4)
+  })
 })

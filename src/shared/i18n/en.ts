@@ -1581,6 +1581,19 @@ export const en: Messages = {
       taken_over: 'Taken over',
       interrupted: 'Interrupted'
     },
+    taskStage: {
+      thinking: 'Thinking',
+      reading: 'Reading code',
+      readingTarget: 'Reading {detail}',
+      searching: 'Searching code',
+      editing: 'Editing code',
+      editingTarget: 'Editing {detail}',
+      running_command: 'Running command',
+      testing: 'Running tests',
+      building: 'Building',
+      browsing: 'Browsing web',
+      subagent: 'Running subtask'
+    },
     actions: {
       openSession: 'Open session',
       addProjectAndView: 'Add project & view',

@@ -255,8 +255,10 @@ export class BotNoticeQueue {
     return this.notices.filter((n) => n.state === 'pending' || n.state === 'delivering').length
   }
 
-  private hasPendingSpeakable(): boolean {
-    return this.notices.some((n) => n.state === 'pending' && !isSilentNoticeKind(n.kind))
+  hasPendingSpeakable(): boolean {
+    return this.notices.some(
+      (n) => (n.state === 'pending' || n.state === 'delivering') && !isSilentNoticeKind(n.kind)
+    )
   }
 
   list(): BotNotice[] {

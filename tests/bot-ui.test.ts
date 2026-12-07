@@ -325,7 +325,50 @@ async function fixture() {
     useBotStore.getState().applyEvent({ type: 'queued_reports_changed', taskIds: [] })
   })
   assert.equal(barHost.querySelector('[data-queued-report-capsule]'), null, 'clears queued-report capsule once delivered')
-  await act(async () => { useBotStore.setState({ tasks }) })
+
+  // Live ephemeral stage updates render in BotLiveTaskBar and clear when the task finishes; silent timeline items do not bump unreadCount.
+  const singleRunning = makeTask({ taskId: 'run-live', status: 'running', updatedAt: 7_000 })
+  await act(async () => {
+    useBotStore.setState({ tasks: [singleRunning], open: false, unreadCount: 0 })
+    useBotStore.getState().applyEvent({
+      type: 'task_progress_changed',
+      taskId: 'run-live',
+      progress: {
+        taskId: 'run-live',
+        runId: 'run-run-live',
+        stage: 'editing',
+        detail: 'ImagePreview.tsx',
+        updatedAt: 7_500
+      }
+    })
+  })
+  const liveStageEl = barHost.querySelector('[data-live-task-stage]')
+  assert.ok(liveStageEl, 'renders live task stage inside running capsule')
+  assert.ok(liveStageEl.textContent?.includes('ImagePreview.tsx'), 'displays safe edited file basename in live stage')
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({
+      type: 'timeline_item',
+      silent: true,
+      item: {
+        id: 'progress-msg-1',
+        kind: 'assistant',
+        messageType: 'text',
+        content: '刚改完图片预览组件，正在跑单测。',
+        createdAt: 7_600
+      }
+    })
+  })
+  assert.equal(useBotStore.getState().unreadCount, 0, 'silent progress check-in never increments unreadCount outside Bot page')
+
+  await act(async () => {
+    useBotStore.getState().applyEvent({
+      type: 'task_updated',
+      task: { ...singleRunning, status: 'completed', updatedAt: 8_000 }
+    })
+  })
+  assert.equal(useBotStore.getState().taskProgress['run-live'], undefined, 'clears ephemeral taskProgress once task settles')
+  await act(async () => { useBotStore.setState({ tasks, open: true }) })
 
   // 4. BotManagedBanner shows for active managed session and hides for unrelated session
   const bannerHost = document.createElement('div')

@@ -268,6 +268,26 @@ export type BotActivityPhase =
   | 'tool_delegate'
   | 'tool_write'
 
+export type BotTaskLiveStage =
+  | 'thinking'
+  | 'reading'
+  | 'searching'
+  | 'editing'
+  | 'running_command'
+  | 'testing'
+  | 'building'
+  | 'browsing'
+  | 'subagent'
+
+export interface BotTaskLiveProgress {
+  taskId: string
+  runId: string
+  stage: BotTaskLiveStage
+  /** Safe display basename (e.g. `ImagePreview.tsx`); never carries raw shell commands, URLs, or secrets. */
+  detail?: string
+  updatedAt: number
+}
+
 export interface BotStreamingReply {
   /** Stable ID shared with the persisted `BotTimelineItem` when `send_message` commits. */
   id: string
@@ -341,6 +361,8 @@ export interface BotSnapshot {
   /** Total persisted timeline item count. */
   timelineTotal?: number
   tasks: BotTask[]
+  /** Ephemeral in-memory live stage for currently running tasks, keyed by taskId. */
+  taskProgress?: Record<string, BotTaskLiveProgress>
   /** Task IDs whose completed outcome is currently held back so active chat/typing is not interrupted. */
   queuedReportTaskIds?: string[]
   streaming: boolean
@@ -355,7 +377,7 @@ export interface BotSnapshot {
 }
 
 export type BotEvent = { cursor?: number } & (
-  | { type: 'timeline_item'; item: BotTimelineItem }
+  | { type: 'timeline_item'; item: BotTimelineItem; silent?: boolean }
   | { type: 'timeline_replaced'; timeline: BotTimelineItem[] }
   | { type: 'reaction_updated'; messageId: string; reactions: BotMessageReaction[] }
   | {
@@ -367,6 +389,7 @@ export type BotEvent = { cursor?: number } & (
   | { type: 'activity_changed'; activityPhase: BotActivityPhase }
   | { type: 'reply_stream'; reply: BotStreamingReply | null }
   | { type: 'task_updated'; task: BotTask }
+  | { type: 'task_progress_changed'; taskId: string; progress: BotTaskLiveProgress | null }
   | { type: 'tasks_replaced'; tasks: BotTask[] }
   | { type: 'queued_reports_changed'; taskIds: string[] }
   | { type: 'approvals_changed'; approvals: BotMirroredApproval[] }
