@@ -150,11 +150,17 @@ export const BotOrbButton = memo(function BotOrbButton({
 
   const ariaLabel =
     approvalCount > 0 ? t('bot.orbAriaApproval', { count: approvalCount })
-      : activeCount > 0 ? t('bot.orbAriaRunning', { count: activeCount })
-        : unreadCount > 0 && !open ? t('bot.orbAriaUnread', { count: unreadCount })
-          : t('bot.orbAriaIdle')
+      : failedCount > 0 ? t('bot.orbAriaAttention', { count: failedCount })
+        : activeCount > 0 ? t('bot.orbAriaRunning', { count: activeCount })
+          : unreadCount > 0 && !open ? t('bot.orbAriaUnread', { count: unreadCount })
+            : t('bot.orbAriaIdle')
 
   const tooltipTitle = open ? t('bot.backToWorkspace') : t('bot.enter')
+  const tooltipStatus =
+    approvalCount > 0 ? t('bot.statusApproval', { count: approvalCount })
+      : failedCount > 0 ? t('bot.tasksFailed', { count: failedCount })
+        : activeCount > 0 ? t('bot.tasksButton', { count: activeCount })
+          : null
 
   return (
     <Tooltip>
@@ -174,26 +180,27 @@ export const BotOrbButton = memo(function BotOrbButton({
             className
           )}
         >
-          {/* Outer status aura (non-layout, never clips the avatar overscan) */}
+          {/* Soft avatar-scaled ambient glow (no hard ring that clashes with the organic hopping silhouette) */}
           <span
             aria-hidden="true"
+            data-bot-orb-aura={statusKind}
             className={cn(
-              'pointer-events-none absolute -inset-0.5 rounded-full transition-shadow duration-200',
-              statusKind === 'approval' && 'ring-2 ring-warning/85 shadow-[0_0_12px_var(--warning)] bot-orb-pulse motion-reduce:animate-none',
-              statusKind === 'attention' && 'ring-2 ring-destructive/85',
-              statusKind === 'unread' && 'shadow-[0_0_10px_var(--bot-orb-glow)]',
-              statusKind === 'idle' && 'group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
+              'pointer-events-none absolute inset-0.5 rounded-full transition-[background-color,box-shadow] duration-200 motion-reduce:transition-none',
+              statusKind === 'approval' && 'bg-warning/16 shadow-[0_0_10px_2px_color-mix(in_srgb,var(--warning)_38%,transparent)] bot-orb-pulse motion-reduce:animate-none',
+              statusKind === 'attention' && 'bg-destructive/14 shadow-[0_0_9px_1px_color-mix(in_srgb,var(--destructive)_36%,transparent)]',
+              statusKind === 'unread' && 'bg-bot-orb-glow/40 shadow-[0_0_10px_var(--bot-orb-glow)]',
+              statusKind === 'idle' && 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
             )}
           />
           {/* Animated Bot avatar: 22px body with 1.5x overscan (33px canvas) stays unclipped inside the 40px header */}
           <OrbAvatar type={avatar} state={avatarState} paused={avatarPaused} />
-          {/* Corner status micro-badge */}
+          {/* Corner status micro-badge: glossy glass bead on glass surfaces, crisp cutout dot on solid */}
           {statusKind !== 'idle' ? (
             <span
               aria-hidden="true"
               data-bot-orb-badge={statusKind}
               className={cn(
-                'pointer-events-none absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background',
+                'pointer-events-none absolute right-0.5 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] shadow-glass-badge solid:bg-none solid:shadow-none solid:ring-2 solid:ring-background',
                 statusKind === 'approval' && 'bg-warning',
                 statusKind === 'attention' && 'bg-destructive',
                 (statusKind === 'running' || statusKind === 'unread') && 'bg-primary'
@@ -204,7 +211,7 @@ export const BotOrbButton = memo(function BotOrbButton({
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start">
         <span>{tooltipTitle}</span>
-        {activeCount > 0 ? <span className="ml-1.5 text-muted-foreground">· {t('bot.tasksButton', { count: activeCount })}</span> : null}
+        {tooltipStatus ? <span className="ml-1.5 opacity-75">· {tooltipStatus}</span> : null}
         <span className="ml-1.5 inline-flex"><ShortcutKbd action="bot.toggle" /></span>
       </TooltipContent>
     </Tooltip>

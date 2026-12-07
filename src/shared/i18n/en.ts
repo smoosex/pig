@@ -1517,6 +1517,7 @@ export const en: Messages = {
     orbAriaIdle: 'Bot conversation',
     orbAriaRunning: 'Bot conversation ({count} running)',
     orbAriaApproval: 'Bot conversation ({count} waiting for approval)',
+    orbAriaAttention: 'Bot conversation ({count} failed)',
     orbAriaUnread: 'Bot conversation ({count} unread)',
     statusIdle: 'Ready',
     statusBusy: 'Working on {count} tasks',
@@ -1558,6 +1559,7 @@ export const en: Messages = {
       toolWrite4: 'Wrench in hand, tightening the last bolt…'
     },
     tasksButton: '{count} active',
+    tasksFailed: '{count} failed',
     tasksButtonAll: 'Tasks',
     tasksDrawerTitle: 'Background tasks',
     tasksEmpty: 'No background tasks yet',

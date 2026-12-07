@@ -784,10 +784,23 @@ async function fixture() {
   await act(async () => {
     useBotStore.setState({
       streaming: false,
+      tasks: [makeTask({ taskId: 'failed-orb', status: 'failed' })]
+    })
+  })
+  const attentionBadge = orbBtn.querySelector<HTMLElement>('[data-bot-orb-badge]')
+  const attentionAura = orbBtn.querySelector<HTMLElement>('[data-bot-orb-aura]')
+  assert.equal(attentionBadge?.getAttribute('data-bot-orb-badge'), 'attention', 'failed undelivered task takes priority over unread')
+  assert.ok(attentionAura && !attentionAura.classList.contains('ring-2'), 'attention cue uses soft glow instead of a hard ring around the avatar')
+  assert.ok(attentionBadge?.classList.contains('size-1.5') && !attentionBadge.classList.contains('ring-2'), 'corner badge stays compact without an opaque glass ring')
+  assert.match(orbBtn.getAttribute('aria-label') ?? '', /failed|失败/)
+
+  await act(async () => {
+    useBotStore.setState({
+      streaming: false,
       approvals: [{ requestId: 'req-orb', sessionId: 's-orb', summary: 'Approve?', createdAt: 1000 }]
     })
   })
-  assert.equal(orbBtn.querySelector('[data-bot-orb-badge]')?.getAttribute('data-bot-orb-badge'), 'approval', 'approval badge takes priority over unread')
+  assert.equal(orbBtn.querySelector('[data-bot-orb-badge]')?.getAttribute('data-bot-orb-badge'), 'approval', 'approval badge takes priority over attention and unread')
   await act(async () => { orbBtn.click() })
   assert.equal(useBotStore.getState().open, true, 'clicking BotOrbButton toggles Bot open')
   assert.equal(orbBtn.getAttribute('aria-expanded'), 'true')

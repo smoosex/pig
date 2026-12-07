@@ -1514,6 +1514,7 @@ export const zh = {
     orbAriaIdle: 'Bot 对话入口',
     orbAriaRunning: 'Bot 对话入口（{count} 个任务进行中）',
     orbAriaApproval: 'Bot 对话入口（{count} 个待审批）',
+    orbAriaAttention: 'Bot 对话入口（{count} 个任务失败）',
     orbAriaUnread: 'Bot 对话入口（{count} 条未读）',
     statusIdle: '随时待命',
     statusBusy: '正在忙 {count} 件事',
@@ -1555,6 +1556,7 @@ export const zh = {
       toolWrite4: '扳手已就位，正在拧紧最后一颗螺丝…'
     },
     tasksButton: '{count} 进行中',
+    tasksFailed: '{count} 失败',
     tasksButtonAll: '任务列表',
     tasksDrawerTitle: '后台任务',
     tasksEmpty: '还没有委派过后台任务',

@@ -539,7 +539,7 @@ export const BotPage = memo(function BotPage({
                       aria-hidden="true"
                       data-bot-tasks-badge={approvals.length > 0 ? 'approval' : 'running'}
                       className={cn(
-                        'pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-background',
+                        'pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] shadow-glass-badge solid:bg-none solid:shadow-none solid:ring-2 solid:ring-background',
                         approvals.length > 0 ? 'bg-warning' : 'bg-primary'
                       )}
                     />

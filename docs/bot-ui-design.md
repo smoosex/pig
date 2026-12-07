@@ -51,15 +51,15 @@ Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [BotOrbButton ○]  [KanbanT
 
 1. **命中区与不裁切布局**：外层按钮维持 `size-7`（28×28px）圆形命中区，不加 `overflow-hidden`；`size={22}` 配合 `bot-avatars` 的 `1.5×` overscan（33×33px 画布，上方预留 `7.7px` 跳动余量）可完整落在 `h-10`（40px）顶栏内，动画不被裁切也不挤占顶栏；画布设置 `pointer-events-none` 与 `aria-hidden="true"`，确保命中区严格保持 28px 且无障碍名称由外层按钮统一提供。
 2. **动态与省电**：后台任务运行或 Bot 思考回复时切换为 `state="working"`，空闲保持 `state="default"`；`registerAnchor={false}`（隐藏壳层内的副本）自动 `paused`，并尊重 `prefers-reduced-motion` 自动停在静态帧。
-3. **状态光晕层（Outer Aura）**：位于按钮外缘的非占位柔光与告警环（`approval` 呼吸告警环、`attention` 失败细环、`open`/`unread`/悬停微光，复用 `--bot-orb-ring` / `--bot-orb-glow`）。
-4. **状态微标层（Corner Badge）**：仅在有未读、运行中、失败或需审批时于右下角浮出极小实心点，不遮挡四叶草面部。
+3. **状态光晕层（Outer Aura）**：位于头像背后（`inset-0.5`，与 22px 头像体量对齐）的无硬边框柔焦氛围光晕（`approval` 琥珀慢呼吸柔光、`attention` 柔和 `destructive` 暖红微光、`unread`/悬停微光，复用 `--bot-orb-glow`），不在自由跳动的头像外画生硬几何粗环。
+4. **状态微标层（Corner Badge）**：仅在有未读、运行中、失败或需审批时于头像右下缘（`right-0.5 bottom-0.5`）浮出 `size-1.5` 极小微点（Glass 下使用 `--glass-badge-sheen` 与 `shadow-glass-badge` 玻璃珠质感，不套不透明白边；Solid 下用 `ring-2 ring-background` 干净切边），不遮挡头像面部。
 
 ### 3.2 按钮状态矩阵
 
 | 状态 | 优先级 | 外环与光晕 | 微标 / 动效 |
 | --- | --- | --- | --- |
-| **待审批（`blocked_approval`）** | 1（最高） | `warning` 柔呼吸光晕（2.2s 慢脉动） | 右下角 `warning` 实心点 |
-| **需关注 / 失败（`attention`）** | 2 | `destructive` 静态细环（不闪烁） | 右下角 `destructive` 小点 |
+| **待审批（`blocked_approval`）** | 1（最高） | `warning` 柔呼吸光晕（2.2s 慢脉动，无硬边圆环） | 右下角 `warning` 玻璃微点 |
+| **需关注 / 失败（`attention`）** | 2 | `destructive` 柔和漫射微光（无硬边圆环，不闪烁） | 右下角 `destructive` 玻璃微点，悬停提示失败数 |
 | **后台任务运行中（`running`）** | 3 | 无额外强环，避免喧宾夺主 | 四叶草切为 `working` 态 + 右下角 `primary` 活跃点（悬停 tooltip 显示具体运行数） |
 | **有未读 Bot 消息（`unread`）** | 4 | `--bot-orb-glow` 柔光 + 新消息到达轻弹一次（不重挂画布） | 右下角 `primary` 未读圆点 |
 | **空闲（`idle`）** | 5 | 悬停微放大 + 柔和微光 | 无角标，四叶草保持 `default` 态 |
