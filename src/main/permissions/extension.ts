@@ -307,7 +307,7 @@ export function permissionsExtension(options: PermissionOptions): ExtensionFacto
               return await directFileTool(tool.name, options.cwd, tool, guard).execute(id, { ...input, path: target }, guard.signal, update, ctx)
             }
             return await executeFileTool(tool.name, { ...input, path: target }, {
-              shell: '/bin/sh', mode, workspace, sessionId: options.sessionId, signal: guard.signal,
+              shell: '/bin/sh', mode, workspace, sessionId: options.sessionId, signal: guard.signal, policyEnv: env,
               ...(approved ? { fileGrant: { target, access } } : {})
             }, guard)
           } finally { guard.dispose() }

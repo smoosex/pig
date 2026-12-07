@@ -25,6 +25,11 @@ export { sessionWorkspace } from './workspace'
 let status: SandboxStatus = { state: 'pending' }
 let starting: Promise<SandboxStatus> | undefined
 const sessionHosts = new Map<string, Set<string>>()
+const shutdownHooks = new Set<() => void>()
+
+export function onSandboxShutdown(hook: () => void): void {
+  shutdownHooks.add(hook)
+}
 
 export function policyEnvironment(): PolicyEnvironment {
   const pig = realTarget(pigDir())
@@ -127,6 +132,12 @@ export interface SandboxRequest {
   signal?: AbortSignal
   /** A single file operation the user approved, never a general command grant. */
   fileGrant?: { target: string; access: PathAccess }
+  /** Pre-resolved host policy environment from the permission check of this same operation. */
+  policyEnv?: PolicyEnvironment
+}
+
+export function sandboxFilesystemFingerprint(mode: PermissionMode, workspace: Workspace, env = policyEnvironment()): string {
+  return JSON.stringify(sandboxFilesystem(mode, workspace, env))
 }
 
 const DENIED_HOST = /^deny network-outbound (.+):\d+ \(/
@@ -137,7 +148,7 @@ export async function sandboxCommand(command: string, request: SandboxRequest): 
   refreshSandboxHosts()
   // srt requires at least 128 random bits: the id is what binds a proxy connection to this list.
   const id = randomBytes(16).toString('base64url')
-  const env = policyEnvironment()
+  const env = request.policyEnv ?? policyEnvironment()
   const temporary = env.temporary[0].replaceAll("'", "'\\''")
   command = `export TMPDIR='${temporary}' TMP='${temporary}' TEMP='${temporary}'; ${command}`
   const filesystem = sandboxFilesystem(request.mode, request.workspace, env)
@@ -189,11 +200,15 @@ export async function sandboxCommand(command: string, request: SandboxRequest): 
 
 /** Only after sessions and background processes have stopped: live jobs must retain their proxies. */
 export async function shutdownSandbox(): Promise<void> {
+  const hookErrors: unknown[] = []
+  for (const hook of shutdownHooks) {
+    try { hook() } catch (error) { hookErrors.push(error) }
+  }
   const results = await Promise.allSettled([SandboxManager.reset(), shutdownReadOnly()])
   sessionHosts.clear()
   starting = undefined
   status = { state: 'pending' }
-  const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
+  const errors = [...hookErrors, ...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])]
   try { clearSandboxTemporary() } catch (error) { errors.push(error) }
   if (errors.length) throw new AggregateError(errors, 'Sandbox cleanup failed')
 }
