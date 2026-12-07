@@ -122,16 +122,42 @@ export async function catchUpObserver(args: CatchUpArgs): Promise<CatchUpResult>
 		};
 		let observations;
 		try {
+			let lastError: unknown;
 			try {
 				observations = await observe();
 			} catch (error) {
 				if (signal?.aborted || branchChanged()) return { ...result, stoppedBecause: "aborted" };
-				if (!(error instanceof ObserverStreamError) || !runtime.config.fallbackModel || worker.fallbackUsed) throw error;
-				const fallback = await runtime.resolveFallbackModel({ model: ctx.model, modelRegistry: ctx.modelRegistry, signal });
-				if (signal?.aborted || branchChanged()) return { ...result, stoppedBecause: "aborted" };
-				if (!fallback.ok || estimatedTokens > resolveObserverChunkMaxTokens(runtime.config, (fallback.model as { contextWindow?: number }).contextWindow)) throw error;
-				worker = workerHeadersFor(ctx, { ...fallback, fallbackUsed: true });
-				observations = await observe();
+				if (!(error instanceof ObserverStreamError)) throw error;
+				lastError = error;
+
+				let recovered = false;
+				if (!worker.fallbackUsed && runtime.config.fallbackModel) {
+					const fallback = await runtime.resolveFallbackModel({ model: ctx.model, modelRegistry: ctx.modelRegistry, signal });
+					if (signal?.aborted || branchChanged()) return { ...result, stoppedBecause: "aborted" };
+					if (fallback.ok && estimatedTokens <= resolveObserverChunkMaxTokens(runtime.config, (fallback.model as { contextWindow?: number }).contextWindow)) {
+						worker = workerHeadersFor(ctx, { ...fallback, fallbackUsed: true });
+						try {
+							observations = await observe();
+							recovered = true;
+						} catch (fallbackError) {
+							if (signal?.aborted || branchChanged()) return { ...result, stoppedBecause: "aborted" };
+							if (!(fallbackError instanceof ObserverStreamError)) throw fallbackError;
+							lastError = fallbackError;
+						}
+					}
+				}
+
+				if (!recovered && !worker.sessionFallbackUsed && typeof runtime.resolveSessionFallbackModel === "function") {
+					const sessionFallback = await runtime.resolveSessionFallbackModel({ model: ctx.model, modelRegistry: ctx.modelRegistry, signal });
+					if (signal?.aborted || branchChanged()) return { ...result, stoppedBecause: "aborted" };
+					if (sessionFallback.ok && estimatedTokens <= resolveObserverChunkMaxTokens(runtime.config, (sessionFallback.model as { contextWindow?: number }).contextWindow)) {
+						worker = workerHeadersFor(ctx, { ...sessionFallback, fallbackUsed: true, sessionFallbackUsed: true });
+						observations = await observe();
+						recovered = true;
+					}
+				}
+
+				if (!recovered) throw lastError;
 			}
 		} catch (error) {
 			// Leave a failed chunk uncovered so Pi can retain or summarize its raw source.

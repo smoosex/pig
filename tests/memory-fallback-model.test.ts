@@ -7,7 +7,11 @@
  */
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { Runtime } from '../src/main/features/memory/runtime'
+import { lowestSupportedThinkingLevel, workerThinkingLevel } from '../src/main/features/memory/hooks/worker-options'
+import type { Entry } from '../src/main/features/memory/session-ledger/types'
+import { runSelf } from './helpers/subprocess.ts'
 
 type RegistryOptions = {
   /** Models the registry resolves, keyed `provider/id`. */
@@ -38,6 +42,9 @@ function runtimeWith(config: Record<string, unknown>): Runtime {
   return runtime
 }
 
+if (process.argv[2] === '--consolidation-fallback-fixture') {
+  await consolidationFallbackFixture()
+} else {
 test('resolveModel uses the primary without touching the fallback', async () => {
   const runtime = runtimeWith({ fallbackModel: fallback })
   const result = await runtime.resolveModel({
@@ -153,3 +160,209 @@ test('resolveFallbackModel reports why it declined', async () => {
   assert.equal(missing.ok, false)
   assert.match((missing as any).reason, /backup\/b1 not found/)
 })
+
+test('resolveModel falls back to the current session model when both configured primary and fallback fail', async () => {
+  const runtime = runtimeWith({ model: primary, fallbackModel: fallback })
+  const result = await runtime.resolveModel({
+    model: sessionModel,
+    modelRegistry: registry({
+      models: { 'primary/p1': primary, 'backup/b1': fallback, 'session/big': sessionModel },
+      authenticated: ['session'],
+    }),
+  })
+  assert.equal(result.ok, true)
+  assert.equal((result as any).model, sessionModel)
+  assert.equal((result as any).fallbackUsed, true)
+  assert.equal((result as any).sessionFallbackUsed, true)
+})
+
+test('resolveModel falls back to the current session model when configured primary fails and no fallbackModel is set', async () => {
+  const runtime = runtimeWith({ model: primary })
+  const result = await runtime.resolveModel({
+    model: sessionModel,
+    modelRegistry: registry({
+      models: { 'primary/p1': primary, 'session/big': sessionModel },
+      authenticated: ['session'],
+    }),
+  })
+  assert.equal(result.ok, true)
+  assert.equal((result as any).model, sessionModel)
+  assert.equal((result as any).fallbackUsed, true)
+  assert.equal((result as any).sessionFallbackUsed, true)
+})
+
+test('resolveSessionFallbackModel refuses duplicates when session model was already tried as primary or fallback', async () => {
+  const asPrimary = await runtimeWith({}).resolveSessionFallbackModel({
+    model: sessionModel,
+    modelRegistry: registry({ models: { 'session/big': sessionModel }, authenticated: ['session'] }),
+  })
+  assert.equal(asPrimary.ok, false)
+
+  const asFallback = await runtimeWith({ model: primary, fallbackModel: sessionModel }).resolveSessionFallbackModel({
+    model: sessionModel,
+    modelRegistry: registry({
+      models: { 'primary/p1': primary, 'session/big': sessionModel },
+      authenticated: ['session'],
+    }),
+  })
+  assert.equal(asFallback.ok, false)
+})
+
+test('workerThinkingLevel picks each session model’s lowest supported thinking level during session fallback', () => {
+  const runtime = runtimeWith({
+    model: { ...primary, thinking: 'high' },
+    fallbackModel: { ...fallback, thinking: 'medium' },
+  })
+
+  assert.equal(lowestSupportedThinkingLevel({ provider: 's', id: 'plain', reasoning: false }), 'off')
+  assert.equal(lowestSupportedThinkingLevel({ provider: 's', id: 'claude', reasoning: true }), 'off')
+  assert.equal(
+    lowestSupportedThinkingLevel({
+      provider: 's',
+      id: 'min-only',
+      reasoning: true,
+      thinkingLevelMap: { off: null },
+    }),
+    'minimal'
+  )
+  assert.equal(
+    lowestSupportedThinkingLevel({
+      provider: 's',
+      id: 'o3',
+      reasoning: true,
+      thinkingLevelMap: { off: null, minimal: null },
+    }),
+    'low'
+  )
+
+  assert.equal(
+    workerThinkingLevel(runtime, {
+      ok: true,
+      model: { provider: 's', id: 'o3', reasoning: true, thinkingLevelMap: { off: null, minimal: null } },
+      fallbackUsed: true,
+      sessionFallbackUsed: true,
+    }),
+    'low'
+  )
+  assert.equal(
+    workerThinkingLevel(runtime, {
+      ok: true,
+      model: { provider: 's', id: 'claude', reasoning: true },
+      fallbackUsed: true,
+      sessionFallbackUsed: true,
+    }),
+    'off'
+  )
+  // Configured fallback without sessionFallbackUsed still respects fallbackModel.thinking.
+  assert.equal(
+    workerThinkingLevel(runtime, {
+      ok: true,
+      model: { ...fallback, reasoning: true },
+      fallbackUsed: true,
+    }),
+    'medium'
+  )
+})
+
+test('consolidation cascades primary -> fallback -> session model at lowest supported thinking and caches it for the pass', async () => {
+  const { exitCode, stdout, stderr } = await runSelf(import.meta.path, ['--consolidation-fallback-fixture'])
+  assert.equal(exitCode, 0, stdout + stderr)
+})
+}
+
+async function consolidationFallbackFixture(): Promise<void> {
+  const { mock } = await import('bun:test')
+  class FakeObserverStreamError extends Error {}
+  const observerCalls: Array<{ model: { provider: string; id: string }; thinkingLevel?: string }> = []
+  const reflectorCalls: Array<{ model: { provider: string; id: string }; thinkingLevel?: string }> = []
+
+  mock.module('../src/main/features/memory/agents/observer/agent.ts', () => ({
+    ObserverStreamError: FakeObserverStreamError,
+    runObserver: async (args: { model: { provider: string; id: string }; thinkingLevel?: string }) => {
+      observerCalls.push({ model: args.model, thinkingLevel: args.thinkingLevel })
+      if (args.model.provider !== 'session') throw new FakeObserverStreamError(`${args.model.provider} failed`)
+      return [{
+        id: 'aaaaaaaaaaaa',
+        content: 'Observed via session fallback.',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        relevance: 'medium',
+        sourceEntryIds: ['u1'],
+        tokenCount: 50
+      }]
+    }
+  }))
+  mock.module('../src/main/features/memory/agents/reflector/agent.ts', () => ({
+    ReflectorStreamError: class extends Error {},
+    runReflector: async (args: { model: { provider: string; id: string }; thinkingLevel?: string }) => {
+      reflectorCalls.push({ model: args.model, thinkingLevel: args.thinkingLevel })
+      return [{
+        id: 'bbbbbbbbbbbb',
+        content: 'Reflected via cached session fallback.',
+        supportingObservationIds: ['aaaaaaaaaaaa'],
+        tokenCount: 20
+      }]
+    }
+  }))
+
+  const { registerConsolidationTrigger } = await import('../src/main/features/memory/hooks/consolidation-trigger')
+  const convModel = {
+    provider: 'session',
+    id: 'conv-reasoning',
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null },
+    contextWindow: 128_000
+  }
+  const primaryModel = { provider: 'primary', id: 'p1', reasoning: true, contextWindow: 128_000 }
+  const fallbackModel = { provider: 'backup', id: 'b1', reasoning: true, contextWindow: 128_000 }
+
+  const runtime = runtimeWith({
+    model: { provider: 'primary', id: 'p1', thinking: 'high' },
+    fallbackModel: { provider: 'backup', id: 'b1', thinking: 'medium' },
+    observeAfterTokens: 1,
+    reflectAfterTokens: 1,
+    observationsPoolTargetTokens: 100_000,
+    consolidateWhenIdle: false,
+    passive: false,
+    showWorkerNotifications: false
+  })
+
+  const entries: Entry[] = [
+    { type: 'message', id: 'u1', message: { role: 'user', content: 'Please remember this important context.', timestamp: 1 } }
+  ]
+  const handlers = new Map<string, Array<(...args: any[]) => unknown>>()
+  const pi = {
+    on: (name: string, handler: (...args: any[]) => unknown) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+    appendEntry: (customType: string, data: unknown) => {
+      entries.push({ type: 'custom', id: `c-${entries.length}`, customType, data })
+    }
+  } as unknown as ExtensionAPI
+
+  const ctx = {
+    cwd: '/project',
+    model: convModel,
+    modelRegistry: registry({
+      models: {
+        'primary/p1': primaryModel,
+        'backup/b1': fallbackModel,
+        'session/conv-reasoning': convModel
+      },
+      authenticated: ['primary', 'backup', 'session']
+    }),
+    sessionManager: { getBranch: () => entries, getSessionId: () => 'consolidation-fallback-test' }
+  }
+
+  registerConsolidationTrigger(pi, runtime)
+  for (const handler of handlers.get('agent_start') ?? []) await handler({}, ctx)
+  await runtime.consolidationPromise
+
+  // Observer cascaded: primary (high) -> fallback (medium) -> session model (lowest supported: low)
+  assert.deepEqual(
+    observerCalls.map((c) => `${c.model.provider}/${c.model.id}:${c.thinkingLevel}`),
+    ['primary/p1:high', 'backup/b1:medium', 'session/conv-reasoning:low']
+  )
+  // Reflector in the same pass reused the cached session fallback directly without re-failing primary/fallback.
+  assert.deepEqual(
+    reflectorCalls.map((c) => `${c.model.provider}/${c.model.id}:${c.thinkingLevel}`),
+    ['session/conv-reasoning:low']
+  )
+}

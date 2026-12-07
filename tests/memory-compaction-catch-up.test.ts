@@ -385,6 +385,42 @@ test('catch-up respects fallback thinking rather than the primary setting', asyn
   assert.equal(observerCalls[0]!.thinkingLevel, 'off')
 })
 
+test('catch-up cascades from primary to configured fallback to session model using lowest supported thinking level', async () => {
+  observerCalls.length = 0
+  observer.error = undefined
+  const sessionModel = {
+    provider: 'session',
+    id: 'o3',
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null },
+    contextWindow: 65536
+  }
+  let attempt = 0
+  observer.result = async () => {
+    attempt++
+    if (attempt <= 2) throw new ObserverStreamError('rate limited')
+    return [observation('dddddddddddd', ['t1', 'a2'])]
+  }
+  const { run, runtime } = setup({ entries: laggingBranch(), fallback: true })
+  runtime.config.model = { provider: 'test', id: 'memory', thinking: 'high' }
+  runtime.config.fallbackModel = { provider: 'test', id: 'fallback', thinking: 'high' }
+  ;(runtime as unknown as Record<string, unknown>).resolveSessionFallbackModel = async () => ({
+    ok: true,
+    model: sessionModel,
+    apiKey: 'key-session',
+    fallbackUsed: true,
+    sessionFallbackUsed: true
+  })
+
+  const result = await run('u2') as any
+  assert.equal(result.compaction.firstKeptEntryId, 'u2')
+  assert.equal(observerCalls.length, 3)
+  assert.equal(observerCalls[0]!.thinkingLevel, 'high')
+  assert.equal(observerCalls[1]!.thinkingLevel, 'high')
+  assert.equal(observerCalls[2]!.model, sessionModel)
+  assert.equal(observerCalls[2]!.thinkingLevel, 'low')
+})
+
 test('visible memory snapshot matches budgeted summary while full history retains omitted records', async () => {
   const observations = Array.from({ length: 100 }, (_, i) => observation(i.toString(16).padStart(12, '0'), ['a0']))
   const reflections = Array.from({ length: 20 }, (_, i) => ({

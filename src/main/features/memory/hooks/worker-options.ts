@@ -1,4 +1,5 @@
 // Shared request options for background consolidation and synchronous compaction catch-up.
+import { clampThinkingLevel, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ResolveResult, Runtime } from "../runtime.js";
 
 type ResolvedModel = Extract<ResolveResult, { ok: true }>;
@@ -29,8 +30,27 @@ export function workerHeadersFor(
 	};
 }
 
-/** The fallback's own thinking setting wins when the fallback is active. */
-export function workerThinkingLevel(runtime: Runtime, resolved: ResolvedModel) {
+/**
+ * Pick the lowest thinking level supported by `model` (e.g. `off` when allowed, else `minimal`
+ * or `low` on mandatory-reasoning models), keeping final session-model fallback fast and low-cost.
+ */
+export function lowestSupportedThinkingLevel(model: unknown): ModelThinkingLevel {
+	if (!model || typeof model !== "object" || (model as { reasoning?: unknown }).reasoning !== true) {
+		return "off";
+	}
+	return clampThinkingLevel(model as Model<any>, "off");
+}
+
+/**
+ * Resolve worker thinking level by active model tier:
+ * - Final session-model fallback: lowest thinking level supported by the session model itself.
+ * - Configured fallback model: `fallbackModel.thinking` -> `model.thinking` -> `"low"`.
+ * - Primary model: `model.thinking` -> `"low"`.
+ */
+export function workerThinkingLevel(runtime: Runtime, resolved: ResolvedModel): ModelThinkingLevel {
+	if (resolved.sessionFallbackUsed === true) {
+		return lowestSupportedThinkingLevel(resolved.model);
+	}
 	if (resolved.fallbackUsed === true) {
 		return runtime.config.fallbackModel?.thinking ?? runtime.config.model?.thinking ?? "low";
 	}

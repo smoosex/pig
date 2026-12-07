@@ -144,31 +144,41 @@ function shouldNotifyWorker(runtime: Runtime): boolean {
  * configured this is exactly the primary model's window.
  */
 function observerChunkContextWindow(runtime: Runtime, ctx: ConsolidationCtx, resolved: ResolvedModel): number | undefined {
-	const primary = (resolved.model as { contextWindow?: number } | undefined)?.contextWindow;
-	const fallback = runtime.config.fallbackModel;
-	if (!fallback) return primary;
-	const fallbackModel = ctx.modelRegistry.find?.(fallback.provider, fallback.id) as { contextWindow?: number } | undefined;
-	const usablePrimary = typeof primary === "number" && primary > 0 ? primary : undefined;
-	const fallbackWindow = fallbackModel?.contextWindow;
-	const usableFallback = typeof fallbackWindow === "number" && fallbackWindow > 0 ? fallbackWindow : undefined;
-	if (usablePrimary === undefined) return usableFallback;
-	if (usableFallback === undefined) return usablePrimary;
-	return Math.min(usablePrimary, usableFallback);
+	const windows: number[] = [];
+	const pushWindow = (model: unknown) => {
+		const w = (model as { contextWindow?: unknown } | undefined)?.contextWindow;
+		if (typeof w === "number" && w > 0) windows.push(w);
+	};
+	pushWindow(resolved.model);
+	if (resolved.fallbackUsed !== true && runtime.config.fallbackModel) {
+		pushWindow(ctx.modelRegistry.find?.(runtime.config.fallbackModel.provider, runtime.config.fallbackModel.id));
+	}
+	if (resolved.sessionFallbackUsed !== true) {
+		pushWindow(ctx.model);
+	}
+	return windows.length > 0 ? Math.min(...windows) : undefined;
 }
 
 type ModelResolver = {
 	resolve: (stage: ConsolidationPhase) => Promise<ResolvedModel | undefined>;
 	/** Resolve the configured fallback, caching it for the rest of the pass. */
 	resolveFallback: (stage: ConsolidationPhase) => Promise<ResolvedModel | undefined>;
+	/** Resolve the current session model as a final fallback, caching it for the rest of the pass. */
+	resolveSessionFallback: (stage: ConsolidationPhase) => Promise<ResolvedModel | undefined>;
 };
 
 function makeModelResolver(runtime: Runtime, ctx: ConsolidationCtx): ModelResolver {
 	let cached: ResolveResult | undefined;
-	// Once the fallback proves usable, keep it for the rest of the pass so later
-	// stages do not re-pay a known-broken primary.
+	// Once a fallback proves usable, keep it for the rest of the pass so later
+	// stages do not re-pay a known-broken higher tier.
 	let fallbackActive: ResolvedModel | undefined;
+	let sessionFallbackActive: ResolvedModel | undefined;
 
 	const resolve = async (stage: ConsolidationPhase): Promise<ResolvedModel | undefined> => {
+		if (sessionFallbackActive) {
+			runtime.resolveFailureNotified = false;
+			return sessionFallbackActive;
+		}
 		if (fallbackActive) {
 			runtime.resolveFailureNotified = false;
 			return fallbackActive;
@@ -181,7 +191,10 @@ function makeModelResolver(runtime: Runtime, ctx: ConsolidationCtx): ModelResolv
 		ctx.signal.throwIfAborted();
 		if (cached.ok) {
 			runtime.resolveFailureNotified = false;
-			return workerHeadersFor(ctx, cached);
+			const resolved = workerHeadersFor(ctx, cached);
+			if (resolved.sessionFallbackUsed) sessionFallbackActive = resolved;
+			else if (resolved.fallbackUsed) fallbackActive = resolved;
+			return resolved;
 		}
 		debugLog(`${stage}.model_unavailable`, {});
 		if (!runtime.resolveFailureNotified) {
@@ -218,15 +231,41 @@ function makeModelResolver(runtime: Runtime, ctx: ConsolidationCtx): ModelResolv
 		return resolved;
 	};
 
-	return { resolve, resolveFallback };
+	const resolveSessionFallback = async (stage: ConsolidationPhase): Promise<ResolvedModel | undefined> => {
+		if (sessionFallbackActive) return sessionFallbackActive;
+		const resolveSessionFallbackModel = runtime.resolveSessionFallbackModel;
+		if (typeof resolveSessionFallbackModel !== "function") {
+			debugLog(`${stage}.session_fallback_unavailable`, { reason: "runtime exposes no resolveSessionFallbackModel" });
+			return undefined;
+		}
+		const resolvedCtx: ResolveCtx = {
+			model: ctx.model,
+			modelRegistry: ctx.modelRegistry,
+			signal: ctx.signal,
+		};
+		const result = await resolveSessionFallbackModel.call(runtime, resolvedCtx);
+		ctx.signal.throwIfAborted();
+		if (!result.ok) {
+			debugLog(`${stage}.session_fallback_unavailable`, {});
+			return undefined;
+		}
+		const resolved = workerHeadersFor(ctx, { ...result, fallbackUsed: true, sessionFallbackUsed: true });
+		sessionFallbackActive = resolved;
+		debugLog(`${stage}.session_fallback_active`, {
+			provider: (resolved.model as { provider?: string })?.provider,
+			id: (resolved.model as { id?: string })?.id,
+		});
+		return resolved;
+	};
+
+	return { resolve, resolveFallback, resolveSessionFallback };
 }
 
 /**
- * Run one worker stage against the resolved primary model, retrying once with the
- * configured fallback model when the call throws. A stage that already resolved
- * through the fallback (resolution-time fallback) is not retried again — its error
- * is final. The last error thrown is what the caller sees, so the existing
- * stream-error classification and failure recording stay intact.
+ * Run one worker stage with 3-tier fallback:
+ * primary -> configured `fallbackModel` -> current session model (at its lowest supported thinking).
+ * Any stage already running on a lower tier only falls through to strictly lower tiers; the final
+ * error thrown propagates so existing stream-error classification and failure recording stay intact.
  */
 async function runStageWithFallback<T>(
 	runtime: Runtime,
@@ -236,24 +275,54 @@ async function runStageWithFallback<T>(
 	resolver: ModelResolver,
 	work: (model: ResolvedModel) => Promise<T>,
 ): Promise<T> {
+	let active = resolved;
+	let lastError: unknown;
 	try {
-		return await work(resolved);
-	} catch (primaryError) {
-		if (ctx.signal.aborted) throw primaryError;
-		if (resolved.fallbackUsed === true) throw primaryError;
-		const fallback = await resolver.resolveFallback(stage);
-		if (!fallback) throw primaryError;
-		const message = primaryError instanceof Error ? primaryError.message : String(primaryError);
-		debugLog(`${stage}.fallback_retry`, {
-			provider: (fallback.model as { provider?: string })?.provider,
-			id: (fallback.model as { id?: string })?.id,
-		});
-		if (shouldNotifyWorker(runtime)) runtime.notify(
-			`Observational memory: ${stage} failed (${message}); retrying with fallback model`,
-			"warning",
-		);
-		return await work(fallback);
+		return await work(active);
+	} catch (error) {
+		if (ctx.signal.aborted) throw error;
+		lastError = error;
 	}
+
+	if (active.fallbackUsed !== true) {
+		const fallback = await resolver.resolveFallback(stage);
+		if (fallback) {
+			const message = lastError instanceof Error ? lastError.message : String(lastError);
+			debugLog(`${stage}.fallback_retry`, {
+				provider: (fallback.model as { provider?: string })?.provider,
+				id: (fallback.model as { id?: string })?.id,
+			});
+			if (shouldNotifyWorker(runtime)) runtime.notify(
+				`Observational memory: ${stage} failed (${message}); retrying with fallback model`,
+				"warning",
+			);
+			try {
+				return await work(fallback);
+			} catch (error) {
+				if (ctx.signal.aborted) throw error;
+				active = fallback;
+				lastError = error;
+			}
+		}
+	}
+
+	if (active.sessionFallbackUsed !== true) {
+		const sessionFallback = await resolver.resolveSessionFallback(stage);
+		if (sessionFallback) {
+			const message = lastError instanceof Error ? lastError.message : String(lastError);
+			debugLog(`${stage}.session_fallback_retry`, {
+				provider: (sessionFallback.model as { provider?: string })?.provider,
+				id: (sessionFallback.model as { id?: string })?.id,
+			});
+			if (shouldNotifyWorker(runtime)) runtime.notify(
+				`Observational memory: ${stage} failed (${message}); retrying with session model at lowest thinking`,
+				"warning",
+			);
+			return await work(sessionFallback);
+		}
+	}
+
+	throw lastError;
 }
 
 export type ConsolidationTriggerHooks = {

@@ -20,12 +20,20 @@ export type ResolveResult =
 			headers?: Record<string, string>;
 			env?: Record<string, string>;
 			baseUrl?: string;
-			/** True when this result came from `config.fallbackModel` after the primary failed. */
+			/** True when this result came from `config.fallbackModel` or final session-model fallback after primary failed. */
 			fallbackUsed?: boolean;
-			/** Primary failure reason recorded when `fallbackUsed` is true. */
+			/** True when this result fell back to the current session model (`ctx.model`) after configured memory model(s) failed. */
+			sessionFallbackUsed?: boolean;
+			/** Primary failure reason recorded when a fallback was used. */
 			primaryFailure?: string;
 	  }
 	| { ok: false; reason: string };
+
+function sameModelIdentity(a: unknown, b: unknown): boolean {
+	const ma = a as { provider?: string; id?: string } | undefined;
+	const mb = b as { provider?: string; id?: string } | undefined;
+	return Boolean(ma?.provider && ma?.id && mb?.provider && mb?.id && ma.provider === mb.provider && ma.id === mb.id);
+}
 
 /**
  * Mirrors pi's own request-auth acceptance rule (`AgentSession._getRequiredRequestAuth`):
@@ -150,29 +158,52 @@ export class Runtime {
 	/**
 	 * Resolve the model memory workers should use.
 	 *
-	 * Order: `config.model` (falling back to the session model when it is absent
-	 * from Pi's registry), then `config.fallbackModel` when the primary resolution
-	 * fails. With no fallback configured the primary reason is returned unchanged;
-	 * with a configured-but-broken fallback both reasons are reported.
+	 * Order:
+	 * 1. `config.model` (falling back to the session model when absent from Pi's registry)
+	 * 2. `config.fallbackModel` when primary resolution fails
+	 * 3. `ctx.model` (current conversation model, at its lowest supported thinking level)
+	 *    when both configured memory models fail and `ctx.model` has not already been tried.
 	 */
 	async resolveModel(ctx: ResolveCtx): Promise<ResolveResult> {
 		const primary = await this.resolvePrimaryModel(ctx);
 		if (primary.ok) return primary;
 		const fallback = await this.resolveFallbackModel(ctx);
-		if (!fallback.ok) {
-			return this.config.fallbackModel
-				? { ok: false, reason: `${primary.reason}; ${fallback.reason}` }
-				: primary;
+		if (fallback.ok) {
+			const target = this.config.fallbackModel;
+			const provider = (fallback.model as { provider?: string }).provider ?? target?.provider ?? "unknown";
+			const id = (fallback.model as { id?: string }).id ?? target?.id ?? "unknown";
+			this.notify(
+				`Observational memory: primary model unavailable (${primary.reason}); using fallback ${provider}/${id}`,
+				"warning",
+			);
+			debugLog("resolve.fallback_used", { provider, id });
+			return { ...fallback, fallbackUsed: true, primaryFailure: primary.reason };
 		}
-		const target = this.config.fallbackModel;
-		const provider = (fallback.model as { provider?: string }).provider ?? target?.provider ?? "unknown";
-		const id = (fallback.model as { id?: string }).id ?? target?.id ?? "unknown";
-		this.notify(
-			`Observational memory: primary model unavailable (${primary.reason}); using fallback ${provider}/${id}`,
-			"warning",
-		);
-		debugLog("resolve.fallback_used", { provider, id });
-		return { ...fallback, fallbackUsed: true, primaryFailure: primary.reason };
+
+		const failureReasons = this.config.fallbackModel
+			? `${primary.reason}; ${fallback.reason}`
+			: primary.reason;
+		const sessionFallback = await this.resolveSessionFallbackModel(ctx);
+		if (sessionFallback.ok) {
+			const provider = (sessionFallback.model as { provider?: string }).provider ?? "unknown";
+			const id = (sessionFallback.model as { id?: string }).id ?? "unknown";
+			this.notify(
+				`Observational memory: configured memory model unavailable (${failureReasons}); falling back to session model ${provider}/${id}`,
+				"warning",
+			);
+			debugLog("resolve.session_fallback_used", { provider, id });
+			return {
+				...sessionFallback,
+				fallbackUsed: true,
+				sessionFallbackUsed: true,
+				primaryFailure: failureReasons,
+			};
+		}
+
+		if (this.hasDistinctSessionFallback(ctx)) {
+			return { ok: false, reason: `${failureReasons}; session fallback: ${sessionFallback.reason}` };
+		}
+		return { ok: false, reason: failureReasons };
 	}
 
 	/** `config.model` when it resolves in Pi's registry, otherwise the session model. */
@@ -217,6 +248,37 @@ export class Runtime {
 		const model = ctx.modelRegistry.find(target.provider, target.id);
 		if (!model) return { ok: false, reason: `fallback model ${target.provider}/${target.id} not found` };
 		return this.resolveCandidate(ctx, model);
+	}
+
+	/**
+	 * Whether `ctx.model` is a distinct third-tier fallback candidate that was neither the
+	 * effective primary nor the configured fallback model.
+	 */
+	private hasDistinctSessionFallback(ctx: ResolveCtx): boolean {
+		if (!ctx.model) return false;
+		const configured = this.config.model;
+		const configuredResolved = configured
+			? ctx.modelRegistry.find(configured.provider, configured.id)
+			: undefined;
+		// When no configured primary resolved, `ctx.model` was already tried as Tier 1.
+		if (!configuredResolved) return false;
+		if (sameModelIdentity(configuredResolved, ctx.model)) return false;
+		if (this.config.fallbackModel && sameModelIdentity(this.config.fallbackModel, ctx.model)) return false;
+		return true;
+	}
+
+	/**
+	 * Resolve the current conversation model (`ctx.model`) as a final fallback once configured
+	 * memory model(s) fail, skipping duplicates already tried as primary or configured fallback.
+	 */
+	async resolveSessionFallbackModel(ctx: ResolveCtx): Promise<ResolveResult> {
+		if (!ctx.model) return { ok: false, reason: "no session model available" };
+		if (!this.hasDistinctSessionFallback(ctx)) {
+			return { ok: false, reason: "session model was already tried" };
+		}
+		const resolved = await this.resolveCandidate(ctx, ctx.model);
+		if (!resolved.ok) return resolved;
+		return { ...resolved, fallbackUsed: true, sessionFallbackUsed: true };
 	}
 
 	/** Apply Pi's request-auth acceptance rule to one already-selected model. */
