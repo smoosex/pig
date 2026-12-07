@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { getSharedHighlighter, type DiffsHighlighter } from '@pierre/diffs'
+import type { DiffsHighlighter } from '@pierre/diffs'
 import { useDarkMode } from './useDarkMode'
 
 type HighlightTheme = 'github-dark' | 'github-light'
@@ -7,6 +7,13 @@ type HighlightTheme = 'github-dark' | 'github-light'
 const THEMES: HighlightTheme[] = ['github-dark', 'github-light']
 const SEED_LANGS = ['text', 'typescript', 'tsx', 'javascript', 'jsx', 'json']
 const TEXT_ALIASES = new Set(['text', 'plaintext', 'txt'])
+
+let diffsModulePromise: Promise<typeof import('@pierre/diffs')> | null = null
+
+function loadDiffsModule(): Promise<typeof import('@pierre/diffs')> {
+  diffsModulePromise ??= import('@pierre/diffs')
+  return diffsModulePromise
+}
 
 /**
  * The diff renderer and the transcript share one Shiki highlighter: the module-level singleton owned
@@ -16,7 +23,8 @@ const TEXT_ALIASES = new Set(['text', 'plaintext', 'txt'])
  * longer keeps a highlighter of its own. A creation failure is not retried by the library, so a
  * broken engine leaves code blocks unhighlighted for the rest of the session.
  */
-function sharedHighlighter(langs: string[]): Promise<DiffsHighlighter> {
+async function sharedHighlighter(langs: string[]): Promise<DiffsHighlighter> {
+  const { getSharedHighlighter } = await loadDiffsModule()
   return getSharedHighlighter({ themes: THEMES, langs, preferredHighlighter: 'shiki-wasm' })
 }
 
@@ -24,6 +32,7 @@ function sharedHighlighter(langs: string[]): Promise<DiffsHighlighter> {
 async function resolveHighlightLanguage(lang: string): Promise<string> {
   if (TEXT_ALIASES.has(lang)) return 'text'
   try {
+    const { getSharedHighlighter } = await loadDiffsModule()
     await getSharedHighlighter({ themes: [], langs: [lang], preferredHighlighter: 'shiki-wasm' })
     return lang
   } catch {

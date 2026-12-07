@@ -1,7 +1,6 @@
 /** Registers the `pig-file` scheme file tabs and markdown previews load worktree images through. */
 import { protocol } from 'electron'
 import { WORKTREE_FILE_SCHEME } from '../shared/worktree-files'
-import { worktreeImageResponse } from './files/image'
 
 /** Call before app ready; the privileges cannot be granted afterwards. */
 export function registerWorktreeFileScheme(): void {
@@ -13,6 +12,12 @@ export function registerWorktreeFileScheme(): void {
   ])
 }
 
+let imageModulePromise: Promise<typeof import('./files/image')> | null = null
+
 export function handleWorktreeFiles(): void {
-  protocol.handle(WORKTREE_FILE_SCHEME, (request) => worktreeImageResponse(request.url))
+  protocol.handle(WORKTREE_FILE_SCHEME, async (request) => {
+    imageModulePromise ??= import('./files/image')
+    const { worktreeImageResponse } = await imageModulePromise
+    return worktreeImageResponse(request.url)
+  })
 }

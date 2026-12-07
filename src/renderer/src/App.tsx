@@ -383,7 +383,7 @@ export const PaneViewContent = memo(function PaneViewContent({
                 {t('app.loadingSession')}
               </div>
             ) : (
-              <ChatView explicitSessionId={node.tabId} />
+              <ChatView explicitSessionId={node.tabId} active={isActive && present && surfaceVisible} />
             )}
           </div>
           <Composer explicitSessionId={node.tabId} isActive={isActive && present} centered={empty} workspace={composerWorkspace} />
@@ -1137,6 +1137,7 @@ export default function App() {
           ) : null}
           <WorkspaceLayout
             settingsOpen={settingsOpen}
+            workspaceVisible={!(botVisible && !botRevealing)}
             leftCollapsed={leftCollapsed}
             rightCollapsed={!activeWorkspaceCwd || rightCollapsed}
             leftFloating={leftCollapsed && hoverSidebar === 'left'}
@@ -1209,7 +1210,7 @@ export default function App() {
                   {activeTab || hasRetainableChatTabs ? (
                     <SplitPaneContainer
                       tabId={activeTab ? activeTabId! : null}
-                      visible={Boolean(activeTab) && sidebarTab !== 'kanban'}
+                      visible={Boolean(activeTab) && !(botVisible && !botRevealing) && sidebarTab !== 'kanban'}
                       className={cn('min-h-0 min-w-0 flex-1', (!activeTab || sidebarTab === 'kanban') && 'hidden')}
                       renderPane={(node: PaneNode, isActive) => (
                         <PaneViewContent

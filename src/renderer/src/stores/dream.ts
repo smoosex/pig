@@ -173,18 +173,44 @@ export const useDreamStore = create<DreamState>((set, get) => ({
 
 let consumers = 0, generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+let unsubscribeMonitor: (() => void) | undefined
+
+function scheduleDreamPoll(current: number): void {
+  clearTimeout(timer)
+  timer = undefined
+  if (!consumers || current !== generation) return
+  if (useDreamStore.getState().status?.state !== 'running') return
+  timer = setTimeout(async () => {
+    timer = undefined
+    if (!consumers || current !== generation) return
+    await useDreamStore.getState().refresh()
+    scheduleDreamPoll(current)
+  }, 1000)
+}
+
 export function useDreamMonitor(): void {
   useEffect(() => {
     if (++consumers === 1) {
       const current = ++generation
-      const poll = async () => {
-        await useDreamStore.getState().refresh()
-        if (consumers && current === generation) timer = setTimeout(() => void poll(), 1000)
-      }
-      void poll()
+      unsubscribeMonitor = useDreamStore.subscribe((state, prev) => {
+        if (state.status?.state === 'running' && prev.status?.state !== 'running' && timer === undefined) {
+          scheduleDreamPoll(current)
+        } else if (state.status?.state !== 'running' && timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+      })
+      void useDreamStore.getState().refresh().then(() => scheduleDreamPoll(current))
     }
     return () => {
-      if (--consumers === 0) { generation++; revision++; clearTimeout(timer) }
+      if (--consumers === 0) {
+        generation++
+        revision++
+        clearTimeout(timer)
+        timer = undefined
+        unsubscribeMonitor?.()
+        unsubscribeMonitor = undefined
+      }
     }
   }, [])
 }

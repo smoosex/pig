@@ -58,6 +58,14 @@ export function createThinkingTracker(
     const timestamp = event.message.timestamp
     const content = event.message.content
 
+    let lastNonThinkingIndex = -1
+    for (let i = content.length - 1; i >= 0; i--) {
+      if (content[i]?.type !== 'thinking') {
+        lastNonThinkingIndex = i
+        break
+      }
+    }
+
     content.forEach((block, contentIndex) => {
       if (block.type !== 'thinking') return
       if (completed.get(sessionId)?.has(thinkingTimingKey(timestamp, contentIndex))) return
@@ -75,7 +83,7 @@ export function createThinkingTracker(
         })
       }
       const closed = streamEvent?.type === 'thinking_end' && streamEvent.contentIndex === contentIndex
-      const followed = content.slice(contentIndex + 1).some((item) => item.type !== 'thinking')
+      const followed = lastNonThinkingIndex > contentIndex
       if (!closed && !followed) return
       const entry = starts.get(key)
       if (!entry) return

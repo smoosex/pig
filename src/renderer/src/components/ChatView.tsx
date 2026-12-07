@@ -193,7 +193,7 @@ function RetainedChatPanes({
 }
 
 /** Projects open conversations while retaining a bounded set of mounted panes. */
-export function ChatView({ explicitSessionId }: { explicitSessionId?: string } = {}) {
+export function ChatView({ explicitSessionId, active = true }: { explicitSessionId?: string; active?: boolean } = {}) {
   const visible = useWorkspaceVisible()
   const openTabs = useSessionsStore((s) => s.openTabs)
   const storeActiveSessionId = useSessionsStore(selectActiveSessionId)
@@ -222,7 +222,7 @@ export function ChatView({ explicitSessionId }: { explicitSessionId?: string } =
       {explicitSessionId ? (
         <SessionChatPane
           sessionId={explicitSessionId}
-          active={true}
+          active={active && visible}
           snapshots={snapshots}
           forceInitialBottom={newlyOpenedIds.has(explicitSessionId)}
         />

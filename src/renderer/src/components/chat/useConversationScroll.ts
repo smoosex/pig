@@ -397,12 +397,17 @@ export function useConversationScroll({
     return () => observer.disconnect()
   }, [active, reanchor, scheduleReadingSync, scroller])
 
-  // Rows can change without a scroll event. Coalesce these measurements with observer notifications.
+  const visibleTurnCount = visibleTurns.length
+  const firstVisibleKey = visibleTurns[0]?.key ?? null
+  const lastVisibleKey = visibleTurns[visibleTurns.length - 1]?.key ?? null
+
+  // Rows can change without a scroll event. Coalesce these measurements with observer notifications
+  // without cancelling pending reading sync frames on every 16ms streaming text delta.
   useLayoutEffect(() => {
     if (!active) return
     scheduleReadingSync()
     return cancelReadingSync
-  }, [active, cancelReadingSync, scheduleReadingSync, visibleTurns])
+  }, [active, cancelReadingSync, scheduleReadingSync, visibleTurnCount, firstVisibleKey, lastVisibleKey])
 
   useLayoutEffect(() => {
     if (!active || turnCount === 0) return

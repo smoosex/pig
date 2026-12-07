@@ -4,8 +4,12 @@ import { selectionToInsertionEnd, type JSONContent } from '@tiptap/core'
 import { Fragment, Slice, type Node as ProseMirrorNode, type Schema } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import Document from '@tiptap/extension-document'
+import HardBreak from '@tiptap/extension-hard-break'
+import Paragraph from '@tiptap/extension-paragraph'
 import Placeholder from '@tiptap/extension-placeholder'
-import StarterKit from '@tiptap/starter-kit'
+import Text from '@tiptap/extension-text'
+import { Gapcursor, TrailingNode, UndoRedo } from '@tiptap/extensions'
 import { fileMentionText } from '../../../../shared/file-mentions'
 import { createPastedTextFilename, isLongPastedText, normalizeNewlines, utf8ByteLength } from '../../../../shared/pasted-text'
 import { parseLeadingSkillCommand } from '../../../../shared/skill-mentions'
@@ -280,25 +284,15 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     // would add one newline per paragraph on the way back in. The draft's own form is a single '\n'.
     coreExtensionOptions: { clipboardTextSerializer: { blockSeparator: '\n' } },
     extensions: [
-      // The composer is a plain-text field: every node and mark that could render or carry
-      // formatting is off, so neither input rules nor a stray HTML path can add any.
-      StarterKit.configure({
-        blockquote: false,
-        bold: false,
-        bulletList: false,
-        code: false,
-        codeBlock: false,
-        dropcursor: false,
-        heading: false,
-        horizontalRule: false,
-        italic: false,
-        link: false,
-        listItem: false,
-        listKeymap: false,
-        orderedList: false,
-        strike: false,
-        underline: false
-      }),
+      // The composer is a plain-text field: include only the core plain-text nodes and undo/cursor
+      // extensions instead of pulling in StarterKit's unused rich-text marks, lists, and linkifier.
+      Document,
+      Paragraph,
+      Text,
+      HardBreak,
+      Gapcursor,
+      UndoRedo,
+      TrailingNode,
       Placeholder.configure({ placeholder: () => placeholder.current }),
       PastedTextNode,
       FileMentionNode,

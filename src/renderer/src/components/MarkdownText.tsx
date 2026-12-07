@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { Components, Options } from 'react-markdown'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -33,6 +33,71 @@ export const MarkdownInlineCodeContext = createContext<
 >(null)
 const MarkdownStreamingContext = createContext(false)
 const STREAMING_MERMAID_DEBOUNCE_MS = 350
+
+function fastPreprocessLaTeX(text: string): string {
+  if (!text.includes('$') && !text.includes('\\')) return text
+  return preprocessLaTeX(text)
+}
+
+/**
+ * Find the latest paragraph break outside open code fences or `$$` display math so streaming
+ * preprocessing only scans newly appended tail paragraphs instead of re-scanning all 50KB per frame.
+ */
+function findSafePreprocessSplit(text: string, fromOffset: number): number {
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  let inDisplayMath = false
+  let lastSafe = fromOffset
+  let lineStart = 0
+
+  if (fromOffset > 0) lineStart = fromOffset
+  let i = lineStart
+  const n = text.length
+  while (i < n) {
+    const nl = text.indexOf('\n', i)
+    const lineEnd = nl === -1 ? n : nl
+    let p = i
+    while (p < lineEnd && (text.charCodeAt(p) === 32 || text.charCodeAt(p) === 9)) p++
+    const ch = p < lineEnd ? text.charCodeAt(p) : 0
+    if (ch === 96 || ch === 126) {
+      const marker = ch === 96 ? '`' : '~'
+      let count = 0
+      while (p + count < lineEnd && text[p + count] === marker) count++
+      if (count >= 3) {
+        if (!inFence) {
+          inFence = true
+          fenceChar = marker
+          fenceLen = count
+        } else if (marker === fenceChar && count >= fenceLen) {
+          let restBlank = true
+          for (let k = p + count; k < lineEnd; k++) {
+            const c = text.charCodeAt(k)
+            if (c !== 32 && c !== 9 && c !== 13) {
+              restBlank = false
+              break
+            }
+          }
+          if (restBlank) inFence = false
+        }
+      }
+    }
+    if (!inFence) {
+      for (let k = i; k < lineEnd - 1; k++) {
+        if (text.charCodeAt(k) === 36 && text.charCodeAt(k + 1) === 36 && (k === 0 || text.charCodeAt(k - 1) !== 92)) {
+          inDisplayMath = !inDisplayMath
+          k++
+        }
+      }
+      if (nl !== -1 && nl + 1 < n && text.charCodeAt(nl + 1) === 10 && !inDisplayMath) {
+        lastSafe = nl + 2
+      }
+    }
+    if (nl === -1) break
+    i = nl + 1
+  }
+  return lastSafe
+}
 
 /** `align` on block HTML, the way READMEs center a logo or a title. */
 function alignClass(node: Element | undefined): string | undefined {
@@ -156,6 +221,28 @@ export const MarkdownText = memo(function MarkdownText({
       ...overrides
     }
   }, [imageRenderer, linkRenderer, overrides])
+
+  const preprocessCacheRef = useRef<{ rawPrefix: string; outPrefix: string }>({ rawPrefix: '', outPrefix: '' })
+  const incrementalPreprocess = useCallback((content: string): string => {
+    if (!content.includes('$') && !content.includes('\\')) {
+      preprocessCacheRef.current = { rawPrefix: content, outPrefix: content }
+      return content
+    }
+    const cache = preprocessCacheRef.current
+    if (!content.startsWith(cache.rawPrefix)) {
+      cache.rawPrefix = ''
+      cache.outPrefix = ''
+    }
+    const splitAt = findSafePreprocessSplit(content, cache.rawPrefix.length)
+    if (splitAt > cache.rawPrefix.length) {
+      const newlyFrozen = content.slice(cache.rawPrefix.length, splitAt)
+      cache.outPrefix += fastPreprocessLaTeX(newlyFrozen)
+      cache.rawPrefix = content.slice(0, splitAt)
+    }
+    const tail = content.slice(cache.rawPrefix.length)
+    return cache.outPrefix + fastPreprocessLaTeX(tail)
+  }, [])
+
   return (
     <div className={cn('min-w-0 [&_.katex]:text-foreground', className)}>
       {streaming ? (
@@ -169,7 +256,7 @@ export const MarkdownText = memo(function MarkdownText({
             granularity="char"
             smoothing="balanced"
             latexGuard
-            preprocess={preprocessLaTeX}
+            preprocess={incrementalPreprocess}
           />
         </MarkdownStreamingContext.Provider>
       ) : (

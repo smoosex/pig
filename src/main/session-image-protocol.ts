@@ -7,9 +7,6 @@
 import { protocol } from 'electron'
 import { parseKanbanImageUrl } from '../shared/kanban'
 import { SESSION_IMAGE_SCHEME } from '../shared/session-images'
-import { kanbanImageResponse } from './kanban/service'
-import { sessionImageResponse } from './pi/session-images'
-import { sessionEntryLookup } from './pi/session-registry'
 
 /** Call before app ready; the privileges cannot be granted afterwards. */
 export function registerSessionImageScheme(): void {
@@ -21,10 +18,30 @@ export function registerSessionImageScheme(): void {
   ])
 }
 
+let handlersPromise: Promise<{
+  kanbanImageResponse: typeof import('./kanban/service').kanbanImageResponse
+  sessionImageResponse: typeof import('./pi/session-images').sessionImageResponse
+  sessionEntryLookup: typeof import('./pi/session-registry').sessionEntryLookup
+}> | null = null
+
+function loadHandlers() {
+  handlersPromise ??= Promise.all([
+    import('./kanban/service'),
+    import('./pi/session-images'),
+    import('./pi/session-registry')
+  ]).then(([kanban, images, registry]) => ({
+    kanbanImageResponse: kanban.kanbanImageResponse,
+    sessionImageResponse: images.sessionImageResponse,
+    sessionEntryLookup: registry.sessionEntryLookup
+  }))
+  return handlersPromise
+}
+
 export function handleSessionImages(): void {
-  protocol.handle(SESSION_IMAGE_SCHEME, (request) =>
-    parseKanbanImageUrl(request.url)
-      ? kanbanImageResponse(request.url)
-      : sessionImageResponse(request.url, sessionEntryLookup)
-  )
+  protocol.handle(SESSION_IMAGE_SCHEME, async (request) => {
+    const handlers = await loadHandlers()
+    return parseKanbanImageUrl(request.url)
+      ? handlers.kanbanImageResponse(request.url)
+      : handlers.sessionImageResponse(request.url, handlers.sessionEntryLookup)
+  })
 }

@@ -4,7 +4,7 @@
  * single-timeline reset/archive, and background Managed Overlay session launcher.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { BrowserWindow } from 'electron'
@@ -1015,24 +1015,52 @@ export class BotService {
     }
   }
 
+  private persistedSettingsCache: {
+    file: string
+    mtimeMs: number
+    size: number
+    value: { model: { provider: string; modelId: string } | null; thinkingLevel: ThinkingLevel | undefined }
+  } | null = null
+
   private readPersistedSessionSettings(sessionId: string): {
     model: { provider: string; modelId: string } | null
     thinkingLevel: ThinkingLevel | undefined
   } | null {
     const existingFile = SessionManager.findById(this.workspaceDir, sessionId, this.sessionsDir)
     if (!existingFile) return null
+    let mtimeMs = -1
+    let size = -1
+    try {
+      const st = statSync(existingFile)
+      mtimeMs = st.mtimeMs
+      size = st.size
+      if (
+        this.persistedSettingsCache &&
+        this.persistedSettingsCache.file === existingFile &&
+        this.persistedSettingsCache.mtimeMs === mtimeMs &&
+        this.persistedSettingsCache.size === size
+      ) {
+        return this.persistedSettingsCache.value
+      }
+    } catch {
+      // Let indexSessionFile / SessionManager surface any real read error.
+    }
     try {
       const index = indexSessionFile(existingFile)
-      return fileSettings({ path: existingFile, index })
+      const value = fileSettings({ path: existingFile, index })
+      if (size >= 0) this.persistedSettingsCache = { file: existingFile, mtimeMs, size, value }
+      return value
     } catch (error) {
       if (!(error instanceof UnsupportedSessionFile)) throw error
       const sm = SessionManager.open(existingFile, this.sessionsDir, this.workspaceDir)
       const context = sm.buildSessionContext()
       const hasThinking = sm.getBranch().some((entry) => entry.type === 'thinking_level_change')
-      return {
+      const value = {
         model: context.model,
         thinkingLevel: hasThinking ? (context.thinkingLevel as ThinkingLevel) : undefined
       }
+      if (size >= 0) this.persistedSettingsCache = { file: existingFile, mtimeMs, size, value }
+      return value
     }
   }
 

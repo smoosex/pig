@@ -179,7 +179,11 @@ export class BotStore {
    */
   async recoverInterruptedRuns(): Promise<BotTask[]> {
     const recovered: BotTask[] = []
-    await this.updateTasks((tasks) => {
+    await this.serialize(async () => {
+      const current = await this.readTasks()
+      if (current.length === 0) return
+      const tasks = structuredClone(current)
+      let dirty = false
       const now = Date.now()
       for (const task of tasks) {
         const wasTaskActive =
@@ -194,6 +198,7 @@ export class BotStore {
             run.status = !wasTaskActive && run.stopOrigin ? 'stopped' : 'interrupted'
             run.endedAt = now
             run.durationMs = Math.max(0, now - run.startedAt)
+            dirty = true
           }
         }
         if (wasTaskActive) {
@@ -209,9 +214,13 @@ export class BotStore {
             collectedAt: now
           }
           recovered.push(structuredClone(task))
+          dirty = true
         }
       }
-      return { tasks, result: undefined }
+      if (!dirty) return
+      await this.ensureDir()
+      const payload: TasksFile = { version: 1, tasks }
+      await writeFileAtomic(this.tasksPath, `${JSON.stringify(payload, null, 2)}\n`)
     })
     return recovered
   }

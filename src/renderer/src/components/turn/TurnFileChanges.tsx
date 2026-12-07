@@ -1,17 +1,16 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, Files, SquareArrowOutUpRight } from 'lucide-react'
-import { Virtualizer } from '@pierre/diffs/react'
 import { baseName } from '../../../../shared/paths'
 import type { FileChangeSummary } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { useTurnFileChangeSummary, useTurnFileChanges, type TurnFileChangesState } from '../../stores/file-changes'
 import { useSessionsStore } from '../../stores/sessions'
-import { FileOperationDiffs } from '../diff/FileOperationDiffs'
 import { FileTypeIcon } from '../files/FileTypeIcon'
-import { glassCodeSurface } from '../HighlightedCode'
 import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
+
+const TurnInlineDiff = lazy(() => import('./TurnInlineDiff'))
 
 type Counts = Pick<FileChangeSummary, 'added' | 'removed' | 'unknownOperations'>
 
@@ -185,10 +184,8 @@ function InlineFileDiff({ path, shown, details }: { path: string; shown: string;
   const file = details.files.find((item) => item.path === path)
   if (!file) return <p className="px-2 text-xs text-muted-foreground">{t('turnChanges.notOnBranch')}</p>
   return (
-    <div className={cn('glass-code-surface overflow-hidden [--diffs-gap-block:0px]', glassCodeSurface)}>
-      <Virtualizer className="max-h-80 overflow-auto">
-        <FileOperationDiffs path={shown} operations={file.operations} />
-      </Virtualizer>
-    </div>
+    <Suspense fallback={<p className="px-2 text-xs text-muted-foreground">{t('turnChanges.loading')}</p>}>
+      <TurnInlineDiff shown={shown} operations={file.operations} />
+    </Suspense>
   )
 }

@@ -6,7 +6,6 @@
  */
 import { protocol } from 'electron'
 import { MCP_ICON_SCHEME } from '../../shared/mcp-icons'
-import { mcpIconResponse } from './icons'
 
 /** Call before app ready; the privileges cannot be granted afterwards. */
 export function registerMcpIconScheme(): void {
@@ -18,6 +17,12 @@ export function registerMcpIconScheme(): void {
   ])
 }
 
+let iconModulePromise: Promise<typeof import('./icons')> | null = null
+
 export function handleMcpIcons(): void {
-  protocol.handle(MCP_ICON_SCHEME, (request) => mcpIconResponse(request.url))
+  protocol.handle(MCP_ICON_SCHEME, async (request) => {
+    iconModulePromise ??= import('./icons')
+    const { mcpIconResponse } = await iconModulePromise
+    return mcpIconResponse(request.url)
+  })
 }

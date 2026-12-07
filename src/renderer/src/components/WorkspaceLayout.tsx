@@ -6,10 +6,11 @@ export const WorkspaceVisibility = createContext(true)
 export const useWorkspaceVisible = () => useContext(WorkspaceVisibility)
 
 export function WorkspaceLayout({
-  settingsOpen, leftCollapsed, rightCollapsed, leftFloating, rightFloating,
+  settingsOpen, workspaceVisible = true, leftCollapsed, rightCollapsed, leftFloating, rightFloating,
   left, right, renderSettings, children
 }: {
   settingsOpen: boolean
+  workspaceVisible?: boolean
   leftCollapsed: boolean
   rightCollapsed: boolean
   leftFloating: boolean
@@ -45,7 +46,7 @@ export function WorkspaceLayout({
         />
       </div>
       <div data-workspace-center className="relative flex min-h-0 min-w-0 flex-1">
-        <WorkspaceVisibility value={!settingsOpen}>
+        <WorkspaceVisibility value={!settingsOpen && workspaceVisible}>
           <div data-workspace-content inert={settingsOpen} aria-hidden={settingsOpen}
             className={cn('min-h-0 min-w-0 flex-1', settingsOpen ? 'hidden' : 'flex')}>
             {children}

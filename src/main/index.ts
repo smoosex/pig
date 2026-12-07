@@ -6,23 +6,14 @@ import { createMainWindow, createStartupMainWindow } from './window'
 import { attachStartupScreen } from './startup-window'
 import { installTabCloseMenu } from './tab-close-menu'
 import { applyWindowSurfaceStyle } from './window-surface'
-import { registerIpc } from './ipc'
-import { shutdownTerminals } from './ipc/terminal'
-import { shutdownProcesses } from './processes'
 import { shutdownDream } from './features/memory/dream/lifecycle'
 import { shutdownBotService } from './bot/lifecycle'
-import { shutdownSandbox } from './sandbox/service'
 import { exitAfterCleanup } from './shutdown'
-import { confirmQuit, needsQuitConfirmation, registerQuitConfirmIpc } from './quit-confirmation'
 import { initLocale } from './i18n'
 import { loadPigSettings } from './pig-settings'
 import { applyShortcutOverrides } from './shortcuts'
 import { forwardSessionNames } from './session-names'
-import { closeSessionsForCwd, disposeAll } from './pi/session-registry'
 import { prewarmSessionHistory } from './pi/session-history'
-import { removeProjectSessions } from './pi/session-removal'
-import { startModelRuntime } from './pi/model-settings'
-import { startModelCatalog } from './pi/model-catalog'
 import { worktrees } from './project-worktrees'
 import { handleSessionImages, registerSessionImageScheme } from './session-image-protocol'
 import { handleMcpIcons, registerMcpIconScheme } from './mcp/icon-protocol'
@@ -34,8 +25,6 @@ import { pruneTerminalHistories } from './terminal/history'
 import { pruneEmptyChatDirs } from './chats'
 import { pigDir } from './pig-dir'
 import { importShellEnvironment } from './shell-env'
-import { cancelMcpOperations } from './mcp/manager'
-import { flushToolMutations, initializeMcpDefaults } from './mcp/settings'
 
 // Pig-dir resolution needs Electron, but bundled extensions load through a module loader that
 // cannot resolve 'electron'. Publish the resolved directory so extensions stay dependency-free.
@@ -66,6 +55,43 @@ if (!app.requestSingleInstanceLock()) {
   app.exit(0)
 }
 
+interface DeferredServices {
+  ipc: typeof import('./ipc/index')
+  terminal: typeof import('./ipc/terminal')
+  processes: typeof import('./processes/index')
+  quit: typeof import('./quit-confirmation')
+  registry: typeof import('./pi/session-registry')
+  sessionRemoval: typeof import('./pi/session-removal')
+  modelSettings: typeof import('./pi/model-settings')
+  modelCatalog: typeof import('./pi/model-catalog')
+  mcpManager: typeof import('./mcp/manager')
+  mcpSettings: typeof import('./mcp/settings')
+  sandbox: typeof import('./sandbox/service')
+}
+
+let services: DeferredServices | null = null
+let servicesPromise: Promise<DeferredServices> | null = null
+
+function loadDeferredServices(): Promise<DeferredServices> {
+  servicesPromise ??= Promise.all([
+    import('./ipc/index'),
+    import('./ipc/terminal'),
+    import('./processes/index'),
+    import('./quit-confirmation'),
+    import('./pi/session-registry'),
+    import('./pi/session-removal'),
+    import('./pi/model-settings'),
+    import('./pi/model-catalog'),
+    import('./mcp/manager'),
+    import('./mcp/settings'),
+    import('./sandbox/service')
+  ]).then(([ipc, terminal, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox]) => {
+    services = { ipc, terminal, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox }
+    return services
+  })
+  return servicesPromise
+}
+
 let isDisposing = false
 const startupCancelled = new Error('Startup cancelled by quit')
 
@@ -89,15 +115,18 @@ app.whenReady().then(async () => {
     // Off macOS the last window's close is the quit, and by before-quit it is already gone.
     window.on('close', (event) => {
       if (process.platform === 'darwin' || isDisposing || BrowserWindow.getAllWindows().length > 1) return
-      if (!needsQuitConfirmation()) return
+      if (!services?.quit.needsQuitConfirmation()) return
       event.preventDefault()
-      void confirmQuit(openMainWindow, window).then((ok) => { if (ok && !window.isDestroyed()) window.close() })
+      void services.quit.confirmQuit(openMainWindow, window).then((ok) => { if (ok && !window.isDestroyed()) window.close() })
     })
   })
   const startup = createStartupMainWindow()
   const startupScreen = attachStartupScreen(startup.window)
+  // Evaluate SDK-backed main modules while the inline startup screen loads and shell probe runs.
+  const deferredReady = loadDeferredServices()
   await duringStartup(startupScreen.ready)
   startup.window.show()
+  const loaded = await duringStartup(deferredReady)
   await duringStartup(shellEnvironment)
   prewarmSessionHistory()
 
@@ -106,29 +135,35 @@ app.whenReady().then(async () => {
   handleWorktreeFiles()
   // Reads the catalog from disk and refreshes it in the background: the first paint must not wait
   // on the network, but whatever the refresh finds is pushed to the window when it lands.
-  void startModelRuntime()
-    .then(() => startModelCatalog())
+  void loaded.modelSettings.startModelRuntime()
+    .then(() => loaded.modelCatalog.startModelCatalog())
     .catch((error) => console.error('Model runtime initialization failed:', error))
-  await duringStartup(initializeMcpDefaults())
-  registerIpc()
-  registerQuitConfirmIpc()
-  const settings = await duringStartup(loadPigSettings())
+  loaded.ipc.registerIpc()
+  loaded.quit.registerQuitConfirmIpc()
+  const [, settings] = await duringStartup(Promise.all([loaded.mcpSettings.initializeMcpDefaults(), loadPigSettings()]))
   nativeTheme.themeSource = settings.appearance
   applyShortcutOverrides(settings.shortcuts)
   applyWindowSurfaceStyle(settings.surfaceStyle)
   startupScreen.setSurfaceStyle?.(settings.surfaceStyle)
   await duringStartup(initLocale(settings.locale))
   await duringStartup(worktrees.startDeletionWorker(async (cwd) => {
-    await closeSessionsForCwd(cwd)
-    await removeProjectSessions(cwd)
+    await loaded.registry.closeSessionsForCwd(cwd)
+    await loaded.sessionRemoval.removeProjectSessions(cwd)
     await removeOpenProjectWorkspaces([cwd])
   }))
   const deletions = await duringStartup(worktrees.listDeletions())
-  await duringStartup(removeOpenProjectWorkspaces(deletions.map((job) => job.cwd)))
+  if (deletions.length > 0) {
+    await duringStartup(removeOpenProjectWorkspaces(deletions.map((job) => job.cwd)))
+  }
   // Before the window can make one: a chat the last run left behind is nobody's.
-  await duringStartup(pruneEmptyChatDirs().catch(() => {}))
-  const { tools } = await duringStartup(loadOpenProjectSessions())
-  await duringStartup(pruneTerminalHistories(tools.filter((tool) => tool.kind === 'terminal').map((tool) => tool.id)))
+  await duringStartup(
+    Promise.all([
+      pruneEmptyChatDirs().catch(() => {}),
+      loadOpenProjectSessions().then(({ tools }) =>
+        pruneTerminalHistories(tools.filter((tool) => tool.kind === 'terminal').map((tool) => tool.id))
+      )
+    ])
+  )
   forwardSessionNames()
   installTabCloseMenu()
   // The window may have been closed while it showed only the startup screen.
@@ -167,8 +202,8 @@ const QUIT_DEADLINE_MS = 5_000
 app.on('before-quit', (event) => {
   event.preventDefault()
   if (isDisposing) return
-  if (needsQuitConfirmation()) {
-    void confirmQuit(openMainWindow).then((ok) => { if (ok) app.quit() })
+  if (services?.quit.needsQuitConfirmation()) {
+    void services.quit.confirmQuit(openMainWindow).then((ok) => { if (ok) app.quit() })
     return
   }
   isDisposing = true
@@ -180,19 +215,21 @@ app.on('before-quit', (event) => {
     flushOpenProjectSessions(),
     flushStartupBlueprint(),
     flushBrowserHistory(),
-    cancelMcpOperations(),
-    flushToolMutations()
+    services ? services.mcpManager.cancelMcpOperations() : Promise.resolve(),
+    services ? services.mcpSettings.flushToolMutations() : Promise.resolve()
   ])
-    .then(() => disposeAll())
+    .then(() => (services ? services.registry.disposeAll() : Promise.resolve()))
     .catch(() => {})
   const sessionsStopped = Promise.race([
     teardown,
     new Promise((resolve) => setTimeout(resolve, QUIT_DEADLINE_MS))
   ])
-  const mandatory = Promise.allSettled([shutdownTerminals(), shutdownProcesses(), sessionsStopped]).then(async (results) => {
-    const sandbox = await Promise.allSettled([shutdownSandbox()])
-    const errors = [...results, ...sandbox].flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
-    if (errors.length) throw new AggregateError(errors, 'Pig cleanup failed')
-  })
+  const mandatory = loadDeferredServices()
+    .then((loaded) => Promise.allSettled([loaded.terminal.shutdownTerminals(), loaded.processes.shutdownProcesses(), sessionsStopped]))
+    .then(async (results) => {
+      const sandbox = services ? await Promise.allSettled([services.sandbox.shutdownSandbox()]) : []
+      const errors = [...results, ...sandbox].flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
+      if (errors.length) throw new AggregateError(errors, 'Pig cleanup failed')
+    })
   void exitAfterCleanup(mandatory, sessionsStopped, (code) => app.exit(code))
 })

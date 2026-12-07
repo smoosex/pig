@@ -378,6 +378,7 @@ export function saveOpenChatTabs(tabIds: string[], activeTabId: string | null): 
 
 export function removeOpenProjectWorkspaces(cwds: Iterable<string>): Promise<void> {
   const targets = new Set([...cwds].map((cwd) => resolve(cwd)))
+  if (targets.size === 0) return Promise.resolve()
   return mutate((state) => {
     state.workspaces = state.workspaces.filter((workspace) => !targets.has(workspace.cwd))
     const removed = state.tools.filter(tool => tool.kind === 'browser' && targets.has(tool.cwd))

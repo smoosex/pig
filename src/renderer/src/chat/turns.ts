@@ -178,32 +178,32 @@ function ensureTools(process: ProcessItem[]): ToolStep[] {
   return tools
 }
 
-function addToolCall(process: ProcessItem[], call: ToolCall): void {
+function addToolCall(process: ProcessItem[], call: ToolCall, stepsById: Map<string, ToolStep>): void {
   const tools = ensureTools(process)
   if (tools.some((t) => t.id === call.id)) return
-  tools.push({
+  const step: ToolStep = {
     id: call.id,
     name: call.name,
     args: (call.arguments ?? {}) as Record<string, unknown>
-  })
+  }
+  tools.push(step)
+  stepsById.set(call.id, step)
 }
 
-function addToolResult(process: ProcessItem[], result: ToolResultMessage): void {
-  for (let i = process.length - 1; i >= 0; i--) {
-    const item = process[i]
-    if (item.kind !== 'tools') continue
-    const step = item.tools.find((t) => t.id === result.toolCallId)
-    if (step) {
-      step.result = result
-      return
-    }
+function addToolResult(process: ProcessItem[], result: ToolResultMessage, stepsById: Map<string, ToolStep>): void {
+  const existing = stepsById.get(result.toolCallId)
+  if (existing) {
+    existing.result = result
+    return
   }
-  ensureTools(process).push({
+  const step: ToolStep = {
     id: result.toolCallId,
     name: result.toolName,
     args: {},
     result
-  })
+  }
+  ensureTools(process).push(step)
+  stepsById.set(result.toolCallId, step)
 }
 
 function persistedAtOf(message: PiMessage): number {
@@ -272,7 +272,8 @@ function consumeAssistant(
   thinkingDurations: ThinkingDurations,
   active: boolean,
   thinkingBoundary: number,
-  textBoundary: number
+  textBoundary: number,
+  stepsById: Map<string, ToolStep>
 ): AnswerBlock[] {
   const answer: AnswerBlock[] = []
   const splitAt = splitTrailingText ? lastToolCallIndex(message.content) : -1
@@ -297,7 +298,7 @@ function consumeAssistant(
       return
     }
     if (block.type === 'toolCall') {
-      addToolCall(process, block)
+      addToolCall(process, block, stepsById)
       return
     }
     if (toAnswer) {
@@ -322,6 +323,7 @@ export function buildTurn(
   const bash = chunk[0]?.role === 'bashExecution' ? chunk[0] : undefined
   const rest = user ? chunk.slice(1) : chunk
   const process: ProcessItem[] = []
+  const stepsById = new Map<string, ToolStep>()
   const branchSummaries: DisplayTurn['branchSummaries'] = []
   let thinkingBoundary = 0
   let textBoundary = 0
@@ -403,7 +405,8 @@ export function buildTurn(
         thinkingDurations,
         streaming && i === rest.length - 1,
         thinkingBoundary,
-        textBoundary
+        textBoundary,
+        stepsById
       )
       if (!streaming && isLast && (trailingIsAnswer || lastToolCallIndex(message.content) < 0)) {
         if (blocks.length) answer = blocks
@@ -432,7 +435,7 @@ export function buildTurn(
       return
     }
     if (message.role === 'toolResult') {
-      addToolResult(process, message)
+      addToolResult(process, message, stepsById)
       // Matched results update earlier tools instead of appending a visible boundary.
       thinkingBoundary = process.length
       pendingToolCalls?.delete(message.toolCallId)
@@ -495,6 +498,25 @@ export function buildTurn(
   }
 }
 
+interface CachedChunkTurn {
+  chunk: PiMessage[]
+  thinkingDurations: ThinkingDurations
+  toolUpdates: ToolUpdates
+  liveCompactions: readonly LiveCompaction[]
+  messageOffset: number
+  turn: Turn
+}
+
+const completedChunkCache = new WeakMap<PiMessage, CachedChunkTurn>()
+
+function sameChunkElements(a: readonly PiMessage[], b: readonly PiMessage[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
 export function groupTurns(
   messages: PiMessage[],
   streaming: boolean,
@@ -515,20 +537,48 @@ export function groupTurns(
   if (current.length) chunks.push(current)
   let messageOffset = 0
   return chunks.map((chunk, i) => {
+    const isLastChunk = i === chunks.length - 1
+    const chunkStreaming = streaming && isLastChunk
+    const head = chunk[0]
+    if (!chunkStreaming && head) {
+      const cached = completedChunkCache.get(head)
+      if (
+        cached &&
+        cached.messageOffset === messageOffset &&
+        cached.thinkingDurations === thinkingDurations &&
+        cached.toolUpdates === toolUpdates &&
+        cached.liveCompactions === liveCompactions &&
+        sameChunkElements(cached.chunk, chunk)
+      ) {
+        messageOffset += chunk.length
+        return cached.turn
+      }
+    }
     const turn = buildTurn(
       chunk,
-      streaming && i === chunks.length - 1,
+      chunkStreaming,
       thinkingDurations,
       renderKeyForMessages(chunk, i),
       liveCompactions,
       messageOffset
     )
+    const startOffset = messageOffset
     messageOffset += chunk.length
     for (const item of turn.process) {
       if (item.kind !== 'tools') continue
       for (const step of item.tools) {
         if (!step.result && toolUpdates[step.id]) step.partialResult = toolUpdates[step.id]
       }
+    }
+    if (!chunkStreaming && head) {
+      completedChunkCache.set(head, {
+        chunk,
+        thinkingDurations,
+        toolUpdates,
+        liveCompactions,
+        messageOffset: startOffset,
+        turn
+      })
     }
     return turn
   })
