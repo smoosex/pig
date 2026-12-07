@@ -1,15 +1,11 @@
 /** Registers the `pig-file` scheme file tabs and markdown previews load worktree images through. */
-import { protocol } from 'electron'
+import { protocol, type CustomScheme } from 'electron'
 import { WORKTREE_FILE_SCHEME } from '../shared/worktree-files'
 
-/** Call before app ready; the privileges cannot be granted afterwards. */
-export function registerWorktreeFileScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: WORKTREE_FILE_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
-    }
-  ])
+/** Register before app ready; `corsEnabled` lets `file://` renderers fetch and copy images. */
+export const worktreeFileScheme: CustomScheme = {
+  scheme: WORKTREE_FILE_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
 }
 
 let imageModulePromise: Promise<typeof import('./files/image')> | null = null

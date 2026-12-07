@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme } from 'electron'
+import { app, BrowserWindow, nativeTheme, protocol } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
@@ -15,9 +15,9 @@ import { applyShortcutOverrides } from './shortcuts'
 import { forwardSessionNames } from './session-names'
 import { prewarmSessionHistory } from './pi/session-history'
 import { worktrees } from './project-worktrees'
-import { handleSessionImages, registerSessionImageScheme } from './session-image-protocol'
-import { handleMcpIcons, registerMcpIconScheme } from './mcp/icon-protocol'
-import { handleWorktreeFiles, registerWorktreeFileScheme } from './worktree-file-protocol'
+import { handleSessionImages, sessionImageScheme } from './session-image-protocol'
+import { handleMcpIcons, mcpIconScheme } from './mcp/icon-protocol'
+import { handleWorktreeFiles, worktreeFileScheme } from './worktree-file-protocol'
 import { flushOpenProjectSessions, loadOpenProjectSessions, removeOpenProjectWorkspaces } from './open-project-sessions'
 import { flushStartupBlueprint } from './startup-blueprint'
 import { flushBrowserHistory } from './browser/history'
@@ -35,10 +35,8 @@ process.env.PIG_DIR ??= pigDir()
 const shellEnvironment = importShellEnvironment()
 
 // The renderer loads persisted images, cached catalog icons and worktree images for the markdown
-// preview through these schemes, so all of them must be granted before ready.
-registerSessionImageScheme()
-registerMcpIconScheme()
-registerWorktreeFileScheme()
+// preview through these schemes. Electron allows only one registerSchemesAsPrivileged call before ready.
+protocol.registerSchemesAsPrivileged([sessionImageScheme, mcpIconScheme, worktreeFileScheme])
 
 // Dev keeps its Electron profile and instance lock beside its project data, separate from the
 // packaged app's profile. setPath requires the directory to exist and must precede the lock.

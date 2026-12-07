@@ -130,6 +130,7 @@ async function agentFixture(): Promise<void> {
     const imgResponse = await kanbanImageResponse(kanbanImageUrl(imgId))
     assert.equal(imgResponse.status, 200)
     assert.equal(imgResponse.headers.get('content-type'), 'image/png')
+    assert.equal(imgResponse.headers.get('access-control-allow-origin'), '*')
     assert.equal((await imgResponse.arrayBuffer()).byteLength, Buffer.from(onePixelPng, 'base64').length)
 
     const imgDiskPath = resolve(join(root, 'pig', 'kanban-images', imgId))

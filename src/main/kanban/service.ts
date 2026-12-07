@@ -804,7 +804,9 @@ export async function kanbanImageResponse(url: string): Promise<Response> {
   return new Response(new Uint8Array(loaded.data), {
     headers: {
       'content-type': loaded.mimeType,
-      'cache-control': 'private, max-age=31536000, immutable'
+      'cache-control': 'private, max-age=31536000, immutable',
+      // Packaged renderers run on a `file://` opaque origin and need CORS to fetch/copy images.
+      'access-control-allow-origin': '*'
     }
   })
 }

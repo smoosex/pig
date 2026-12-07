@@ -10,6 +10,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import { Check, Copy, Minus, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { SESSION_IMAGE_SCHEME } from '../../../shared/session-images'
+import { WORKTREE_FILE_SCHEME } from '../../../shared/worktree-files'
 import { useT } from '../hooks/useT'
 import { failureMessage } from '../lib/ipc-error'
 import { IS_MAC, shortcutLabel } from '../lib/shortcuts'
@@ -78,37 +80,78 @@ function formatByteSize(bytes: number): string {
   return `${mb.toFixed(1).replace(/\.0$/, '')} MB`
 }
 
-async function imageToPngBlob(src: string, imgEl: HTMLImageElement | null): Promise<Blob> {
-  if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-    try {
-      const res = await fetch(src)
-      if (res.ok) {
-        const raw = await res.blob()
-        if (raw.type === 'image/png' && raw.size > 0) return raw
-      }
-    } catch {}
-    const canvas = document.createElement('canvas')
-    canvas.width = imgEl.naturalWidth
-    canvas.height = imgEl.naturalHeight
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
-      ctx.drawImage(imgEl, 0, 0)
-      const converted = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-      if (converted) return converted
-    }
-  }
-  if (src.startsWith('data:')) {
-    const comma = src.indexOf(',')
-    const body = comma >= 0 ? src.slice(comma + 1).replace(/\s+/g, '') : ''
-    const bin = atob(body)
+function isPigImageScheme(src: string): boolean {
+  return src.startsWith(`${SESSION_IMAGE_SCHEME}:`) || src.startsWith(`${WORKTREE_FILE_SCHEME}:`)
+}
+
+function decodeDataUrl(src: string): Blob | null {
+  const comma = src.indexOf(',')
+  if (comma < 0) return null
+  const header = src.slice(5, comma)
+  const parts = header.split(';')
+  const mimeType = parts[0]?.trim().toLowerCase() || 'application/octet-stream'
+  const body = src.slice(comma + 1)
+  if (parts.some((part) => part.trim().toLowerCase() === 'base64')) {
+    const bin = atob(body.replace(/\s+/g, ''))
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-    return new Blob([bytes], { type: 'image/png' })
+    return new Blob([bytes], { type: mimeType })
   }
-  const res = await fetch(src)
-  if (!res.ok) throw new Error('Failed to read image')
-  const blob = await res.blob()
-  return blob.type === 'image/png' ? blob : new Blob([await blob.arrayBuffer()], { type: 'image/png' })
+  return new Blob([decodeURIComponent(body)], { type: mimeType })
+}
+
+async function renderImageToPng(image: HTMLImageElement): Promise<Blob | null> {
+  if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = image.naturalWidth
+  canvas.height = image.naturalHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight)
+  return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+}
+
+async function blobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png' && blob.size > 0) return blob
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const decoded = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = () => reject(new Error('Failed to decode image'))
+      img.src = objectUrl
+    })
+    const converted = await renderImageToPng(decoded)
+    if (!converted) throw new Error('Failed to encode image as PNG')
+    return converted
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
+async function imageToPngBlob(src: string, imgEl: HTMLImageElement | null): Promise<Blob> {
+  let raw: Blob | null = null
+  if (src.startsWith('data:')) {
+    raw = decodeDataUrl(src)
+  } else {
+    try {
+      const res = await fetch(src)
+      if (res.ok) raw = await res.blob()
+    } catch {}
+  }
+  if (raw && raw.type === 'image/png' && raw.size > 0) return raw
+
+  if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+    try {
+      const converted = await renderImageToPng(imgEl)
+      if (converted) return converted
+    } catch (error) {
+      if (!raw || raw.size === 0) throw error
+    }
+  }
+
+  if (raw && raw.size > 0) return await blobToPng(raw)
+  throw new Error('Failed to read image')
 }
 
 const PILL_SURFACE_CLASS =
@@ -372,6 +415,7 @@ function ImagePreviewSurface({
   }, [canPan, hasMeasuredGeometry, natural, scale, stageBox, tx, ty])
 
   const hasMetaHeader = Boolean(natural || meta.format || meta.byteSize !== null)
+  const corsMode = isPigImageScheme(src) ? 'anonymous' : undefined
 
   return (
     <TooltipProvider>
@@ -382,7 +426,7 @@ function ImagePreviewSurface({
         data-image-preview-overlay
         className={cn(
           'flex flex-col overflow-hidden select-none',
-          standalone ? 'fixed inset-0 z-50 bg-background' : 'absolute inset-0 z-30'
+          standalone ? 'pointer-events-auto fixed inset-0 z-50 bg-background' : 'absolute inset-0 z-30'
         )}
       >
       {/* Top-left image metadata */}
@@ -499,6 +543,7 @@ function ImagePreviewSurface({
           ref={imgRef}
           data-image-preview-img
           src={src}
+          crossOrigin={corsMode}
           alt=""
           draggable={false}
           onLoad={(event) => {
@@ -607,7 +652,13 @@ function ImagePreviewSurface({
             miniDragRef.current = false
           }}
         >
-          <img src={src} alt="" draggable={false} className="pointer-events-none size-full object-cover opacity-50" />
+          <img
+            src={src}
+            crossOrigin={corsMode}
+            alt=""
+            draggable={false}
+            className="pointer-events-none size-full object-cover opacity-50"
+          />
           <div
             data-image-preview-minimap-viewport
             style={{

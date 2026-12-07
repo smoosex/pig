@@ -4,18 +4,14 @@
  * Registering it as a standard, secure scheme lets the renderer load `pig-image` URLs like any
  * other subresource, so the browser only loads the images it renders.
  */
-import { protocol } from 'electron'
+import { protocol, type CustomScheme } from 'electron'
 import { parseKanbanImageUrl } from '../shared/kanban'
 import { SESSION_IMAGE_SCHEME } from '../shared/session-images'
 
-/** Call before app ready; the privileges cannot be granted afterwards. */
-export function registerSessionImageScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: SESSION_IMAGE_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
-    }
-  ])
+/** Register before app ready; `corsEnabled` lets `file://` renderers fetch and copy images. */
+export const sessionImageScheme: CustomScheme = {
+  scheme: SESSION_IMAGE_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
 }
 
 let handlersPromise: Promise<{

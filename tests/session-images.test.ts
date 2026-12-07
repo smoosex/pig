@@ -117,6 +117,7 @@ test('the protocol answers an image request with the decoded bytes', async () =>
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toBe('image/png')
   expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(response.headers.get('access-control-allow-origin')).toBe('*')
   // The exact bytes of the requested block, not just "some response".
   expect(Buffer.from(await response.arrayBuffer()).toString()).toBe('bytes')
   expect(asks).toEqual([['s1', 'entry-9']])

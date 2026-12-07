@@ -39,7 +39,8 @@ async function fixture(failure: Failure): Promise<void> {
       exit
     },
     BrowserWindow: { getAllWindows: () => [] },
-    nativeTheme
+    nativeTheme,
+    protocol: { registerSchemesAsPrivileged: noop }
   }))
   mock.module('@electron-toolkit/utils', () => ({
     electronApp: { setAppUserModelId: noop }, optimizer: { watchWindowShortcuts: noop }
@@ -71,9 +72,9 @@ async function fixture(failure: Failure): Promise<void> {
     'pi/model-settings': { startModelRuntime: asyncNoop },
     'pi/model-catalog': { startModelCatalog: noop },
     'project-worktrees': { worktrees },
-    'session-image-protocol': { handleSessionImages: noop, registerSessionImageScheme: noop },
-    'mcp/icon-protocol': { handleMcpIcons: noop, registerMcpIconScheme: noop },
-    'worktree-file-protocol': { handleWorktreeFiles: noop, registerWorktreeFileScheme: noop },
+    'session-image-protocol': { handleSessionImages: noop, sessionImageScheme: { scheme: 'pig-image' } },
+    'mcp/icon-protocol': { handleMcpIcons: noop, mcpIconScheme: { scheme: 'pig-mcp-icon' } },
+    'worktree-file-protocol': { handleWorktreeFiles: noop, worktreeFileScheme: { scheme: 'pig-file' } },
     'open-project-sessions': {
       flushOpenProjectSessions: asyncNoop,
       loadOpenProjectSessions: async () => ({ tools: [] }),

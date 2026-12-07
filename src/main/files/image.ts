@@ -43,7 +43,9 @@ async function serveImageFile(absolutePath: string, type: string): Promise<Respo
         'content-type': type,
         'x-content-type-options': 'nosniff',
         // The file can change under the same URL while the preview is open.
-        'cache-control': 'no-cache'
+        'cache-control': 'no-cache',
+        // Packaged renderers run on a `file://` opaque origin and need CORS to fetch/copy images.
+        'access-control-allow-origin': '*'
       }
     })
   } catch (error) {

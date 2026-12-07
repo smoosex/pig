@@ -107,7 +107,8 @@ async function fixture(mode: string): Promise<void> {
       exit: (code: number) => { exitCode = code }
     },
     BrowserWindow: { getAllWindows: () => [main] },
-    nativeTheme: {}
+    nativeTheme: {},
+    protocol: { registerSchemesAsPrivileged: noop }
   }))
   mock.module('@electron-toolkit/utils', () => ({
     electronApp: { setAppUserModelId: noop }, optimizer: { watchWindowShortcuts: noop }
@@ -137,9 +138,9 @@ async function fixture(mode: string): Promise<void> {
     'pi/model-settings': { startModelRuntime: asyncNoop },
     'pi/model-catalog': { startModelCatalog: noop },
     'project-worktrees': { worktrees: { startDeletionWorker: asyncNoop, listDeletions: async () => [], shutdown: async () => { events.push('worktrees:cleanup') } } },
-    'session-image-protocol': { handleSessionImages: noop, registerSessionImageScheme: noop },
-    'mcp/icon-protocol': { handleMcpIcons: noop, registerMcpIconScheme: noop },
-    'worktree-file-protocol': { handleWorktreeFiles: noop, registerWorktreeFileScheme: noop },
+    'session-image-protocol': { handleSessionImages: noop, sessionImageScheme: { scheme: 'pig-image' } },
+    'mcp/icon-protocol': { handleMcpIcons: noop, mcpIconScheme: { scheme: 'pig-mcp-icon' } },
+    'worktree-file-protocol': { handleWorktreeFiles: noop, worktreeFileScheme: { scheme: 'pig-file' } },
     'open-project-sessions': { flushOpenProjectSessions: asyncNoop, loadOpenProjectSessions: async () => ({ tools: [] }), removeOpenProjectWorkspaces: asyncNoop },
     'browser/history': { flushBrowserHistory: asyncNoop },
     'chats': { pruneEmptyChatDirs: asyncNoop },

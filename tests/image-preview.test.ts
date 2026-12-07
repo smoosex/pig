@@ -169,4 +169,151 @@ describe('ImagePreview in-pane viewer', () => {
     })
     surface.remove()
   })
+
+  test('sets crossOrigin="anonymous" only for pig schemes, reads size via fetch, and converts fetched non-PNG blobs without taint', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
+    const { ImagePreview } = await import('../src/renderer/src/components/ImagePreview')
+
+    useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
+
+    const clipboardWrites: Array<{ items: Record<string, Blob> }> = []
+    class MockClipboardItem {
+      readonly items: Record<string, Blob>
+      constructor(items: Record<string, Blob>) {
+        this.items = items
+      }
+    }
+    Object.assign(globalThis, { ClipboardItem: MockClipboardItem })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async (items: Array<{ items: Record<string, Blob> }>) => {
+          clipboardWrites.push(...items)
+        }
+      }
+    })
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+    const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 5, 6, 7, 8])
+    const originalFetch = globalThis.fetch
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    const originalImage = globalThis.Image
+    const originalCreateElement = document.createElement.bind(document)
+    const revokedUrls: string[] = []
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === 'pig-image://kanban/pic.png') {
+        return new Response(pngBytes, { headers: { 'content-type': 'image/png' } })
+      }
+      if (url === 'https://example.com/photo.jpg') {
+        return new Response(jpegBytes, { headers: { 'content-type': 'image/jpeg' } })
+      }
+      return new Response(null, { status: 404 })
+    }) as typeof fetch
+
+    URL.createObjectURL = () => 'blob:converted-test'
+    URL.revokeObjectURL = (url: string) => {
+      revokedUrls.push(url)
+    }
+
+    class FakeDecodedImage {
+      naturalWidth = 64
+      naturalHeight = 48
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      get src() {
+        return this._src
+      }
+      set src(value: string) {
+        this._src = value
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+    Object.assign(globalThis, { Image: FakeDecodedImage })
+
+    // Simulate a tainted canvas on the external <img> (no crossOrigin), while same-origin blob Image succeeds.
+    document.createElement = ((tagName: string, options?: ElementCreationOptions) => {
+      const el = originalCreateElement(tagName, options)
+      if (tagName.toLowerCase() === 'canvas') {
+        let drawnSource: unknown = null
+        Object.assign(el, {
+          getContext: () => ({
+            drawImage: (source: unknown) => {
+              drawnSource = source
+            }
+          }),
+          toBlob: (callback: (blob: Blob | null) => void, type?: string) => {
+            if (!(drawnSource instanceof FakeDecodedImage)) {
+              throw new DOMException(
+                "Failed to execute 'toBlob' on 'HTMLCanvasElement': Tainted canvases may not be exported.",
+                'SecurityError'
+              )
+            }
+            callback(new Blob([pngBytes], { type: type ?? 'image/png' }))
+          }
+        })
+      }
+      return el
+    }) as typeof document.createElement
+
+    const surface = document.createElement('div')
+    surface.setAttribute('data-image-preview-surface', '')
+    const host = document.createElement('div')
+    surface.append(host)
+    document.body.append(surface)
+    const root = createRoot(host)
+
+    try {
+      // 1. Custom pig-image scheme: sets crossOrigin="anonymous", shows fetched byte size, and copies PNG directly
+      await act(async () => {
+        root.render(h(ImagePreview, { src: 'pig-image://kanban/pic.png', onClose: () => {} }))
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      const pigImg = surface.querySelector<HTMLImageElement>('[data-image-preview-img]')!
+      assert.equal(pigImg.getAttribute('crossorigin'), 'anonymous')
+      expect(surface.querySelector('[data-image-preview-meta]')?.textContent ?? '').toContain('8 B')
+
+      await act(async () => {
+        surface.querySelector<HTMLButtonElement>('[data-image-preview-copy]')!.click()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      assert.equal(clipboardWrites.length, 1)
+      assert.equal(clipboardWrites[0].items['image/png'].type, 'image/png')
+      assert.equal(clipboardWrites[0].items['image/png'].size, pngBytes.byteLength)
+
+      // 2. External https URL: omits crossOrigin, and falls back to object-URL conversion when preview img taints canvas
+      await act(async () => {
+        root.render(h(ImagePreview, { src: 'https://example.com/photo.jpg', onClose: () => {} }))
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      const extImg = surface.querySelector<HTMLImageElement>('[data-image-preview-img]')!
+      assert.equal(extImg.getAttribute('crossorigin'), null)
+      Object.defineProperty(extImg, 'naturalWidth', { configurable: true, value: 64 })
+      Object.defineProperty(extImg, 'naturalHeight', { configurable: true, value: 48 })
+
+      await act(async () => {
+        surface.querySelector<HTMLButtonElement>('[data-image-preview-copy]')!.click()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      assert.equal(clipboardWrites.length, 2)
+      assert.equal(clipboardWrites[1].items['image/png'].type, 'image/png')
+      assert.deepEqual(revokedUrls, ['blob:converted-test'])
+    } finally {
+      globalThis.fetch = originalFetch
+      URL.createObjectURL = originalCreateObjectURL
+      URL.revokeObjectURL = originalRevokeObjectURL
+      Object.assign(globalThis, { Image: originalImage })
+      document.createElement = originalCreateElement
+      await act(async () => {
+        root.unmount()
+      })
+      surface.remove()
+    }
+  })
 })

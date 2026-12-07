@@ -31,6 +31,7 @@ async function runFixture(): Promise<void> {
     assert.equal(served.status, 200)
     assert.equal(served.headers.get('content-type'), 'image/png')
     assert.equal(served.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(served.headers.get('access-control-allow-origin'), '*')
     assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47])
     const busted = await worktreeImageResponse(worktreeFileUrl(root, 'docs/logo.png', 2))
     assert.equal(busted.status, 200)
@@ -50,6 +51,7 @@ async function runFixture(): Promise<void> {
     const localServed = await worktreeImageResponse(localImageFileUrl(join(outside, 'leak.png')))
     assert.equal(localServed.status, 200, 'explicit local image URL serves regular image outside worktree')
     assert.equal(localServed.headers.get('content-type'), 'image/png')
+    assert.equal(localServed.headers.get('access-control-allow-origin'), '*')
     for (const [targetPath, why] of [
       [join(root, 'notes.txt'), 'local URL refuses non-image extension'],
       [join(root, 'link.png'), 'local URL refuses symlink at final segment'],

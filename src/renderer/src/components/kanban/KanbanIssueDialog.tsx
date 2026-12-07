@@ -441,7 +441,6 @@ export function KanbanIssueDialog({
     <>
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
         <DialogContent
-          data-image-preview-surface
           showCloseButton={false}
           onPaste={handlePaste}
           onDragOver={(e) => {
@@ -1048,6 +1047,18 @@ export function KanbanIssueDialog({
               ) : null}
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={dialog !== null && previewSrc !== null} onOpenChange={(open) => { if (!open) setPreviewSrc(null) }}>
+        <DialogContent
+          data-image-preview-surface
+          data-kanban-image-preview-dialog
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="h-[calc(100vh-5rem)] w-[calc(100vw-3rem)] max-w-none gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
+        >
+          <DialogTitle className="sr-only">{t('composer.imagePreview')}</DialogTitle>
           <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} />
         </DialogContent>
       </Dialog>
