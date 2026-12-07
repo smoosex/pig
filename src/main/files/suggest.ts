@@ -13,17 +13,34 @@ import type { FileSuggestion } from '../../shared/api'
  */
 const SUGGESTION_LIMIT = 20
 const LIST_TTL_MS = 10_000
+const MAX_CACHED_ROOTS = 16
+
+interface Candidate {
+  path: string
+  lower: string
+  nameLower: string
+  depth: number
+  isDirectory: boolean
+}
 
 const lists = new Map<string, { at: number; files: string[] }>()
+const candidateCache = new WeakMap<readonly string[], Candidate[]>()
 
 async function listFiles(root: string): Promise<string[] | null> {
+  const now = Date.now()
   const cached = lists.get(root)
-  if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached.files
+  if (cached && now - cached.at < LIST_TTL_MS) return cached.files
   try {
     // Locale C: isNotARepoError reads the English stderr, which a translated git would not print.
     const files = (await runGit(root, ['ls-files', '-c', '-o', '--exclude-standard', '-z'], { locale: 'C' }))
       .split('\0')
       .filter((line) => line.length > 0)
+    if (lists.size >= MAX_CACHED_ROOTS && !lists.has(root)) {
+      for (const [key, entry] of lists) {
+        if (now - entry.at >= LIST_TTL_MS) lists.delete(key)
+      }
+      if (lists.size >= MAX_CACHED_ROOTS) lists.delete(lists.keys().next().value!)
+    }
     lists.set(root, { at: Date.now(), files })
     return files
   } catch (error) {
@@ -36,21 +53,22 @@ async function listFiles(root: string): Promise<string[] | null> {
 }
 
 function subsequence(haystack: string, needle: string): boolean {
+  const len = needle.length
+  if (len === 0) return true
+  if (haystack.length < len) return false
   let next = 0
-  for (const char of haystack) {
-    if (char === needle[next]) {
+  for (let i = 0; i < haystack.length; i++) {
+    if (haystack.charCodeAt(i) === needle.charCodeAt(next)) {
       next += 1
-      if (next === needle.length) return true
+      if (next === len) return true
     }
   }
-  return needle.length === 0
+  return false
 }
 
-function scoreEntry(path: string, isDirectory: boolean, query: string): number {
-  if (!query) return 1
-  const q = query.toLowerCase()
-  const name = baseName(path).toLowerCase()
-  const full = path.toLowerCase()
+function scoreCandidate(candidate: Candidate, q: string): number {
+  if (!q) return 1
+  const { nameLower: name, lower: full, isDirectory } = candidate
   let score = 0
   if (name === q) score = 100
   else if (name.startsWith(q)) score = 80
@@ -62,8 +80,30 @@ function scoreEntry(path: string, isDirectory: boolean, query: string): number {
   return score
 }
 
-function depth(path: string): number {
-  return path.split('/').filter(Boolean).length
+function buildCandidates(files: readonly string[]): Candidate[] {
+  const cached = candidateCache.get(files)
+  if (cached) return cached
+  const seen = new Map<string, boolean>()
+  for (const file of files) {
+    seen.set(file, false)
+    let slash = file.indexOf('/')
+    while (slash !== -1) {
+      seen.set(file.slice(0, slash + 1), true)
+      slash = file.indexOf('/', slash + 1)
+    }
+  }
+  const result: Candidate[] = []
+  for (const [path, isDirectory] of seen) {
+    const lower = path.toLowerCase()
+    const nameLower = baseName(lower)
+    let pathDepth = 0
+    for (let i = 0; i < path.length; i++) {
+      if (path.charCodeAt(i) !== 47 && (i === 0 || path.charCodeAt(i - 1) === 47)) pathDepth += 1
+    }
+    result.push({ path, lower, nameLower, depth: pathDepth, isDirectory })
+  }
+  candidateCache.set(files, result)
+  return result
 }
 
 /** Outside a repo there is no file list to score, so `@` lists one level by prefix — descending as
@@ -90,35 +130,68 @@ async function suggestTopLevel(root: string, query: string): Promise<FileSuggest
     }))
 }
 
+interface RankedCandidate {
+  candidate: Candidate
+  score: number
+}
+
+function compareRanked(a: RankedCandidate, b: RankedCandidate): number {
+  return (
+    b.score - a.score ||
+    a.candidate.depth - b.candidate.depth ||
+    a.candidate.path.length - b.candidate.path.length ||
+    a.candidate.path.localeCompare(b.candidate.path)
+  )
+}
+
 /** The file list ranked for one query: pure, so the order is unit-testable without git. */
 export function rankCandidates(files: string[], query: string): FileSuggestion[] {
   const normalized = query.replace(/\\/g, '/')
-  const candidates = new Map<string, boolean>()
-  for (const file of files) {
-    candidates.set(file, false)
-    let slash = file.indexOf('/')
-    while (slash !== -1) {
-      candidates.set(file.slice(0, slash + 1), true)
-      slash = file.indexOf('/', slash + 1)
-    }
-  }
+  const candidates = buildCandidates(files)
 
   const slash = normalized.lastIndexOf('/')
   const base = slash === -1 ? '' : normalized.slice(0, slash + 1)
-  const rest = slash === -1 ? normalized : normalized.slice(slash + 1)
+  const rest = (slash === -1 ? normalized : normalized.slice(slash + 1)).toLowerCase()
 
-  return [...candidates]
-    .filter(([path]) => (base ? path.startsWith(base) && path !== base : true))
-    .map(([path, isDirectory]) => ({ path, isDirectory, score: scoreEntry(path, isDirectory, rest) }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) =>
-      b.score - a.score ||
-      depth(a.path) - depth(b.path) ||
-      a.path.length - b.path.length ||
-      a.path.localeCompare(b.path)
-    )
-    .slice(0, SUGGESTION_LIMIT)
-    .map(({ path, isDirectory }) => ({ path, isDirectory }))
+  const top: RankedCandidate[] = []
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i]!
+    if (base && (!candidate.path.startsWith(base) || candidate.path.length === base.length)) continue
+    const score = scoreCandidate(candidate, rest)
+    if (score <= 0) continue
+
+    if (top.length === SUGGESTION_LIMIT) {
+      const worst = top[SUGGESTION_LIMIT - 1]!
+      if (score < worst.score) continue
+      if (score === worst.score) {
+        if (candidate.depth > worst.candidate.depth) continue
+        if (candidate.depth === worst.candidate.depth) {
+          if (candidate.path.length > worst.candidate.path.length) continue
+          if (
+            candidate.path.length === worst.candidate.path.length &&
+            candidate.path.localeCompare(worst.candidate.path) >= 0
+          ) {
+            continue
+          }
+        }
+      }
+    }
+
+    const item: RankedCandidate = { candidate, score }
+    let lo = 0
+    let hi = top.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (compareRanked(item, top[mid]!) < 0) hi = mid
+      else lo = mid + 1
+    }
+    if (lo < SUGGESTION_LIMIT) {
+      if (top.length === SUGGESTION_LIMIT) top.pop()
+      top.splice(lo, 0, item)
+    }
+  }
+
+  return top.map(({ candidate }) => ({ path: candidate.path, isDirectory: candidate.isDirectory }))
 }
 
 export async function suggestFiles(root: string, query: string): Promise<FileSuggestion[]> {

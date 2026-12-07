@@ -1,4 +1,5 @@
 import { execGit } from './exec'
+import { gitProcessLanes } from './limit'
 
 const MAX_BUFFER = 32 * 1024 * 1024
 
@@ -9,11 +10,13 @@ const MAX_BUFFER = 32 * 1024 * 1024
  * and the review panel watches the worktree, so that write would retrigger the scan that caused it.
  */
 export function runGit(cwd: string, args: string[], options: { locale?: 'C' } = {}): Promise<string> {
-  return execGit(cwd, args, {
-    optionalLocks: false,
-    quotePath: false,
-    literalPathspecs: true,
-    maxBuffer: MAX_BUFFER,
-    locale: options.locale
-  })
+  return gitProcessLanes.run(() =>
+    execGit(cwd, args, {
+      optionalLocks: false,
+      quotePath: false,
+      literalPathspecs: true,
+      maxBuffer: MAX_BUFFER,
+      locale: options.locale
+    })
+  )
 }

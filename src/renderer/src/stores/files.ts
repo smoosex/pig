@@ -144,6 +144,8 @@ export function rememberMarkdownPreviewScroll(key: string, previewScrollTop: num
 interface FilesStore {
   /** Directory listings per worktree, then per worktree-relative path. */
   trees: Record<string, Record<string, DirectoryState>>
+  /** Monotonic invalidation counter per worktree so active file filters refresh once per mutation/notify. */
+  searchRevisions: Record<string, number>
   /** Which directories the reader has opened; a worktree starts with nothing open. */
   expanded: Record<string, Record<string, boolean>>
   documents: Record<string, FileDocument>
@@ -238,8 +240,19 @@ function refusal(document: FileDocument, preview: FilePreview, bytes: number | n
   }
 }
 
+function sameDirectoryEntries(left: readonly FileTreeEntry[] | undefined, right: readonly FileTreeEntry[]): boolean {
+  if (!left || left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!
+    const b = right[i]!
+    if (a.name !== b.name || a.path !== b.path || a.kind !== b.kind || a.ignored !== b.ignored) return false
+  }
+  return true
+}
+
 export const useFilesStore = create<FilesStore>((set, get) => ({
   trees: {},
+  searchRevisions: {},
   expanded: {},
   documents: {},
   sourceViews: {},
@@ -264,17 +277,26 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
       (error: unknown) => failureMessage(error)
     )
     if (reads.get(key) !== claimId) return
-    set((state) => ({
-      trees: {
-        ...state.trees,
-        [cwd]: {
-          ...state.trees[cwd],
-          [path]: listing
-            ? { status: 'ready', entries: listing.entries }
-            : { status: 'error', error: failure ?? undefined }
-        }
+    set((state) => {
+      const previous = state.trees[cwd]?.[path]
+      if (listing && previous?.status === 'ready' && sameDirectoryEntries(previous.entries, listing.entries)) {
+        return state
       }
-    }))
+      return {
+        trees: {
+          ...state.trees,
+          [cwd]: {
+            ...state.trees[cwd],
+            [path]: listing
+              ? { status: 'ready', entries: listing.entries }
+              : { status: 'error', error: failure ?? undefined }
+          }
+        },
+        ...(listing
+          ? { searchRevisions: { ...state.searchRevisions, [cwd]: (state.searchRevisions[cwd] ?? 0) + 1 } }
+          : {})
+      }
+    })
   },
 
   toggleDirectory: (cwd, path) => {
@@ -586,10 +608,13 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
       }
       const clearReveal = state.reveal?.cwd === cwd
       const clearNaming = state.naming?.cwd === cwd
-      if (!hasTree && !hasExpanded && !hasDocs && !hasSources && !clearReveal && !clearNaming) return state
+      const hasRevision = cwd in state.searchRevisions
+      if (!hasTree && !hasExpanded && !hasDocs && !hasSources && !clearReveal && !clearNaming && !hasRevision) return state
 
       const trees = { ...state.trees }
       delete trees[cwd]
+      const searchRevisions = { ...state.searchRevisions }
+      delete searchRevisions[cwd]
       const expanded = { ...state.expanded }
       delete expanded[cwd]
       const documents: Record<string, FileDocument> = {}
@@ -602,6 +627,7 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
       }
       return {
         trees,
+        searchRevisions,
         expanded,
         documents,
         sourceViews,
@@ -612,6 +638,9 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
   },
 
   refreshWorktree: (cwd) => {
+    set((state) => ({
+      searchRevisions: { ...state.searchRevisions, [cwd]: (state.searchRevisions[cwd] ?? 0) + 1 }
+    }))
     const state = get()
     for (const path of Object.keys(state.trees[cwd] ?? {})) {
       if (path === '' || state.expanded[cwd]?.[path]) void get().loadDirectory(cwd, path)

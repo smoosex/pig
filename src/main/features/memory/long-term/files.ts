@@ -118,7 +118,12 @@ export class MemoryFiles {
         if (item.isSymbolicLink()) throw new MemoryFileError('INVALID_FILE', 'Memory symbolic links are not allowed')
         if (item.isDirectory()) walk(join(directory, item.name), path + '/', depth + 1)
         else if (item.isFile() && item.name.endsWith('.md')) {
-          const info = lstatSync(this.target(path))
+          // `this.target('MEMORY.md')` and `walk()` already verified every ancestor directory is non-symlink.
+          safeParts(path)
+          const info = lstatSync(join(directory, item.name))
+          if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) {
+            throw new MemoryFileError('INVALID_FILE', 'Memory must be an unlinked regular file')
+          }
           if (info.size > MAX_MEMORY_BYTES) throw new MemoryFileError('CONTENT_LIMIT', 'Oversized memory file')
           files.push({ path, bytes: info.size })
           if (files.length > MAX_FILES) throw new MemoryLimitError('MEMORY_FILE_LIMIT', 'Memory file limit exceeded')

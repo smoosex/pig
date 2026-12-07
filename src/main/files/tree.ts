@@ -5,6 +5,7 @@
  * out of the worktree is refused rather than listed.
  */
 import { opendir, readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { DirectoryListing, FileTreeEntry } from '../../shared/api'
 import { compareFileNames } from '../../shared/file-order'
 import { GitExecError, isNotARepoError } from '../git/exec'
@@ -25,12 +26,15 @@ interface DirectoryScanOptions {
   assumeIgnored?: boolean
   /** Ancestor was already confirmed outside any Git repository; skip git unless this directory has its own `.git`. */
   outsideRepo?: boolean
+  /** Verified canonical root path when descending through non-symlink directories already discovered by search. */
+  trustedRoot?: string
 }
 
 interface DirectoryScan extends DirectoryListing {
   scanned: number
   truncated: boolean
   outsideRepo: boolean
+  canonicalRoot: string
 }
 
 export function readDirectory(cwd: string, path: string): Promise<DirectoryListing>
@@ -38,12 +42,20 @@ export function readDirectory(cwd: string, path: string, options: DirectoryScanO
 export async function readDirectory(cwd: string, path: string, options?: DirectoryScanOptions): Promise<DirectoryListing | DirectoryScan> {
   const signal = options?.signal
   signal?.throwIfAborted()
-  const rootExists = await stat(cwd).then((s) => s.isDirectory()).catch(() => false)
-  if (!rootExists) {
-    throw Object.assign(new Error(t('error.projectMissing')), { code: 'ENOENT' })
+  let target: { absolute: string; relative: string } | null
+  let canonicalRoot: string
+  if (options?.trustedRoot && path) {
+    canonicalRoot = options.trustedRoot
+    target = { absolute: join(canonicalRoot, path), relative: path }
+  } else {
+    const rootExists = await stat(cwd).then((s) => s.isDirectory()).catch(() => false)
+    if (!rootExists) {
+      throw Object.assign(new Error(t('error.projectMissing')), { code: 'ENOENT' })
+    }
+    target = await resolveWorktreePath(cwd, path, 'directory')
+    if (!target) throw new Error(t('error.directoryOutsideWorkspace'))
+    canonicalRoot = path ? cwd : target.absolute
   }
-  const target = await resolveWorktreePath(cwd, path, 'directory')
-  if (!target) throw new Error(t('error.directoryOutsideWorkspace'))
   signal?.throwIfAborted()
   // Search reads a bounded prefix, including hidden and non-file entries in its budget. Normal tree
   // expansion still lists the complete level. Breaking or cancelling closes the directory iterator.
@@ -90,7 +102,7 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
   const leaves = entries.filter((entry) => entry.kind !== 'directory').sort(byName)
   return {
     path: target.relative,
-    ...(options ? { scanned, truncated, outsideRepo } : {}),
+    ...(options ? { scanned, truncated, outsideRepo, canonicalRoot } : {}),
     entries: [...folders, ...leaves].map((entry) => ({
       ...entry,
       ignored: assumeIgnored || ignored.has(entry.name)

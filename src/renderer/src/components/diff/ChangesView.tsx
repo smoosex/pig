@@ -262,9 +262,35 @@ export function ChangesView({ cwd }: { cwd: string }) {
         return
       }
       const middle = region.getBoundingClientRect().top + region.clientHeight / 2
-      let current = order[0]
+      // Cards sit in vertical order inside the scroll container; binary-search the crossing instead of
+      // calling getBoundingClientRect() on every card in thousand-file diffs.
+      let lo = 0
+      let hi = order.length - 1
+      let candidateIdx = 0
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        const element = document.getElementById(sectionId(order[mid]!))
+        if (!element) {
+          lo = mid + 1
+          continue
+        }
+        const rect = element.getBoundingClientRect()
+        if (rect.top <= middle && rect.bottom >= middle) {
+          setVisiblePath(cwd, order[mid]!)
+          return
+        }
+        if (rect.top < middle) {
+          candidateIdx = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+      let current = order[candidateIdx]!
       let closest = Number.POSITIVE_INFINITY
-      for (const path of order) {
+      for (const idx of [candidateIdx - 1, candidateIdx, candidateIdx + 1]) {
+        if (idx < 0 || idx >= order.length) continue
+        const path = order[idx]!
         const element = document.getElementById(sectionId(path))
         if (!element) continue
         const rect = element.getBoundingClientRect()
@@ -302,8 +328,18 @@ export function ChangesView({ cwd }: { cwd: string }) {
     region.addEventListener('pointerdown', takenOver)
     region.addEventListener('touchstart', takenOver, { passive: true })
     window.addEventListener('resize', schedule)
+    const contentEl = region.firstElementChild
+    const observer =
+      contentEl && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            alignReveal()
+            schedule()
+          })
+        : null
+    if (contentEl && observer) observer.observe(contentEl)
     return () => {
       if (frame) cancelAnimationFrame(frame)
+      observer?.disconnect()
       region.removeEventListener('scroll', onScroll)
       region.removeEventListener('wheel', takenOver)
       region.removeEventListener('pointerdown', takenOver)
@@ -312,13 +348,12 @@ export function ChangesView({ cwd }: { cwd: string }) {
     }
   }, [ready, cwd, scopeKey, sections, setVisiblePath])
 
-  // A fold, a lazily mounted diff body and a font landing all move the cards after the commit that
-  // caused them, so a pending reveal is re-aligned and the marked card re-measured on every render —
-  // synchronously, because a background window gets no frames.
+  // A fold or target change moves the cards after commit; re-align synchronously so background windows
+  // without animation frames still land accurately, while ResizeObserver catches lazy bodies and fonts.
   useEffect(() => {
     alignReveal()
     measureNow.current()
-  })
+  }, [ready, cwd, scopeKey, sections, expanded, focus])
 
   const anyExpanded = sections.some((section) => expanded[section.entry.path] === true)
 

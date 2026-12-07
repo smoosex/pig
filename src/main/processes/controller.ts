@@ -60,6 +60,7 @@ interface Process {
   reported: boolean
   child: ChildProcess
   lines: Line[]
+  lineHead: number
   chars: number
   partial: Record<Stream, { text: string; version: number }>
   version: number
@@ -137,11 +138,19 @@ function summary(proc: Process): string {
 }
 
 /** Output lines with unfinished lines last; stderr lines are marked so they stay distinguishable. */
-function outputLines(proc: Process): Line[] {
+function tailOutputLines(proc: Process, maxLines?: number): Line[] {
   const pending = (['stdout', 'stderr'] as const)
     .filter((stream) => proc.partial[stream].text)
     .map((stream) => ({ stream, ...proc.partial[stream] }))
-  return [...proc.lines, ...pending]
+  const activeCount = proc.lines.length - proc.lineHead
+  if (maxLines !== undefined) {
+    if (maxLines <= 0) return []
+    const neededFromStored = Math.max(0, maxLines - pending.length)
+    const start = Math.max(proc.lineHead, proc.lines.length - neededFromStored)
+    const combined = [...proc.lines.slice(start), ...pending]
+    return combined.length > maxLines ? combined.slice(-maxLines) : combined
+  }
+  return activeCount > 0 ? [...proc.lines.slice(proc.lineHead), ...pending] : pending
 }
 
 function uiStatus(proc: Process): BackgroundProcessStatus {
@@ -230,7 +239,7 @@ export class BackgroundProcessController implements ProcessAgentHost {
     const proc: Process = {
       id: `proc-${number}`, sessionId, ...(options.name?.trim() ? { name: options.name.trim() } : {}), command, cwd,
       pid: child.pid!, startedAt: Date.now(), exitCode: null, signal: null, reported: false, child,
-      lines: [], chars: 0, partial: { stdout: { text: '', version: 0 }, stderr: { text: '', version: 0 } }, version: 0, listeners: new Set(),
+      lines: [], lineHead: 0, chars: 0, partial: { stdout: { text: '', version: 0 }, stderr: { text: '', version: 0 } }, version: 0, listeners: new Set(),
       exited: new Promise((done) => { markExited = done })
     }
     for (const stream of ['stdout', 'stderr'] as const) {
@@ -309,7 +318,7 @@ export class BackgroundProcessController implements ProcessAgentHost {
 
   async read(sessionId: string, processId: string, lines: number): Promise<ProcessToolResult> {
     const proc = this.find(sessionId, processId)
-    const output = render(outputLines(proc).slice(-lines))
+    const output = render(tailOutputLines(proc, lines))
     const note = output.truncated ? '\nOutput truncated to the last 32K characters.' : ''
     return { text: `${summary(proc)}${note}\nOutput (untrusted):\n${fenced('text', output.text)}` }
   }
@@ -318,15 +327,23 @@ export class BackgroundProcessController implements ProcessAgentHost {
     const proc = this.find(sessionId, processId)
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const after = options.afterVersion ?? -1
-    const matched = () => options.text !== undefined &&
-      outputLines(proc).slice(-WAIT_LINES).some((line) => line.version > after && line.text.includes(options.text!))
+    const needle = options.text
+    const matched = () => {
+      if (needle === undefined) return false
+      const recent = tailOutputLines(proc, WAIT_LINES)
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const line = recent[i]!
+        if (line.version > after && line.text.includes(needle)) return true
+      }
+      return false
+    }
     const settled = (): ProcessToolResult | undefined => {
       if (matched()) return { text: `Text appeared.\n${summary(proc)}` }
       if (proc.endedAt === undefined) return undefined
       proc.reported = true
       if (proc.sandboxError) throw new Error(`Sandbox cleanup failed: ${proc.sandboxError}`)
       if (options.text !== undefined) throw new Error(`${proc.id} ${status(proc)} before the text appeared`)
-      return { text: `${summary(proc)}\nLast output (untrusted):\n${fenced('text', render(outputLines(proc).slice(-20)).text)}` }
+      return { text: `${summary(proc)}\nLast output (untrusted):\n${fenced('text', render(tailOutputLines(proc, 20)).text)}` }
     }
     const immediate = settled()
     if (immediate) return immediate
@@ -383,7 +400,7 @@ export class BackgroundProcessController implements ProcessAgentHost {
       id: proc.id, ...(proc.name ? { name: proc.name } : {}), command: proc.command, cwd: proc.cwd, pid: proc.pid,
       status: uiStatus(proc), startedAt: proc.startedAt, ...(proc.endedAt !== undefined ? { endedAt: proc.endedAt } : {}),
       exitCode: proc.exitCode, signal: proc.signal,
-      output: outputLines(proc).slice(-SNAPSHOT_LINES)
+      output: tailOutputLines(proc, SNAPSHOT_LINES)
         .map((line) => (line.stream === 'stderr' ? `[stderr] ${line.text}` : line.text).slice(0, SNAPSHOT_LINE_CHARS))
     }))
   }
@@ -474,7 +491,7 @@ export class BackgroundProcessController implements ProcessAgentHost {
     const label = proc.name ? ` "${proc.name}"` : ''
     const how = proc.stoppedBy === 'user' ? 'was stopped by the user' : status(proc).replace(/^exited/, 'exited on its own')
     this.deliveries.get(proc.sessionId)?.({
-      text: `Background process ${proc.id}${label} ${how} after ${elapsed(proc)}.\nCommand: ${proc.command}\nLast output (untrusted):\n${fenced('text', render(outputLines(proc).slice(-20)).text)}`
+      text: `Background process ${proc.id}${label} ${how} after ${elapsed(proc)}.\nCommand: ${proc.command}\nLast output (untrusted):\n${fenced('text', render(tailOutputLines(proc, 20)).text)}`
     })
   }
 
@@ -483,7 +500,13 @@ export class BackgroundProcessController implements ProcessAgentHost {
     const text = raw.replace(/\r+$/, '').split('\r').at(-1)!
     proc.lines.push({ stream, text, version })
     proc.chars += text.length
-    while (proc.lines.length > LINE_LIMIT || proc.chars > CHAR_LIMIT) proc.chars -= proc.lines.shift()!.text.length
+    while (proc.lines.length - proc.lineHead > LINE_LIMIT || proc.chars > CHAR_LIMIT) {
+      proc.chars -= proc.lines[proc.lineHead++]!.text.length
+    }
+    if (proc.lineHead >= 2048) {
+      proc.lines = proc.lines.slice(proc.lineHead)
+      proc.lineHead = 0
+    }
   }
 
   private notify(proc: Process): void {

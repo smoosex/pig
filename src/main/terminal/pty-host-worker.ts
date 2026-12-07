@@ -126,14 +126,12 @@ function queueFile(id: string, operation: () => Promise<void>): Promise<void> {
 
 /** The newest scrollback that fits the record's size limit; the alternate screen (vim, less) is left out. */
 function encodeHistory(session: Session): string {
-  for (const scrollback of [SCROLLBACK, 2000, 500]) {
-    const text = session.serializer.serialize({ scrollback, excludeAltBuffer: true, excludeModes: true })
-    if (text.length <= TERMINAL_HISTORY_LIMIT) return text
-  }
-  // Cut at a line boundary so the record never starts inside an escape sequence.
-  const text = session.serializer.serialize({ scrollback: 0, excludeAltBuffer: true, excludeModes: true }).slice(-TERMINAL_HISTORY_LIMIT)
-  const boundary = text.indexOf('\n')
-  return boundary === -1 ? '' : text.slice(boundary + 1)
+  const full = session.serializer.serialize({ scrollback: SCROLLBACK, excludeAltBuffer: true, excludeModes: true })
+  if (full.length <= TERMINAL_HISTORY_LIMIT) return full
+  // Cut at a line boundary within a single serialization pass instead of re-serializing up to 4 times.
+  const tail = full.slice(-TERMINAL_HISTORY_LIMIT)
+  const boundary = tail.indexOf('\n')
+  return boundary === -1 ? '' : tail.slice(boundary + 1)
 }
 
 /** A final save also looks up the shell's directory, inside the file queue so a restart waits for both. */

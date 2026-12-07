@@ -57,6 +57,7 @@ interface CountEntry {
   lines: number | null
 }
 
+const MAX_CACHED_COUNT_WORKTREES = 32
 /** Counts and uncountable results share a metadata cache; contents are never retained here. */
 const countCache = new Map<string, Map<string, CountEntry>>()
 
@@ -362,8 +363,44 @@ async function baseRevision(cwd: string): Promise<string> {
   }
 }
 
-const inFlightDiffs = new Map<string, Promise<WorktreeDiff>>()
-const inFlightPatches = new Map<string, Promise<WorktreePatch>>()
+interface InFlightSlot<T> {
+  startedAt: number
+  current: Promise<T>
+  next?: Promise<T>
+}
+
+const COALESCE_BURST_MS = 25
+const inFlightDiffs = new Map<string, InFlightSlot<WorktreeDiff>>()
+const inFlightPatches = new Map<string, InFlightSlot<WorktreePatch>>()
+
+function runCoalesced<T>(map: Map<string, InFlightSlot<T>>, key: string, execute: () => Promise<T>): Promise<T> {
+  const existing = map.get(key)
+  const now = Date.now()
+  if (existing) {
+    // Callers from the same broadcast burst share the active run; a later arrival after the scan
+    // already started queues one follow-up pass so mutations landing mid-scan are never dropped.
+    if (now - existing.startedAt < COALESCE_BURST_MS) return existing.current
+    existing.next ??= existing.current.then(
+      () => runCoalescedFresh(map, key, execute),
+      () => runCoalescedFresh(map, key, execute)
+    )
+    return existing.next
+  }
+  return runCoalescedFresh(map, key, execute)
+}
+
+function runCoalescedFresh<T>(map: Map<string, InFlightSlot<T>>, key: string, execute: () => Promise<T>): Promise<T> {
+  const slot: InFlightSlot<T> = {
+    startedAt: Date.now(),
+    current: Promise.resolve() as unknown as Promise<T>
+  }
+  const promise = execute().finally(() => {
+    if (map.get(key) === slot && !slot.next) map.delete(key)
+  })
+  slot.current = promise
+  map.set(key, slot)
+  return promise
+}
 
 /**
  * Adds and deletions are per scope and are not additive across staged and worktree changes, so the
@@ -371,13 +408,10 @@ const inFlightPatches = new Map<string, Promise<WorktreePatch>>()
  * Concurrent refreshes for the same worktree share a single in-flight git pass.
  */
 export function readWorktreeDiff(cwd: string): Promise<WorktreeDiff> {
-  const existing = inFlightDiffs.get(cwd)
-  if (existing) return existing
-  const promise = readWorktreeDiffOnce(cwd).finally(() => {
-    if (inFlightDiffs.get(cwd) === promise) inFlightDiffs.delete(cwd)
-  })
-  inFlightDiffs.set(cwd, promise)
-  return promise
+  if (countCache.size > MAX_CACHED_COUNT_WORKTREES && !countCache.has(cwd)) {
+    countCache.delete(countCache.keys().next().value!)
+  }
+  return runCoalesced(inFlightDiffs, cwd, () => readWorktreeDiffOnce(cwd))
 }
 
 async function readWorktreeDiffOnce(cwd: string): Promise<WorktreeDiff> {
@@ -450,13 +484,7 @@ async function readWorktreeDiffOnce(cwd: string): Promise<WorktreeDiff> {
  */
 export function readWorktreePatch(cwd: string, scope: DiffScope): Promise<WorktreePatch> {
   const key = `${cwd}\0${scope}`
-  const existing = inFlightPatches.get(key)
-  if (existing) return existing
-  const promise = readWorktreePatchOnce(cwd, scope).finally(() => {
-    if (inFlightPatches.get(key) === promise) inFlightPatches.delete(key)
-  })
-  inFlightPatches.set(key, promise)
-  return promise
+  return runCoalesced(inFlightPatches, key, () => readWorktreePatchOnce(cwd, scope))
 }
 
 async function readWorktreePatchOnce(cwd: string, scope: DiffScope): Promise<WorktreePatch> {

@@ -39,3 +39,5 @@ export const readLanes = createLimiter(4)
 export const countLanes = createLimiter(4)
 /** Background line counting never queues in front of list validation or foreground reads. */
 export const backgroundCountLanes = createLimiter(4)
+/** Bounds concurrent read-only git child processes and their 32 MiB stdout buffers across worktrees. */
+export const gitProcessLanes = createLimiter(12)

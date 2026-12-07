@@ -3,13 +3,12 @@ import { useEffect, useState } from 'react'
 import type { FileSearchResult } from '../../../../shared/api'
 import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
-import type { DirectoryState } from '../../stores/files'
 
-export function useFileFilter(cwd: string, query: string, hideIgnored: boolean, directories: Record<string, DirectoryState> | undefined) {
+export function useFileFilter(cwd: string, query: string, hideIgnored: boolean, revision = 0) {
   const needle = query.trim()
   const key = JSON.stringify([cwd, needle, hideIgnored])
   const [state, setState] = useState<{ key: string; result?: FileSearchResult; error?: string }>()
-  // Notifications and local mutations both refresh directory snapshots; reuse that invalidation.
+  // Notifications and local mutations bump `revision` once; reuse that invalidation without resetting per folder.
   useEffect(() => {
     if (!needle) return
     let active = true, sent = false
@@ -25,7 +24,7 @@ export function useFileFilter(cwd: string, query: string, hideIgnored: boolean, 
       clearTimeout(timer)
       if (sent) void api.cancelFileSearch().catch(error => console.error('Unable to cancel file search', error))
     }
-  }, [cwd, needle, hideIgnored, key, directories])
+  }, [cwd, needle, hideIgnored, key, revision])
   const current = state?.key === key ? state : undefined
   return { entries: current?.result?.entries ?? [], truncated: current?.result?.truncated ?? false,
     loading: !!needle && !current?.result && !current?.error, error: current?.error }
