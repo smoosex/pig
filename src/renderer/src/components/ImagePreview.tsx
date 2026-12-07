@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Minus, Plus, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, Minus, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { SESSION_IMAGE_SCHEME } from '../../../shared/session-images'
 import { WORKTREE_FILE_SCHEME } from '../../../shared/worktree-files'
@@ -159,10 +159,14 @@ const PILL_SURFACE_CLASS =
 
 function ImagePreviewSurface({
   src,
+  images,
+  initialIndex = 0,
   standalone,
   onClose
 }: {
   src: string
+  images?: readonly string[]
+  initialIndex?: number
   standalone: boolean
   onClose: () => void
 }) {
@@ -172,11 +176,27 @@ function ImagePreviewSurface({
   const imgRef = useRef<HTMLImageElement>(null)
   const minimapRef = useRef<HTMLDivElement>(null)
 
+  const gallery = useMemo(() => (images && images.length > 0 ? images : [src]), [images, src])
+  const clampIndex = useCallback(
+    (value: number) => Math.max(0, Math.min(gallery.length - 1, value)),
+    [gallery.length]
+  )
+  const [activeIndex, setActiveIndex] = useState(() => clampIndex(initialIndex))
+
+  useEffect(() => {
+    setActiveIndex(clampIndex(initialIndex))
+  }, [initialIndex, src, clampIndex])
+
+  const activeSrc = gallery[activeIndex] ?? src
+  const hasGallery = gallery.length > 1
+  const canPrev = hasGallery && activeIndex > 0
+  const canNext = hasGallery && activeIndex < gallery.length - 1
+
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
   const [stageBox, setStageBox] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
   const [manualView, setManualView] = useState<{ scale: number; tx: number; ty: number } | null>(null)
   const [dragging, setDragging] = useState(false)
-  const [meta, setMeta] = useState<ImageMeta>(() => parseDataUrlMeta(src) ?? { format: inferExtensionFormat(src), byteSize: null })
+  const [meta, setMeta] = useState<ImageMeta>(() => parseDataUrlMeta(activeSrc) ?? { format: inferExtensionFormat(activeSrc), byteSize: null })
   const [copied, setCopied] = useState(false)
 
   const dragRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null)
@@ -191,15 +211,15 @@ function ImagePreviewSurface({
     dragRef.current = null
     miniDragRef.current = false
 
-    const synchronous = parseDataUrlMeta(src)
+    const synchronous = parseDataUrlMeta(activeSrc)
     if (synchronous) {
       setMeta(synchronous)
       return
     }
-    const extFormat = inferExtensionFormat(src)
+    const extFormat = inferExtensionFormat(activeSrc)
     setMeta({ format: extFormat, byteSize: null })
     const controller = new AbortController()
-    void fetch(src, { signal: controller.signal })
+    void fetch(activeSrc, { signal: controller.signal })
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
         if (!blob || controller.signal.aborted) return
@@ -210,7 +230,7 @@ function ImagePreviewSurface({
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [src])
+  }, [activeSrc])
 
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
@@ -342,7 +362,7 @@ function ImagePreviewSurface({
 
   const handleCopy = useCallback(async () => {
     try {
-      const pngBlob = await imageToPngBlob(src, imgRef.current)
+      const pngBlob = await imageToPngBlob(activeSrc, imgRef.current)
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
       setCopied(true)
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
@@ -350,7 +370,7 @@ function ImagePreviewSurface({
     } catch (error) {
       toast.error(failureMessage(error))
     }
-  }, [src])
+  }, [activeSrc])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -361,6 +381,20 @@ function ImagePreviewSurface({
         event.stopPropagation()
         onClose()
         return
+      }
+      if (hasGallery && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          event.stopPropagation()
+          setActiveIndex((prev) => Math.max(0, prev - 1))
+          return
+        }
+        if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          event.stopPropagation()
+          setActiveIndex((prev) => Math.min(gallery.length - 1, prev + 1))
+          return
+        }
       }
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -376,7 +410,7 @@ function ImagePreviewSurface({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose, handleCopy])
+  }, [onClose, handleCopy, hasGallery, gallery.length])
 
   const panFromMinimap = (clientX: number, clientY: number) => {
     const mini = minimapRef.current
@@ -414,8 +448,8 @@ function ImagePreviewSurface({
     }
   }, [canPan, hasMeasuredGeometry, natural, scale, stageBox, tx, ty])
 
-  const hasMetaHeader = Boolean(natural || meta.format || meta.byteSize !== null)
-  const corsMode = isPigImageScheme(src) ? 'anonymous' : undefined
+  const hasMetaHeader = Boolean(hasGallery || natural || meta.format || meta.byteSize !== null)
+  const corsMode = isPigImageScheme(activeSrc) ? 'anonymous' : undefined
 
   return (
     <TooltipProvider>
@@ -435,6 +469,11 @@ function ImagePreviewSurface({
           data-image-preview-meta
           className="pointer-events-none absolute top-3.5 left-4 z-20 flex items-center gap-2.5 rounded-full bg-background/75 px-3 py-1 text-xs tabular-nums ring-1 ring-border/40 solid:bg-chat-background/85"
         >
+          {hasGallery ? (
+            <span data-image-preview-counter className="font-semibold text-foreground">
+              {activeIndex + 1} / {gallery.length}
+            </span>
+          ) : null}
           {natural ? (
             <span className="font-semibold text-foreground">
               {natural.width} × {natural.height}
@@ -499,6 +538,43 @@ function ImagePreviewSurface({
         </Tooltip>
       </div>
 
+      {hasGallery ? (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-image-preview-prev
+            disabled={!canPrev}
+            aria-label={t('common.previousImage')}
+            title={t('common.previousImage')}
+            onClick={() => setActiveIndex((prev) => Math.max(0, prev - 1))}
+            className={cn(
+              'absolute top-1/2 left-3.5 z-20 size-8.5 -translate-y-1/2 rounded-full text-foreground/85 hover:bg-accent hover:text-foreground disabled:opacity-35',
+              PILL_SURFACE_CLASS
+            )}
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-image-preview-next
+            disabled={!canNext}
+            aria-label={t('common.nextImage')}
+            title={t('common.nextImage')}
+            onClick={() => setActiveIndex((prev) => Math.min(gallery.length - 1, prev + 1))}
+            className={cn(
+              'absolute top-1/2 right-3.5 z-20 size-8.5 -translate-y-1/2 rounded-full text-foreground/85 hover:bg-accent hover:text-foreground disabled:opacity-35',
+              PILL_SURFACE_CLASS
+            )}
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+        </>
+      ) : null}
+
       {/* Main interactive pan & zoom stage */}
       <div
         ref={stageRef}
@@ -542,7 +618,7 @@ function ImagePreviewSurface({
         <img
           ref={imgRef}
           data-image-preview-img
-          src={src}
+          src={activeSrc}
           crossOrigin={corsMode}
           alt=""
           draggable={false}
@@ -653,7 +729,7 @@ function ImagePreviewSurface({
           }}
         >
           <img
-            src={src}
+            src={activeSrc}
             crossOrigin={corsMode}
             alt=""
             draggable={false}
@@ -676,7 +752,17 @@ function ImagePreviewSurface({
   )
 }
 
-export function ImagePreview({ src, onClose }: { src: string | null; onClose: () => void }) {
+export function ImagePreview({
+  src,
+  images,
+  initialIndex = 0,
+  onClose
+}: {
+  src: string | null
+  images?: readonly string[]
+  initialIndex?: number
+  onClose: () => void
+}) {
   const anchorRef = useRef<HTMLSpanElement>(null)
   const [target, setTarget] = useState<{ el: HTMLElement; standalone: boolean } | null>(null)
 
@@ -698,7 +784,18 @@ export function ImagePreview({ src, onClose }: { src: string | null; onClose: ()
   return (
     <>
       <span ref={anchorRef} className="hidden" aria-hidden="true" />
-      {target ? createPortal(<ImagePreviewSurface src={src} standalone={target.standalone} onClose={onClose} />, target.el) : null}
+      {target
+        ? createPortal(
+            <ImagePreviewSurface
+              src={src}
+              images={images}
+              initialIndex={initialIndex}
+              standalone={target.standalone}
+              onClose={onClose}
+            />,
+            target.el
+          )
+        : null}
     </>
   )
 }

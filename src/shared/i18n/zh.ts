@@ -208,6 +208,8 @@ export const zh = {
     zoomIn: '放大',
     zoomOut: '缩小',
     zoomFit: '适合',
+    previousImage: '上一张',
+    nextImage: '下一张',
     close: '关闭',
     image: '图片',
     file: '文件',

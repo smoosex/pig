@@ -62,6 +62,7 @@ import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { FileMentionChip, FileMentionContext, FileMentionProvider } from '../FileMentionChip'
 import { ImagePreview } from '../ImagePreview'
+import { UserMessageImages } from '../UserMessageImages'
 import { IssueMentionChip, renderTextWithIssueChips } from '../IssueMentionNode'
 import { MarkdownText } from '../MarkdownText'
 import { PastedTextChip } from '../PastedTextChip'
@@ -1815,7 +1816,7 @@ function BotUserRow({
   onJumpToMessage: (targetId: string) => void
 }) {
   const t = useT()
-  const [preview, setPreview] = useState<string | null>(null)
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [reactionOpen, setReactionOpen] = useState(false)
   const [reactionPillSize, setReactionPillSize] = useState<{ width: number; height: number } | null>(null)
   const hasReactions = Boolean(item.reactions?.length)
@@ -1871,7 +1872,12 @@ function BotUserRow({
       />
     ) : null
   const userBubbleContent = hasTextBubble ? (
-    <BubbleContent className="pointer-events-auto relative flex w-full max-w-full flex-col gap-1.5 border-0 px-3.5 py-2.5">
+    <BubbleContent
+      className={cn(
+        'pointer-events-auto relative flex w-full max-w-full flex-col gap-1.5 border-0 px-3.5 py-2.5',
+        images.length > 0 ? 'rounded-t-lg rounded-b-2xl' : 'rounded-2xl'
+      )}
+    >
       {item.replyTo ? (
         <button
           type="button"
@@ -1967,6 +1973,9 @@ function BotUserRow({
     </BubbleContent>
   ) : null
 
+  const imageSrcs = useMemo(() => images.map((img) => img.src), [images])
+  const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
+
   return (
     <MessageScrollerItem
       ref={rowRef}
@@ -1982,32 +1991,24 @@ function BotUserRow({
       <Message align="end" className="group/user-message">
         <MessageContent className="w-fit max-w-9/10 gap-1.5">
           {images.length > 0 ? (
-            <Bubble
-              variant="ghost"
-              align="end"
-              className={cn('w-fit', !hasTextBubble && hasReactions && 'mb-3.5 min-w-18')}
-            >
-              <div className="flex flex-wrap justify-end gap-1.5">
-                {images.map(({ key, src }) => (
-                  <Button
-                    key={key}
-                    type="button"
-                    variant="ghost"
-                    className="block h-auto rounded-md p-0 hover:bg-transparent"
-                    aria-label={t('composer.previewImage')}
-                    onClick={() => setPreview(src)}
-                  >
-                    <img
-                      src={src}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      className="h-10 max-w-16 cursor-pointer rounded-md object-cover"
-                    />
-                  </Button>
-                ))}
-              </div>
-              {!hasTextBubble ? (
+            hasTextBubble ? (
+              <UserMessageImages
+                images={images}
+                attachedToText
+                onSelect={setPreviewIndex}
+                className="self-end"
+              />
+            ) : (
+              <Bubble
+                variant="ghost"
+                align="end"
+                className={cn('w-fit max-w-full', hasReactions && 'mb-3.5 min-w-18')}
+              >
+                <UserMessageImages
+                  images={images}
+                  attachedToText={false}
+                  onSelect={setPreviewIndex}
+                />
                 <BotBubbleReactions
                   messageId={item.id}
                   tone="user"
@@ -2015,8 +2016,8 @@ function BotUserRow({
                   onToggleReaction={onToggleReaction}
                   onOpenPicker={() => setReactionOpen(true)}
                 />
-              ) : null}
-            </Bubble>
+              </Bubble>
+            )
           ) : null}
           {hasTextBubble ? (
             <Bubble
@@ -2025,7 +2026,8 @@ function BotUserRow({
               data-bot-quotable
               className={cn(
                 userBubbleSurface,
-                '**:data-[slot=bubble-content]:rounded-2xl **:data-[slot=bubble-content]:bg-glass-popover-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble solid:**:data-[slot=bubble-content]:bg-user-message-background solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-user-message-foreground solid:**:data-[slot=bubble-content]:shadow-none',
+                images.length > 0 && 'w-full',
+                '**:data-[slot=bubble-content]:bg-glass-popover-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble solid:**:data-[slot=bubble-content]:bg-user-message-background solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-user-message-foreground solid:**:data-[slot=bubble-content]:shadow-none',
                 hasReactions && 'mb-3.5'
               )}
             >
@@ -2033,7 +2035,8 @@ function BotUserRow({
                 data-bot-bubble-anchor
                 style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
                 className={cn(
-                  'relative w-fit max-w-full min-w-0 group-data-[align=end]/bubble:self-end',
+                  'relative max-w-full min-w-0 group-data-[align=end]/bubble:self-end',
+                  images.length > 0 ? 'w-full' : 'w-fit',
                   hasReactions && 'min-w-18'
                 )}
               >
@@ -2071,7 +2074,12 @@ function BotUserRow({
             onToggleReaction={onToggleReaction}
             onReply={() => onReply(item)}
           />
-          <ImagePreview src={preview} onClose={() => setPreview(null)} />
+          <ImagePreview
+            src={previewSrc}
+            images={imageSrcs}
+            initialIndex={previewIndex ?? 0}
+            onClose={() => setPreviewIndex(null)}
+          />
         </MessageContent>
       </Message>
     </MessageScrollerItem>

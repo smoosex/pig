@@ -316,4 +316,80 @@ describe('ImagePreview in-pane viewer', () => {
       surface.remove()
     }
   })
+
+  test('UserMessageImages caps collage at 6 tiles with +N pill and ImagePreview flips across all images', async () => {
+    await ensureDom()
+    const { act, createElement: h, useState } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
+    const { UserMessageImages } = await import('../src/renderer/src/components/UserMessageImages')
+    const { ImagePreview } = await import('../src/renderer/src/components/ImagePreview')
+
+    useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
+
+    const makeImg = (n: number) => `data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==#${n}`
+    const tenImages = Array.from({ length: 10 }, (_, idx) => ({ key: idx, src: makeImg(idx) }))
+    const srcs = tenImages.map((item) => item.src)
+
+    const surface = document.createElement('div')
+    surface.setAttribute('data-image-preview-surface', '')
+    const host = document.createElement('div')
+    surface.append(host)
+    document.body.append(surface)
+    const root = createRoot(host)
+
+    function Harness() {
+      const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+      return h(
+        'div',
+        null,
+        h(UserMessageImages, {
+          images: tenImages,
+          attachedToText: true,
+          onSelect: (index: number) => setPreviewIndex(index)
+        }),
+        h(ImagePreview, {
+          src: previewIndex !== null ? srcs[previewIndex] : null,
+          images: srcs,
+          initialIndex: previewIndex ?? 0,
+          onClose: () => setPreviewIndex(null)
+        })
+      )
+    }
+
+    try {
+      await act(async () => {
+        root.render(h(Harness))
+      })
+
+      const galleryEl = host.querySelector<HTMLElement>('[data-user-images]')!
+      assert.ok(galleryEl, 'renders glass-framed user image gallery')
+      assert.ok(galleryEl.className.includes('rounded-t-2xl') && galleryEl.className.includes('rounded-b-lg'), 'links bottom corners when attached above text')
+      assert.equal(galleryEl.querySelectorAll('[data-user-image-tile]').length, 6, 'caps visible collage tiles at 6')
+      assert.equal(galleryEl.querySelector('[data-user-images-overflow]')?.textContent, '+4', 'renders +4 overflow pill on the 6th tile')
+
+      // Click the 6th tile (index 5) -> opens ImagePreview at 6 / 10, then navigate into hidden image 7 / 10 via Next button and ArrowRight.
+      await act(async () => {
+        galleryEl.querySelector<HTMLButtonElement>('[data-user-image-tile="5"]')!.click()
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '6 / 10')
+      assert.equal(surface.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), srcs[5])
+
+      await act(async () => {
+        surface.querySelector<HTMLButtonElement>('[data-image-preview-next]')!.click()
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '7 / 10')
+      assert.equal(surface.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), srcs[6])
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '6 / 10')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      surface.remove()
+    }
+  })
 })

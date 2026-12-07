@@ -11,6 +11,7 @@ import { Bubble, BubbleContent } from '../ui/bubble'
 import { Button } from '../ui/button'
 import { Message, MessageContent } from '../ui/message'
 import { ImagePreview } from '../ImagePreview'
+import { UserMessageImages } from '../UserMessageImages'
 import { MarkdownImageContext, MarkdownInlineCodeContext, MarkdownLinkContext, MarkdownText } from '../MarkdownText'
 import {
   FileMentionChip,
@@ -106,7 +107,9 @@ export const UserBubble = memo(function UserBubble({
     : expandedSkill
       ? formatExpandedSkillPreview(expandedSkill)
       : text
-  const [preview, setPreview] = useState<string | null>(null)
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const imageSrcs = useMemo(() => images.map((item) => item.src), [images])
+  const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
   const hasTextBubble = Boolean(segments) || text.length > 0 || textAttachments.length > 0
   const cwd = useSessionsStore((state) => sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null)
   const mentionContext = useMemo(() => ({ cwd, sessionId: sessionId ?? null }), [cwd, sessionId])
@@ -115,34 +118,19 @@ export const UserBubble = memo(function UserBubble({
     <Message align="end" className="group/user-message mb-4" data-turn-user="">
       <MessageContent className="w-fit max-w-9/10 gap-1.5">
         {images.length > 0 ? (
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {images.map(({ key, src }) => {
-              return (
-                <Button
-                  key={key}
-                  type="button"
-                  variant="ghost"
-                  className="block h-auto rounded-md p-0 hover:bg-transparent"
-                  aria-label={t('composer.previewImage')}
-                  onClick={() => setPreview(src)}
-                >
-                  <img
-                    src={src}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-10 max-w-16 cursor-pointer rounded-md object-cover"
-                  />
-                </Button>
-              )
-            })}
-          </div>
+          <UserMessageImages
+            images={images}
+            attachedToText={hasTextBubble}
+            onSelect={setPreviewIndex}
+            className="self-end"
+          />
         ) : null}
         {hasTextBubble ? (
-          <Bubble align="end" className={userBubbleSurface}>
+          <Bubble align="end" className={cn(userBubbleSurface, images.length > 0 && 'w-full')}>
             <BubbleContent
               className={cn(
                 'flex max-w-full flex-col gap-2',
+                images.length > 0 && 'w-full rounded-t-lg rounded-b-2xl',
                 (segments || textAttachments.length > 0) && 'border-border'
               )}
             >
@@ -196,7 +184,12 @@ export const UserBubble = memo(function UserBubble({
           </Bubble>
         ) : null}
         <UserMessageActions text={copyText} timestamp={message.timestamp} sessionId={sessionId} turnId={turnId} />
-        <ImagePreview src={preview} onClose={() => setPreview(null)} />
+        <ImagePreview
+          src={previewSrc}
+          images={imageSrcs}
+          initialIndex={previewIndex ?? 0}
+          onClose={() => setPreviewIndex(null)}
+        />
       </MessageContent>
     </Message>
   )

@@ -206,6 +206,8 @@ export const en: Messages = {
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     zoomFit: 'Fit',
+    previousImage: 'Previous image',
+    nextImage: 'Next image',
     close: 'Close',
     image: 'Image',
     file: 'File',
