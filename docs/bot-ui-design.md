@@ -52,16 +52,16 @@ Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [BotOrbButton ○]  [KanbanT
 1. **命中区与不裁切布局**：外层按钮维持 `size-7`（28×28px）圆形命中区，不加 `overflow-hidden`；`size={22}` 配合 `bot-avatars` 的 `1.5×` overscan（33×33px 画布，上方预留 `7.7px` 跳动余量）可完整落在 `h-10`（40px）顶栏内，动画不被裁切也不挤占顶栏；画布设置 `pointer-events-none` 与 `aria-hidden="true"`，确保命中区严格保持 28px 且无障碍名称由外层按钮统一提供。
 2. **动态与省电**：后台任务运行或 Bot 思考回复时切换为 `state="working"`，空闲保持 `state="default"`；`registerAnchor={false}`（隐藏壳层内的副本）自动 `paused`，并尊重 `prefers-reduced-motion` 自动停在静态帧。
 3. **状态光晕层（Outer Aura）**：位于头像背后（`inset-0.5`，与 22px 头像体量对齐）的无硬边框柔焦氛围光晕（`approval` 琥珀慢呼吸柔光、`attention` 柔和 `destructive` 暖红微光、`unread`/悬停微光，复用 `--bot-orb-glow`），不在自由跳动的头像外画生硬几何粗环。
-4. **状态微标层（Corner Badge）**：仅在有未读、运行中、失败或需审批时于头像右下缘（`right-0.5 bottom-0.5`）浮出 `size-1.5` 极小微点（Glass 下使用 `--glass-badge-sheen` 与 `shadow-glass-badge` 玻璃珠质感，不套不透明白边；Solid 下用 `ring-2 ring-background` 干净切边），不遮挡头像面部。
+4. **状态微标层（Corner Badge）**：仅在有未读、失败或待审批时于头像右下缘（`right-1 bottom-0.5`）浮出 `size-1.5` 极小柔光微点（Glass 下使用 `--glass-badge-sheen` 与同色微光，不套不透明粗边；Solid 下仅用 `solid:ring-1 solid:ring-background` 细切边）；后台任务运行中直接由头像 `working` 动效表达，不再额外挂点。
 
 ### 3.2 按钮状态矩阵
 
 | 状态 | 优先级 | 外环与光晕 | 微标 / 动效 |
 | --- | --- | --- | --- |
-| **待审批（`blocked_approval`）** | 1（最高） | `warning` 柔呼吸光晕（2.2s 慢脉动，无硬边圆环） | 右下角 `warning` 玻璃微点 |
-| **需关注 / 失败（`attention`）** | 2 | `destructive` 柔和漫射微光（无硬边圆环，不闪烁） | 右下角 `destructive` 玻璃微点，悬停提示失败数 |
-| **后台任务运行中（`running`）** | 3 | 无额外强环，避免喧宾夺主 | 四叶草切为 `working` 态 + 右下角 `primary` 活跃点（悬停 tooltip 显示具体运行数） |
-| **有未读 Bot 消息（`unread`）** | 4 | `--bot-orb-glow` 柔光 + 新消息到达轻弹一次（不重挂画布） | 右下角 `primary` 未读圆点 |
+| **待审批（`blocked_approval`）** | 1（最高） | `warning` 柔呼吸光晕（2.2s 慢脉动，无硬边圆环） | 右下角 `warning` 发光微点 |
+| **需关注 / 失败（`attention`）** | 2 | `destructive` 柔和漫射微光（无硬边圆环，不闪烁） | 右下角 `destructive` 发光微点，悬停提示失败数 |
+| **后台任务运行中（`running`）** | 3 | 无额外强环，避免喧宾夺主 | 头像切为 `working` 态动效，不额外挂角标（悬停 tooltip 显示具体运行数） |
+| **有未读 Bot 消息（`unread`）** | 4 | `--bot-orb-glow` 柔光 + 新消息到达轻弹一次（不重挂画布） | 右下角 `primary` 发光微点 |
 | **空闲（`idle`）** | 5 | 悬停微放大 + 柔和微光 | 无角标，四叶草保持 `default` 态 |
 | **已在 Bot 页（`active`）** | 叠加态 | 不加外环，保持与工作区一致的清爽形态；悬停提示「返回工作区」 | 进入 Bot 页即清零未读点 |
 
@@ -181,7 +181,7 @@ Bot 页面铺满整个窗口内容区（无左侧栏、无右侧栏、无多标�
 ### 6.1 极简顶栏（复用原生 `h-10` 窗口拖拽栏）
 
 - **左侧**：
-  - **任务列表按钮（`data-bot-tasks-trigger`）**：放置在 `BotOrbButton` 左侧的 `size-7` 槽位内居中，采用与工作区材质切换（`SurfaceStyleToggle`）一致的 `size-5.5` 圆形玻璃水珠样式（`bg-glass-orb-background`、`--glass-orb-sheen`、`shadow-glass-orb`，Solid 下 `ring-1 ring-sidebar-border`），有待审批或进行中任务时在右上角显示状态小点；悬停 Tooltip 展示名称、进行中数量与快捷键（`⇧⌘T`），点击从左侧展开/收起**非模态任务抽屉**。
+  - **任务列表按钮（`data-bot-tasks-trigger`）**：放置在 `BotOrbButton` 左侧的 `size-7` 槽位内居中，采用与工作区材质切换（`SurfaceStyleToggle`）一致的 `size-5.5` 圆形玻璃水珠样式（`bg-glass-orb-background`、`--glass-orb-sheen`、`shadow-glass-orb`，Solid 下 `ring-1 ring-sidebar-border`），有进行中任务时沿水珠外缘（`-inset-px`）显示圆头旋转细弧、待审批时显示柔和琥珀呼吸细环并将图标微染 `warning`（不在水珠角落外挂实心圆点）；悬停 Tooltip 展示名称、进行中数量与快捷键（`⇧⌘T`），点击从左侧展开/收起**非模态任务抽屉**。
   - 紧接 `BotOrbButton`（不加外环，点击即收缩回工作区），确保切进切出 Bot 页时灵珠位置纹丝不动、圆心扩散转场完全对准；后面不额外放置「返回工作区」按钮。
 - **中间**：Bot 身份与当前轻量状态（如人格名 + 简短动态副标，例：「正在忙 2 件事」或当前心情简词），保持低视觉权重，不喧宾夺主。
 - **右侧**：

@@ -162,6 +162,8 @@ export const BotOrbButton = memo(function BotOrbButton({
         : activeCount > 0 ? t('bot.tasksButton', { count: activeCount })
           : null
 
+  const showBadge = statusKind === 'approval' || statusKind === 'attention' || statusKind === 'unread'
+
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -194,16 +196,16 @@ export const BotOrbButton = memo(function BotOrbButton({
           />
           {/* Animated Bot avatar: 22px body with 1.5x overscan (33px canvas) stays unclipped inside the 40px header */}
           <OrbAvatar type={avatar} state={avatarState} paused={avatarPaused} />
-          {/* Corner status micro-badge: glossy glass bead on glass surfaces, crisp cutout dot on solid */}
-          {statusKind !== 'idle' ? (
+          {/* Corner status micro-dot for actionable/unread cues only; running is already expressed by the hopping avatar */}
+          {showBadge ? (
             <span
               aria-hidden="true"
               data-bot-orb-badge={statusKind}
               className={cn(
-                'pointer-events-none absolute right-0.5 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] shadow-glass-badge solid:bg-none solid:shadow-none solid:ring-2 solid:ring-background',
-                statusKind === 'approval' && 'bg-warning',
-                statusKind === 'attention' && 'bg-destructive',
-                (statusKind === 'running' || statusKind === 'unread') && 'bg-primary'
+                'pointer-events-none absolute right-1 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] solid:bg-none solid:ring-1 solid:ring-background solid:shadow-none',
+                statusKind === 'approval' && 'bg-warning shadow-[0_0_6px_color-mix(in_srgb,var(--warning)_65%,transparent)]',
+                statusKind === 'attention' && 'bg-destructive shadow-[0_0_6px_color-mix(in_srgb,var(--destructive)_60%,transparent)]',
+                statusKind === 'unread' && 'bg-primary shadow-[0_0_6px_color-mix(in_srgb,var(--primary)_55%,transparent)]'
               )}
             />
           ) : null}

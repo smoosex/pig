@@ -530,19 +530,35 @@ export const BotPage = memo(function BotPage({
                   onClick={() => toggleDrawer()}
                   className={cn(
                     'no-drag relative flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-glass-orb-background bg-[image:var(--glass-orb-sheen)] text-glass-prompt-foreground shadow-glass-orb outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none solid:bg-background solid:bg-none solid:text-foreground solid:shadow-none solid:ring-1 solid:ring-sidebar-border',
-                    drawerOpen && 'text-primary solid:ring-primary/50'
+                    drawerOpen && 'text-primary solid:ring-primary/50',
+                    approvals.length > 0 && 'text-warning'
                   )}
                 >
                   <Layers className="size-3" aria-hidden="true" />
-                  {approvals.length > 0 || activeTaskCount > 0 ? (
+                  {approvals.length > 0 ? (
                     <span
                       aria-hidden="true"
-                      data-bot-tasks-badge={approvals.length > 0 ? 'approval' : 'running'}
-                      className={cn(
-                        'pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] shadow-glass-badge solid:bg-none solid:shadow-none solid:ring-2 solid:ring-background',
-                        approvals.length > 0 ? 'bg-warning' : 'bg-primary'
-                      )}
+                      data-bot-tasks-badge="approval"
+                      className="pointer-events-none absolute -inset-px rounded-full ring-1 ring-warning/75 shadow-[0_0_7px_color-mix(in_srgb,var(--warning)_45%,transparent)] bot-orb-pulse motion-reduce:animate-none"
                     />
+                  ) : activeTaskCount > 0 ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      data-bot-tasks-badge="running"
+                      className="pointer-events-none absolute -inset-px size-6 animate-spin text-primary/75 [animation-duration:1.4s] motion-reduce:animate-none"
+                    >
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="11"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeDasharray="18 52"
+                      />
+                    </svg>
                   ) : null}
                 </button>
               </TooltipTrigger>

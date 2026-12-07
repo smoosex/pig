@@ -784,6 +784,16 @@ async function fixture() {
   await act(async () => {
     useBotStore.setState({
       streaming: false,
+      unreadCount: 0,
+      tasks: [makeTask({ taskId: 'run-orb', status: 'running' })]
+    })
+  })
+  assert.equal(orbBtn.querySelector<HTMLCanvasElement>('[data-bot-avatar="clover"]')?.dataset.state, 'working', 'running task switches avatar to working state')
+  assert.equal(orbBtn.querySelector('[data-bot-orb-badge]'), null, 'running state relies on avatar animation without adding a redundant corner dot')
+
+  await act(async () => {
+    useBotStore.setState({
+      streaming: false,
       tasks: [makeTask({ taskId: 'failed-orb', status: 'failed' })]
     })
   })
@@ -892,6 +902,7 @@ async function fixture() {
   assert.ok(tasksTrigger.className.includes('shadow-glass-orb') && tasksTrigger.className.includes('rounded-full'), 'uses glass-orb style matching SurfaceStyleToggle')
   assert.ok(tasksTrigger.getAttribute('aria-label'), 'exposes accessible label for tasks trigger')
   assert.equal(tasksTrigger.querySelector('[data-bot-tasks-badge]')?.getAttribute('data-bot-tasks-badge'), 'approval')
+  assert.ok(tasksTrigger.querySelector('[data-bot-tasks-badge="approval"]')?.classList.contains('ring-warning/75'), 'tasks trigger approval cue uses a perimeter halo instead of a corner dot')
   assert.equal(tasksTrigger.getAttribute('aria-expanded'), 'false')
   await act(async () => { tasksTrigger.click() })
   assert.equal(useBotStore.getState().drawerOpen, true, 'clicking tasks trigger opens task drawer')
@@ -909,6 +920,8 @@ async function fixture() {
       approvals: []
     })
   })
+  assert.equal(tasksTrigger.querySelector('[data-bot-tasks-badge]')?.getAttribute('data-bot-tasks-badge'), 'running')
+  assert.equal(tasksTrigger.querySelector('[data-bot-tasks-badge="running"]')?.tagName.toLowerCase(), 'svg', 'running tasks trigger renders a smooth perimeter spinner arc')
   const postApprovalHint = pageHost.querySelector('[data-bot-post-approval-hint="perm-1"]')
   assert.ok(postApprovalHint, 'shows post-approval continuation hint while background task resumes')
   assert.ok(postApprovalHint.textContent?.includes('Perm check'))
