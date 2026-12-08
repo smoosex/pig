@@ -162,18 +162,25 @@ async function findFirstPrompt(filePath: string): Promise<{ text: string; image:
   const handle = await open(filePath, 'r')
   try {
     let position = 0
-    let carry = Buffer.alloc(0)
+    let carryParts: Buffer[] = []
     for (;;) {
       const buf = Buffer.allocUnsafe(PROMPT_READ_BYTES)
       const { bytesRead } = await handle.read(buf, 0, PROMPT_READ_BYTES, position)
       if (bytesRead === 0) return null
       position += bytesRead
-      // Complete lines only: a multibyte character or record cut by the chunk waits for the next read.
-      const chunk = Buffer.concat([carry, buf.subarray(0, bytesRead)])
-      const end = chunk.lastIndexOf(0x0a)
-      carry = chunk.subarray(end + 1)
-      if (end === -1) continue
-      for (const line of chunk.subarray(0, end).toString('utf8').split('\n')) {
+      const slice = buf.subarray(0, bytesRead)
+      const lastNewline = slice.lastIndexOf(0x0a)
+      if (lastNewline === -1) {
+        // Complete lines only: accumulate parts without O(L^2) intermediate Buffer.concat copies.
+        carryParts.push(Buffer.from(slice))
+        continue
+      }
+      const complete = carryParts.length > 0
+        ? Buffer.concat([...carryParts, slice.subarray(0, lastNewline)])
+        : slice.subarray(0, lastNewline)
+      const trailing = slice.subarray(lastNewline + 1)
+      carryParts = trailing.length > 0 ? [Buffer.from(trailing)] : []
+      for (const line of complete.toString('utf8').split('\n')) {
         if (!line.trim()) continue
         const entry = parseEntry(line)
         if (entry?.type === 'message' && entry.message?.role === 'user') return previewText(entry.message.content)
@@ -245,6 +252,9 @@ async function drainNameScans(): Promise<void> {
       const name = await findSessionName(scan.path, scan.size).catch(() => undefined)
       currentScan = null
       if (scan.dropped) continue
+      if (sessionNames.size >= MAX_META_CACHE && !sessionNames.has(scan.path)) {
+        sessionNames.delete(sessionNames.keys().next().value!)
+      }
       sessionNames.set(scan.path, name)
       if (name) {
         pendingNames.push({ sessionId: scan.sessionId, path: scan.path, name })
@@ -458,7 +468,7 @@ export async function collectAllFiles(signal?: AbortSignal): Promise<string[]> {
   }
 }
 
-export async function listProject(cwd: string): Promise<ProjectGroup | null> {
+export async function listProject(cwd: string, options: { skipAlias?: boolean } = {}): Promise<ProjectGroup | null> {
   if (cwd === '(unknown)') {
     const metas = (await scanFiles(await collectAllFiles())).filter((meta) => !meta.cwd)
     return metas.length === 0 ? null : projectGroup(cwd, metas)
@@ -466,7 +476,7 @@ export async function listProject(cwd: string): Promise<ProjectGroup | null> {
   const resolved = resolve(cwd)
   const [metas, customName] = await Promise.all([
     scanFiles(await listJsonlFiles(sessionDirForCwd(resolved))),
-    openedProjects.getOpenedProjectAlias?.(resolved) ?? Promise.resolve(undefined)
+    options.skipAlias ? Promise.resolve(undefined) : (openedProjects.getOpenedProjectAlias?.(resolved) ?? Promise.resolve(undefined))
   ])
   return projectGroup(
     resolved,

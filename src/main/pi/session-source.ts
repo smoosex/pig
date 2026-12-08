@@ -27,6 +27,7 @@ import {
   turnMessagesByIdFromEntries,
   turnMessagesFromEntries
 } from './session-display-model'
+import { PASTED_TEXT_CUSTOM_TYPE } from '../../shared/pasted-text'
 import type { DisplayTurn, DisplayTurnsResult, SessionWindowUpdate, TurnSummary } from '../../shared/api'
 
 /** Turns a freshly opened session starts with: the tail is what a reader looks at first. */
@@ -199,6 +200,20 @@ export function windowUpdate(
   }
 }
 
+const entryByteLengthCache = new WeakMap<object, number>()
+
+function cachedEntryBytes(entry: unknown): number {
+  if (entry === undefined || entry === null) return 0
+  if (typeof entry === 'object') {
+    const cached = entryByteLengthCache.get(entry)
+    if (cached !== undefined) return cached
+    const bytes = Math.min(Buffer.byteLength(JSON.stringify(entry)), SUMMARY_BYTES_CAP)
+    entryByteLengthCache.set(entry, bytes)
+    return bytes
+  }
+  return Math.min(Buffer.byteLength(JSON.stringify(entry)), SUMMARY_BYTES_CAP)
+}
+
 /**
  * The minimap weight of a projected turn, measured the way the byte reader measures the same turn:
  * the length of the line the SDK writes for the turn's opening entry. A turn with images is full
@@ -206,11 +221,7 @@ export function windowUpdate(
  */
 function summaryOfTurn(turn: DisplayTurn, entry: unknown): TurnSummary {
   const hasImages = (turn.user?.images.length ?? 0) > 0
-  const bytes = hasImages
-    ? SUMMARY_BYTES_CAP
-    : entry === undefined
-      ? 0
-      : Math.min(Buffer.byteLength(JSON.stringify(entry)), SUMMARY_BYTES_CAP)
+  const bytes = hasImages ? SUMMARY_BYTES_CAP : cachedEntryBytes(entry)
   return {
     id: turn.id,
     bytes,
@@ -218,16 +229,77 @@ function summaryOfTurn(turn: DisplayTurn, entry: unknown): TurnSummary {
   }
 }
 
-const managerSources = new WeakMap<SessionManager, { leafId: string | null; source: SessionSource }>()
+interface ManagerSourceCache {
+  leafId: string | null
+  branch: SessionEntry[]
+  source: SessionSource
+  /** Projected turns before the final turn, reusable whenever the active branch only appends. */
+  prefixTurns: DisplayTurn[] | null
+  prefixBranchLen: number
+}
+
+const managerSources = new WeakMap<SessionManager, ManagerSourceCache>()
+
+function isPastedTextEntry(entry: SessionEntry | undefined): boolean {
+  return Boolean(entry && entry.type === 'custom' && entry.customType === PASTED_TEXT_CUSTOM_TYPE)
+}
+
+function stableTurnPrefix(branch: SessionEntry[], projected: DisplayTurn[]): { turns: DisplayTurn[]; branchLen: number } | null {
+  if (projected.length < 2) return null
+  const lastTurnId = projected[projected.length - 1]!.id
+  let cut = -1
+  for (let i = branch.length - 1; i >= 0; i--) {
+    if (branch[i]!.id === lastTurnId) {
+      cut = i
+      break
+    }
+  }
+  if (cut <= 0) return null
+  if (isPastedTextEntry(branch[cut - 1])) cut -= 1
+  if (cut <= 0) return null
+  return { turns: projected.slice(0, -1), branchLen: cut }
+}
+
+function sharesBranchPrefix(previous: SessionEntry[], next: SessionEntry[], length: number): boolean {
+  if (length <= 0 || next.length < length || previous.length < length) return false
+  for (let i = 0; i < length; i++) {
+    if (previous[i] !== next[i]) return false
+  }
+  return true
+}
 
 function buildManagerSource(
   sessionManager: SessionManager,
   leafId: string | null,
-  branch: SessionEntry[]
-): SessionSource {
+  branch: SessionEntry[],
+  previous?: ManagerSourceCache
+): ManagerSourceCache {
+  const cache: ManagerSourceCache = {
+    leafId,
+    branch,
+    source: null as unknown as SessionSource,
+    prefixTurns: null,
+    prefixBranchLen: 0
+  }
   let projection: DisplayTurn[] | null = null
   const turns = () => {
-    projection ??= displayTurnsFromEntries(sessionManager.getSessionId(), branch)
+    if (!projection) {
+      if (
+        previous?.prefixTurns &&
+        previous.prefixBranchLen > 0 &&
+        sharesBranchPrefix(previous.branch, branch, previous.prefixBranchLen)
+      ) {
+        const tail = displayTurnsFromEntries(sessionManager.getSessionId(), branch.slice(previous.prefixBranchLen))
+        projection = [...previous.prefixTurns, ...tail]
+      } else {
+        projection = displayTurnsFromEntries(sessionManager.getSessionId(), branch)
+      }
+      const stable = stableTurnPrefix(branch, projection)
+      if (stable) {
+        cache.prefixTurns = stable.turns
+        cache.prefixBranchLen = stable.branchLen
+      }
+    }
     return projection
   }
   let entriesById: Map<string, unknown> | null = null
@@ -238,7 +310,7 @@ function buildManagerSource(
     return summaryCache
   }
   let messagesByTurnId: Map<string, unknown[]> | null = null
-  return {
+  cache.source = {
     sessionId: sessionManager.getSessionId(),
     leafId: () => leafId,
     branch: () => branch,
@@ -256,6 +328,7 @@ function buildManagerSource(
       return messages
     }
   }
+  return cache
 }
 
 export function managerSource(sessionManager: SessionManager): SessionSource {
@@ -263,9 +336,9 @@ export function managerSource(sessionManager: SessionManager): SessionSource {
   const cached = managerSources.get(sessionManager)
   if (cached?.leafId === leafId) return cached.source
 
-  const source = buildManagerSource(sessionManager, leafId, sessionManager.getBranch())
-  managerSources.set(sessionManager, { leafId, source })
-  return source
+  const next = buildManagerSource(sessionManager, leafId, sessionManager.getBranch(), cached)
+  managerSources.set(sessionManager, next)
+  return next.source
 }
 
 /**
@@ -276,11 +349,11 @@ export function managerSourceBeforeLeaf(
   sessionManager: SessionManager,
   baseLeafId: string | null
 ): SessionSource | null {
-  if (baseLeafId === null) return buildManagerSource(sessionManager, null, [])
+  if (baseLeafId === null) return buildManagerSource(sessionManager, null, []).source
   const branch = sessionManager.getBranch()
   const index = branch.findIndex((entry) => entry.id === baseLeafId)
   if (index < 0) return null
-  return buildManagerSource(sessionManager, baseLeafId, branch.slice(0, index + 1))
+  return buildManagerSource(sessionManager, baseLeafId, branch.slice(0, index + 1)).source
 }
 
 export function fileSource(index: SessionFileIndex, historySignal?: AbortSignal): SessionSource {

@@ -15,9 +15,16 @@ export function isSourceEntry(entry: Entry): boolean {
 	return SOURCE_ENTRY_TYPES.has(entry.type);
 }
 
+const indexCache = new WeakMap<Entry[], { length: number; last: Entry | undefined; map: Map<string, number> }>()
+
 export function entryIndexById(entries: Entry[]): Map<string, number> {
+	const len = entries.length;
+	const last = len > 0 ? entries[len - 1] : undefined;
+	const cached = indexCache.get(entries);
+	if (cached && cached.length === len && cached.last === last) return cached.map;
 	const idToIndex = new Map<string, number>();
-	for (let i = 0; i < entries.length; i++) idToIndex.set(entries[i].id, i);
+	for (let i = 0; i < len; i++) idToIndex.set(entries[i].id, i);
+	indexCache.set(entries, { length: len, last, map: idToIndex });
 	return idToIndex;
 }
 

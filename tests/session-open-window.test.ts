@@ -179,6 +179,7 @@ async function runFixture(): Promise<void> {
       ...history,
       readSessionHistory: (...args: Parameters<typeof readHistory>) => {
         const [operation, input, signal] = args
+        if (operation === 'treeViews') treeBuilds += 1
         if (operation === 'index' && 'path' in input && delayedIndex?.path === input.path) {
           const { started } = delayedIndex
           return new Promise<never>((_resolve, reject) => {

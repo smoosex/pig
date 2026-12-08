@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-write'
 import { pigDir, pigPath } from './pig-dir'
@@ -29,11 +29,27 @@ function normalizeAlias(raw: unknown): string | undefined {
   return cleaned || undefined
 }
 
+let readCache: { path: string; mtimeMs: number; ctimeMs: number; size: number; projects: OpenedProject[] } | null = null
+
 async function read(): Promise<OpenedProject[]> {
+  const path = filePath()
   try {
-    const data = JSON.parse(await readFile(filePath(), 'utf8')) as OpenedProjectsFile
-    if (!Array.isArray(data.projects)) return []
-    return data.projects.flatMap((item): OpenedProject[] => {
+    const info = await stat(path)
+    if (
+      readCache &&
+      readCache.path === path &&
+      readCache.mtimeMs === info.mtimeMs &&
+      readCache.ctimeMs === info.ctimeMs &&
+      readCache.size === info.size
+    ) {
+      return readCache.projects.map((item) => ({ ...item }))
+    }
+    const data = JSON.parse(await readFile(path, 'utf8')) as OpenedProjectsFile
+    if (!Array.isArray(data.projects)) {
+      readCache = { path, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, projects: [] }
+      return []
+    }
+    const parsed = data.projects.flatMap((item): OpenedProject[] => {
       if (typeof item?.cwd !== 'string' || item.cwd.length === 0) return []
       const alias = typeof item.alias === 'string' && item.alias.trim() ? item.alias.trim() : undefined
       return [{
@@ -42,15 +58,20 @@ async function read(): Promise<OpenedProject[]> {
         ...(alias ? { alias } : {})
       }]
     })
+    readCache = { path, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, projects: parsed }
+    return parsed.map((item) => ({ ...item }))
   } catch {
+    readCache = null
     return []
   }
 }
 
 async function write(projects: OpenedProject[]): Promise<void> {
   await mkdir(pigDir(), { recursive: true })
+  const path = filePath()
   const body: OpenedProjectsFile = { version: 1, projects }
-  await writeFileAtomic(filePath(), `${JSON.stringify(body, null, 2)}\n`)
+  await writeFileAtomic(path, `${JSON.stringify(body, null, 2)}\n`)
+  readCache = null
 }
 
 let mutationQueue: Promise<void> = Promise.resolve()

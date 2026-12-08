@@ -10,6 +10,7 @@ import type { DirectoryListing, FileTreeEntry } from '../../shared/api'
 import { compareFileNames } from '../../shared/file-order'
 import { GitExecError, isNotARepoError } from '../git/exec'
 import { execGit } from '../git/exec'
+import { gitProcessLanes } from '../git/limit'
 import { resolveWorktreePath } from './paths'
 import { t } from '../i18n'
 
@@ -28,6 +29,8 @@ interface DirectoryScanOptions {
   outsideRepo?: boolean
   /** Verified canonical root path when descending through non-symlink directories already discovered by search. */
   trustedRoot?: string
+  /** Defer `git check-ignore` so search can batch multiple non-nested directories in one git call. */
+  deferIgnore?: boolean
 }
 
 interface DirectoryScan extends DirectoryListing {
@@ -35,6 +38,7 @@ interface DirectoryScan extends DirectoryListing {
   truncated: boolean
   outsideRepo: boolean
   canonicalRoot: string
+  hasGitMarker: boolean
 }
 
 export function readDirectory(cwd: string, path: string): Promise<DirectoryListing>
@@ -83,9 +87,10 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
 
   const assumeIgnored = Boolean(options?.assumeIgnored)
   const skipOutsideRepo = Boolean(options?.outsideRepo && !hasGitMarker)
+  const deferToBatch = Boolean(options?.deferIgnore && !assumeIgnored && !skipOutsideRepo && !hasGitMarker)
   let ignored: Set<string>
   let outsideRepo = skipOutsideRepo
-  if (assumeIgnored || skipOutsideRepo || entries.length === 0) {
+  if (assumeIgnored || skipOutsideRepo || deferToBatch || entries.length === 0) {
     ignored = new Set()
   } else {
     const verdict = await ignoredPaths(
@@ -102,7 +107,7 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
   const leaves = entries.filter((entry) => entry.kind !== 'directory').sort(byName)
   return {
     path: target.relative,
-    ...(options ? { scanned, truncated, outsideRepo, canonicalRoot } : {}),
+    ...(options ? { scanned, truncated, outsideRepo, canonicalRoot, hasGitMarker } : {}),
     entries: [...folders, ...leaves].map((entry) => ({
       ...entry,
       ignored: assumeIgnored || ignored.has(entry.name)
@@ -113,6 +118,48 @@ export async function readDirectory(cwd: string, path: string, options?: Directo
 /** Directories first, then everything else, each by name — the order every file tree uses. */
 function byName(left: FileTreeEntry, right: FileTreeEntry): number {
   return compareFileNames(left.name, right.name)
+}
+
+/**
+ * Batch-check relative paths against one Git repository root via stdin, eliminating per-directory
+ * `git check-ignore` process spawns during recursive search. Only safe for non-symlink paths inside
+ * the same repository (caller excludes nested `.git` subtrees).
+ */
+export async function ignoredPathsFromRoot(
+  repoRoot: string,
+  paths: string[],
+  signal?: AbortSignal
+): Promise<{ ignored: Set<string>; notARepo: boolean }> {
+  const ignored = new Set<string>()
+  if (paths.length === 0) return { ignored, notARepo: false }
+  signal?.throwIfAborted()
+  const expected = new Set(paths)
+  let output: string
+  try {
+    output = await gitProcessLanes.run(() => {
+      signal?.throwIfAborted()
+      return execGit(repoRoot, ['check-ignore', '--stdin', '-z'], {
+        optionalLocks: false,
+        quotePath: false,
+        locale: 'C',
+        signal,
+        input: `${paths.join('\0')}\0`
+      })
+    })
+    signal?.throwIfAborted()
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error instanceof GitExecError) {
+      if (isNotARepoError(error)) return { ignored, notARepo: true }
+      if (error.code === 1) return { ignored, notARepo: false }
+    }
+    throw error
+  }
+  for (const record of output.split('\0')) {
+    if (!record || !expected.has(record)) continue
+    ignored.add(record.endsWith('/') ? record.slice(0, -1) : record)
+  }
+  return { ignored, notARepo: false }
 }
 
 /**
@@ -136,16 +183,20 @@ async function ignoredPaths(
   for (let start = 0; start < names.length; start += IGNORE_BATCH) {
     signal?.throwIfAborted()
     const batch = names.slice(start, start + IGNORE_BATCH)
+    const batchSet = new Set(batch)
     let output: string
     try {
       // Not `runGit`: it asks for literal pathspecs, and `check-ignore` refuses that magic outright. The
       // names go over as themselves, and the answer is only trusted where it is spelled as the question
       // was, so a name that happened to look like a pattern cannot mark anything it did not match.
-      output = await execGit(directory, ['check-ignore', '--', ...batch], {
-        optionalLocks: false,
-        quotePath: false,
-        locale: 'C',
-        signal
+      output = await gitProcessLanes.run(() => {
+        signal?.throwIfAborted()
+        return execGit(directory, ['check-ignore', '--', ...batch], {
+          optionalLocks: false,
+          quotePath: false,
+          locale: 'C',
+          signal
+        })
       })
       signal?.throwIfAborted()
     } catch (error) {
@@ -164,7 +215,7 @@ async function ignoredPaths(
     }
     for (const line of output.split('\n')) {
       const name = line.endsWith('/') ? line.slice(0, -1) : line
-      if (name && batch.includes(line)) ignored.add(name)
+      if (name && batchSet.has(line)) ignored.add(name)
     }
   }
   return { ignored, notARepo }

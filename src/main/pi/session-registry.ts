@@ -1340,7 +1340,18 @@ export async function getSessionTrees(
         views: wanted
       }
       slot.promise = (async () => {
-        const built = buildSessionTreeViews(fileSource(await sessionIndex(session)), wanted)
+        const index = await sessionIndex(session)
+        const built = await readSessionHistory(
+          'treeViews',
+          {
+            path: index.path,
+            rows: index.entries,
+            leafId: index.leafId,
+            branchIds: index.branch.map((row) => row.id),
+            views: wanted
+          },
+          session.history.signal
+        )
         // A write that landed mid-build cleared the request slot: rows read before it are stale.
         if (session.treeRowsRequest === slot) session.treeRows = { ...session.treeRows, ...built }
         return built

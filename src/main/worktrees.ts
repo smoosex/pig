@@ -670,9 +670,10 @@ export class WorktreeService {
   }
 
   /** Restore tombstones before the window can reopen their sessions. */
-  async startDeletionWorker(cleanSessions: (cwd: string) => Promise<void>): Promise<void> {
+  async startDeletionWorker(cleanSessions: (cwd: string) => Promise<void>): Promise<WorktreeDeletionJob[]> {
     const records = await this.records()
     this.cleanDeletedSessions = cleanSessions
+    const deletions: WorktreeDeletionJob[] = []
     for (const record of records) {
       if (!record.backgroundDeletion) continue
       this.blocked.add(record.cwd)
@@ -680,7 +681,14 @@ export class WorktreeService {
       if (!deletion.error || deletion.retryAt !== undefined) {
         this.scheduleDeletion(record.cwd, Math.max(0, (deletion.retryAt ?? 0) - Date.now()))
       }
+      deletions.push({
+        projectCwd: record.projectCwd, cwd: record.cwd, branch: record.branch,
+        attempts: deletion.attempts, error: deletion.error, retryAt: deletion.retryAt,
+        status: this.deletionJobs.has(record.cwd) ? 'running'
+          : deletion.error ? deletion.retryAt !== undefined ? 'retrying' : 'failed' : 'pending'
+      })
     }
+    return deletions
   }
 
   async listDeletions(): Promise<WorktreeDeletionJob[]> {

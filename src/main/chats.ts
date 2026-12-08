@@ -31,6 +31,22 @@ export async function createChatDir(): Promise<string> {
   }
 }
 
+const CHAT_SCAN_CONCURRENCY = 32
+
+async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return []
+  const out = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      out[index] = await fn(items[index]!)
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
 export async function listChats(): Promise<ProjectGroup[]> {
   let names: string[]
   try {
@@ -42,7 +58,10 @@ export async function listChats(): Promise<ProjectGroup[]> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
-  const groups = await Promise.all(names.map((name) => listProject(join(chatsDir(), name))))
+  const dir = chatsDir()
+  const groups = await mapPool(names, CHAT_SCAN_CONCURRENCY, (name) =>
+    listProject(join(dir, name), { skipAlias: true })
+  )
   const chats = groups.filter((group): group is ProjectGroup => (group?.sessions.length ?? 0) > 0)
   chats.sort(compareGroupsByLatestSession)
   return chats
@@ -69,11 +88,10 @@ export async function pruneEmptyChatDirs(): Promise<void> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw error
   }
-  await Promise.all(
-    names.map(async (name) => {
-      const cwd = join(chatsDir(), name)
-      if ((await listJsonlFiles(sessionDirForCwd(cwd))).length > 0) return
-      await rm(cwd, { recursive: true, force: true })
-    })
-  )
+  const dir = chatsDir()
+  await mapPool(names, CHAT_SCAN_CONCURRENCY, async (name) => {
+    const cwd = join(dir, name)
+    if ((await listJsonlFiles(sessionDirForCwd(cwd))).length > 0) return
+    await rm(cwd, { recursive: true, force: true })
+  })
 }

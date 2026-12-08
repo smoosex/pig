@@ -6,12 +6,14 @@ import {
   readRows,
   readRowsStrict,
   readSessionHeader,
+  readTreeEntriesFromRows,
   tokenStatsFromEntries,
   turnSummaries,
   UnsupportedSessionFile
 } from './session-jsonl'
 import { displayTurnsFromEntries, turnMessagesFromEntries } from './session-display-model'
 import { openTail } from './session-source'
+import { buildSessionTreeViewsFromEntries } from './session-tree'
 import { readHistoryFileChanges } from './session-history-file-changes'
 import type { HistoryRead, HistoryReply } from './session-history'
 
@@ -45,6 +47,13 @@ function read(request: HistoryRead) {
     case 'turnMessages': {
       const { path, rows, turnId } = request.input
       return turnMessagesFromEntries(readRows(path, rows), turnId)
+    }
+    case 'treeViews': {
+      const { path, rows, leafId, branchIds, views } = request.input
+      return buildSessionTreeViewsFromEntries(
+        { entries: readTreeEntriesFromRows(path, rows), leafId, branchIds },
+        views
+      )
     }
     case 'tokenStats': {
       const { path, rows } = request.input

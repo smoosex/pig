@@ -345,21 +345,29 @@ async function isWorktree(cwd: string): Promise<boolean> {
   }
 }
 
+function isNotAWorktreeError(error: unknown): boolean {
+  return isNotARepoError(error) ||
+    (error instanceof GitExecError && typeof error.code === 'number' &&
+      /not a git repository|must be run in a work tree/i.test(error.stderr ?? ''))
+}
+
+function isUnbornHeadError(error: unknown): boolean {
+  return error instanceof GitExecError && typeof error.code === 'number' &&
+    /ambiguous argument 'HEAD'|unknown revision|bad revision/i.test(error.stderr ?? '')
+}
+
 /** The empty tree: what a repository with no first commit yet is compared against. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
-/**
- * What the worktree is diffed against. A repository whose first commit has not been made — a fresh
- * `git init`, a worktree added with `--orphan` — has an unborn HEAD, and `git diff HEAD` refuses to
- * guess what that means rather than diffing against nothing. The empty tree is the revision git does
- * accept there, and it says the same thing: everything in the index and the worktree is new.
- */
-async function baseRevision(cwd: string): Promise<string> {
+/** Runs a `git diff HEAD ...` command and falls back to the empty tree when HEAD is unborn. */
+async function diffAgainstBase(cwd: string, argsAfterRevision: string[]): Promise<string> {
   try {
-    await runGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])
-    return 'HEAD'
-  } catch {
-    return EMPTY_TREE
+    return await runGit(cwd, ['diff', 'HEAD', ...argsAfterRevision], { locale: 'C' })
+  } catch (error) {
+    if (isUnbornHeadError(error)) {
+      return runGit(cwd, ['diff', EMPTY_TREE, ...argsAfterRevision], { locale: 'C' })
+    }
+    throw error
   }
 }
 
@@ -415,25 +423,42 @@ export function readWorktreeDiff(cwd: string): Promise<WorktreeDiff> {
 }
 
 async function readWorktreeDiffOnce(cwd: string): Promise<WorktreeDiff> {
-  if (!(await isWorktree(cwd))) return { git: false, staged: [], unstaged: [], all: [] }
-
-  // The base revision is asked for alongside the rest, and the diff that needs it waits for the answer:
-  // what a repository without a HEAD is compared to is not something this call can assume.
-  const [base, statusOutput, stagedOutput, worktreeOutput] = await Promise.all([
-    baseRevision(cwd),
-    runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']),
-    runGit(cwd, ['diff', '--cached', '--numstat', '-z', '-M']),
-    runGit(cwd, ['diff', '--numstat', '-z', '-M'])
-  ])
-  const baseOutput = await runGit(cwd, ['diff', base, '--numstat', '-z', '-M'])
+  let statusOutput: string
+  try {
+    statusOutput = await runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no'], { locale: 'C' })
+  } catch (error) {
+    if (isNotAWorktreeError(error)) return { git: false, staged: [], unstaged: [], all: [] }
+    throw error
+  }
 
   const status = parseStatus(statusOutput)
-  const stagedCounts = byPath(parseNumstat(stagedOutput))
-  const worktreeCounts = byPath(parseNumstat(worktreeOutput))
-  const baseCounts = byPath(parseNumstat(baseOutput))
+  let hasStaged = false
+  let hasUnstagedTracked = false
+  let hasConflicted = false
+  const untrackedSet = new Set<string>()
+  for (const entry of status) {
+    if (entry.status === 'untracked') untrackedSet.add(entry.path)
+    else if (entry.status === 'conflicted') hasConflicted = true
+    else if (entry.staged) hasStaged = true
+    else hasUnstagedTracked = true
+  }
 
-  const untrackedPaths = [...new Set(status.filter((entry) => entry.status === 'untracked').map((entry) => entry.path))]
-  const untrackedLines = await untrackedCounts(cwd, untrackedPaths)
+  const needsStaged = hasStaged || hasConflicted
+  const needsWorktree = hasUnstagedTracked || hasConflicted
+  const needsBase = hasConflicted || (hasStaged && hasUnstagedTracked)
+
+  const [stagedOutput, worktreeOutput, baseOutput, untrackedLines] = await Promise.all([
+    needsStaged ? runGit(cwd, ['diff', '--cached', '--numstat', '-z', '-M']) : Promise.resolve(''),
+    needsWorktree ? runGit(cwd, ['diff', '--numstat', '-z', '-M']) : Promise.resolve(''),
+    needsBase ? diffAgainstBase(cwd, ['--numstat', '-z', '-M']) : Promise.resolve(''),
+    untrackedCounts(cwd, [...untrackedSet])
+  ])
+
+  const stagedCounts = needsStaged ? byPath(parseNumstat(stagedOutput)) : new Map<string, NumstatEntry>()
+  const worktreeCounts = needsWorktree ? byPath(parseNumstat(worktreeOutput)) : new Map<string, NumstatEntry>()
+  const baseCounts = needsBase
+    ? byPath(parseNumstat(baseOutput))
+    : hasStaged ? stagedCounts : worktreeCounts
 
   const staged: DiffFileEntry[] = []
   const unstaged: DiffFileEntry[] = []
@@ -488,24 +513,21 @@ export function readWorktreePatch(cwd: string, scope: DiffScope): Promise<Worktr
 }
 
 async function readWorktreePatchOnce(cwd: string, scope: DiffScope): Promise<WorktreePatch> {
-  if (!(await isWorktree(cwd))) {
-    return { git: false, patch: '', truncated: false }
-  }
-
-  // `git diff` takes the index as its right side for `staged` and its left side for `unstaged`: the
-  // two halves of the same file are different diffs, which is why the scope reaches git at all.
-  const args =
-    scope === 'staged'
-      ? ['diff', '--cached', '-M', '--no-color', '--no-ext-diff', '--unified=3']
-      : scope === 'unstaged'
-        ? ['diff', '-M', '--no-color', '--no-ext-diff', '--unified=3']
-        : ['diff', await baseRevision(cwd), '-M', '--no-color', '--no-ext-diff', '--unified=3']
-
   let rawPatch: string
   let overflow = false
   try {
-    rawPatch = await runGit(cwd, args)
+    // `git diff` takes the index as its right side for `staged` and its left side for `unstaged`: the
+    // two halves of the same file are different diffs, which is why the scope reaches git at all.
+    rawPatch = scope === 'staged'
+      ? await runGit(cwd, ['diff', '--cached', '-M', '--no-color', '--no-ext-diff', '--unified=3'], { locale: 'C' })
+      : scope === 'unstaged'
+        ? await runGit(cwd, ['diff', '-M', '--no-color', '--no-ext-diff', '--unified=3'], { locale: 'C' })
+        : await diffAgainstBase(cwd, ['-M', '--no-color', '--no-ext-diff', '--unified=3'])
   } catch (error) {
+    if (isNotAWorktreeError(error)) return { git: false, patch: '', truncated: false }
+    if (error instanceof GitExecError && error.code === 129 && !(await isWorktree(cwd))) {
+      return { git: false, patch: '', truncated: false }
+    }
     if (!(error instanceof GitExecError)
       || error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
       || error.stdout === undefined) throw error

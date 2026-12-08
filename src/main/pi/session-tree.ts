@@ -476,10 +476,13 @@ type PreparedTree = {
 }
 
 /** The one walk every view shares: pi flattens once per dialog, then each Ctrl+O is just a filter. */
-function prepareTree(source: SessionSource): PreparedTree {
-  const entries = source.treeEntries()
+function prepareTreeFromEntries(
+  entries: SessionEntry[],
+  initialLeafId: string | null,
+  branchIds: string[]
+): PreparedTree {
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
-  let leafId = source.leafId()
+  let leafId = initialLeafId
   // Extension bookkeeping can advance the SDK leaf after the last conversational entry.
   // Keep custom rows in the all view, but anchor and highlight the preceding non-custom entry.
   while (leafId !== null) {
@@ -489,7 +492,7 @@ function prepareTree(source: SessionSource): PreparedTree {
   }
   return {
     leafId,
-    pathSet: new Set(source.branchIds()),
+    pathSet: new Set(branchIds),
     labels: labelsOf(entries),
     roots: treeOf(entries)
   }
@@ -521,11 +524,21 @@ function projectView(prepared: PreparedTree, view: SessionTreeView): SessionTree
   }))
 }
 
+export function buildSessionTreeViewsFromEntries(
+  data: { entries: SessionEntry[]; leafId: string | null; branchIds: string[] },
+  views: SessionTreeView[]
+): Partial<Record<SessionTreeView, SessionTreeRow[]>> {
+  const prepared = prepareTreeFromEntries(data.entries, data.leafId, data.branchIds)
+  return Object.fromEntries(views.map((view) => [view, projectView(prepared, view)]))
+}
+
 /** Only the requested views: one walk still serves them all, but unasked rows never cross IPC. */
 export function buildSessionTreeViews(
   source: SessionSource,
   views: SessionTreeView[]
 ): Partial<Record<SessionTreeView, SessionTreeRow[]>> {
-  const prepared = prepareTree(source)
-  return Object.fromEntries(views.map((view) => [view, projectView(prepared, view)]))
+  return buildSessionTreeViewsFromEntries(
+    { entries: source.treeEntries(), leafId: source.leafId(), branchIds: source.branchIds() },
+    views
+  )
 }

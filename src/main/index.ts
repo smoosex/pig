@@ -120,40 +120,38 @@ app.whenReady().then(async () => {
   })
   const startup = createStartupMainWindow()
   const startupScreen = attachStartupScreen(startup.window)
-  // Evaluate SDK-backed main modules while the inline startup screen loads and shell probe runs.
+  // Evaluate SDK-backed main modules and prewarm history workers while the inline startup screen
+  // loads and the shell probe runs.
   const deferredReady = loadDeferredServices()
-  await duringStartup(startupScreen.ready)
-  startup.window.show()
-  const loaded = await duringStartup(deferredReady)
-  await duringStartup(shellEnvironment)
   prewarmSessionHistory()
-
   handleSessionImages()
   handleMcpIcons()
   handleWorktreeFiles()
-  // Reads the catalog from disk and refreshes it in the background: the first paint must not wait
-  // on the network, but whatever the refresh finds is pushed to the window when it lands.
-  void loaded.modelSettings.startModelRuntime()
-    .then(() => loaded.modelCatalog.startModelCatalog())
-    .catch((error) => console.error('Model runtime initialization failed:', error))
-  loaded.ipc.registerIpc()
-  loaded.quit.registerQuitConfirmIpc()
-  const [, settings] = await duringStartup(Promise.all([loaded.mcpSettings.initializeMcpDefaults(), loadPigSettings()]))
+  await duringStartup(startupScreen.ready)
+  startup.window.show()
+
+  const [loaded] = await duringStartup(Promise.all([deferredReady, shellEnvironment]))
+  const settings = await duringStartup(loadPigSettings())
   nativeTheme.themeSource = settings.appearance
   applyShortcutOverrides(settings.shortcuts)
   applyWindowSurfaceStyle(settings.surfaceStyle)
   startupScreen.setSurfaceStyle?.(settings.surfaceStyle)
-  await duringStartup(initLocale(settings.locale))
-  await duringStartup(worktrees.startDeletionWorker(async (cwd) => {
-    await loaded.registry.closeSessionsForCwd(cwd)
-    await loaded.sessionRemoval.removeProjectSessions(cwd)
-    await removeOpenProjectWorkspaces([cwd])
-  }))
-  const deletions = await duringStartup(worktrees.listDeletions())
-  if (deletions.length > 0) {
-    await duringStartup(removeOpenProjectWorkspaces(deletions.map((job) => job.cwd)))
+
+  const [deletions] = await duringStartup(
+    Promise.all([
+      worktrees.startDeletionWorker(async (cwd) => {
+        await loaded.registry.closeSessionsForCwd(cwd)
+        await loaded.sessionRemoval.removeProjectSessions(cwd)
+        await removeOpenProjectWorkspaces([cwd])
+      }),
+      initLocale(settings.locale),
+      loaded.mcpSettings.initializeMcpDefaults()
+    ])
+  )
+  const pendingDeletions = Array.isArray(deletions) ? deletions : await duringStartup(worktrees.listDeletions())
+  if (pendingDeletions.length > 0) {
+    await duringStartup(removeOpenProjectWorkspaces(pendingDeletions.map((job) => job.cwd)))
   }
-  // Before the window can make one: a chat the last run left behind is nobody's.
   await duringStartup(
     Promise.all([
       pruneEmptyChatDirs().catch(() => {}),
@@ -162,6 +160,13 @@ app.whenReady().then(async () => {
       )
     ])
   )
+  // Reads the catalog from disk and refreshes it in the background: the first paint must not wait
+  // on the network, but whatever the refresh finds is pushed to the window when it lands.
+  void loaded.modelSettings.startModelRuntime()
+    .then(() => loaded.modelCatalog.startModelCatalog())
+    .catch((error) => console.error('Model runtime initialization failed:', error))
+  loaded.ipc.registerIpc()
+  loaded.quit.registerQuitConfirmIpc()
   forwardSessionNames()
   installTabCloseMenu()
   // The window may have been closed while it showed only the startup screen.

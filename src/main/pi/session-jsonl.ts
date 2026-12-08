@@ -42,6 +42,8 @@ function parseSessionEntries(content: string): unknown[] {
 }
 
 const SCAN_CHUNK = 4 * 1024 * 1024
+/** Bounds one coalesced `readRows` / `readTreeEntries` read so huge sessions never allocate one multi-hundred-MB Buffer. */
+const READ_BATCH_BYTES = 4 * 1024 * 1024
 /** Enough of a file's tail to hold its last line; a longer line grows the read. */
 const LAST_LINE_BYTES = 64 * 1024
 const NEWLINE = 0x0a
@@ -122,19 +124,24 @@ export class UnsupportedSessionFile extends Error {
   }
 }
 
-function readAt(path: string, start: number, end: number): Buffer {
+function readAtFd(fd: number, start: number, end: number): Buffer {
   const length = Math.max(0, end - start)
   const buffer = Buffer.allocUnsafe(length)
   if (length === 0) return buffer
+  let read = 0
+  while (read < length) {
+    const bytes = readSync(fd, buffer, read, length - read, start + read)
+    if (bytes === 0) break
+    read += bytes
+  }
+  return read === length ? buffer : buffer.subarray(0, read)
+}
+
+function readAt(path: string, start: number, end: number): Buffer {
+  if (end <= start) return Buffer.alloc(0)
   const fd = openSync(path, 'r')
   try {
-    let read = 0
-    while (read < length) {
-      const bytes = readSync(fd, buffer, read, length - read, start + read)
-      if (bytes === 0) break
-      read += bytes
-    }
-    return read === length ? buffer : buffer.subarray(0, read)
+    return readAtFd(fd, start, end)
   } finally {
     closeSync(fd)
   }
@@ -667,25 +674,35 @@ export function turnSummaries(index: SessionFileIndex): TurnSummary[] {
   })
 }
 
-/** Read the given rows, coalescing lines that sit next to each other in the file. */
+/** Read the given rows, coalescing adjacent lines into bounded batches on one file descriptor. */
 export function readRows(path: string, rows: SessionFileEntry[]): SessionEntry[] {
+  if (rows.length === 0) return []
   const entries: SessionEntry[] = []
-  let runStart = -1
-  let runEnd = -1
-  const flush = () => {
-    if (runStart < 0) return
-    entries.push(...(parseSessionEntries(readAt(path, runStart, runEnd).toString('utf8')) as SessionEntry[]))
-    runStart = -1
-    runEnd = -1
-  }
-  for (const row of rows) {
-    if (runStart < 0 || row.start !== runEnd) {
-      flush()
-      runStart = row.start
+  const fd = openSync(path, 'r')
+  try {
+    let runStart = -1
+    let runEnd = -1
+    const flush = () => {
+      if (runStart < 0) return
+      entries.push(...(parseSessionEntries(readAtFd(fd, runStart, runEnd).toString('utf8')) as SessionEntry[]))
+      runStart = -1
+      runEnd = -1
     }
-    runEnd = row.end
+    for (const row of rows) {
+      if (
+        runStart < 0 ||
+        row.start !== runEnd ||
+        (runEnd > runStart && row.end - runStart > READ_BATCH_BYTES)
+      ) {
+        flush()
+        runStart = row.start
+      }
+      runEnd = row.end
+    }
+    flush()
+  } finally {
+    closeSync(fd)
   }
-  flush()
   return entries
 }
 
@@ -889,39 +906,53 @@ function rowStub(line: Buffer, row: SessionFileEntry): SessionEntry | null {
  * in runs like `readRows`, and anything that does not look exactly like the shape this reader knows
  * is parsed the slow way instead.
  */
-export function readTreeEntries(index: SessionFileIndex, rows = index.entries): SessionEntry[] {
+export function readTreeEntriesFromRows(path: string, rows: SessionFileEntry[]): SessionEntry[] {
+  if (rows.length === 0) return []
   const entries: SessionEntry[] = []
-  let runStart = -1
-  let runEnd = -1
-  let runRows: SessionFileEntry[] = []
-  const flush = () => {
-    if (runStart < 0) return
-    const buffer = readAt(index.path, runStart, runEnd)
-    for (const row of runRows) {
-      const line = buffer.subarray(row.start - runStart, row.end - runStart)
-      const stub = rowStub(line, row)
-      if (stub) {
-        entries.push(stub)
-        continue
+  const fd = openSync(path, 'r')
+  try {
+    let runStart = -1
+    let runEnd = -1
+    let runRows: SessionFileEntry[] = []
+    const flush = () => {
+      if (runStart < 0) return
+      const buffer = readAtFd(fd, runStart, runEnd)
+      for (const row of runRows) {
+        const line = buffer.subarray(row.start - runStart, row.end - runStart)
+        const stub = rowStub(line, row)
+        if (stub) {
+          entries.push(stub)
+          continue
+        }
+        const parsed = parseSessionEntries(line.toString('utf8')) as SessionEntry[]
+        if (parsed.length !== 1) {
+          throw new UnsupportedSessionFile(path, 'index disagrees with the file')
+        }
+        entries.push(parsed[0]!)
       }
-      const parsed = parseSessionEntries(line.toString('utf8')) as SessionEntry[]
-      if (parsed.length !== 1) {
-        throw new UnsupportedSessionFile(index.path, 'index disagrees with the file')
+      runStart = -1
+      runEnd = -1
+      runRows = []
+    }
+    for (const row of rows) {
+      if (
+        runStart < 0 ||
+        row.start !== runEnd ||
+        (runEnd > runStart && row.end - runStart > READ_BATCH_BYTES)
+      ) {
+        flush()
+        runStart = row.start
       }
-      entries.push(parsed[0]!)
+      runEnd = row.end
+      runRows.push(row)
     }
-    runStart = -1
-    runEnd = -1
-    runRows = []
+    flush()
+  } finally {
+    closeSync(fd)
   }
-  for (const row of rows) {
-    if (runStart < 0 || row.start !== runEnd) {
-      flush()
-      runStart = row.start
-    }
-    runEnd = row.end
-    runRows.push(row)
-  }
-  flush()
   return entries
+}
+
+export function readTreeEntries(index: SessionFileIndex, rows = index.entries): SessionEntry[] {
+  return readTreeEntriesFromRows(index.path, rows)
 }

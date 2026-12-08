@@ -1,8 +1,5 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { t } from '../i18n'
-
-const exec = promisify(execFile)
 
 export interface GitExecOptions {
   optionalLocks?: boolean
@@ -11,6 +8,7 @@ export interface GitExecOptions {
   maxBuffer?: number
   locale?: 'C'
   signal?: AbortSignal
+  input?: string
 }
 
 export class GitExecError extends Error {
@@ -60,14 +58,33 @@ export async function execGit(cwd: string, args: string[], options: GitExecOptio
   commandArgs.push(...args)
 
   try {
-    const { stdout } = await exec('git', commandArgs, {
-      env,
-      encoding: 'utf8',
-      signal: options.signal,
-      timeout: 30_000,
-      maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024
+    return await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        'git',
+        commandArgs,
+        {
+          env,
+          encoding: 'utf8',
+          signal: options.signal,
+          timeout: 30_000,
+          maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const enriched = error as Error & { stdout?: string; stderr?: string }
+            if (enriched.stdout === undefined) enriched.stdout = stdout
+            if (enriched.stderr === undefined) enriched.stderr = stderr
+            reject(enriched)
+            return
+          }
+          resolve(stdout)
+        }
+      )
+      if (options.input !== undefined && child.stdin) {
+        child.stdin.on('error', () => {})
+        child.stdin.end(options.input)
+      }
     })
-    return stdout
   } catch (error) {
     options.signal?.throwIfAborted()
     const cause = error as Error & {
