@@ -808,6 +808,8 @@ async function fixture() {
   const orbBtn = orbHost.querySelector<HTMLButtonElement>('[data-bot-orb-button]')
   assert.ok(orbBtn, 'renders BotOrbButton trigger')
   assert.ok(orbBtn.classList.contains('size-7'), 'preserves 28px (size-7) click target')
+  const orbShell = orbBtn.querySelector<HTMLElement>('[data-bot-orb-shell]')
+  assert.ok(orbShell?.classList.contains('bg-glass-orb-background') && orbShell.classList.contains('shadow-glass-orb') && orbShell.classList.contains('solid:hidden'), 'encases Bot avatar in a translucent glass orb shell in Glass only')
   assert.equal(orbBtn.getAttribute('aria-expanded'), 'false')
   assert.equal(getBotOrbAnchor(), orbBtn, 'registers BotOrbButton as radial-reveal anchor')
   const orbAvatar = orbBtn.querySelector<HTMLCanvasElement>('[data-bot-avatar="clover"]')
@@ -1074,6 +1076,7 @@ async function fixture() {
   const headerTrailingButtons = pageHost.querySelectorAll<HTMLButtonElement>('[data-bot-header] > .no-drag button')
   assert.equal(headerTrailingButtons.length, 1, 'renders only export button in top-right header without a reset menu')
   assert.equal(headerTrailingButtons[0], exportBtn)
+  assert.ok(exportBtn.classList.contains('bg-glass-orb-background') && exportBtn.classList.contains('shadow-glass-orb') && exportBtn.classList.contains('rounded-full'), 'uses glass-orb style matching SurfaceStyleToggle')
   assert.equal(exportBtn.disabled, false, 'enables export button when timeline has items')
   deferExport = true
   await act(async () => { exportBtn.click() })

@@ -1,7 +1,7 @@
 /**
  * Top-left header entry button shared by Workspace and Bot mode to toggle Bot.
- * Renders the animated `bot-avatars` clover avatar scaled to the 28px hit target
- * (leaving its 1.5x overscan unclipped inside the 40px header) with priority status cues.
+ * Encases the animated `bot-avatars` creature inside a 24px translucent glass orb shell
+ * (matching `SurfaceStyleToggle` optics inside the 28px hit target) with priority status cues.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BotAvatar, type BotAvatarType } from 'bot-avatars'
@@ -32,12 +32,12 @@ const OrbAvatar = memo(function OrbAvatar({
   return (
     <BotAvatar
       type={type}
-      size={22}
+      size={16}
       state={state}
       paused={paused}
       pose={paused ? IDLE_POSE : undefined}
       aria-hidden="true"
-      className="pointer-events-none"
+      className="pointer-events-none relative"
     />
   )
 })
@@ -177,32 +177,43 @@ export const BotOrbButton = memo(function BotOrbButton({
           onPointerEnter={() => { if (registerAnchor) setHovered(true) }}
           onPointerLeave={() => setHovered(false)}
           className={cn(
-            'no-drag group relative inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-[1.04] active:scale-95 focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none',
+            'no-drag group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
             bouncing && 'bot-orb-bounce motion-reduce:animate-none',
             className
           )}
         >
-          {/* Soft avatar-scaled ambient glow (no hard ring that clashes with the organic hopping silhouette) */}
+          {/* Soft ambient glow radiating behind the crystal orb for priority status cues */}
           <span
             aria-hidden="true"
             data-bot-orb-aura={statusKind}
             className={cn(
-              'pointer-events-none absolute inset-0.5 rounded-full transition-[background-color,box-shadow] duration-200 motion-reduce:transition-none',
+              'pointer-events-none absolute inset-0 rounded-full transition-[background-color,box-shadow] duration-200 motion-reduce:transition-none',
               statusKind === 'approval' && 'bg-warning/16 shadow-[0_0_10px_2px_color-mix(in_srgb,var(--warning)_38%,transparent)] bot-orb-pulse motion-reduce:animate-none',
               statusKind === 'attention' && 'bg-destructive/14 shadow-[0_0_9px_1px_color-mix(in_srgb,var(--destructive)_36%,transparent)]',
               statusKind === 'unread' && 'bg-bot-orb-glow/40 shadow-[0_0_10px_var(--bot-orb-glow)]',
               statusKind === 'idle' && 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
             )}
           />
-          {/* Animated Bot avatar: 22px body with 1.5x overscan (33px canvas) stays unclipped inside the 40px header */}
+          {/* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */}
+          <span
+            aria-hidden="true"
+            data-bot-orb-shell
+            className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
+          />
+          {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the crystal orb */}
           <OrbAvatar type={avatar} state={avatarState} paused={avatarPaused} />
+          {/* Curved top glass lens reflection sweeping over the avatar (Glass only) */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0.5 rounded-full bg-[image:var(--glass-orb-sheen)] solid:hidden"
+          />
           {/* Corner status micro-dot for actionable/unread cues only; running is already expressed by the hopping avatar */}
           {showBadge ? (
             <span
               aria-hidden="true"
               data-bot-orb-badge={statusKind}
               className={cn(
-                'pointer-events-none absolute right-1 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] solid:bg-none solid:ring-1 solid:ring-background solid:shadow-none',
+                'pointer-events-none absolute right-0.5 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] solid:bg-none solid:ring-1 solid:ring-background solid:shadow-none',
                 statusKind === 'approval' && 'bg-warning shadow-[0_0_6px_color-mix(in_srgb,var(--warning)_65%,transparent)]',
                 statusKind === 'attention' && 'bg-destructive shadow-[0_0_6px_color-mix(in_srgb,var(--destructive)_60%,transparent)]',
                 statusKind === 'unread' && 'bg-primary shadow-[0_0_6px_color-mix(in_srgb,var(--primary)_55%,transparent)]'

@@ -94,6 +94,7 @@ import {
 } from '../ui/message-scroller'
 import { BotOrbButton } from './BotOrbButton'
 import { KanbanToggleButton } from '../kanban/KanbanToggleButton'
+import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
 import { BotLiveTaskBar } from './BotLiveTaskBar'
 import { BotTaskCard, type BotTaskNavigation } from './BotTaskCard'
 import { BotTaskDrawer } from './BotTaskDrawer'
@@ -518,9 +519,9 @@ export const BotPage = memo(function BotPage({
     >
       {/* Minimal h-10 draggable top bar */}
       <header data-bot-header className="drag relative flex h-10 shrink-0 items-center justify-between pr-3 pl-20">
-        {/* Occupy SidebarToggle's exact size-7 slot + gap-1 so BotOrbButton stays pixel-aligned with Workspace */}
+        {/* Mirror Workspace's [SidebarToggle, KanbanToggleButton, divider, BotOrbButton] slots so BotOrbButton stays pixel-aligned */}
         <div className="flex h-full shrink-0 items-center gap-1">
-          <div className="flex size-7 shrink-0 items-center justify-center">
+          <div className={glassOrbSlot}>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -572,10 +573,13 @@ export const BotPage = memo(function BotPage({
               </TooltipContent>
             </Tooltip>
           </div>
-          <BotOrbButton registerAnchor={visible} />
           {onOpenKanban ? (
             <KanbanToggleButton active={false} onClick={onOpenKanban} data-bot-open-kanban />
-          ) : null}
+          ) : (
+            <span aria-hidden="true" className="size-7 shrink-0" />
+          )}
+          <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
+          <BotOrbButton registerAnchor={visible} />
         </div>
 
         <div className="pointer-events-none absolute inset-x-48 flex items-center justify-center">
@@ -585,25 +589,25 @@ export const BotPage = memo(function BotPage({
         </div>
 
         <div className="no-drag flex items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                data-bot-export-session
-                disabled={exporting || timeline.length === 0}
-                aria-label={t('sessions.export')}
-                onClick={() => void handleExportSession()}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Download className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" align="end">
-              {t('sessions.export')}
-            </TooltipContent>
-          </Tooltip>
+          <div className={glassOrbSlot}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  data-bot-export-session
+                  disabled={exporting || timeline.length === 0}
+                  aria-label={t('sessions.export')}
+                  onClick={() => void handleExportSession()}
+                  className={cn(glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
+                >
+                  <Download />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" align="end">
+                {t('sessions.export')}
+              </TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </header>
 

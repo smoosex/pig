@@ -21,8 +21,8 @@
 `src/renderer/src/App.tsx` 的 `data-header-leading` 放置全局一级舞台入口：
 
 ```text
-工作区顶栏：[红绿灯]  [SidebarToggle]  [BotOrbButton ○]  [KanbanToggleButton]  |   TabBar   |   [+][书签][右侧栏]
-Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [BotOrbButton ○]  [KanbanToggleButton]  |  状态文案  |   [导出][更多菜单]
+工作区顶栏：[红绿灯]  [SidebarToggle]  [KanbanToggleButton]  |  [BotOrbButton ○]  |   TabBar   |   [+][书签][右侧栏]
+Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [KanbanToggleButton]  |  [BotOrbButton ○]  |  状态文案  |   [导出]
 ```
 
 - **`BotOrbButton` 与 `KanbanToggleButton` 同驻左上角**：
@@ -47,7 +47,7 @@ Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [BotOrbButton ○]  [KanbanT
 
 ### 3.1 顶栏动态四叶草入口
 
-工作区顶栏与 Bot 页面顶栏共用同一 `BotOrbButton` 入口，直接复用 `bot-avatars` 的 `<BotAvatar type="clover" size={22} />`（与 Bot 页面形象统一，不再使用彩虹环、暗底盘或像素小猪徽章）：
+工作区顶栏与 Bot 页面顶栏共用同一 `BotOrbButton` 入口，Glass 下将 `bot-avatars` 的 `<BotAvatar size={16} />` 封入与顶栏玻璃球同材质的 `24px` 透明水晶球壳内（`bg-glass-orb-background` + 顶层 `--glass-orb-sheen` 弧面反光 + `shadow-glass-orb`；Solid 下不加圆圈外壳），并置于 `[侧栏/任务] [看板]` 之后的细分隔线右侧：
 
 1. **命中区与不裁切布局**：外层按钮维持 `size-7`（28×28px）圆形命中区，不加 `overflow-hidden`；`size={22}` 配合 `bot-avatars` 的 `1.5×` overscan（33×33px 画布，上方预留 `7.7px` 跳动余量）可完整落在 `h-10`（40px）顶栏内，动画不被裁切也不挤占顶栏；画布设置 `pointer-events-none` 与 `aria-hidden="true"`，确保命中区严格保持 28px 且无障碍名称由外层按钮统一提供。
 2. **动态与省电**：后台任务运行或 Bot 思考回复时切换为 `state="working"`，空闲保持 `state="default"`；`registerAnchor={false}`（隐藏壳层内的副本）自动 `paused`，并尊重 `prefers-reduced-motion` 自动停在静态帧。
@@ -67,7 +67,7 @@ Bot 页顶栏：[红绿灯]  [任务抽屉按钮]   [BotOrbButton ○]  [KanbanT
 
 ### 3.3 Bot 页面头像与 Bot 设置页（`bot-avatars`）
 
-顶栏 `BotOrbButton` 与 Bot 页面（空状态主头像、思考/审批继续行、历史消息行）统一读取 `$PIG_DIR/bot/state.json` 中的 `avatar` 配置（默认 `clover` 四叶草），并在设置页「Bot」分区提供图形化切换（支持当前 `bot-avatars` 全部款式），同时保留各处原有动画/静态语义：顶栏 `size={22}` 随运行态切 `working`；空态 `size={96}` 启用完整动态与交互；思考和审批放行后的继续运行提示共用 `size={24}` 的 `working` 状态行；历史消息行保持 `size={24}` 静态（`paused`）以避免列表同时晃动。组件免 WebGL、自动适配亮暗表面，且在滚出视口、窗口隐藏或开启 `prefers-reduced-motion` 时自动暂停。设置页「Bot」分区同时提供「默认执行模型」配置（复用 `ModelThinkingPicker`，支持模型与思考强度选择），未设置时继承 Pig 全局默认，并提示用户可直接通过对话指令单次指定模型覆盖。
+顶栏 `BotOrbButton` 与 Bot 页面（空状态主头像、思考/审批继续行、历史消息行）统一读取 `$PIG_DIR/bot/state.json` 中的 `avatar` 配置（默认 `clover` 四叶草），并在设置页「Bot」分区提供图形化切换（支持当前 `bot-avatars` 全部款式），同时保留各处原有动画/静态语义：顶栏水晶球内 `size={16}` 随运行态切 `working`；空态 `size={96}` 启用完整动态与交互；思考和审批放行后的继续运行提示共用 `size={24}` 的 `working` 状态行；历史消息行保持 `size={24}` 静态（`paused`）以避免列表同时晃动。组件免 WebGL、自动适配亮暗表面，且在滚出视口、窗口隐藏或开启 `prefers-reduced-motion` 时自动暂停。设置页「Bot」分区同时提供「默认执行模型」配置（复用 `ModelThinkingPicker`，支持模型与思考强度选择），未设置时继承 Pig 全局默认，并提示用户可直接通过对话指令单次指定模型覆盖。
 
 ---
 
@@ -182,7 +182,7 @@ Bot 页面铺满整个窗口内容区（无左侧栏、无右侧栏、无多标�
 
 - **左侧**：
   - **任务列表按钮（`data-bot-tasks-trigger`）**：放置在 `BotOrbButton` 左侧的 `size-7` 槽位内居中，采用与工作区材质切换（`SurfaceStyleToggle`）一致的 `size-5.5` 圆形玻璃水珠样式（`bg-glass-orb-background`、`--glass-orb-sheen`、`shadow-glass-orb`，Solid 下 `ring-1 ring-sidebar-border`），有进行中任务时沿水珠外缘（`-inset-px`）显示圆头旋转细弧、待审批时显示柔和琥珀呼吸细环并将图标微染 `warning`（不在水珠角落外挂实心圆点）；悬停 Tooltip 展示名称、进行中数量与快捷键（`⇧⌘T`），点击从左侧展开/收起**非模态任务抽屉**。
-  - 紧接 `BotOrbButton`（不加外环，点击即收缩回工作区），确保切进切出 Bot 页时灵珠位置纹丝不动、圆心扩散转场完全对准；后面不额外放置「返回工作区」按钮。
+  - 随后紧接 `KanbanToggleButton` 与细分隔线，最后是 `BotOrbButton`（不加外环，点击即收缩回工作区），确保切进切出 Bot 页时灵珠位置纹丝不动、圆心扩散转场完全对准；后面不额外放置「返回工作区」按钮。
 - **中间**：Bot 身份与当前轻量状态（如人格名 + 简短动态副标，例：「正在忙 2 件事」或当前心情简词），保持低视觉权重，不喧宾夺主。
 - **右侧**：
   - **导出会话按钮（`Download`）**：复用工作区会话导出能力（支持保存为 HTML 或 JSONL）；空会话或导出进行中自动置灰防重入。由于 Bot 坚持单条常驻时间线管理全部事务，顶栏不设多会话切换或「新起一段」重置入口。
@@ -289,7 +289,7 @@ Bot 页面收到关闭标签快捷键时返回工作区，不关闭隐藏标签�
 | 模块 | 规划位置 | 职责 |
 | --- | --- | --- |
 | 通用径向转场 | `src/renderer/src/lib/radial-reveal.ts`（由 `surface-transition.ts` 抽离复用） | `BotOrbButton` 圆心扩散 / 收缩 + `dropNonEditableSelection()` + 取消保护 |
-| 顶栏入口与页面头像 | `src/renderer/src/components/bot/BotOrbButton.tsx`、`bot-avatars` | 顶栏复用 `BotAvatar`（`clover`，`size={22}`）+ 状态光晕与角标；Bot 页采用 `BotAvatar`（`clover`） |
+| 顶栏入口与页面头像 | `src/renderer/src/components/bot/BotOrbButton.tsx`、`bot-avatars` | 顶栏 `24px` 透明水晶球内嵌 `BotAvatar`（`size={16}`）+ 状态光晕与角标；Bot 页采用 `BotAvatar`（`clover`） |
 | 非 Bot 页弹出气泡 | `src/renderer/src/components/bot/BotPeekBubble.tsx` | 锚定圆珠下方、2 行截断、防堆叠、原生浏览器遮挡注册 |
 | 左侧栏模式切换轨 | `src/renderer/src/components/sidebar/SidebarModeSwitch.tsx` | 承接原顶栏「项目 / 对话」切换器，对齐顶部动作位 |
 | Bot 全景页与任务视图 | `src/renderer/src/components/bot/BotPage.tsx`、`BotLiveTaskBar.tsx`、`BotTaskDrawer.tsx`、`BotTaskCard.tsx`、`BotComposer.tsx` | 无侧栏单中轴剧场、`send_message` 气泡投影、活态任务条与按需抽屉 |

@@ -8,7 +8,7 @@ import { useBotStore } from '../stores/bot'
 import { useProjectAction } from './sidebar/project-action'
 import type { OpenTab } from '../stores/sessions'
 import { fileKey, isDirty, useFilesStore } from '../stores/files'
-import { Button } from './ui/button'
+import { glassOrbIconButton, glassOrbSlot } from './sidebar/sidebar-surface'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuShortcut } from './ui/dropdown-menu'
 import { TabContextMenu } from './TabContextMenu'
 import { SessionRenameField, useSessionRename } from './SessionRenameField'
@@ -286,49 +286,52 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
           <CircleAlert />
         </span>
       ) : null}
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            data-new-tab
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="translate-y-px rounded-full text-glass-prompt-foreground hover:bg-glass-prompt-foreground/8! hover:text-inherit solid:text-foreground solid:hover:bg-tab-hover-background!"
-            aria-label={t('tabBar.new')}
-            aria-busy={creating}
-            title={createError ?? t('tabBar.new')}
-            disabled={creating}
+      <div className={glassOrbSlot}>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              data-new-tab
+              type="button"
+              className={cn(
+                glassOrbIconButton,
+                'solid:rounded-full solid:text-foreground solid:hover:bg-tab-hover-background'
+              )}
+              aria-label={t('tabBar.new')}
+              aria-busy={creating}
+              title={createError ?? t('tabBar.new')}
+              disabled={creating}
+            >
+              {creating ? (
+                <LoaderCircle className="animate-spin" />
+              ) : createError ? (
+                <CircleAlert className="text-destructive" />
+              ) : (
+                <Plus />
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            onCloseAutoFocus={(event) => {
+              if (pickedRef.current) event.preventDefault()
+              pickedRef.current = false
+            }}
           >
-            {creating ? (
-              <LoaderCircle className="animate-spin" />
-            ) : createError ? (
-              <CircleAlert className="text-destructive" />
-            ) : (
-              <Plus />
-            )}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          onCloseAutoFocus={(event) => {
-            if (pickedRef.current) event.preventDefault()
-            pickedRef.current = false
-          }}
-        >
-          <DropdownMenuGroup>
-            <DropdownMenuItem disabled={creating} onSelect={() => void createTab('session')}>
-              <SquareDashedText />{t('tabBar.newSession')}
-              {newTabShortcut ? <DropdownMenuShortcut>{shortcutText(newTabShortcut)}</DropdownMenuShortcut> : null}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={creating} onSelect={() => void createTab('browser')}>
-              <Globe />{t('tabBar.newBrowser')}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={creating} onSelect={() => void createTab('terminal')}>
-              <SquareTerminal />{t('tabBar.newTerminal')}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuGroup>
+              <DropdownMenuItem disabled={creating} onSelect={() => void createTab('session')}>
+                <SquareDashedText />{t('tabBar.newSession')}
+                {newTabShortcut ? <DropdownMenuShortcut>{shortcutText(newTabShortcut)}</DropdownMenuShortcut> : null}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={creating} onSelect={() => void createTab('browser')}>
+                <Globe />{t('tabBar.newBrowser')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={creating} onSelect={() => void createTab('terminal')}>
+                <SquareTerminal />{t('tabBar.newTerminal')}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   )
 }

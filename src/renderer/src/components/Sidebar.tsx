@@ -4,7 +4,6 @@ import { useSessionsStore } from '../stores/sessions'
 import { useDiffStore } from '../stores/diff'
 import { useSettingsStore } from '../stores/settings'
 import type { SidebarTab } from '../../../shared/api'
-import { Button } from './ui/button'
 import { ShortcutKbd } from './ShortcutKbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { ScrollArea } from './ui/scroll-area'
@@ -18,7 +17,7 @@ import { ProjectSpaceDialog } from './sidebar/ProjectSpaceDialog'
 import { ProjectSpaceSwitcher, useProjectSpacesSync } from './sidebar/ProjectSpaceSwitcher'
 import { useSpaceWheelSwipe } from './sidebar/use-space-swipe'
 import { SidebarHoverHighlight } from './sidebar/SidebarHoverHighlight'
-import { sidebarSurfaceHover } from './sidebar/sidebar-surface'
+import { glassOrbIconButton, glassOrbSlot } from './sidebar/sidebar-surface'
 import { SurfaceStyleToggle } from './sidebar/SurfaceStyleToggle'
 import { DreamStatusButton } from './sidebar/DreamStatus'
 import { useProjectAction } from './sidebar/project-action'
@@ -101,47 +100,49 @@ export const Sidebar = memo(function Sidebar({
           </p>
         )}
         <div className="flex shrink-0 items-center gap-0.5 px-1 pb-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={cn('text-muted-foreground', sidebarSurfaceHover)}
-                aria-label={t('sidebar.settings')}
-                onPointerEnter={onPreloadSettings}
-                onFocus={onPreloadSettings}
-                {...instantPress(onOpenSettings)}
-              >
-                <Settings />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {t('sidebar.settings')} <ShortcutKbd action="settings.toggle" />
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={cn('text-muted-foreground', sidebarSurfaceHover)}
-                aria-label={t('app.openProject')}
-                disabled={projectPending !== null}
-                aria-busy={projectPending !== null}
-                onClick={() =>
-                  void runProjectAction('open-project', async () => {
-                    await openProject()
-                    if (tab !== 'projects') onSwitchTab('projects')
-                  })
-                }
-              >
-                <FolderPlus />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {t('sidebar.addProject')} <ShortcutKbd action="project.add" />
-            </TooltipContent>
-          </Tooltip>
+          <div className={glassOrbSlot}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
+                  aria-label={t('sidebar.settings')}
+                  onPointerEnter={onPreloadSettings}
+                  onFocus={onPreloadSettings}
+                  {...instantPress(onOpenSettings)}
+                >
+                  <Settings />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t('sidebar.settings')} <ShortcutKbd action="settings.toggle" />
+              </TooltipContent>
+            </Tooltip>
+          </div>
+          <div className={glassOrbSlot}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
+                  aria-label={t('app.openProject')}
+                  disabled={projectPending !== null}
+                  aria-busy={projectPending !== null}
+                  onClick={() =>
+                    void runProjectAction('open-project', async () => {
+                      await openProject()
+                      if (tab !== 'projects') onSwitchTab('projects')
+                    })
+                  }
+                >
+                  <FolderPlus />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t('sidebar.addProject')} <ShortcutKbd action="project.add" />
+              </TooltipContent>
+            </Tooltip>
+          </div>
           {mountedTabs.projects ? (
             <Activity mode={tab === 'projects' ? 'visible' : 'hidden'}>
               <ProjectSpaceSwitcher />
@@ -150,16 +151,18 @@ export const Sidebar = memo(function Sidebar({
           {tab !== 'projects' ? <span className="flex-1" /> : null}
           <DreamStatusButton />
           {supportsGlass ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <SurfaceStyleToggle
-                  value={surfaceStyle}
-                  onChange={(value) => void setTheme({ surfaceStyle: value })}
-                  aria-label={t('sidebar.surfaceStyle')}
-                />
-              </TooltipTrigger>
-              <TooltipContent>{t('sidebar.surfaceStyle')} · {surfaceStyle}</TooltipContent>
-            </Tooltip>
+            <div className={glassOrbSlot}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <SurfaceStyleToggle
+                    value={surfaceStyle}
+                    onChange={(value) => void setTheme({ surfaceStyle: value })}
+                    aria-label={t('sidebar.surfaceStyle')}
+                  />
+                </TooltipTrigger>
+                <TooltipContent>{t('sidebar.surfaceStyle')} · {surfaceStyle}</TooltipContent>
+              </Tooltip>
+            </div>
           ) : null}
         </div>
         <ProjectSpaceDialog />

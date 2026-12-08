@@ -19,7 +19,7 @@
 
 ## 设置页与侧栏轨道
 
-- 左侧栏不再提供「独立会话 (Chats)」分组或顶部模式胶囊切换：跨项目直接对话统一归全窗口 Bot 舞台，看板切换按钮（`KanbanToggleButton`）固定在顶栏左上角 `BotOrbButton` 右侧（工作区、看板与 Bot 三端同像素坐标对齐）；工作区左栏纯展示项目列表与底部空间切换栏，进入看板时通过 `Activity` 切换为 `KanbanSidebar` 项目筛选栏。
+- 左侧栏不再提供「独立会话 (Chats)」分组或顶部模式胶囊切换：跨项目直接对话统一归全窗口 Bot 舞台，看板切换按钮（`KanbanToggleButton`）固定在顶栏左上角侧栏/任务按钮右侧，经细分隔线后接 `BotOrbButton`（工作区、看板与 Bot 三端同像素坐标对齐）；工作区左栏纯展示项目列表与底部空间切换栏，进入看板时通过 `Activity` 切换为 `KanbanSidebar` 项目筛选栏。
 - 项目支持仅在 Pig 内生效的显示别名（`opened-projects.json` 的 `alias`）、本地移动项目目录（`project:move` / `MoveProjectDialog`，支持从项目菜单或由 Bot `bot_request_move_project` 唤起由用户确认目标父目录与文件夹名后执行物理搬迁）与外部移动／改名后的「重新定位目录…」（`project:relocate`）：物理搬迁与重新定位共用同一独占锁、空闲门控与全量状态迁移流水线（迁移主目录 Pi JSONL 会话、`git worktree repair`、长期记忆项目作用域、`opened-projects.json`、`project-spaces.json`、`open-project-sessions.json`、书签、看板事项与 Bot 任务）。Bot 新建项目内聚在 `bot_start_task` 的 `newProject` 参数中（单轮 Fast Ack 预留 `~/pig_projects/<folderName>`，后台异步完成 `git init` 与可选草稿文件拷贝，并直接在主目录 `main` 分支原位执行写任务、不额外切空 worktree），默认不自动钉入左侧项目列表以避免堆满一次性项目，待用户在任务卡点击「添加项目并查看」（或通过 `MoveProjectDialog` 迁至正式位置）时加入左栏。
 - 项目侧栏支持多「空间」（`$PIG_DIR/project-spaces.json`，revision 串行原子写入，解析失败拒绝用默认值覆盖）：底部切换栏在项目页居中展示紧凑空间图标／圆点与新建入口（超过 3 个空间时仅当前空间常显图标，其余折叠为圆点并在悬停时显现图标，配合基于指针距离余弦衰减的 Dock 联动缩放；支持在项目列表横向滑动鼠标／触控板或滚轮切换空间，项目列表按切换方向左右滑动过渡，尊重 reduced-motion）；切换空间同步联动主内容区（按 `lastCwds` 恢复该空间上次查看的 worktree 及其打开标签／新建页，未记录时优先落到有已打开内容的工作区，否则打开首个项目的新建会话页；空空间收起标签栏与右侧面板并展示空空间提示；通过通知、书签、看板或 Bot 跨空间跳转到项目时自动同步 `activeSpaceId`）；右键空间可重命名、改图标或删除（删除非空空间仅将项目迁回默认／回退空间，不删除项目或会话）；项目行右键菜单与更多菜单均支持「移动到空间」及「新建空间…」，空间内拖拽重排仅重排当前可见项目在全局 `opened-projects.json` 中的槽位，后台会话与 worktree 授权不受当前空间切换影响。
 - 工作区与设置页共用 `WorkspaceLayout` 的左右轨道（各 248px、120ms 快起步宽度过渡）。

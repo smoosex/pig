@@ -45,7 +45,7 @@ import { KanbanToggleButton } from './components/kanban/KanbanToggleButton'
 import type { KanbanCardCallbacks } from './components/kanban/KanbanCard'
 import { useSidebarPreferences } from './components/sidebar/use-sidebar-preferences'
 import { useSpaceWorkspaceSync } from './components/sidebar/use-space-workspace-sync'
-import { sidebarSurfaceHover, sidebarSurfaceToggle } from './components/sidebar/sidebar-surface'
+import { glassOrbIconButton, glassOrbSlot } from './components/sidebar/sidebar-surface'
 import type { KanbanIssue, SidebarTab } from '../../shared/api'
 import { NewTabButton, TabBar, newStripSession } from './components/TabBar'
 import { halfSwitch, stripSlots, visibleTabsFor } from './components/tab-strip'
@@ -267,22 +267,23 @@ function HighlighterWarmup() {
 function SidebarToggle({ onClick }: { onClick: () => void }) {
   const t = useT()
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={cn('no-drag translate-y-px', sidebarSurfaceHover)}
-          {...instantPress(onClick)}
-          aria-label={t('app.sidebarLeft')}
-        >
-          <PanelLeft />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>
-        {t('app.sidebarLeft')} <ShortcutKbd action="sidebar.toggleLeft" />
-      </TooltipContent>
-    </Tooltip>
+    <div className={glassOrbSlot}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className={cn('no-drag', glassOrbIconButton)}
+            {...instantPress(onClick)}
+            aria-label={t('app.sidebarLeft')}
+          >
+            <PanelLeft />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>
+          {t('app.sidebarLeft')} <ShortcutKbd action="sidebar.toggleLeft" />
+        </TooltipContent>
+      </Tooltip>
+    </div>
   )
 }
 
@@ -1157,12 +1158,13 @@ export default function App() {
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
-          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-46')}>
+          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
             {settingsOpen ? null : (
               <>
                 <SidebarToggle onClick={toggleLeftSidebar} />
-                <BotOrbButton registerAnchor={!botVisible} />
                 <KanbanToggleButton active={sidebarTab === 'kanban'} onClick={toggleKanban} />
+                <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
+                <BotOrbButton registerAnchor={!botVisible} />
               </>
             )}
           </div>
@@ -1184,23 +1186,24 @@ export default function App() {
                     setSidebarTab('projects')
                   }} />
                   {activeWorkspaceCwd ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className={cn('no-drag translate-y-px', sidebarSurfaceToggle)}
-                          aria-label={t('app.sidebarRight')}
-                          aria-pressed={reviewOpen}
-                          {...instantPress(toggleRightSidebar)}
-                        >
-                          <PanelRight />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {t('app.sidebarRight')} <ShortcutKbd action="sidebar.toggleRight" />
-                      </TooltipContent>
-                    </Tooltip>
+                    <div className={glassOrbSlot}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            className={cn('no-drag', glassOrbIconButton)}
+                            aria-label={t('app.sidebarRight')}
+                            aria-pressed={reviewOpen}
+                            {...instantPress(toggleRightSidebar)}
+                          >
+                            <PanelRight />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {t('app.sidebarRight')} <ShortcutKbd action="sidebar.toggleRight" />
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
                   ) : null}
                 </>
               )}

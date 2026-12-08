@@ -12,7 +12,7 @@ import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from './ui/empty'
-import { sidebarButtonSurface, sidebarRowSurface, sidebarSurfaceToggle } from './sidebar/sidebar-surface'
+import { glassOrbIconButton, glassOrbSlot, sidebarButtonSurface, sidebarRowSurface } from './sidebar/sidebar-surface'
 import { SidebarHoverHighlight } from './sidebar/SidebarHoverHighlight'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 
@@ -69,22 +69,31 @@ export function ReplyBookmarks({ onNavigate }: {
   }
   const ordered = [...groups].sort(([a], [b]) => Number(b === sessionId) - Number(a === sessionId))
   return (
-    <Popover open={open} onOpenChange={next => {
-      setOpen(next)
-      if (next) { setActionError(null); void refresh() }
-      else visitRequest.current++
-    }}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button type="button" size="icon-sm" variant="ghost" aria-label={t('bookmarks.title')}
-              className={cn('no-drag translate-y-px text-muted-foreground', sidebarSurfaceToggle)}>
-              <Bookmark className={cn(open && 'fill-current')} />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t('bookmarks.title')}</TooltipContent>
-      </Tooltip>
+    <div className={glassOrbSlot}>
+      <Popover open={open} onOpenChange={next => {
+        setOpen(next)
+        if (next) { setActionError(null); void refresh() }
+        else visitRequest.current++
+      }}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('bookmarks.title')}
+                className={cn(
+                  'no-drag',
+                  glassOrbIconButton,
+                  'solid:text-muted-foreground solid:hover:text-foreground',
+                  open && 'solid:bg-sidebar-accent solid:text-sidebar-accent-foreground'
+                )}
+              >
+                <Bookmark className={cn(open && 'fill-current')} />
+              </button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent>{t('bookmarks.title')}</TooltipContent>
+        </Tooltip>
       <PopoverContent align="end" collisionPadding={8} aria-label={t('bookmarks.title')}
         className="flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(32rem,calc(100vw-2rem))] flex-col gap-2 p-2">
         {error || actionError ? (
@@ -158,6 +167,7 @@ export function ReplyBookmarks({ onNavigate }: {
           </div>
         )}
       </PopoverContent>
-    </Popover>
+      </Popover>
+    </div>
   )
 }
