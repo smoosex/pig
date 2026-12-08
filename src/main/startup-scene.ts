@@ -37,31 +37,45 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
   let h = 0
 
   // First-install fallback calibrated from Pig's real 1100x760 Empty Home DOM (`refCardW = 836`):
-  // 3-segment switcher with active `Projects` pill, single empty-projects hint, 3 trailing header
-  // icons (new / bookmarks / right-panel), bottom sidebar controls, centered greeting emblem + quote,
-  // and 768x128 (`max-w-3.5xl px-8`) centered composer.
-  const fallbackItems: StartupBlueprintItem[] = [
-    { region: 0, kind: 'ghost', anchor: 'tl', a: 86.5, b: 13.5, w: 15, h: 15, r: 4.5 },
-    { region: 0, kind: 'orb', anchor: 'tl', a: 117, b: 11, w: 18, h: 18, r: 9 },
-    { region: 0, kind: 'ghost', anchor: 'tr', a: 82.5, b: 13.5, w: 15, h: 15, r: 4.5 },
-    { region: 0, kind: 'ghost', anchor: 'tr', a: 50.5, b: 13.5, w: 15, h: 15, r: 4.5 },
-    { region: 0, kind: 'ghost', anchor: 'tr', a: 18.5, b: 13.5, w: 15, h: 15, r: 4.5 },
-    { region: 1, kind: 'capsule', anchor: 'tl', a: 12, b: 8, w: 149.1, h: 30, r: 15 },
-    { region: 1, kind: 'pill', anchor: 'tl', a: 14, b: 10, w: 82, h: 26, r: 13 },
-    { region: 1, kind: 'bar', anchor: 'tl', a: 16, b: 56.8, w: 150.6, h: 10, r: 5 },
-    { region: 1, kind: 'ghost', anchor: 'bl', a: 18.5, b: 14.5, w: 15, h: 15, r: 4.5 },
-    { region: 1, kind: 'ghost', anchor: 'bl', a: 48.5, b: 14.5, w: 15, h: 15, r: 4.5 },
-    { region: 1, kind: 'pill', anchor: 'bl', a: 222, b: 11, w: 22, h: 22, r: 11 },
-    { region: 2, kind: 'ghost', anchor: 'cc', a: 0, b: 0.165, w: 42, h: 42, r: 10 },
-    { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.252, w: 289.5, h: 12, r: 6 },
-    { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.286, w: 303.5, h: 12, r: 6 },
-    { region: 2, kind: 'capsule', anchor: 'cc', a: 0, b: 0.505, w: 768, h: 128, r: 16 },
-    { region: 2, kind: 'bar', anchor: 'cc', a: -308, b: 0.448, w: 124.6, h: 10, r: 5 },
-    { region: 2, kind: 'bar', anchor: 'cc', a: -298, b: 0.558, w: 146.8, h: 9, r: 4.5 },
-    { region: 2, kind: 'bar', anchor: 'cc', a: -188, b: 0.558, w: 57.4, h: 9, r: 4.5 },
-    { region: 2, kind: 'orb', anchor: 'cc', a: 361, b: 0.558, w: 24, h: 24, r: 12 }
-  ]
-  const items = bp?.items?.length ? bp.items : fallbackItems
+  // leading [sidebar, kanban | bot orb], trailing [new, bookmarks, right-panel], left space header +
+  // empty-projects hint + bottom sidebar controls, centered greeting emblem + quote, and 768x128
+  // (`max-w-3.5xl px-8`) centered composer.
+  const makeFallbackItems = (isGlass: boolean): StartupBlueprintItem[] => {
+    const icon = (
+      region: StartupBlueprintItem['region'],
+      anchor: StartupBlueprintItem['anchor'],
+      centerA: number,
+      centerB: number
+    ): StartupBlueprintItem =>
+      isGlass
+        ? { region, kind: 'pill', anchor, a: centerA - 11, b: centerB - 11, w: 22, h: 22, r: 11 }
+        : { region, kind: 'ghost', anchor, a: centerA - 7.5, b: centerB - 7.5, w: 15, h: 15, r: 4.5 }
+    return [
+      icon(0, 'tl', 94, 20),
+      icon(0, 'tl', 126, 20),
+      isGlass
+        ? { region: 0, kind: 'orb', anchor: 'tl', a: 159, b: 8, w: 24, h: 24, r: 12 }
+        : { region: 0, kind: 'orb', anchor: 'tl', a: 162, b: 11, w: 18, h: 18, r: 9 },
+      icon(0, 'tr', 90, 20),
+      icon(0, 'tr', 58, 20),
+      icon(0, 'tr', 26, 20),
+      { region: 1, kind: 'bar', anchor: 'tl', a: 16, b: 14, w: 72, h: 10, r: 5 },
+      { region: 1, kind: 'bar', anchor: 'tl', a: 16, b: 40, w: 150.6, h: 10, r: 5 },
+      icon(1, 'bl', 26, 22),
+      icon(1, 'bl', 56, 22),
+      { region: 1, kind: 'pill', anchor: 'bl', a: 219, b: 11, w: 22, h: 22, r: 11 },
+      { region: 2, kind: 'ghost', anchor: 'cc', a: 0, b: 0.165, w: 42, h: 42, r: 10 },
+      { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.252, w: 289.5, h: 12, r: 6 },
+      { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.286, w: 303.5, h: 12, r: 6 },
+      { region: 2, kind: 'capsule', anchor: 'cc', a: 0, b: 0.505, w: 768, h: 128, r: 16 },
+      { region: 2, kind: 'bar', anchor: 'cc', a: -308, b: 0.448, w: 124.6, h: 10, r: 5 },
+      { region: 2, kind: 'bar', anchor: 'cc', a: -298, b: 0.558, w: 146.8, h: 9, r: 4.5 },
+      { region: 2, kind: 'bar', anchor: 'cc', a: -188, b: 0.558, w: 57.4, h: 9, r: 4.5 },
+      { region: 2, kind: 'orb', anchor: 'cc', a: 361, b: 0.558, w: 24, h: 24, r: 12 }
+    ]
+  }
+  const hasPersistedItems = Boolean(bp?.items?.length)
+  let items = hasPersistedItems ? bp!.items : makeFallbackItems(glass)
 
   const clamp = (v: number) => Math.min(1, Math.max(0, v))
   const easeOutCubic = (x: number) => 1 - (1 - clamp(x)) ** 3
@@ -438,6 +452,7 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
   }
   win.__pigStartupSurface = (style: string) => {
     glass = style === 'glass'
+    if (!hasPersistedItems) items = makeFallbackItems(glass)
   }
   addEventListener('resize', layout)
   layout()

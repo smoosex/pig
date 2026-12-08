@@ -143,22 +143,43 @@ export function captureStartupBlueprint(
     items.push(encodeBlueprintItem(rect, box, region, kind, anchor, radius))
   }
 
+  const glass = shell.ownerDocument?.documentElement?.dataset?.surfaceStyle === 'glass'
+  const isBotOrbButton = (btn: Element) =>
+    btn.hasAttribute('data-bot-orb-button') || Boolean(btn.querySelector('[data-bot-orb], [data-bot-orb-shell]'))
+  const isGlassOrbBtn = (btn: Element) =>
+    btn.classList.contains('bg-glass-orb-background') || btn.getAttribute('role') === 'switch'
+  const pushIconButton = (
+    btn: Element,
+    r: BlueprintBox,
+    box: BlueprintBox,
+    region: StartupBlueprintRegion,
+    anchor: StartupBlueprintAnchor
+  ) => {
+    const asOrb = (glass && btn.classList.contains('bg-glass-orb-background')) || btn.getAttribute('role') === 'switch'
+    if (asOrb) {
+      const orb = centeredGlyphBox(r, 22)
+      push(orb, box, region, 'pill', anchor, orb.w * 0.5)
+    } else {
+      push(centeredGlyphBox(r, 15), box, region, 'ghost', anchor, 4.5)
+    }
+  }
+
   // 1. Header (`region = 0`)
   const header = shell.querySelector('[data-app-header]')
   if (header && !isHiddenElement(header)) {
     const leadingBtns = Array.from(header.querySelectorAll('[data-header-leading] button')).filter(
       (b) => !isHiddenElement(b)
     )
-    leadingBtns.forEach((btn, idx) => {
+    for (const btn of leadingBtns) {
       const r = clipBox(toBox(btn.getBoundingClientRect()), headerBox)
-      if (!r) return
-      if (idx === 1 || btn.querySelector('[data-bot-orb]')) {
-        const orb = centeredGlyphBox(r, 18)
+      if (!r) continue
+      if (isBotOrbButton(btn)) {
+        const orb = centeredGlyphBox(r, glass ? 24 : 18)
         push(orb, headerBox, 0, 'orb', 'tl', orb.w * 0.5)
       } else {
-        push(centeredGlyphBox(r, 15), headerBox, 0, 'ghost', 'tl', 4.5)
+        pushIconButton(btn, r, headerBox, 0, 'tl')
       }
-    })
+    }
 
     const tabStrip = header.querySelector('[data-header-tabs] [role="tablist"], [data-header-tabs] > div')
     if (tabStrip && !isHiddenElement(tabStrip)) {
@@ -196,7 +217,7 @@ export function captureStartupBlueprint(
       const r = clipBox(toBox(btn.getBoundingClientRect()), headerBox)
       if (!r) continue
       if (r.w > 40) push(r, headerBox, 0, 'capsule', 'tr', 7)
-      else push(centeredGlyphBox(r, 15), headerBox, 0, 'ghost', 'tr', 4.5)
+      else pushIconButton(btn, r, headerBox, 0, 'tr')
     }
   }
 
@@ -242,10 +263,12 @@ export function captureStartupBlueprint(
       const r = b.getBoundingClientRect()
       return r.top >= footerClip.y - 4 && r.width >= 16 && r.height >= 16
     })
-    for (const btn of footerBtns.slice(0, 5)) {
+    for (const btn of footerBtns.slice(0, 8)) {
       const r = clipBox(toBox(btn.getBoundingClientRect()), footerClip)
       if (!r) continue
-      if (r.x > leftBox.x + 150) {
+      if (isGlassOrbBtn(btn)) {
+        pushIconButton(btn, r, leftBox, 1, 'bl')
+      } else if (r.x > leftBox.x + 150) {
         push(r, leftBox, 1, 'pill', 'bl', r.h * 0.5)
       } else {
         push(centeredGlyphBox(r, 15), leftBox, 1, 'ghost', 'bl', 4.5)

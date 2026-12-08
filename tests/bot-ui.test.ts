@@ -1638,8 +1638,12 @@ async function botTransitionFixture(): Promise<void> {
   ]) {
     mock.module(`../src/renderer/src/hooks/${name}`, () => ({ [name]: noop }))
   }
+  const reactModule = await import('react')
   mock.module('../src/renderer/src/components/sidebar/use-sidebar-preferences', () => ({
-    useSidebarPreferences: () => ({ tab: 'projects' as const, setTab: noop, ready: true, error: null })
+    useSidebarPreferences: () => {
+      const [tab, setTab] = reactModule.useState<'projects' | 'kanban'>('projects')
+      return { tab, setTab, ready: true, error: null }
+    }
   }))
   mock.module('../src/renderer/src/components/sidebar/use-space-workspace-sync', () => ({
     useSpaceWorkspaceSync: () => ({ activeSpace: null, spaceProjects: [] })
@@ -1657,6 +1661,8 @@ async function botTransitionFixture(): Promise<void> {
     ['projects/MoveProjectDialog', 'MoveProjectDialog'],
     ['subagents/SubagentTranscriptDialog', 'SubagentTranscriptDialog'],
     ['subagents/SubagentCloseConfirm', 'SubagentCloseConfirm'],
+    ['kanban/KanbanView', 'KanbanView'],
+    ['kanban/KanbanHeader', 'KanbanHeader'],
     ['QuitConfirm', 'QuitConfirm']
   ]) {
     mock.module(`../src/renderer/src/components/${path}`, () => ({ [name]: () => null }))
@@ -1804,6 +1810,49 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(document.documentElement.dataset.botReveal, undefined)
     assert.equal(botPage.classList.contains('hidden'), false)
     assert.equal(wsShell.classList.contains('hidden'), true)
+
+    // 5. Opening Kanban from Bot and then closing Kanban returns to Bot and restores workspace tab underneath.
+    const botKanbanBtn = botPage.querySelector<HTMLButtonElement>('[data-bot-open-kanban]')!
+    assert.ok(botKanbanBtn, 'BotPage renders Kanban toggle button')
+    await act(async () => {
+      botKanbanBtn.click()
+    })
+    assert.equal(useBotStore.getState().open, false, 'opening Kanban from Bot closes Bot')
+    await act(async () => {
+      transitionAnims[6].onfinish?.()
+    })
+    const wsKanbanBtn = wsShell.querySelector<HTMLButtonElement>('[data-kanban-toggle]')!
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'true', 'Kanban board is active after opening from Bot')
+
+    await act(async () => {
+      wsKanbanBtn.click()
+    })
+    assert.equal(useBotStore.getState().open, true, 'closing Kanban opened from Bot returns to Bot instead of Workspace')
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'true', 'keeps Kanban visible beneath the expanding Bot radial reveal without flashing Workspace')
+    await act(async () => {
+      transitionAnims[8].onfinish?.()
+    })
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'false', 'restores underlying sidebarTab to projects once Bot covers the viewport')
+    assert.equal(botPage.classList.contains('hidden'), false)
+
+    // Exiting Bot afterwards returns to Workspace (not Kanban), and toggling Kanban from Workspace stays in Workspace.
+    await act(async () => {
+      useBotStore.getState().closeBot(botOrb)
+    })
+    await act(async () => {
+      transitionAnims[10].onfinish?.()
+    })
+    assert.equal(useBotStore.getState().open, false)
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'false')
+    await act(async () => {
+      wsKanbanBtn.click()
+    })
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'true')
+    await act(async () => {
+      wsKanbanBtn.click()
+    })
+    assert.equal(wsKanbanBtn.getAttribute('aria-pressed'), 'false')
+    assert.equal(useBotStore.getState().open, false, 'closing Kanban opened from Workspace stays in Workspace')
   } finally {
     await act(async () => { root.unmount() })
     host.remove()

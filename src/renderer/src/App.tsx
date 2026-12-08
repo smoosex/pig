@@ -176,6 +176,7 @@ function StartupBlueprintRecorder({
   const kanbanViewMode = useKanbanStore((s) => s.viewMode)
   const kanbanProjectScope = useKanbanStore((s) => s.projectScope)
   const kanbanHiddenStatuses = useKanbanStore((s) => s.hiddenStatuses)
+  const surfaceStyle = useSettingsStore((s) => s.surfaceStyle)
   const lastBlueprintJson = useRef('')
 
   useEffect(() => {
@@ -228,7 +229,8 @@ function StartupBlueprintRecorder({
     kanbanItems,
     kanbanViewMode,
     kanbanProjectScope,
-    kanbanHiddenStatuses
+    kanbanHiddenStatuses,
+    surfaceStyle
   ])
 
   return null
@@ -699,15 +701,7 @@ export default function App() {
           if (useBotStore.getState().open) useBotStore.getState().toggleDrawer()
           break
         case 'kanban.toggle':
-          closeSettings()
-          if (useBotStore.getState().open) {
-            useBotStore.getState().closeBot()
-            switchSidebarTab('kanban')
-          } else if (sidebarTab === 'kanban') {
-            switchSidebarTab('projects')
-          } else {
-            switchSidebarTab('kanban')
-          }
+          toggleKanban()
           break
         case 'sidebar.toggleLeft': toggleLeftSidebar(); break
         case 'settings.toggle': toggleSettings(); break
@@ -934,7 +928,30 @@ export default function App() {
   const sidebarTabRef = useRef(sidebarTab)
   sidebarTabRef.current = sidebarTab
 
-  const handleBotOpenKanban = useCallback(() => {
+  const kanbanReturnToBotRef = useRef(false)
+  const pendingRestoreSidebarTabRef = useRef<SidebarTab | null>(null)
+
+  useEffect(() => {
+    if (sidebarTab !== 'kanban' || botOpen) {
+      kanbanReturnToBotRef.current = false
+    }
+  }, [sidebarTab, botOpen])
+
+  useEffect(() => {
+    if (!botOpen) {
+      pendingRestoreSidebarTabRef.current = null
+      return
+    }
+    if (!botReveal.active && pendingRestoreSidebarTabRef.current) {
+      const next = pendingRestoreSidebarTabRef.current
+      pendingRestoreSidebarTabRef.current = null
+      setSidebarTab(next)
+    }
+  }, [botOpen, botReveal.active, setSidebarTab])
+
+  const openKanbanFromBot = useCallback(() => {
+    pendingRestoreSidebarTabRef.current = null
+    kanbanReturnToBotRef.current = true
     useBotStore.getState().closeBot()
     setSidebarTab('kanban')
   }, [setSidebarTab])
@@ -999,9 +1016,21 @@ export default function App() {
     })()
   }, [closeSettings, selectProjectCwd])
 
+  const closeKanban = () => {
+    if (kanbanReturnToBotRef.current) {
+      kanbanReturnToBotRef.current = false
+      pendingRestoreSidebarTabRef.current = 'projects'
+      useBotStore.getState().openBot()
+      return
+    }
+    switchSidebarTab('projects')
+  }
+
   const toggleKanban = () => {
     closeSettings()
-    switchSidebarTab(sidebarTab === 'kanban' ? 'projects' : 'kanban')
+    if (useBotStore.getState().open) openKanbanFromBot()
+    else if (sidebarTab === 'kanban') closeKanban()
+    else switchSidebarTab('kanban')
   }
 
   const openExistingWorkspaceSession = useCallback(async (sessionId: string, cwd: string) => {
@@ -1131,9 +1160,9 @@ export default function App() {
         isBoardVisible={sidebarTab === 'kanban' && !botOpen && !settingsOpen}
         onLocateInBoard={(issue) => {
           closeSettings()
-          if (useBotStore.getState().open) useBotStore.getState().closeBot()
           useKanbanStore.getState().setProjectScope(issue.projectCwd ?? 'unassigned')
-          setSidebarTab('kanban')
+          if (useBotStore.getState().open) openKanbanFromBot()
+          else setSidebarTab('kanban')
         }}
         onOpenLinkedSession={(sessionId, cwd) => {
           void openExistingWorkspaceSession(sessionId, cwd)
@@ -1367,7 +1396,7 @@ export default function App() {
           <BotPage
             active={botVisible}
             revealing={botRevealing}
-            onOpenKanban={handleBotOpenKanban}
+            onOpenKanban={openKanbanFromBot}
             onJumpToWorkspace={handleBotJumpToWorkspace}
           />
         ) : null}

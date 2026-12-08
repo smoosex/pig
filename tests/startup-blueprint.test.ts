@@ -34,18 +34,20 @@ async function domFixture(): Promise<void> {
   GlobalRegistrator.register({ url: 'http://localhost' })
   const { captureStartupBlueprint } = await import('../src/renderer/src/lib/startup-blueprint')
 
-  // 1. Empty Home state (centered greeting + centered composer, no center TabBar, right rail closed)
+  // 1. Empty Home state in Glass mode ([Sidebar, Kanban | BotOrb], trailing orbs, bottom sidebar orbs)
+  document.documentElement.dataset.surfaceStyle = 'glass'
   document.body.innerHTML = `
     <div data-workspace-shell>
       <header data-app-header>
         <div data-header-leading>
-          <button aria-label="Sidebar"></button>
-          <button aria-label="Bot"><span data-bot-orb></span></button>
+          <button aria-label="Sidebar" class="bg-glass-orb-background"></button>
+          <button aria-label="Board" data-kanban-toggle class="bg-glass-orb-background"></button>
+          <button aria-label="Bot" data-bot-orb-button><span data-bot-orb-shell></span></button>
         </div>
         <div data-header-tabs></div>
         <div data-header-trailing>
-          <button aria-label="New"></button>
-          <button aria-label="Right"></button>
+          <button aria-label="New" class="bg-glass-orb-background"></button>
+          <button aria-label="Right" class="bg-glass-orb-background"></button>
         </div>
       </header>
       <div data-workspace-left-rail>
@@ -57,8 +59,8 @@ async function domFixture(): Promise<void> {
           <div hidden><button id="hidden-chat">Hidden chat</button></div>
         </div>
         <div id="sidebar-footer">
-          <button id="btn-settings"></button>
-          <button id="btn-surface"></button>
+          <button id="btn-settings" class="bg-glass-orb-background"></button>
+          <button id="btn-surface" role="switch" class="bg-glass-orb-background"></button>
         </div>
       </div>
       <div data-content-surface>
@@ -82,11 +84,12 @@ async function domFixture(): Promise<void> {
   assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1100, height: 760 })
   assignRect(document.querySelector('[data-app-header]')!, { x: 0, y: 0, width: 1100, height: 40 })
   const leadBtns = document.querySelectorAll('[data-header-leading] button')
-  assignRect(leadBtns[0]!, { x: 80, y: 6, width: 28, height: 28 })
-  assignRect(leadBtns[1]!, { x: 112, y: 6, width: 28, height: 28 })
+  assignRect(leadBtns[0]!, { x: 83, y: 9, width: 22, height: 22 })
+  assignRect(leadBtns[1]!, { x: 115, y: 9, width: 22, height: 22 })
+  assignRect(leadBtns[2]!, { x: 157, y: 6, width: 28, height: 28 })
   const trailBtns = document.querySelectorAll('[data-header-trailing] button')
-  assignRect(trailBtns[0]!, { x: 1028, y: 6, width: 28, height: 28 })
-  assignRect(trailBtns[1]!, { x: 1060, y: 6, width: 28, height: 28 })
+  assignRect(trailBtns[0]!, { x: 1031, y: 9, width: 22, height: 22 })
+  assignRect(trailBtns[1]!, { x: 1063, y: 9, width: 22, height: 22 })
 
   assignRect(document.querySelector('[data-workspace-left-rail]')!, { x: 0, y: 40, width: 248, height: 720 })
   assignRect(document.querySelector('[data-slot="toggle-group"]')!, { x: 12, y: 48, width: 156, height: 30 })
@@ -94,8 +97,8 @@ async function domFixture(): Promise<void> {
   assignRect(document.querySelector('[data-slot="scroll-area-viewport"]')!, { x: 0, y: 82, width: 248, height: 600 })
   assignRect(document.querySelector('#empty-projects')!, { x: 16, y: 92, width: 152, height: 18 })
   assignRect(document.querySelector('#hidden-chat')!, { x: 16, y: 120, width: 140, height: 24 })
-  assignRect(document.querySelector('#btn-settings')!, { x: 12, y: 724, width: 28, height: 28 })
-  assignRect(document.querySelector('#btn-surface')!, { x: 214, y: 725, width: 26, height: 26 })
+  assignRect(document.querySelector('#btn-settings')!, { x: 15, y: 727, width: 22, height: 22 })
+  assignRect(document.querySelector('#btn-surface')!, { x: 219, y: 727, width: 22, height: 22 })
 
   assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 836, height: 704 })
   assignRect(document.querySelector('[data-slot="empty"]')!, { x: 256, y: 48, width: 836, height: 310 })
@@ -108,6 +111,33 @@ async function domFixture(): Promise<void> {
 
   const bp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })
   assert.ok(bp, 'captures a valid blueprint for the settled empty home workspace')
+  const headerLeadingItems = bp.items.filter((it) => it.region === 0 && it.anchor === 'tl')
+  assert.equal(headerLeadingItems.length, 3, 'captures sidebar, kanban, and Bot orb in leading header')
+  assert.equal(headerLeadingItems[0]!.kind, 'pill', 'captures sidebar button as circular glass orb in Glass mode')
+  assert.equal(headerLeadingItems[1]!.kind, 'pill', 'captures kanban button as circular glass orb, never misclassified as Bot orb')
+  assert.equal(headerLeadingItems[2]!.kind, 'orb', 'captures data-bot-orb-button as the Bot orb at slot 3')
+  assert.equal(headerLeadingItems[2]!.w, 24, 'captures Glass Bot crystal orb at 24px')
+  const headerTrailingItems = bp.items.filter((it) => it.region === 0 && it.anchor === 'tr')
+  assert.ok(headerTrailingItems.every((it) => it.kind === 'pill' && it.w === 22 && it.r === 11), 'captures trailing Glass header orbs as 22px circles')
+  const footerItems = bp.items.filter((it) => it.region === 1 && it.anchor === 'bl')
+  assert.ok(footerItems.every((it) => it.kind === 'pill' && it.w === 22 && it.r === 11), 'captures Glass footer buttons as 22px circles')
+
+  // In Solid mode, icon buttons revert to 15px ghosts and Bot orb to 18px while the surface switch stays a 22px pill
+  document.documentElement.dataset.surfaceStyle = 'solid'
+  assignRect(leadBtns[0]!, { x: 80, y: 6, width: 28, height: 28 })
+  assignRect(leadBtns[1]!, { x: 112, y: 6, width: 28, height: 28 })
+  assignRect(trailBtns[0]!, { x: 1028, y: 6, width: 28, height: 28 })
+  assignRect(trailBtns[1]!, { x: 1060, y: 6, width: 28, height: 28 })
+  assignRect(document.querySelector('#btn-settings')!, { x: 12, y: 724, width: 28, height: 28 })
+  const solidBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })!
+  const solidLeading = solidBp.items.filter((it) => it.region === 0 && it.anchor === 'tl')
+  assert.equal(solidLeading[0]!.kind, 'ghost')
+  assert.equal(solidLeading[1]!.kind, 'ghost')
+  assert.equal(solidLeading[2]!.kind, 'orb')
+  assert.equal(solidLeading[2]!.w, 18, 'Solid Bot orb stays 18px without crystal shell')
+  const solidFooter = solidBp.items.filter((it) => it.region === 1 && it.anchor === 'bl')
+  assert.equal(solidFooter[0]!.kind, 'ghost', 'Solid settings button captures as flat ghost')
+  assert.equal(solidFooter[1]!.kind, 'pill', 'Solid surface style switch stays circular pill')
   assert.equal(bp.leftOpen, true)
   assert.equal(bp.rightOpen, false)
   assert.equal(
@@ -150,8 +180,8 @@ async function domFixture(): Promise<void> {
       <header data-app-header>
         <div data-header-leading>
           <button aria-label="Sidebar"></button>
-          <button aria-label="Bot"><span data-bot-orb></span></button>
           <button aria-label="Board"></button>
+          <button aria-label="Bot" data-bot-orb-button><span data-bot-orb-shell></span></button>
         </div>
         <div data-header-tabs></div>
         <div data-header-trailing>
