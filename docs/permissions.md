@@ -15,7 +15,7 @@
 
 ## 沙箱启动、文件和 Git 边界
 
-- 沙箱固定使用 `@anthropic-ai/sandbox-runtime@0.0.81`（srt）。
+- 沙箱固定使用 `@anthropic-ai/sandbox-runtime@0.0.83`（srt）。
 - macOS Seatbelt，Linux 需 bwrap/socat/rg；Windows 无沙箱。
 - 初始化失败明确显示原因，默认模式下逐次确认无沙箱运行，只读模式拒绝；坏配置不能当成依赖缺失而降级。
 - 普通 bash 和 pig-process 都由可信 `/bin/sh` 启动包装命令，项目自定义 shell 只能在沙箱内运行；沙箱子进程只继承工具链环境白名单，不继承任意服务凭据或隐式 loader。

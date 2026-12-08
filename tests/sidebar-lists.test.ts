@@ -135,8 +135,9 @@ describe('sidebar list per view', () => {
       const actions = container.querySelectorAll('button[aria-label="设置"], button[aria-label="打开项目"]')
       assert.equal(actions.length, 2)
       for (const button of actions) {
-        assert.ok(button.classList.contains('hover:bg-sidebar-foreground/6!'))
-        assert.ok(button.classList.contains('duration-100'))
+        assert.ok(button.classList.contains('bg-glass-orb-background'))
+        assert.ok(button.classList.contains('shadow-glass-orb'))
+        assert.ok(button.classList.contains('rounded-full'))
         assert.ok(!button.className.includes('backdrop-blur'))
       }
       assert.equal(

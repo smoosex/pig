@@ -360,7 +360,7 @@ describe('file drag into the composer', () => {
     await act(async () => {
       editorState.replaceText('已有前缀')
     })
-    editorState.editor!.view.posAtCoords = () => ({ pos: 1, inside: 0 })
+    editorState.editor!.view.posAtCoords = () => ({ pos: 1, inside: 0, affinity: 0 })
     const fileDrag = fileDragProps({ cwd: '/repo', path: 'AGENTS.md', isDirectory: false })
     const fileData = new Map<string, string>()
     const fileTransfer = {

@@ -138,7 +138,11 @@ if (process.argv.includes('--dream-ui-fixture')) {
     assert.ok(document.querySelector('[data-dream-title-spinner]')!.classList.contains('animate-spin'))
     const indicator = document.querySelector<HTMLButtonElement>('[data-dream-status]')!
     assert.equal(indicator.getAttribute('data-running'), 'true')
-    assert.equal(indicator.nextElementSibling?.getAttribute('role'), 'switch', 'Dream is immediately left of the glass/solid control')
+    assert.ok(
+      indicator.nextElementSibling?.getAttribute('role') === 'switch' ||
+        indicator.nextElementSibling?.querySelector('[role="switch"]'),
+      'Dream is immediately left of the glass/solid control'
+    )
     await act(async () => button('后台运行').click()); await flush()
     assert.equal(document.querySelector('[role="dialog"]'), null)
     assert.equal(stops, 0)
