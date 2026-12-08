@@ -66,6 +66,10 @@ export function useBotTimelineScroll({
     () => timeline.slice(visibleStart, visibleEnd),
     [timeline, visibleStart, visibleEnd]
   )
+  const visibleItemsRef = useRef(visibleItems)
+  useLayoutEffect(() => {
+    visibleItemsRef.current = visibleItems
+  }, [visibleItems])
 
   const measureAnchor = useCallback((): RowAnchor | null => {
     const viewport = viewportRef.current
@@ -73,7 +77,22 @@ export function useBotTimelineScroll({
     if (!viewport || !content || viewport.clientHeight === 0) return null
     const viewportRect = viewport.getBoundingClientRect()
     const bound = viewportRect.top + TURN_ALIGN
-    for (const element of content.querySelectorAll<HTMLElement>('[data-bot-row-id]')) {
+    const rows: HTMLElement[] = []
+    for (const item of visibleItemsRef.current) {
+      const el = rowRefs.current.get(item.id)
+      if (el?.isConnected) rows.push(el)
+    }
+    const list: ArrayLike<HTMLElement> =
+      rows.length > 0 ? rows : content.querySelectorAll<HTMLElement>('[data-bot-row-id]')
+    let start = 0
+    let end = list.length
+    while (start < end) {
+      const mid = (start + end) >>> 1
+      if (list[mid]!.getBoundingClientRect().bottom <= bound) start = mid + 1
+      else end = mid
+    }
+    for (let i = start; i < list.length; i++) {
+      const element = list[i]!
       if (!element.isConnected) continue
       const rect = element.getBoundingClientRect()
       if (rect.bottom <= bound) continue
@@ -110,25 +129,26 @@ export function useBotTimelineScroll({
 
   const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget
-    const anchor = measureAnchor()
-    if (viewport.clientHeight > 0) {
-      stableAnchor.current = anchor
-      latest.current = {
-        scrollTop: viewport.scrollTop,
-        following: scroller.getScrollState().following,
-        anchor
-      }
-    }
+    const following = scroller.getScrollState().following
     const previousScrollTop = lastScrollTop.current
     lastScrollTop.current = viewport.scrollTop
-    if (windowChanging.current) return
-    if (scroller.getScrollState().following) {
+    if (following) {
+      // Programmatic bottom-follow never needs a paused anchor; skip layout reads during streaming.
+      stableAnchor.current = null
+      latest.current = { scrollTop: viewport.scrollTop, following: true, anchor: null }
+      if (windowChanging.current) return
       awaitingOlderPage.current = false
       if (visibleEnd < timeline.length || timeline.length - visibleStart > BOT_WINDOW_ITEMS) {
         setWindowOffset(Math.max(0, timeline.length - BOT_INITIAL_ITEMS))
       }
       return
     }
+    const anchor = measureAnchor()
+    if (viewport.clientHeight > 0) {
+      stableAnchor.current = anchor
+      latest.current = { scrollTop: viewport.scrollTop, following: false, anchor }
+    }
+    if (windowChanging.current) return
     if (viewport.scrollTop <= EDGE_LOAD_THRESHOLD) {
       const next = Math.max(0, visibleStart - BOT_LOAD_MORE_ITEMS)
       if (next !== visibleStart) changeWindow(next)

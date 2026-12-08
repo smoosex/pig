@@ -1,5 +1,5 @@
 import { failureMessage } from '../../lib/ipc-error'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { ArrowUp, SquareTerminal } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '../../ipc/api'
@@ -72,7 +72,7 @@ function SessionContextUsage({ sessionId }: { sessionId: string | null }) {
   )
 }
 
-export function ComposerToolbar({
+export const ComposerToolbar = memo(function ComposerToolbar({
   sessionId,
   isStreaming,
   bashMode,
@@ -170,4 +170,4 @@ export function ComposerToolbar({
       </>}
     />
   )
-}
+})

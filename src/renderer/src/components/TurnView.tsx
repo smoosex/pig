@@ -88,6 +88,22 @@ function WorkedLabel({
   return <span>{t(turn.streaming ? 'turn.worked' : 'turn.workedFor', { duration: formatElapsed(workedMs[block] ?? 0, t) })}</span>
 }
 
+async function runProcessLoad(
+  load: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void
+): Promise<boolean> {
+  try {
+    await load()
+    return true
+  } catch (error) {
+    onError(error)
+    return false
+  } finally {
+    onFinally()
+  }
+}
+
 /** Coordinates lazy process loading and the transition from live work to an answer. */
 function AgentTurnView({
   turn,
@@ -196,15 +212,16 @@ function AgentTurnView({
     const token = ++request.current
     setLoading(true)
     setLoadError(null)
-    try {
-      await onNeedProcess(processId)
-      return request.current === token
-    } catch (error) {
-      if (request.current === token) setLoadError(failureMessage(error))
-      return false
-    } finally {
-      if (request.current === token) setLoading(false)
-    }
+    const ok = await runProcessLoad(
+      () => onNeedProcess(processId),
+      (error) => {
+        if (request.current === token) setLoadError(failureMessage(error))
+      },
+      () => {
+        if (request.current === token) setLoading(false)
+      }
+    )
+    return ok && request.current === token
   }, [onNeedProcess, processId])
 
   // A background history refresh can drop the loaded process while Activity keeps the disclosure.

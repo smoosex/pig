@@ -119,7 +119,9 @@ export function useConversationScroll({
   ], [historical, live, visibleEnd, visibleStart])
 
   const visibleTurnsRef = useRef(visibleTurns)
-  visibleTurnsRef.current = visibleTurns
+  useLayoutEffect(() => {
+    visibleTurnsRef.current = visibleTurns
+  }, [visibleTurns])
 
   // The reading line sits at the top edge, but over the last screen of the branch it slides down to
   // the bottom edge: the short turns at the end can never scroll up to the top, and they still need
@@ -519,7 +521,9 @@ export function useConversationScroll({
   }, [turnCount])
 
   const saveRef = useRef(onSave)
-  saveRef.current = onSave
+  useLayoutEffect(() => {
+    saveRef.current = onSave
+  }, [onSave])
   useLayoutEffect(() => () => {
     saveRef.current(latest.current ?? { scrollTop: 0, following: true, anchor: null })
   }, [])

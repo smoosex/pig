@@ -1,4 +1,4 @@
-import { createElement, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, createElement, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIsPresent } from 'motion/react'
@@ -18,8 +18,8 @@ import { api } from './ipc/api'
 import { openNotifiedSession } from './chat/notification-navigation'
 import { visibleNotificationSessions } from './chat/notification-visibility'
 import { SystemPluginUI } from './components/SystemPluginUI'
-import { SubagentTranscriptDialog } from './components/subagents/SubagentTranscriptDialog'
 import { SubagentCloseConfirm } from './components/subagents/SubagentCloseConfirm'
+import { useSubagentStore } from './stores/subagents'
 import { QuitConfirm } from './components/QuitConfirm'
 import { ExtensionUI } from './components/ExtensionUI'
 import { useToolSettingsStore } from './stores/tool-settings'
@@ -57,8 +57,6 @@ import { WorkspacePanel } from './components/panel/WorkspacePanel'
 import { WorkspaceLayout } from './components/WorkspaceLayout'
 import { Composer } from './components/Composer'
 import { ProjectSessionHome } from './components/ProjectSessionHome'
-import { ProjectPickerDialog } from './components/projects/ProjectPickerDialog'
-import { MoveProjectDialog } from './components/projects/MoveProjectDialog'
 import { SessionGreeting } from './components/SessionGreeting'
 import { subscribeSettingsChanges, useSettingsStore } from './stores/settings'
 import { applyDocumentTheme } from './lib/theme'
@@ -108,6 +106,15 @@ function preloadSettingsPage(): void {
 const KanbanView = lazy(() => import('./components/kanban/KanbanView').then((m) => ({ default: m.KanbanView })))
 const KanbanIssueDialog = lazy(() => import('./components/kanban/KanbanIssueDialog').then((m) => ({ default: m.KanbanIssueDialog })))
 const DreamDialogHost = lazy(() => import('./components/settings/DreamSettings').then((m) => ({ default: m.DreamDialogHost })))
+const SubagentTranscriptDialog = lazy(() =>
+  import('./components/subagents/SubagentTranscriptDialog').then((m) => ({ default: m.SubagentTranscriptDialog }))
+)
+const ProjectPickerDialog = lazy(() =>
+  import('./components/projects/ProjectPickerDialog').then((m) => ({ default: m.ProjectPickerDialog }))
+)
+const MoveProjectDialog = lazy(() =>
+  import('./components/projects/MoveProjectDialog').then((m) => ({ default: m.MoveProjectDialog }))
+)
 
 function DreamDialogGate() {
   const open = useDreamStore((s) => s.open)
@@ -115,6 +122,38 @@ function DreamDialogGate() {
   return (
     <Suspense fallback={null}>
       <DreamDialogHost />
+    </Suspense>
+  )
+}
+
+function SubagentTranscriptDialogGate() {
+  const open = useSubagentStore((s) => s.transcript !== null)
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <SubagentTranscriptDialog />
+    </Suspense>
+  )
+}
+
+function ProjectPickerDialogGate() {
+  const open = useSessionsStore((s) => s.projectPickerOpen || s.relocateProjectTarget !== null)
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <ProjectPickerDialog />
+    </Suspense>
+  )
+}
+
+function MoveProjectDialogGate() {
+  const open = useSessionsStore((s) => s.moveProjectTarget !== null)
+  const openDialog = useSessionsStore((s) => s.openMoveProjectDialog)
+  useEffect(() => api.onRequestMoveProject?.((requested) => openDialog(requested)), [openDialog])
+  if (!open) return null
+  return (
+    <Suspense fallback={null}>
+      <MoveProjectDialog />
     </Suspense>
   )
 }
@@ -254,11 +293,15 @@ function ThemeSync() {
   return null
 }
 
+function preloadFileView(): void {
+  void import('./components/files/FileView').catch(() => {})
+}
+
 function HighlighterWarmup() {
   useEffect(() => {
     const idle = requestIdleCallback(() => {
       prewarmHighlighter()
-      void import('./components/files/FileView').catch(() => {})
+      preloadFileView()
     }, { timeout: 3000 })
     return () => cancelIdleCallback(idle)
   }, [])
@@ -463,7 +506,9 @@ export default function App() {
   }, [openTabs, splitGroups])
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const sidebarOpenRef = useRef(sidebarOpen)
-  sidebarOpenRef.current = sidebarOpen
+  useLayoutEffect(() => {
+    sidebarOpenRef.current = sidebarOpen
+  }, [sidebarOpen])
   const [autoCollapsed, setAutoCollapsed] = useState(() => {
     const width = window.innerWidth
     const left = width < 648
@@ -615,6 +660,7 @@ export default function App() {
   const projectFocusCwd = useRef<string | null>(null)
   const chatFocusTabId = useRef<string | null>(null)
   const requestedWorkspaceRestore = useRef(false)
+  const toggleKanbanRef = useRef<() => void>(() => {})
   useEventBridge()
   useSessionWindows()
   useSessionNames()
@@ -701,7 +747,7 @@ export default function App() {
           if (useBotStore.getState().open) useBotStore.getState().toggleDrawer()
           break
         case 'kanban.toggle':
-          toggleKanban()
+          toggleKanbanRef.current()
           break
         case 'sidebar.toggleLeft': toggleLeftSidebar(); break
         case 'settings.toggle': toggleSettings(); break
@@ -924,9 +970,11 @@ export default function App() {
   }
 
   const switchSidebarTabRef = useRef(switchSidebarTab)
-  switchSidebarTabRef.current = switchSidebarTab
   const sidebarTabRef = useRef(sidebarTab)
-  sidebarTabRef.current = sidebarTab
+  useLayoutEffect(() => {
+    switchSidebarTabRef.current = switchSidebarTab
+    sidebarTabRef.current = sidebarTab
+  })
 
   const kanbanReturnToBotRef = useRef(false)
   const pendingRestoreSidebarTabRef = useRef<SidebarTab | null>(null)
@@ -1032,6 +1080,9 @@ export default function App() {
     else if (sidebarTab === 'kanban') closeKanban()
     else switchSidebarTab('kanban')
   }
+  useLayoutEffect(() => {
+    toggleKanbanRef.current = toggleKanban
+  })
 
   const openExistingWorkspaceSession = useCallback(async (sessionId: string, cwd: string) => {
     closeSettings()
@@ -1071,51 +1122,49 @@ export default function App() {
   const kanbanCallbacks = useMemo(() => ({
     onStartInSession: (issue: KanbanIssue) => {
       void (async () => {
-        try {
-          closeSettings()
-          const store = useSessionsStore.getState()
-          const openedProject = issue.projectCwd
-            ? store.projects.find((p) => p.cwd === issue.projectCwd)
-            : undefined
-          if (!openedProject) {
-            useBotStore.getState().addDraftIssueMention(issue.number)
-            useBotStore.getState().openBot()
-            return
-          }
-          if (useBotStore.getState().open) useBotStore.getState().closeBot()
-          setSidebarTab('projects')
-          setWorkspaceRestoreMode(false)
-          await selectProjectCwd(openedProject.cwd)
-          const targetSessionId = await useSessionsStore.getState().newSession(openedProject.cwd)
-          if (targetSessionId) {
-            useComposerDraftsStore.getState().restoreDraft(targetSessionId, {
-              content: {
-                type: 'doc',
-                content: [
-                  {
-                    type: 'paragraph',
-                    content: [
-                      {
-                        type: 'issueMention',
-                        attrs: {
-                          number: issue.number,
-                          title: issue.title,
-                          status: issue.status,
-                          detail: ''
-                        }
-                      },
-                      { type: 'text', text: ' ' }
-                    ]
-                  }
-                ]
-              },
-              images: []
-            })
-          }
-        } catch (error) {
-          toast.error(failureMessage(error))
+        closeSettings()
+        const store = useSessionsStore.getState()
+        const openedProject = issue.projectCwd
+          ? store.projects.find((p) => p.cwd === issue.projectCwd)
+          : undefined
+        if (!openedProject) {
+          useBotStore.getState().addDraftIssueMention(issue.number)
+          useBotStore.getState().openBot()
+          return
         }
-      })()
+        if (useBotStore.getState().open) useBotStore.getState().closeBot()
+        setSidebarTab('projects')
+        setWorkspaceRestoreMode(false)
+        await selectProjectCwd(openedProject.cwd)
+        const targetSessionId = await useSessionsStore.getState().newSession(openedProject.cwd)
+        if (targetSessionId) {
+          useComposerDraftsStore.getState().restoreDraft(targetSessionId, {
+            content: {
+              type: 'doc',
+              content: [
+                {
+                  type: 'paragraph',
+                  content: [
+                    {
+                      type: 'issueMention',
+                      attrs: {
+                        number: issue.number,
+                        title: issue.title,
+                        status: issue.status,
+                        detail: ''
+                      }
+                    },
+                    { type: 'text', text: ' ' }
+                  ]
+                }
+              ]
+            },
+            images: []
+          })
+        }
+      })().catch((error: unknown) => {
+        toast.error(failureMessage(error))
+      })
     },
     onSendToBot: (issue: KanbanIssue) => {
       closeSettings()
@@ -1149,12 +1198,12 @@ export default function App() {
         splitGroups={splitGroups}
       />
       <SystemPluginUI activeSessionId={activeSessionId} />
-      <SubagentTranscriptDialog />
+      <SubagentTranscriptDialogGate />
       <SubagentCloseConfirm />
       <QuitConfirm />
       <ExtensionUI />
-      <ProjectPickerDialog />
-      <MoveProjectDialog />
+      <ProjectPickerDialogGate />
+      <MoveProjectDialogGate />
       <KanbanIssueDialogGate
         callbacks={kanbanCallbacks}
         isBoardVisible={sidebarTab === 'kanban' && !botOpen && !settingsOpen}
@@ -1393,12 +1442,14 @@ export default function App() {
         </div>
         </div>
         {botMounted ? (
-          <BotPage
-            active={botVisible}
-            revealing={botRevealing}
-            onOpenKanban={openKanbanFromBot}
-            onJumpToWorkspace={handleBotJumpToWorkspace}
-          />
+          <Activity mode={botVisible || botRevealing ? 'visible' : 'hidden'}>
+            <BotPage
+              active={botVisible}
+              revealing={botRevealing}
+              onOpenKanban={openKanbanFromBot}
+              onJumpToWorkspace={handleBotJumpToWorkspace}
+            />
+          </Activity>
         ) : null}
       </div>
       <DreamDialogGate />

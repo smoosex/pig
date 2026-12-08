@@ -45,6 +45,7 @@ export function SmoothHoverHighlight({
   const targetRef = useRef<HTMLElement | null>(null)
   const lastRowRef = useRef<HTMLElement | null>(null)
   const lastRowMaskedRef = useRef(false)
+  const lastClipRef = useRef<string | null>(null)
   const [target, setTarget] = useState<HTMLElement | null>(null)
   const reduced = useReducedMotion() ?? false
   const x = useMotionValue(0)
@@ -62,9 +63,13 @@ export function SmoothHoverHighlight({
     [rowSelector]
   )
 
-  const updateHighlightClip = useCallback((row = targetRef.current) => {
+  const updateHighlightClip = useCallback((row?: HTMLElement | null) => {
     if (highlightClip && areaRef.current && clipRef.current) {
-      clipRef.current.style.clipPath = highlightClip(areaRef.current, row)
+      const next = highlightClip(areaRef.current, row === undefined ? targetRef.current : row)
+      if (next !== lastClipRef.current) {
+        lastClipRef.current = next
+        clipRef.current.style.clipPath = next
+      }
     }
   }, [highlightClip])
 
@@ -169,6 +174,7 @@ export function SmoothHoverHighlight({
       if (!pointerInsideRef.current || !pointerControlsRef.current || !position) return
       const row = rowFrom(document.elementFromPoint(position.x, position.y))
       pointerRowRef.current = row
+      if (highlightClip && row === targetRef.current) return
       moveTo(row, true)
     }
     const handleScroll = (event: Event) => {

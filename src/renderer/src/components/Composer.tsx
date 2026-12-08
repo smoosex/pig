@@ -108,11 +108,11 @@ export const Composer = memo(function Composer({
   }, [approval, editor, isActive])
   // A home draft keeps its id when it becomes a tab, so an unchanged id means the same conversation got its first
   // message. A changed id is a tab switch: the transcript appears at once, and the box must not trail behind it.
-  const renderedSessionId = useRef(sessionId)
-  const switchedSession = renderedSessionId.current !== sessionId
+  const [renderedSessionId, setRenderedSessionId] = useState(sessionId)
+  const switchedSession = renderedSessionId !== sessionId
   useEffect(() => {
-    renderedSessionId.current = sessionId
-  }, [sessionId])
+    if (renderedSessionId !== sessionId) setRenderedSessionId(sessionId)
+  }, [renderedSessionId, sessionId])
 
   return (
     // Home screens and empty sessions centre the box; only the same session leaving that state glides it to the

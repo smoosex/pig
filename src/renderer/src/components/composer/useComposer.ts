@@ -49,9 +49,10 @@ export function useComposer(
   const document = useComposerEditor({
     sessionId: draftKey, isActive, disabled: inputDisabled, cwd: mentionCwd,
     receivePromotionFocus: Boolean(explicitSessionId),
+    trackDraft: false,
     isBashMode: () => bashModeRef.current, onKeyDown: handleKeyDown, onPasteImages: attachments.add
   })
-  const { editor, draft, replaceText } = document
+  const { editor, draftFlags, replaceText } = document
   const restoreVersion = useComposerDraftsStore((state) => draftKey
     ? state.drafts[draftKey]?.restoreVersion ?? 0 : 0)
   const [bashModeKey, setBashModeKey] = useState<string | null>(() =>
@@ -63,26 +64,30 @@ export function useComposer(
     setDismissedBashKey(draftKey && useComposerDraftsStore.getState().drafts[draftKey]?.bashDismissed ? draftKey : null)
   }, [draftKey, restoreVersion])
   const enteringBash = Boolean(
-    draftKey && draft.text.startsWith('!') && draft.attachments[0]?.start !== 0 &&
+    draftKey && draftFlags.startsWithBang &&
     !(editor && (hasTabMention(editor.state.doc) || hasSkillMention(editor.state.doc))) &&
     bashModeKey !== draftKey && dismissedBashKey !== draftKey
   )
   const bashMode = (bashModeKey === draftKey && draftKey !== null) || enteringBash
-  bashModeRef.current = bashMode
   useLayoutEffect(() => {
-    // Hydration ran earlier in layout effects; this render can still describe the previous session.
-    if (!enteringBash || !editor || document.getDraft() !== draft) return
+    bashModeRef.current = bashMode
+  }, [bashMode])
+  useLayoutEffect(() => {
+    // Hydration ran earlier in layout effects; confirm the live editor still starts with `!` for this session.
+    if (!enteringBash || !editor) return
+    const current = document.getDraft()
+    if (!current.text.startsWith('!') || current.attachments[0]?.start === 0) return
     setBashModeKey(draftKey)
     if (draftKey) useComposerDraftsStore.getState().setBashMode(draftKey, true)
     editor.chain().deleteRange({ from: 1, to: 2 }).run()
-  }, [draftKey, editor, enteringBash, draft])
+  }, [draftKey, editor, enteringBash, document])
   useEffect(() => {
-    if (document.getDraft() !== draft || draft.text.startsWith('!')) return
+    if (draftFlags.startsWithBang || document.getDraft().text.startsWith('!')) return
     setDismissedBashKey(null)
     if (draftKey && useComposerDraftsStore.getState().drafts[draftKey]?.bashDismissed) {
       useComposerDraftsStore.getState().setBashMode(draftKey, false)
     }
-  }, [draft, draftKey])
+  }, [draftFlags.startsWithBang, draftKey, document])
   const submission = useComposerSubmission({
     sessionId, draftCwd, isDraftSession, document, attachments, bashMode,
     onBashSubmitted: () => {
@@ -92,7 +97,7 @@ export function useComposer(
   })
   const commands = useSlashCommands(sessionId, editor, bashMode || inputDisabled)
   const mentions = useFileMentions({ resetKey: sessionId, cwd: mentionCwd, editor, disabled: commands.open || bashMode || inputDisabled })
-  const hasDraft = Boolean(draft.text.trim() || draft.attachments.length > 0 || attachments.images.length > 0)
+  const hasDraft = draftFlags.hasText || draftFlags.hasAttachments || attachments.images.length > 0
 
   useEffect(() => {
     if (!isActive || !editor || !sessionId || queuedEditText == null) return
@@ -134,5 +139,5 @@ export function useComposer(
     return true
   }
 
-  return { sessionId, isDraftSession, isStreaming, inputDisabled, bashMode, canRunBash: Boolean((enteringBash ? draft.text.slice(1) : draft.text).trim()), editor, dropExternal: document.dropExternal, insertTabReference: document.insertTabReference, hasDraft, commands, mentions, attachments, ...submission }
+  return { sessionId, isDraftSession, isStreaming, inputDisabled, bashMode, canRunBash: draftFlags.hasTextAfterBang, editor, dropExternal: document.dropExternal, insertTabReference: document.insertTabReference, hasDraft, commands, mentions, attachments, ...submission }
 }

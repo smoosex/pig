@@ -20,7 +20,7 @@ import { SkillMentionNode } from '../SkillMentionNode'
 import { TabMentionNode } from '../TabMentionNode'
 import type { TabMention } from './tab-mentions'
 import { PastedTextNode } from '../PastedTextNode'
-import { EMPTY_COMPOSER, serializeComposerDocument, textToComposerDocument } from './document'
+import { EMPTY_COMPOSER, serializeComposerDocument, textToComposerDocument, type SerializedComposer } from './document'
 import { clipboardImages } from './useComposerImages'
 import {
   activeFileDrag,
@@ -32,6 +32,39 @@ import {
 import { useComposerDraftsStore } from '../../stores/composer-drafts'
 import { isComposingKey, isShortcutRecording, matchesShortcut, shortcutText, useShortcut } from '../../lib/shortcuts'
 
+export interface ComposerDraftFlags {
+  hasText: boolean
+  hasAttachments: boolean
+  startsWithBang: boolean
+  hasTextAfterBang: boolean
+}
+
+const EMPTY_DRAFT_FLAGS: ComposerDraftFlags = {
+  hasText: false,
+  hasAttachments: false,
+  startsWithBang: false,
+  hasTextAfterBang: false
+}
+
+function deriveDraftFlags(draft: SerializedComposer): ComposerDraftFlags {
+  const startsWithBang = draft.text.startsWith('!') && draft.attachments[0]?.start !== 0
+  return {
+    hasText: draft.text.trim().length > 0,
+    hasAttachments: draft.attachments.length > 0,
+    startsWithBang,
+    hasTextAfterBang: startsWithBang ? draft.text.slice(1).trim().length > 0 : draft.text.trim().length > 0
+  }
+}
+
+function sameDraftFlags(a: ComposerDraftFlags, b: ComposerDraftFlags): boolean {
+  return (
+    a.hasText === b.hasText &&
+    a.hasAttachments === b.hasAttachments &&
+    a.startsWithBang === b.startsWithBang &&
+    a.hasTextAfterBang === b.hasTextAfterBang
+  )
+}
+
 interface ComposerEditorOptions {
   sessionId: string | null
   isActive?: boolean
@@ -42,6 +75,9 @@ interface ComposerEditorOptions {
   acceptAnyWorkspaceFileDrag?: boolean
   placeholderText?: string
   ariaLabel?: string
+  /** When false, skip per-keystroke full-draft React state updates and expose coarse `draftFlags` instead. */
+  trackDraft?: boolean
+  onDraftChange?: (draft: SerializedComposer) => void
   isBashMode?: () => boolean
   onKeyDown: (event: KeyboardEvent) => boolean
   onPasteImages: (files: File[]) => Promise<void>
@@ -159,22 +195,34 @@ function insertSlice(view: EditorView, slice: Slice, at?: number): void {
   view.dispatch(tr.scrollIntoView())
 }
 
+const editorPlaceholders = new WeakMap<object, string>()
+
 /** Keeps Tiptap, clipboard input, and IME handling behind one editor boundary. */
 export function useComposerEditor(options: ComposerEditorOptions) {
   const t = useT()
+  const trackDraft = options.trackDraft !== false
   const [draft, setDraft] = useState(EMPTY_COMPOSER)
-  const currentDraft = useRef(draft)
+  const [draftFlags, setDraftFlags] = useState<ComposerDraftFlags>(EMPTY_DRAFT_FLAGS)
+  const currentDraft = useRef(EMPTY_COMPOSER)
   const callbacks = useRef(options)
   const composing = useRef(false)
   const compositionFrame = useRef<number | null>(null)
   // Unfocused ProseMirror documents default selection to pos 1; drops should append at the end
   // until the user explicitly places the caret (or a previous drop leaves it after inserted content).
   const hasPlacedCaret = useRef(false)
-  callbacks.current = options
   const focusShortcut = useShortcut('composer.focus')
-  // Read at each decoration pass: the editor is built once, the key and the language can change.
-  const placeholder = useRef('')
-  placeholder.current = options.placeholderText ?? (focusShortcut ? t('composer.focusPlaceholder', { key: shortcutText(focusShortcut) }) : '')
+  const placeholderText = options.placeholderText ?? (focusShortcut ? t('composer.focusPlaceholder', { key: shortcutText(focusShortcut) }) : '')
+  useLayoutEffect(() => {
+    callbacks.current = options
+  })
+
+  const commitDraft = useCallback((next: SerializedComposer, notifyChange: boolean) => {
+    currentDraft.current = next
+    const flags = deriveDraftFlags(next)
+    setDraftFlags((prev) => (sameDraftFlags(prev, flags) ? prev : flags))
+    if (callbacks.current.trackDraft !== false) setDraft(next)
+    if (notifyChange) callbacks.current.onDraftChange?.(next)
+  }, [])
 
   const dropInsertionPos = (view: EditorView): number => {
     const endPos = Math.max(1, view.state.doc.content.size - 1)
@@ -293,7 +341,7 @@ export function useComposerEditor(options: ComposerEditorOptions) {
       Gapcursor,
       UndoRedo,
       TrailingNode,
-      Placeholder.configure({ placeholder: () => placeholder.current }),
+      Placeholder.configure({ placeholder: ({ editor: instance }) => editorPlaceholders.get(instance) ?? '' }),
       PastedTextNode,
       FileMentionNode,
       SkillMentionNode,
@@ -308,11 +356,11 @@ export function useComposerEditor(options: ComposerEditorOptions) {
       if (nextEditor.isFocused) hasPlacedCaret.current = true
     },
     onUpdate: ({ editor: nextEditor }) => {
-      const next = serializeComposerDocument(nextEditor.getJSON())
-      currentDraft.current = next
-      setDraft(next)
+      const json = nextEditor.getJSON()
+      const next = serializeComposerDocument(json)
+      commitDraft(next, true)
       const sessionId = callbacks.current.sessionId
-      if (sessionId) useComposerDraftsStore.getState().setContent(sessionId, nextEditor.getJSON())
+      if (sessionId) useComposerDraftsStore.getState().setContent(sessionId, json)
     },
     editorProps: {
       attributes: {
@@ -405,12 +453,11 @@ export function useComposerEditor(options: ComposerEditorOptions) {
 
   const clear = useCallback(() => {
     hasPlacedCaret.current = false
-    currentDraft.current = EMPTY_COMPOSER
-    setDraft(EMPTY_COMPOSER)
+    commitDraft(EMPTY_COMPOSER, false)
     if (editor && !editor.isDestroyed) editor.commands.clearContent(false)
     const sessionId = callbacks.current.sessionId
     if (sessionId) useComposerDraftsStore.getState().setContent(sessionId, textToComposerDocument(''))
-  }, [editor])
+  }, [commitDraft, editor])
 
   const replaceText = useCallback((text: string) => {
     hasPlacedCaret.current = false
@@ -445,8 +492,7 @@ export function useComposerEditor(options: ComposerEditorOptions) {
       liveEditor.commands.setContent(content, { emitUpdate: false })
     }
     const next = serializeComposerDocument(content)
-    currentDraft.current = next
-    setDraft(next)
+    commitDraft(next, false)
     // Only a new external restoration in this active editor moves focus, not ordinary tab hydration.
     const previous = appliedRestore.current
     if (previous.sessionId !== options.sessionId) {
@@ -465,6 +511,14 @@ export function useComposerEditor(options: ComposerEditorOptions) {
       editor.setEditable(Boolean(options.sessionId) && !options.disabled, false)
     }
   }, [editor, options.sessionId, options.disabled])
+
+  // Sync live placeholder text through WeakMap and refresh decorations when locale/shortcut changes.
+  useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    const prev = editorPlaceholders.get(editor)
+    editorPlaceholders.set(editor, placeholderText)
+    if (prev !== placeholderText) editor.view.dispatch(editor.state.tr)
+  }, [editor, placeholderText])
 
   useLayoutEffect(() => {
     const sessionId = options.sessionId
@@ -515,10 +569,13 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     view.focus()
   }, [editor])
 
+  const getDraft = useCallback(() => currentDraft.current, [])
+
   return {
     editor,
-    draft,
-    getDraft: () => currentDraft.current,
+    draft: trackDraft ? draft : EMPTY_COMPOSER,
+    draftFlags,
+    getDraft,
     clear,
     replaceText,
     restore,

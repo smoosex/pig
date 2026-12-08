@@ -34,6 +34,7 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
   const reduced = useReducedMotion()
   const [query, setQuery] = useState('')
   const [locate, setLocate] = useState<string | null>(null)
+  const [menuTarget, setMenuTarget] = useState<{ path: string; kind: 'file' | 'directory' | 'link' } | null>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
   const hiddenCwdRef = useRef<string | null>(hidden ? cwd : null)
   const trees = useFilesStore((state) => state.trees[cwd])
@@ -121,81 +122,86 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
           onClick={() => { setQuery(''); setLocate(null); collapseDirectories(cwd) }}><ChevronsDownUp /></Button>
       </WorkspaceFilter>
       <div ref={scrollArea} className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <SidebarHoverHighlight className="flex min-h-full flex-col gap-0.5 px-1">
-          {notice && !draft ? <p role={filtering && filter.error ? 'alert' : undefined} className="px-3 py-2 text-xs text-muted-foreground">{notice}</p> : null}
-          {rows.map(({ entry, depth, draft: naming }) => {
-            const open = entry.kind === 'directory' && expanded?.[entry.path] === true
-            if (naming) {
-              return (
-                <TreeNameField
-                  key={`naming\u0000${naming}\u0000${entry.path}`}
-                  depth={depth}
-                  // A rename keeps the kind of the row it is naming; a new entry is what was asked for.
-                  directory={entry.kind === 'directory'}
-                  initial={naming === 'rename' ? entry.name : ''}
-                  path={entry.path || undefined}
-                  onCommit={drafts.commit}
-                  onCancel={drafts.cancel}
-                />
-              )
-            }
-            return (
-              <FileTreeMenu key={entry.path} target={entry} drafts={drafts}>
-                <button
-                  type="button"
-                  data-sidebar-hover-row
-                  data-sidebar-selected={shownPath === entry.path || undefined}
-                  title={entry.path}
-                  data-file-path={entry.path}
-                  {...fileDragProps({ cwd, path: entry.path, isDirectory: entry.kind === 'directory' })}
-                  // The indent is the row's own, not a nested container's: a row has to keep the column's
-                  // full width for the hover background to reach both edges.
-                  style={{ paddingInlineStart: `${4 + depth * 12}px` }}
-                  onClick={() =>
-                    entry.kind === 'directory'
-                      ? filtering ? (setQuery(''), useFilesStore.getState().ensureDirectory(cwd, entry.path)) : toggleDirectory(cwd, entry.path)
-                      : void openFileTab(cwd, entry.path, { preview: true })
-                  }
-                  onDoubleClick={() => {
-                    if (entry.kind !== 'directory') {
-                      void openFileTab(cwd, entry.path, { preview: false })
-                    }
-                  }}
-                  className={cn(
-                    'relative flex w-full select-none items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs',
-                    sidebarRowSurface(shownPath === entry.path),
-                    entry.ignored && 'text-muted-foreground',
-                    shownPath === entry.path && 'text-sidebar-accent-foreground'
-                  )}
-                >
-                  {entry.kind === 'directory' ? (
-                    <ChevronRight
-                      className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')}
+        <FileTreeMenu target={menuTarget} drafts={drafts}>
+          <div
+            className="flex min-h-full flex-col"
+            onContextMenuCapture={(event) => {
+              const button = event.target instanceof Element ? event.target.closest<HTMLElement>('button[data-file-path]') : null
+              const path = button?.dataset.filePath
+              const entry = path ? rows.find((row) => !row.draft && row.entry.path === path)?.entry : undefined
+              setMenuTarget(entry ? { path: entry.path, kind: entry.kind } : null)
+            }}
+          >
+            <SidebarHoverHighlight className="flex min-h-full flex-1 flex-col gap-0.5 px-1">
+              {notice && !draft ? <p role={filtering && filter.error ? 'alert' : undefined} className="px-3 py-2 text-xs text-muted-foreground">{notice}</p> : null}
+              {rows.map(({ entry, depth, draft: naming }) => {
+                const open = entry.kind === 'directory' && expanded?.[entry.path] === true
+                if (naming) {
+                  return (
+                    <TreeNameField
+                      key={`naming\u0000${naming}\u0000${entry.path}`}
+                      depth={depth}
+                      // A rename keeps the kind of the row it is naming; a new entry is what was asked for.
+                      directory={entry.kind === 'directory'}
+                      initial={naming === 'rename' ? entry.name : ''}
+                      path={entry.path || undefined}
+                      onCommit={drafts.commit}
+                      onCancel={drafts.cancel}
                     />
-                  ) : (
-                    <span className="size-3.5 shrink-0" />
-                  )}
-                  {entry.kind === 'directory' ? (
-                    open ? <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                      : <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <FileTypeIcon path={entry.path} className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="truncate">{filtering ? entry.path : entry.name}</span>
-                </button>
-              </FileTreeMenu>
-            )
-          })}
-          {filtering && filter.truncated ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t('file.searchTruncated')}</p> : null}
-          {/*
-           * The space left over answers for the worktree itself, so a file or folder can be made at the
-           * root without having to right-click a folder first. It is a row's sibling rather than its
-           * wrapper: two context menus nested would both open on the same click.
-           */}
-          <FileTreeMenu target={null} drafts={drafts}>
-            <div className="min-h-8 flex-1" />
-          </FileTreeMenu>
-        </SidebarHoverHighlight>
+                  )
+                }
+                return (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    data-sidebar-hover-row
+                    data-sidebar-selected={shownPath === entry.path || undefined}
+                    title={entry.path}
+                    data-file-path={entry.path}
+                    {...fileDragProps({ cwd, path: entry.path, isDirectory: entry.kind === 'directory' })}
+                    // The indent is the row's own, not a nested container's: a row has to keep the column's
+                    // full width for the hover background to reach both edges.
+                    style={{ paddingInlineStart: `${4 + depth * 12}px` }}
+                    onClick={() =>
+                      entry.kind === 'directory'
+                        ? filtering ? (setQuery(''), useFilesStore.getState().ensureDirectory(cwd, entry.path)) : toggleDirectory(cwd, entry.path)
+                        : void openFileTab(cwd, entry.path, { preview: true })
+                    }
+                    onDoubleClick={() => {
+                      if (entry.kind !== 'directory') {
+                        void openFileTab(cwd, entry.path, { preview: false })
+                      }
+                    }}
+                    className={cn(
+                      'relative flex w-full select-none items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs [content-visibility:auto] [contain-intrinsic-size:auto_24px]',
+                      sidebarRowSurface(shownPath === entry.path),
+                      entry.ignored && 'text-muted-foreground',
+                      shownPath === entry.path && 'text-sidebar-accent-foreground'
+                    )}
+                  >
+                    {entry.kind === 'directory' ? (
+                      <ChevronRight
+                        className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')}
+                      />
+                    ) : (
+                      <span className="size-3.5 shrink-0" />
+                    )}
+                    {entry.kind === 'directory' ? (
+                      open ? <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                        : <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileTypeIcon path={entry.path} className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">{filtering ? entry.path : entry.name}</span>
+                  </button>
+                )
+              })}
+              {filtering && filter.truncated ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t('file.searchTruncated')}</p> : null}
+              {/* The space left over answers for the worktree root when right-clicked. */}
+              <div className="min-h-8 flex-1" />
+            </SidebarHoverHighlight>
+          </div>
+        </FileTreeMenu>
       </div>
 
     </div>

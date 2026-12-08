@@ -4,7 +4,7 @@
  * expandable work row with semantic `ThinkingOrb` animations, and a smoothly-replacing follow-up
  * text slot. Expanding renders every reasoning/tool step directly in a flat chronological list.
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ThinkingOrb } from 'thinking-orbs'
 import { SUBAGENT_RESULT_TYPE } from '../../../../shared/api'
 import type { Translate } from '../../../../shared/i18n'
@@ -307,7 +307,9 @@ export function ProcessOutline({
   const theme = useDarkMode() ? 'dark' : 'light'
   const windowActive = useWindowActive()
   const onExpandRef = useRef(onExpand)
-  onExpandRef.current = onExpand
+  useLayoutEffect(() => {
+    onExpandRef.current = onExpand
+  }, [onExpand])
   const handleExpand = useCallback(() => {
     onExpandRef.current?.()
   }, [])

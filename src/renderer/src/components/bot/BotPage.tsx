@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -42,7 +42,6 @@ import {
   type BotMessageReaction,
   type BotReactionEmoji,
   type BotReplyReference,
-  type BotStreamingReply,
   type BotTask,
   type BotTimelineItem
 } from '../../../../shared/bot'
@@ -289,6 +288,21 @@ function buildBotReplyReference(
   }
 }
 
+/** Isolates BotAvatar's dependency-less layout effect so streaming text updates never repaint the canvas. */
+const IsolatedBotAvatar = memo(function IsolatedBotAvatar(props: ComponentProps<typeof BotAvatar>) {
+  return <BotAvatar {...props} />
+})
+
+async function runExportSession(onError: (error: unknown) => void, onFinally: () => void): Promise<void> {
+  try {
+    await api.bot.exportSession()
+  } catch (error) {
+    onError(error)
+  } finally {
+    onFinally()
+  }
+}
+
 export const BotPage = memo(function BotPage({
   active = true,
   revealing = false,
@@ -315,7 +329,10 @@ export const BotPage = memo(function BotPage({
   const streaming = useBotStore((s) => s.streaming)
   const activityPhase = useBotStore((s) => s.activityPhase)
   const reportingTaskIds = useBotStore((s) => s.reportingTaskIds)
-  const streamingReply = useBotStore((s) => s.streamingReply)
+  // Subscribe only to the active streaming reply id here so 60fps streaming chunks only re-render BotStreamingAssistantRow.
+  const visibleStreamingReplyId = useBotStore((s) =>
+    s.streamingReply && !s.timeline.some((item) => item.id === s.streamingReply!.id) ? s.streamingReply.id : null
+  )
   const approvals = useBotStore((s) => s.approvals)
   const drawerOpen = useBotStore((s) => s.drawerOpen)
   const closeBot = useBotStore((s) => s.closeBot)
@@ -466,14 +483,13 @@ export const BotPage = memo(function BotPage({
     if (exportingRef.current) return
     exportingRef.current = true
     setExporting(true)
-    try {
-      await api.bot.exportSession()
-    } catch (error) {
-      toast.error(failureMessage(error))
-    } finally {
-      exportingRef.current = false
-      if (mountedRef.current) setExporting(false)
-    }
+    await runExportSession(
+      (error) => toast.error(failureMessage(error)),
+      () => {
+        exportingRef.current = false
+        if (mountedRef.current) setExporting(false)
+      }
+    )
   }, [])
 
   const statusLine =
@@ -502,9 +518,7 @@ export const BotPage = memo(function BotPage({
     return [t('bot.empty.suggestionChat')]
   }, [projects, t])
 
-  const visibleStreamingReply =
-    streamingReply && !timeline.some((item) => item.id === streamingReply.id) ? streamingReply : null
-  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReply && !activeApprovalPrompt
+  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReplyId && !activeApprovalPrompt
   const tasksButtonLabel = activeTaskCount > 0
     ? `${t('bot.tasksButtonAll')} · ${t('bot.tasksButton', { count: activeTaskCount })}`
     : t('bot.tasksButtonAll')
@@ -629,7 +643,7 @@ export const BotPage = memo(function BotPage({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
             <div className="flex w-full max-w-2xl flex-col items-center">
               <div className="mb-3 flex items-center justify-center">
-                <BotAvatar type={avatar} size={96} paused={!windowActive || !visible} />
+                <IsolatedBotAvatar type={avatar} size={96} paused={!windowActive || !visible} />
               </div>
               <h1 className="text-center text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
               <p className="mt-1.5 max-w-md text-center text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>
@@ -670,7 +684,7 @@ export const BotPage = memo(function BotPage({
                   tasksById={tasksById}
                   latestCardItemByTaskId={latestCardItemByTaskId}
                   navigation={navigation}
-                  visibleStreamingReply={visibleStreamingReply}
+                  visibleStreamingReplyId={visibleStreamingReplyId}
                   streaming={streaming}
                   activityPhase={activityPhase}
                   reportingTaskIds={reportingTaskIds}
@@ -712,7 +726,7 @@ export const BotPage = memo(function BotPage({
   )
 })
 
-function BotTimelineViewport({
+const BotTimelineViewport = memo(function BotTimelineViewport({
   visible,
   windowActive,
   timeline,
@@ -726,7 +740,7 @@ function BotTimelineViewport({
   tasksById,
   latestCardItemByTaskId,
   navigation,
-  visibleStreamingReply,
+  visibleStreamingReplyId,
   streaming,
   activityPhase,
   reportingTaskIds,
@@ -747,7 +761,7 @@ function BotTimelineViewport({
   tasksById: Map<string, BotTask>
   latestCardItemByTaskId: Map<string, string>
   navigation: BotTaskNavigation
-  visibleStreamingReply: BotStreamingReply | null
+  visibleStreamingReplyId: string | null
   streaming: boolean
   activityPhase: import('../../../../shared/bot').BotActivityPhase
   reportingTaskIds: readonly string[]
@@ -946,10 +960,10 @@ function BotTimelineViewport({
             </div>
           ) : null}
 
-          {!hasMoreBelow && visibleStreamingReply ? (
+          {!hasMoreBelow && visibleStreamingReplyId ? (
             <BotStreamingAssistantRow
-              key={visibleStreamingReply.id}
-              reply={visibleStreamingReply}
+              key={visibleStreamingReplyId}
+              replyId={visibleStreamingReplyId}
               avatar={avatar}
               visible={visible}
               tasksById={tasksById}
@@ -957,13 +971,13 @@ function BotTimelineViewport({
             />
           ) : null}
 
-          {!hasMoreBelow && !visibleStreamingReply && (streaming || resumedApprovalTask) ? (
+          {!hasMoreBelow && !visibleStreamingReplyId && (streaming || resumedApprovalTask) ? (
             <MessageScrollerItem
               messageId="bot-working-hint"
               data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
               className={cn(unclippedItem, 'flex items-center gap-2 py-1')}
             >
-              <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
+              <IsolatedBotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} className="shrink-0" />
               <span className="min-w-0 truncate text-xs text-muted-foreground">
                 {streaming ? (
                   reportingHintText ? (
@@ -986,43 +1000,44 @@ function BotTimelineViewport({
       <MessageScrollerButton behavior="smooth" onClick={jumpToLatest} />
     </MessageScroller>
   )
-}
+})
 
-function BotStreamingAssistantRow({
-  reply,
+const BotStreamingAssistantRow = memo(function BotStreamingAssistantRow({
+  replyId,
   avatar,
   visible,
   tasksById,
   onOpenAttachmentFile
 }: {
-  reply: BotStreamingReply
+  replyId: string
   avatar: BotAvatarId
   visible: boolean
   tasksById: Map<string, BotTask>
   onOpenAttachmentFile: (cwd: string, relativePath: string, line?: number | null) => void
 }) {
+  const reply = useBotStore((s) => (s.streamingReply?.id === replyId ? s.streamingReply : null))
   const windowActive = useWindowActive()
-  const referencedTasks = [...new Set(reply.taskIds ?? [])]
-    .map((id) => tasksById.get(id))
-    .filter((task): task is BotTask => task !== undefined)
-  const preferredCwds = referencedTasks.flatMap((task) =>
-    task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
-  )
-  const singleTaskSessionId =
-    referencedTasks.length === 1
-      ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
-      : null
-  const preferredCwdsKey = preferredCwds.join('\0')
-  const mentionContext = useMemo(
-    () => ({
+  const taskIds = reply?.taskIds
+  const mentionContext = useMemo(() => {
+    const referencedTasks = [...new Set(taskIds ?? [])]
+      .map((id) => tasksById.get(id))
+      .filter((task): task is BotTask => task !== undefined)
+    const preferredCwds = referencedTasks.flatMap((task) =>
+      task.workspace.cleanedUpAt ? [task.projectCwd] : [task.workspace.cwd, task.projectCwd]
+    )
+    const singleTaskSessionId =
+      referencedTasks.length === 1
+        ? ([...referencedTasks[0].runs].reverse().find((run) => run.sessionId)?.sessionId ?? null)
+        : null
+    return {
       cwd: preferredCwds[0] ?? null,
       sessionId: singleTaskSessionId,
       preferredCwds,
       onOpenWorkspaceFile: onOpenAttachmentFile
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [preferredCwdsKey, singleTaskSessionId, onOpenAttachmentFile]
-  )
+    }
+  }, [taskIds, tasksById, onOpenAttachmentFile])
+
+  if (!reply) return null
 
   return (
     <MessageScrollerItem
@@ -1031,7 +1046,7 @@ function BotStreamingAssistantRow({
     >
       <Message align="start" className="group/bot-reply">
         <div data-bot-assistant-header className="mt-1.5 shrink-0 self-start">
-          <BotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
+          <IsolatedBotAvatar type={avatar} size={24} state="working" paused={!windowActive || !visible} interactive={false} />
         </div>
 
         <MessageContent className="gap-1.5">
@@ -1052,7 +1067,7 @@ function BotStreamingAssistantRow({
       </Message>
     </MessageScrollerItem>
   )
-}
+})
 
 const BotTimelineRow = memo(function BotTimelineRow({
   item,
@@ -1244,7 +1259,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
     >
       <Message align="start" className="group/bot-reply">
         <div data-bot-assistant-header className="mt-1.5 shrink-0 self-start">
-          <BotAvatar type={avatar} size={24} paused interactive={false} />
+          <IsolatedBotAvatar type={avatar} size={24} paused interactive={false} />
         </div>
 
         <MessageContent className="gap-1.5">
@@ -1645,8 +1660,9 @@ function BotMessageActions({
   }, [reactions])
 
   async function copyContent(format: 'markdown' | 'plain' = 'markdown'): Promise<void> {
+    const content = format === 'plain' ? markdownToPlainText(text) : text
     try {
-      await copy(format === 'plain' ? markdownToPlainText(text) : text)
+      await copy(content)
     } catch (error) {
       toast.error(t('turn.messageActionFailed'), { description: failureMessage(error) })
     }

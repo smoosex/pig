@@ -127,6 +127,7 @@ export function TreeNameField({
     <div
       className="relative flex w-full items-center gap-1.5 rounded-sm py-1 pr-1"
       style={{ paddingInlineStart: `${4 + depth * 12}px` }}
+      onContextMenu={(event) => event.stopPropagation()}
     >
       {directory ? (
         <ChevronRight className="size-3.5 shrink-0" />

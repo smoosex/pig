@@ -208,3 +208,43 @@ test('retry exhaustion goes quiet until a new holder starts a fresh retry round'
   first()
   useDiffStore.getState().forgetWorktree(cwd)
 })
+
+test('releasing the last patch holder reclaims cached patches and untracked bodies without resurrecting in-flight reads', async () => {
+  const api = window.api as Partial<SessionApi>
+  let resolveUntracked: ((result: { kind: 'text'; contents: string; lines: number }) => void) | undefined
+  api.readWorktreeDiff = async () => ({
+    git: true,
+    staged: [],
+    unstaged: [{ path: 'new.txt', status: 'untracked', additions: 1, deletions: 0 }],
+    all: [{ path: 'new.txt', status: 'untracked', additions: 1, deletions: 0 }]
+  })
+  api.countUntrackedFiles = async () => ({ 'new.txt': 1 })
+  api.readWorktreePatch = async () => ({ git: true, patch: 'diff --git a/a b/a\n+x\n', truncated: false })
+  api.readUntrackedFile = async () =>
+    await new Promise((resolve) => {
+      resolveUntracked = resolve
+    })
+  api.watchWorktreeDiff = async () => 'reclaim-lease'
+  api.unwatchWorktreeDiff = async () => {}
+  api.onDiffChanged = () => () => {}
+  api.onDiffWatchError = () => () => {}
+
+  const { patchKey, retainWorktreePatch, retainWorktreeWatch, useDiffStore } = await import('../src/renderer/src/stores/diff')
+  const cwd = '/reclaim-patch'
+  const releaseWatch = retainWorktreeWatch(cwd, [])
+  const releaseAll = retainWorktreePatch(cwd, 'all')
+  await sleep(0)
+  assert.equal(useDiffStore.getState().patches[patchKey(cwd, 'all')]?.status, 'ready')
+
+  const pendingRead = useDiffStore.getState().loadUntrackedFile(cwd, 'new.txt')
+  releaseAll()
+  assert.equal(useDiffStore.getState().patches[patchKey(cwd, 'all')], undefined)
+  assert.equal(useDiffStore.getState().untracked[cwd], undefined)
+
+  resolveUntracked?.({ kind: 'text', contents: 'late body\n', lines: 1 })
+  await pendingRead
+  assert.equal(useDiffStore.getState().untracked[cwd], undefined, 'cancelled untracked read must not repopulate after tab closes')
+
+  releaseWatch()
+  useDiffStore.getState().forgetWorktree(cwd)
+})

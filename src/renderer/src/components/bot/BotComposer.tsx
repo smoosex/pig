@@ -145,6 +145,22 @@ function readBotMentionTarget(editor: Editor): BotMentionTarget | null {
   }
 }
 
+async function runWithCleanup(
+  task: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void
+): Promise<boolean> {
+  try {
+    await task()
+    return true
+  } catch (error) {
+    onError(error)
+    return false
+  } finally {
+    onFinally()
+  }
+}
+
 export const BotComposer = memo(function BotComposer({
   autoFocus = false,
   isActive = true,
@@ -195,6 +211,7 @@ export const BotComposer = memo(function BotComposer({
 
   const attachments = useComposerImages(BOT_DRAFT_KEY)
   const keyHandlerRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
+  const prevStoreDraftRef = useRef(storeDraft)
   const document = useComposerEditor({
     sessionId: BOT_DRAFT_KEY,
     isActive,
@@ -202,27 +219,28 @@ export const BotComposer = memo(function BotComposer({
     acceptAnyWorkspaceFileDrag: true,
     placeholderText: t('bot.composer.placeholder'),
     ariaLabel: t('bot.composer.placeholder'),
+    trackDraft: false,
+    onDraftChange: (next) => {
+      if (next.text !== useBotStore.getState().draftInput) {
+        prevStoreDraftRef.current = next.text
+        setStoreDraft(next.text)
+      }
+    },
     onKeyDown: (event) => keyHandlerRef.current(event),
     onPasteImages: attachments.add
   })
-  const { editor, draft, dropExternal } = document
+  const { editor, draftFlags, dropExternal } = document
 
-  // Bidirectional sync between external `useBotStore.draftInput` callers (starter chips, tests, issue actions)
-  // and the live Tiptap document, preserving rich chips when text already matches.
-  const prevStoreDraftRef = useRef(document.getDraft().text)
+  // Sync external `useBotStore.draftInput` callers (starter chips, tests, issue actions) into the
+  // live Tiptap document without causing a second synchronous render on ordinary keystrokes.
   useLayoutEffect(() => {
     if (storeDraft !== prevStoreDraftRef.current) {
       prevStoreDraftRef.current = storeDraft
       if (editor && !editor.isDestroyed && storeDraft !== document.getDraft().text) {
         document.replaceText(storeDraft)
       }
-      return
     }
-    if (draft.text !== storeDraft) {
-      prevStoreDraftRef.current = draft.text
-      setStoreDraft(draft.text)
-    }
-  }, [storeDraft, draft.text, editor, document, setStoreDraft])
+  }, [storeDraft, editor, document])
 
   useEffect(() => {
     if (!kanbanLoaded) {
@@ -316,20 +334,22 @@ export const BotComposer = memo(function BotComposer({
     controlsPendingRef.current = true
     setControlsPending(true)
     setControlsError(null)
-    try {
-      await operation()
-      return true
-    } catch (error) {
-      if (mountedRef.current) setControlsError(failureMessage(error))
-      return false
-    } finally {
-      controlsPendingRef.current = false
-      if (mountedRef.current) setControlsPending(false)
-    }
+    return runWithCleanup(
+      operation,
+      (error) => {
+        if (mountedRef.current) setControlsError(failureMessage(error))
+      },
+      () => {
+        controlsPendingRef.current = false
+        if (mountedRef.current) setControlsPending(false)
+      }
+    )
   }, [])
 
   const isActiveRef = useRef(isActive)
-  isActiveRef.current = isActive
+  useLayoutEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
 
   useEffect(() => {
     if (autoFocus && isActive && editor && !editor.isDestroyed) {
@@ -375,8 +395,8 @@ export const BotComposer = memo(function BotComposer({
     setPicker(null)
     setSending(true)
 
-    try {
-      await sendMessage({
+    await runWithCleanup(
+      () => sendMessage({
         text: prompt.text,
         ...(imagePayload.length ? { images: imagePayload } : {}),
         ...(prompt.attachments.length ? { textAttachments: prompt.attachments } : {}),
@@ -384,31 +404,33 @@ export const BotComposer = memo(function BotComposer({
         ...(currentProjects.length ? { projectMentions: currentProjects } : {}),
         ...(currentIssues.length ? { issueMentions: currentIssues } : {}),
         ...(currentReply ? { replyTo: currentReply } : {})
-      })
-    } catch (error) {
-      if (
-        mountedRef.current &&
-        useBotStore.getState().draftRevision === clearedRevision &&
-        !document.getDraft().text &&
-        attachments.getImages().length === 0
-      ) {
-        document.restore(savedJson)
-        if (savedImages.length > 0) attachments.restore(savedImages)
-        prevStoreDraftRef.current = serialized.text
-        setStoreDraft(serialized.text)
-        setProjectMentions(currentProjects)
-        setIssueMentions(currentIssues)
-        if (currentReply && !useBotStore.getState().replyTarget) {
-          setReplyTarget(currentReply)
+      }),
+      (error) => {
+        if (
+          mountedRef.current &&
+          useBotStore.getState().draftRevision === clearedRevision &&
+          !document.getDraft().text &&
+          attachments.getImages().length === 0
+        ) {
+          document.restore(savedJson)
+          if (savedImages.length > 0) attachments.restore(savedImages)
+          prevStoreDraftRef.current = serialized.text
+          setStoreDraft(serialized.text)
+          setProjectMentions(currentProjects)
+          setIssueMentions(currentIssues)
+          if (currentReply && !useBotStore.getState().replyTarget) {
+            setReplyTarget(currentReply)
+          }
+        }
+        toast.error(failureMessage(error))
+      },
+      () => {
+        if (mountedRef.current) {
+          setSending(false)
+          if (isActiveRef.current && !editor.isDestroyed) editor.commands.focus()
         }
       }
-      toast.error(failureMessage(error))
-    } finally {
-      if (mountedRef.current) {
-        setSending(false)
-        if (isActiveRef.current && !editor.isDestroyed) editor.commands.focus()
-      }
-    }
+    )
   }, [
     editor,
     sending,
@@ -445,42 +467,44 @@ export const BotComposer = memo(function BotComposer({
     setPicker(null)
   }
 
-  keyHandlerRef.current = (event: KeyboardEvent): boolean => {
-    if (matchesShortcut(event, 'composer.focus')) {
-      event.preventDefault()
-      return true
-    }
-    if (picker && event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      setPicker(null)
-      return true
-    }
-    if (!picker && replyTarget && event.key === 'Escape' && !draft.text.trim()) {
-      event.preventDefault()
-      event.stopPropagation()
-      clearReplyTarget()
-      return true
-    }
-    if (mentionOpen) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  useLayoutEffect(() => {
+    keyHandlerRef.current = (event: KeyboardEvent): boolean => {
+      if (matchesShortcut(event, 'composer.focus')) {
         event.preventDefault()
-        setSelectedIndex((selected + (event.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length)
         return true
       }
-      if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
+      if (picker && event.key === 'Escape') {
         event.preventDefault()
-        selectChoice(choices[selected])
+        event.stopPropagation()
+        setPicker(null)
         return true
       }
+      if (!picker && replyTarget && event.key === 'Escape' && !document.getDraft().text.trim()) {
+        event.preventDefault()
+        event.stopPropagation()
+        clearReplyTarget()
+        return true
+      }
+      if (mentionOpen) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          setSelectedIndex((selected + (event.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length)
+          return true
+        }
+        if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && !event.shiftKey)) {
+          event.preventDefault()
+          selectChoice(choices[selected])
+          return true
+        }
+      }
+      if (event.key !== 'Enter') return false
+      const sendNow = sendShortcut === 'enter' ? !event.shiftKey : event.shiftKey
+      if (!sendNow) return false
+      event.preventDefault()
+      void submit()
+      return true
     }
-    if (event.key !== 'Enter') return false
-    const sendNow = sendShortcut === 'enter' ? !event.shiftKey : event.shiftKey
-    if (!sendNow) return false
-    event.preventDefault()
-    void submit()
-    return true
-  }
+  })
 
   const mentionContext = useMemo(
     () => ({ cwd: null, sessionId: null, preferredCwds: projectMentions }),
@@ -489,8 +513,8 @@ export const BotComposer = memo(function BotComposer({
 
   const ModeIcon = MODE_ICONS[permissionMode]
   const hasDraft = Boolean(
-    draft.text.trim().length > 0 ||
-    draft.attachments.length > 0 ||
+    draftFlags.hasText ||
+    draftFlags.hasAttachments ||
     attachments.images.length > 0 ||
     issueMentions.length > 0
   )

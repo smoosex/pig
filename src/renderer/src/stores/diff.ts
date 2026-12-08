@@ -112,7 +112,7 @@ const patchReads = new Map<string, number>()
  * describe the worktree as it was. One counter for every kind of claim keeps the numbers unique, so a
  * claim that was taken away can never be confused with a newer one.
  */
-const untrackedReads = new Map<string, number>()
+const untrackedReads = new Map<string, { id: number; cancelled?: boolean }>()
 let claimSeq = 0
 
 function claim(reads: Map<string, number>, key: string): number {
@@ -121,11 +121,16 @@ function claim(reads: Map<string, number>, key: string): number {
   return claimSeq
 }
 
-/** Takes away one worktree's untracked claims; the reads still in the air have nothing to publish. */
-function dropUntrackedClaims(cwd: string): void {
+/**
+ * Takes away one worktree's untracked claims; the reads still in the air have nothing to publish.
+ * When `cancel` is true (canvas closed or worktree removed), in-flight reads drop without retrying.
+ */
+function dropUntrackedClaims(cwd: string, cancel = false): void {
   const suffix = `\u0000${cwd}`
-  for (const key of untrackedReads.keys()) {
-    if (key.endsWith(suffix)) untrackedReads.delete(key)
+  for (const [key, entry] of untrackedReads) {
+    if (!key.endsWith(suffix)) continue
+    if (cancel) entry.cancelled = true
+    untrackedReads.delete(key)
   }
 }
 
@@ -187,8 +192,9 @@ export const useDiffStore = create<DiffStore>((set, get) => ({
     if (get().untracked[cwd]?.[path]) return
     const key = `${path}\u0000${cwd}`
     if (untrackedReads.has(key)) return
-    const read = claim(untrackedReads, key)
-    /** Lets go of the claim, reporting whether a refresh took it away while the bytes were coming. */
+    const read: { id: number; cancelled?: boolean } = { id: ++claimSeq }
+    untrackedReads.set(key, read)
+    /** Lets go of the claim, reporting whether a refresh or close took it away while the bytes were coming. */
     const overtaken = (): boolean => {
       if (untrackedReads.get(key) !== read) return true
       untrackedReads.delete(key)
@@ -207,7 +213,7 @@ export const useDiffStore = create<DiffStore>((set, get) => ({
       // being written over the fresher lists. A card that is still on screen has asked again in the
       // meantime, and a card whose ask was refused reads on this read's behalf rather than waiting for
       // the next edit to come along.
-      if (get().worktrees[cwd]) void get().loadUntrackedFile(cwd, path)
+      if (!read.cancelled && get().worktrees[cwd]) void get().loadUntrackedFile(cwd, path)
       return
     }
     set((state) => {
@@ -328,7 +334,7 @@ export const useDiffStore = create<DiffStore>((set, get) => ({
     useCodeAnnotationsStore.getState().forgetWorktree(cwd)
     disposeWorktreeWatch(cwd)
     scans.delete(cwd)
-    dropUntrackedClaims(cwd)
+    dropUntrackedClaims(cwd, true)
     const worktrees = { ...get().worktrees }
     const patches = { ...get().patches }
     const expanded = { ...get().expanded }
@@ -441,6 +447,35 @@ function acquireWatch(entry: RendererWatch): void {
   )
 }
 
+function reclaimPatchScopes(cwd: string, scopes: Iterable<DiffScope>, clearUntracked: boolean): void {
+  const keys: string[] = []
+  for (const scope of scopes) {
+    const key = patchKey(cwd, scope)
+    patchReads.delete(key)
+    keys.push(key)
+  }
+  if (clearUntracked) dropUntrackedClaims(cwd, true)
+  useDiffStore.setState((state) => {
+    let nextPatches: Record<string, WorktreePatchState> | undefined
+    for (const key of keys) {
+      if (key in state.patches) {
+        nextPatches ??= { ...state.patches }
+        delete nextPatches[key]
+      }
+    }
+    let nextUntracked: Record<string, Record<string, UntrackedFileResult>> | undefined
+    if (clearUntracked && cwd in state.untracked) {
+      nextUntracked = { ...state.untracked }
+      delete nextUntracked[cwd]
+    }
+    if (!nextPatches && !nextUntracked) return state
+    return {
+      ...(nextPatches ? { patches: nextPatches } : null),
+      ...(nextUntracked ? { untracked: nextUntracked } : null)
+    }
+  })
+}
+
 function disposeWorktreeWatch(cwd: string): void {
   const entry = rendererWatches.get(cwd)
   if (!entry) return
@@ -449,6 +484,10 @@ function disposeWorktreeWatch(cwd: string): void {
   entry.unsubscribeChanged()
   entry.unsubscribeError()
   rendererWatches.delete(cwd)
+  if (entry.scopes.size > 0) {
+    reclaimPatchScopes(cwd, entry.scopes.keys(), true)
+    entry.scopes.clear()
+  }
   if (entry.leaseId) void api.unwatchWorktreeDiff(cwd, entry.leaseId).catch(() => {})
 }
 
@@ -510,7 +549,11 @@ export function retainWorktreePatch(cwd: string, scope: DiffScope): () => void {
   return () => {
     if (rendererWatches.get(cwd) !== entry) return
     const remaining = (entry.scopes.get(scope) ?? 1) - 1
-    if (remaining > 0) entry.scopes.set(scope, remaining)
-    else entry.scopes.delete(scope)
+    if (remaining > 0) {
+      entry.scopes.set(scope, remaining)
+      return
+    }
+    entry.scopes.delete(scope)
+    reclaimPatchScopes(cwd, [scope], entry.scopes.size === 0)
   }
 }

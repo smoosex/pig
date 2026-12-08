@@ -99,9 +99,11 @@ export function ConversationViewport({
 }) {
   const t = useT()
   // Live text growth updates the preview without invalidating the rail's labels or width scale.
+  const [minimapLive, setMinimapLive] = useState(live)
+  if (minimapLive.length !== live.length) setMinimapLive(live)
   const items = useMemo(
-    () => conversationMinimapItems(historical, live, summary, windowStart, t),
-    [historical, live.length, summary, t, windowStart]
+    () => conversationMinimapItems(historical, minimapLive, summary, windowStart, t),
+    [historical, minimapLive, summary, t, windowStart]
   )
   const scroller = useMessageScroller()
   const loadTurnProcess = useSessionsStore((s) => s.loadTurnProcess)
@@ -171,7 +173,9 @@ export function ConversationViewport({
     await api.abortBash(sessionId)
   }, [sessionId])
   const previewTurns = useRef({ historical, live, windowStart })
-  previewTurns.current = { historical, live, windowStart }
+  useLayoutEffect(() => {
+    previewTurns.current = { historical, live, windowStart }
+  }, [historical, live, windowStart])
   const loadedPreview = useCallback((turnIndex: number, turnId: string): MinimapPreview | undefined => {
     const current = previewTurns.current
     const historicalIndex = turnIndex - current.windowStart
