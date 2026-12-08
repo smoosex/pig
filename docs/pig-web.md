@@ -60,7 +60,7 @@ DeepSeek 使用直接工具 API `/v1/tools/search` 与 `/v1/tools/fetch`，而�
 
 ## 配置兼容
 
-插件显示名为 Web，注册 ID 为 `pig-web`。配置文件仍为 `$PIG_DIR/web-search.json`，启用范围继续使用 `plugins.json` 的 `webAccessScopes` 字段，因此重命名不会重置供应商、凭据或启用范围。现有会话页面条目 `pig-web-page-v1` 与三个工具名称保持不变。
+插件显示名为 Web，注册 ID 为 `pig-web`，作为内置能力固定启用，供应商与读取参数仍在通用设置页「内置功能」中配置并持久化到 `$PIG_DIR/web-search.json`。现有会话页面条目 `pig-web-page-v1` 与三个工具名称保持不变。
 
 ## 实现维护
 

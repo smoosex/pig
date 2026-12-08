@@ -1,15 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import type { PluginScope, WebSearchSettingsPatch } from '../../shared/api'
-import {
-  getPluginSettings,
-  installPlugin,
-  listPlugins,
-  removePlugin,
-  setPluginScopes,
-  setPluginSettings,
-  updatePlugin
-} from '../pi/plugins'
-import { hasBusyPluginSessions, refreshPluginSessions } from '../pi/session-registry'
+import type { WebSearchSettingsPatch } from '../../shared/api'
+import { getPluginSettings, setPluginSettings } from '../pi/plugins'
+import { refreshPluginSessions } from '../pi/session-registry'
 import { assertProviderSelection, patchWebSearchSettings, webSearchSettingsState } from '../pi/web-search-settings'
 import { testWebSearchProvider } from '../pi/web-search-test'
 import { replyReviewUI } from '../pi/system-plugin-ui'
@@ -21,35 +13,6 @@ function changed(): void {
 }
 
 export function registerPluginIpc(): void {
-  ipcMain.handle('plugins:list', () => listPlugins())
-  ipcMain.handle('plugins:install', async (_event, source: string) => {
-    if (typeof source !== 'string' || !source.trim()) throw new Error('Plugin source is required')
-    await installPlugin(source)
-    changed()
-    return listPlugins()
-  })
-  ipcMain.handle('plugins:scopes', async (_event, id: string, scopes: PluginScope[]) => {
-    if (typeof id !== 'string') throw new Error('Plugin id is required')
-    await setPluginScopes(id, scopes)
-    changed()
-    await refreshPluginSessions()
-    return listPlugins()
-  })
-  ipcMain.handle('plugins:update', async (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('Plugin id is required')
-    if (hasBusyPluginSessions()) throw new Error('Wait for active plugin sessions to finish before updating a package')
-    await updatePlugin(id)
-    await refreshPluginSessions(true)
-    changed()
-    return listPlugins()
-  })
-  ipcMain.handle('plugins:remove', async (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('Plugin id is required')
-    if (hasBusyPluginSessions()) throw new Error('Wait for active plugin sessions to finish before removing a package')
-    await removePlugin(id)
-    changed()
-    return listPlugins()
-  })
   ipcMain.handle('plugins:config-get', async (_event, id: string) => {
     if (typeof id !== 'string') throw new Error('Plugin id is required')
     return getPluginSettings(id)

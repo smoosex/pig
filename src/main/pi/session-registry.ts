@@ -860,7 +860,7 @@ export async function getSessionCapabilities(sessionId: string): Promise<Session
     tools: groupPluginTools(sessionTools(session.agentSession, preferences.tools, {
       defaults: await defaultToolNames(session.agentSession),
       captureDefaults: !Object.hasOwn(preferences.tools, 'tool_search'),
-      plugins: await toolProvidersByPath(isChatCwd(session.cwd) ? 'chat' : 'project', managedOverlays.has(sessionId))
+      plugins: toolProvidersByPath()
     })),
     mcp: (await configuredServers()).map((server) => {
       const descriptionKey = featuredRecipe(server.config)?.descriptionKey

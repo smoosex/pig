@@ -33,11 +33,6 @@ async function serviceFixture(): Promise<void> {
     }),
     updateDefaultSettings: async () => { throw new Error('unused') }
   }))
-  mock.module(fileURLToPath(new URL('../src/main/pi/plugins.ts', import.meta.url)), () => ({
-    pluginScopes: async () => ({}),
-    updatePluginScopes: async () => ({}),
-    listPlugins: async () => []
-  }))
   mock.module(fileURLToPath(new URL('../src/main/mcp/settings.ts', import.meta.url)), () => ({
     mcpEnabled: async () => ({}),
     updateMcpEnabled: async () => ({}),
@@ -54,7 +49,6 @@ async function serviceFixture(): Promise<void> {
       applyShortcuts: () => {},
       publish: (event) => published.push(event),
       isDark: () => true,
-      pluginsChanged: async () => {},
       mcpChanged: async () => {}
     })
 

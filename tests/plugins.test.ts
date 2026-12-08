@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MemorySettingsPatch, PluginScope } from '../src/shared/api'
+import type { MemorySettingsPatch } from '../src/shared/api'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture(): Promise<void> {
@@ -42,20 +42,13 @@ async function fixture(): Promise<void> {
     const ui = await import('../src/main/pi/system-plugin-ui')
     const { reviewUI } = await import('../src/main/plugins/pig-ui')
     const sdk = await import('@earendil-works/pi-coding-agent')
-    const plugin = join(root, 'example')
-    const marker = join(root, 'executed')
-    await mkdir(join(plugin, 'extensions'), { recursive: true })
-    await mkdir(join(plugin, 'skills', 'plugin-invisible'), { recursive: true })
-    await writeFile(join(plugin, 'skills', 'plugin-invisible', 'SKILL.md'), '---\nname: plugin-invisible\ndescription: test\n---\n')
-    await writeFile(join(plugin, 'extensions', 'entry.ts'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'loaded'); export default function () {}`)
-    await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: 'example', pi: { extensions: ['./extensions/entry.ts'], skills: ['./skills'] }, pig: {
-      settings: { namespace: 'example-plugin', fields: [
-        { key: 'count', label: 'Count', type: 'integer', min: 1 },
-        { key: 'choice', label: 'Choice', type: 'select', options: ['a', 'b'] },
-        { key: 'enabled', label: 'Enabled', type: 'boolean' }
-      ] }
-    } }))
-    assert.equal((await module.listPlugins()).find((item) => item.id === 'pig-review')?.settings?.namespace, 'pig-review')
+    const fixturePlugin = join(root, 'example')
+    await mkdir(join(fixturePlugin, 'extensions'), { recursive: true })
+    await mkdir(join(fixturePlugin, 'skills', 'plugin-invisible'), { recursive: true })
+    await writeFile(join(fixturePlugin, 'skills', 'plugin-invisible', 'SKILL.md'), '---\nname: plugin-invisible\ndescription: test\n---\n')
+    await writeFile(join(fixturePlugin, 'extensions', 'entry.ts'), 'export default function () {}')
+    await writeFile(join(fixturePlugin, 'package.json'), JSON.stringify({ name: 'example', pi: { extensions: ['./extensions/entry.ts'], skills: ['./skills'] } }))
+
     assert.deepEqual(await module.getPluginSettings('pig-review'), {})
     const { readReviewSettings } = await import('../src/main/plugins/pig-review/settings')
     const reviewConfigDir = join(root, 'pig', 'plugin-settings')
@@ -93,160 +86,58 @@ async function fixture(): Promise<void> {
     assert.deepEqual(await module.getPluginSettings('pig-review'), { thinking: 'high' })
     await module.setPluginSettings('pig-review', { thinking: null })
     assert.deepEqual(await module.getPluginSettings('pig-review'), {})
-    const defaultScopes = [['project'], ['project', 'chat'], ['project'], ['project'], ['project'], ['project'], ['project', 'chat'], ['project', 'chat'], ['project', 'chat']]
-    assert.deepEqual((await module.listPlugins()).map((item) => item.scopes), defaultScopes)
+
     const bundledPaths = await module.enabledPluginPaths('project')
+    const chatPaths = await module.enabledPluginPaths('chat')
+    const anyPaths = await module.enabledPluginPaths('any')
+    assert.deepEqual(anyPaths, bundledPaths)
     assert.equal(bundledPaths.some((path) => path.endsWith(join('plugins', 'observational-memory', 'index.ts'))), false)
-    assert.deepEqual(await module.enabledPluginPaths('chat'), [webAccessBundle, settingsPath, sessionPath, kanbanPath].filter(existsSync))
-    assert.ok(bundledPaths.some((path) => path.endsWith(join('plugins', 'pig-review', 'index.ts'))))
-    const subagentPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-subagent', 'index.ts')))
-    assert.ok(subagentPath, 'subagents default to projects only')
-    const browserPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-browser', 'index.ts')))
-    assert.ok(browserPath, 'browser tools default to projects only')
-    const terminalPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-terminal', 'index.ts')))
-    assert.ok(terminalPath, 'terminal tools default to projects only')
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-terminal'), {
-      id: 'pig-terminal', name: 'Terminal', source: 'Pig built-in', kind: 'system', scopes: ['project'], available: true
-    })
-    assert.deepEqual((await module.toolProvidersByPath('project')).get(terminalPath), { kind: 'pig', id: 'pig-terminal', name: 'Terminal' })
-    const processPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-process', 'index.ts')))
-    assert.ok(processPath, 'background processes default to projects only')
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-process'), {
-      id: 'pig-process', name: 'Background Processes', source: 'Pig built-in', kind: 'system', scopes: ['project'], available: true
-    })
-    assert.deepEqual((await module.toolProvidersByPath('project')).get(processPath), { kind: 'pig', id: 'pig-process', name: 'Background Processes' })
-    assert.ok(bundledPaths.includes(settingsPath), 'settings tools default to both project and Chat')
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-settings'), {
-      id: 'pig-settings', name: 'Settings', source: 'Pig built-in', kind: 'system', scopes: ['project', 'chat'], available: true
-    })
-    for (const scope of ['project', 'chat'] as const) {
-      assert.deepEqual((await module.toolProvidersByPath(scope)).get(settingsPath), { kind: 'pig', id: 'pig-settings', name: 'Settings' })
-    }
-    await assert.rejects(module.getPluginSettings('pig-settings'), /Plugin not found/, 'the settings tools do not declare a plugin configuration pane')
-    assert.deepEqual(module.subagentPluginPaths(bundledPaths), bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, personaBundle].includes(path)), 'children cannot alter global mood or settings, spawn, control window tools or own processes')
-    assert.equal(bundledPaths.some((path) => path.endsWith(join('system-plugins', 'pig-web', 'index.js'))), existsSync(webAccessBundle))
-    assert.equal((await module.listPlugins()).some(item => item.id === 'pig-persona' || item.id === 'observational-memory'), false)
     assert.equal(bundledPaths.includes(personaBundle), false)
+    const reviewBundle = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-review', 'index.ts')))
+    assert.ok(reviewBundle, 'review runs in project workspaces')
+    assert.equal(chatPaths.includes(reviewBundle), false, 'review stays project-only')
+    const subagentPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-subagent', 'index.ts')))!
+    const browserPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-browser', 'index.ts')))!
+    const terminalPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-terminal', 'index.ts')))!
+    const processPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-process', 'index.ts')))!
+    assert.deepEqual(
+      chatPaths,
+      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath].filter(existsSync),
+      'all built-in plugins except Review are enabled across project and chat scopes'
+    )
+    const providers = module.toolProvidersByPath()
+    assert.deepEqual(providers.get(terminalPath), { kind: 'pig', id: 'pig-terminal', name: 'Terminal' })
+    assert.deepEqual(providers.get(processPath), { kind: 'pig', id: 'pig-process', name: 'Background Processes' })
+    assert.deepEqual(providers.get(settingsPath), { kind: 'pig', id: 'pig-settings', name: 'Settings' })
+    await assert.rejects(module.getPluginSettings('pig-settings'), /Plugin not found/, 'only Review exposes plugin settings')
+    assert.deepEqual(
+      module.subagentPluginPaths(bundledPaths),
+      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, personaBundle].includes(path)),
+      'children cannot alter global mood or settings, spawn, control window tools or own processes'
+    )
+    assert.equal(bundledPaths.some((path) => path.endsWith(join('system-plugins', 'pig-web', 'index.js'))), existsSync(webAccessBundle))
+
+    // Stale legacy plugins.json files cannot disable fixed built-in plugins or load external plugins.
     const registryFile = join(root, 'pig', 'plugins.json')
     await mkdir(join(root, 'pig'), { recursive: true })
-    await writeFile(registryFile, JSON.stringify({ version: 1, installed: [] }))
-    assert.deepEqual((await module.listPlugins()).map((item) => item.scopes), defaultScopes, 'unset preferences use current defaults')
-    await module.setPluginScopes('pig-terminal', [])
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-terminal')?.scopes, [], 'saved empty scopes override defaults')
-    assert.equal((await module.enabledPluginPaths('any')).includes(terminalPath), false)
-    await module.setPluginScopes('pig-terminal', ['chat', 'project', 'chat'])
-    assert.deepEqual(JSON.parse(await readFile(registryFile, 'utf8')).terminalScopes, ['project', 'chat'])
-    assert.equal((await module.enabledPluginPaths('chat')).includes(terminalPath), true)
-    await module.setPluginScopes('pig-terminal', ['chat'])
-    assert.equal((await module.enabledPluginPaths('project')).includes(terminalPath), false)
-    assert.equal((await module.enabledPluginPaths('chat')).includes(terminalPath), true)
-    await assert.rejects(module.setPluginScopes('pig-terminal', ['unknown'] as unknown as PluginScope[]), /Invalid plugin scopes/)
-    // Batches are one registry write: a failed check or one unknown ID leaves every plugin unchanged.
-    await assert.rejects(module.updatePluginScopes({ 'pig-terminal': [], 'pig-review': [] }, () => { throw new Error('stale') }), /stale/)
-    await assert.rejects(module.updatePluginScopes({ 'pig-terminal': [], missing: [] }), /Plugin not found/)
-    assert.deepEqual(JSON.parse(await readFile(registryFile, 'utf8')).terminalScopes, ['chat'])
-    let seen: Record<string, PluginScope[]> | undefined
-    const batch = await module.updatePluginScopes({ 'pig-terminal': ['project'], 'pig-review': [] }, (current) => { seen = current })
-    assert.deepEqual(seen?.['pig-terminal'], ['chat'], 'the check sees the state it guards')
-    assert.deepEqual([batch['pig-terminal'], batch['pig-review']], [['project'], []])
-    assert.deepEqual(await module.pluginScopes(), batch)
-    await module.setPluginScopes('pig-terminal', ['chat'])
-    for (const terminalScopes of [true, ['unknown']]) {
-      await writeFile(registryFile, JSON.stringify({ installed: [], terminalScopes }))
-      await assert.rejects(module.listPlugins(), /Invalid plugin scopes/)
-    }
-    await writeFile(registryFile, JSON.stringify({ version: 1, installed: [] }))
-    await module.setPluginScopes('pig-settings', [])
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-settings')?.scopes, [], 'saved empty settings scopes override both defaults')
-    assert.equal((await module.enabledPluginPaths('any')).includes(settingsPath), false)
-    assert.deepEqual(JSON.parse(await readFile(registryFile, 'utf8')).settingsScopes, [])
-    await module.setPluginScopes('pig-settings', ['chat', 'project', 'chat'])
-    assert.deepEqual(JSON.parse(await readFile(registryFile, 'utf8')).settingsScopes, ['project', 'chat'])
-    await module.setPluginScopes('pig-settings', ['chat'])
-    assert.equal((await module.enabledPluginPaths('project')).includes(settingsPath), false)
-    assert.equal((await module.enabledPluginPaths('chat')).includes(settingsPath), true)
-    await assert.rejects(module.setPluginScopes('pig-settings', ['unknown'] as unknown as PluginScope[]), /Invalid plugin scopes/)
-    for (const settingsScopes of [true, ['unknown']]) {
-      await writeFile(registryFile, JSON.stringify({ installed: [], settingsScopes }))
-      await assert.rejects(module.listPlugins(), /Invalid plugin scopes/)
-    }
     await writeFile(registryFile, JSON.stringify({
-      version: 1, memoryEnabled: true, reviewEnabled: false, webAccessEnabled: true,
-      installed: [{ id: 'legacy', source: plugin, kind: 'local', enabled: true }]
+      version: 2,
+      reviewScopes: [],
+      browserScopes: [],
+      terminalScopes: [],
+      installed: [{ id: 'legacy', source: fixturePlugin, kind: 'local', scopes: ['project', 'chat'] }]
     }))
-    assert.deepEqual((await module.listPlugins()).map((item) => item.scopes), [[], ['project'], ['project'], ['project'], ['project'], ['project'], ['project', 'chat'], ['project', 'chat'], ['project', 'chat'], ['project']])
-    assert.deepEqual(await module.enabledPluginPaths('chat'), [settingsPath, sessionPath, kanbanPath].filter(existsSync), 'legacy switches do not change new built-in defaults')
-    await module.setPluginScopes('legacy', ['chat', 'project', 'chat'])
-    const migrated = JSON.parse(await readFile(registryFile, 'utf8'))
-    assert.equal(migrated.version, 2)
-    assert.equal(migrated.memoryEnabled, undefined, 'plugin saves do not retain retired feature preferences')
-    assert.deepEqual(migrated.reviewScopes, [])
-    assert.deepEqual(migrated.webAccessScopes, ['project'])
-    const webPlugin = (await module.listPlugins()).find((item) => item.id === 'pig-web')!
-    assert.equal(webPlugin.name, 'Web')
-    assert.deepEqual(webPlugin.scopes, ['project'], 'the renamed plugin retains saved web scopes')
-    assert.deepEqual((await module.pluginScopes())['pig-web'], ['project'])
-    assert.deepEqual(migrated.terminalScopes, ['project'])
-    assert.deepEqual(migrated.settingsScopes, ['project', 'chat'])
-    assert.deepEqual(migrated.installed[0].scopes, ['project', 'chat'])
-    assert.deepEqual((await module.listPlugins()).map((item) => item.scopes), [[], ['project'], ['project'], ['project'], ['project'], ['project'], ['project', 'chat'], ['project', 'chat'], ['project', 'chat'], ['project', 'chat']], 'saved scopes override defaults')
-    assert.equal(migrated.installed[0].enabled, undefined)
-    await rm(registryFile)
+    assert.deepEqual(await module.enabledPluginPaths('project'), bundledPaths)
+    assert.deepEqual(await module.enabledPluginPaths('chat'), chatPaths)
+    assert.deepEqual(
+      await module.botManagedPluginPaths({ mode: 'read', browser: true }),
+      [webAccessBundle, subagentPath, kanbanPath].filter(existsSync)
+    )
+    assert.deepEqual(
+      await module.botManagedPluginPaths({ mode: 'write', browser: true }),
+      [webAccessBundle, subagentPath, kanbanPath, processPath, browserPath].filter(existsSync)
+    )
 
-    for (const id of ['pig-review', 'pig-web', 'pig-subagent', 'pig-browser', 'pig-terminal', 'pig-process', 'pig-settings', 'pig-session', 'pig-kanban']) await module.setPluginScopes(id, [])
-    assert.deepEqual(await module.enabledPluginPaths('project'), [])
-    await assert.rejects(module.setPluginScopes('pig-persona', []), /Plugin not found/)
-    await assert.rejects(module.setPluginScopes('observational-memory', []), /Plugin not found/)
-    await module.setPluginScopes('pig-review', ['chat'])
-    assert.deepEqual(await module.enabledPluginPaths('project'), [])
-    assert.ok((await module.enabledPluginPaths('chat')).some((path) => path.endsWith(join('plugins', 'pig-review', 'index.ts'))))
-    await module.setPluginScopes('pig-review', ['project', 'chat'])
-    assert.deepEqual((await module.listPlugins()).find((item) => item.id === 'pig-review')?.scopes, ['project', 'chat'])
-    await module.setPluginScopes('pig-review', ['project'])
-    assert.deepEqual(await module.enabledPluginPaths('chat'), [])
-    if (existsSync(webAccessBundle)) {
-      await module.setPluginScopes('pig-web', ['project'])
-      assert.ok((await module.enabledPluginPaths('project')).some((path) => path.endsWith(join('system-plugins', 'pig-web', 'index.js'))))
-      await module.setPluginScopes('pig-web', [])
-    }
-    await module.setPluginScopes('pig-review', [])
-    await assert.rejects(module.setPluginScopes('pig-review', ['unknown'] as unknown as PluginScope[]), /Invalid plugin scopes/)
-    assert.deepEqual(await module.enabledPluginPaths('project'), [])
-    await module.installPlugin(plugin)
-    const installed = (await module.listPlugins()).find((item) => item.kind === 'local')!
-    assert.equal(installed.kind, 'local')
-    assert.deepEqual(installed.scopes, [])
-    assert.equal(installed.available, true)
-    assert.equal(installed.settings?.namespace, 'example-plugin')
-    assert.equal(existsSync(marker), false)
-    assert.deepEqual(await module.getPluginSettings(installed.id), {})
-    await module.setPluginSettings(installed.id, { count: 2, choice: 'a', enabled: true })
-    assert.deepEqual(await module.getPluginSettings(installed.id), { count: 2, choice: 'a', enabled: true })
-    await assert.rejects(module.setPluginSettings(installed.id, { count: 0 }), /integer/)
-    await assert.rejects(module.setPluginSettings(installed.id, { choice: 'unknown' }), /choice/)
-    await module.setPluginSettings(installed.id, { count: null })
-    assert.deepEqual(await module.getPluginSettings(installed.id), { choice: 'a', enabled: true })
-    const genericSettings = join(root, 'pig', 'plugin-settings', 'example-plugin.json')
-    assert.deepEqual(JSON.parse(await readFile(genericSettings, 'utf8'))['example-plugin'], { choice: 'a', enabled: true })
-    await assert.rejects(module.installPlugin(plugin), /already installed/)
-    await module.setPluginScopes(installed.id, ['project'])
-    const paths = await module.enabledPluginPaths('project')
-    assert.deepEqual(await module.enabledPluginPaths('chat'), [])
-    assert.equal(paths.length, 1)
-    assert.equal(paths[0], join(plugin, 'extensions', 'entry.ts'))
-    const loader = new sdk.DefaultResourceLoader({
-      cwd: root, agentDir: join(root, 'agent'), settingsManager: sdk.SettingsManager.inMemory({}),
-      noExtensions: true, additionalExtensionPaths: paths
-    })
-    await loader.reload()
-    assert.deepEqual(loader.getExtensions().errors, [])
-    assert.equal(await readFile(marker, 'utf8'), 'loaded')
-    await assert.rejects(module.removePlugin(installed.id), /Disable/)
-    await module.setPluginScopes(installed.id, ['chat'])
-    assert.deepEqual(await module.enabledPluginPaths('project'), [])
-    assert.deepEqual(await module.enabledPluginPaths('chat'), paths)
-    assert.deepEqual(await module.enabledPluginPaths('any'), paths)
-    await assert.rejects(module.removePlugin(installed.id), /Disable/, 'chat-only plugins are still enabled')
     const { createChatResourceLoader, createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
     await mkdir(join(root, '.pi', 'skills', 'project-only'), { recursive: true })
     await mkdir(join(root, 'agent', 'skills', 'user-visible'), { recursive: true })
@@ -254,10 +145,11 @@ async function fixture(): Promise<void> {
     await writeFile(join(root, 'agent', 'AGENTS.md'), 'USER_INSTRUCTIONS')
     await writeFile(join(root, '.pi', 'skills', 'project-only', 'SKILL.md'), '---\nname: project-only\ndescription: project only\n---\n')
     await writeFile(join(root, 'agent', 'skills', 'user-visible', 'SKILL.md'), '---\nname: user-visible\ndescription: user skill\n---\n')
-    await writeFile(join(root, '.pi', 'settings.json'), JSON.stringify({ packages: [plugin] }))
-    const chatLoader = await createChatResourceLoader(root, await module.enabledPluginPaths('chat'))
+    await writeFile(join(root, '.pi', 'settings.json'), JSON.stringify({ packages: [fixturePlugin] }))
+    const approvedExtension = [join(fixturePlugin, 'extensions', 'entry.ts')]
+    const chatLoader = await createChatResourceLoader(root, approvedExtension)
     assert.deepEqual(chatLoader.getExtensions().errors, [])
-    assert.deepEqual(chatLoader.getExtensions().extensions.map((extension) => extension.path), paths, 'Chat loads its approved extensions')
+    assert.deepEqual(chatLoader.getExtensions().extensions.map((extension) => extension.path), approvedExtension, 'Chat loads its approved extensions')
     assert.deepEqual(chatLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
     assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'user-visible'), true)
     assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'project-only' || skill.name === 'plugin-invisible'), false)
@@ -266,16 +158,8 @@ async function fixture(): Promise<void> {
     assert.deepEqual(botLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
     assert.equal(botLoader.getSkills().skills.some((skill) => skill.name === 'project-only'), false)
     assert.deepEqual(botLoader.getAppendSystemPrompt(), [])
-    await module.setPluginScopes(installed.id, ['project', 'chat'])
-    assert.deepEqual(await module.enabledPluginPaths('project'), paths)
-    assert.deepEqual(await module.enabledPluginPaths('chat'), paths)
-    await module.setPluginScopes(installed.id, [])
-    assert.deepEqual(await module.enabledPluginPaths('any'), [])
     const privateLoader = await createNoExtensionsResourceLoader(root)
     assert.equal(privateLoader.getSkills().skills.some((skill) => skill.name === 'plugin-invisible'), false)
-    await module.removePlugin(installed.id)
-    assert.equal((await module.listPlugins()).filter((item) => item.kind !== 'system').length, 0)
-    assert.equal(existsSync(genericSettings), false)
 
     const agentSettings = join(root, 'agent', 'settings.json')
     await mkdir(join(root, 'agent'), { recursive: true })
@@ -432,39 +316,6 @@ async function fixture(): Promise<void> {
       ui.detachSystemUI(session.sessionId)
       session.dispose()
     }
-
-    const broken = join(root, 'broken-schema')
-    await mkdir(join(broken, 'extensions'), { recursive: true })
-    await writeFile(join(broken, 'extensions', 'entry.ts'), `export default function () {}`)
-    const brokenManifest = (namespace: string) => JSON.stringify({
-      name: 'broken-schema', pi: { extensions: ['./extensions/entry.ts'] },
-      pig: { settings: { namespace, fields: [{ key: 'x', label: 'X', type: 'boolean' }] } }
-    })
-    await writeFile(join(broken, 'package.json'), brokenManifest('broken-schema'))
-    await module.installPlugin(broken)
-    await writeFile(join(broken, 'package.json'), brokenManifest('BAD NAME'))
-    const brokenPlugin = (await module.listPlugins()).find((item) => item.source === broken)!
-    assert.equal(brokenPlugin.available, true)
-    assert.equal(brokenPlugin.settings, undefined)
-    assert.match(brokenPlugin.error ?? '', /Invalid Pig settings schema/)
-    await module.setPluginScopes(brokenPlugin.id, ['project'])
-    assert.ok((await module.enabledPluginPaths('project')).some((path) => path === join(broken, 'extensions', 'entry.ts')))
-    await module.setPluginScopes(brokenPlugin.id, [])
-
-    const clashManifest = (name: string) => JSON.stringify({
-      name, pi: { extensions: ['./extensions/entry.ts'] },
-      pig: { settings: { namespace: 'clash-ns', fields: [{ key: 'x', label: 'X', type: 'boolean' }] } }
-    })
-    for (const name of ['clash-a', 'clash-b']) {
-      const dir = join(root, name)
-      await mkdir(join(dir, 'extensions'), { recursive: true })
-      await writeFile(join(dir, 'extensions', 'entry.ts'), `export default function () {}`)
-      await writeFile(join(dir, 'package.json'), clashManifest(name))
-    }
-    await module.installPlugin(join(root, 'clash-a'))
-    const beforeFailedInstall = (await module.listPlugins()).map((item) => item.id)
-    await assert.rejects(module.installPlugin(join(root, 'clash-b')), /namespace already installed/)
-    assert.deepEqual((await module.listPlugins()).map((item) => item.id), beforeFailedInstall)
 
     const { sessionResourceSettings } = await import('../src/main/pi/chat-resources')
     const readOnly = sessionResourceSettings(root, join(root, 'agent'))

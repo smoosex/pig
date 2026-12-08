@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PermissionMode } from '../src/shared/permissions'
-import type { SettingsAgentHost } from '../src/shared/settings'
 
 mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
 
@@ -109,24 +108,6 @@ test('default asks every time, shows the exact patch without revision, and only 
   await expect(gate.call(input)).rejects.toThrow('did not allow')
   await expect(gate.call(input, { hasUI: false })).rejects.toThrow('cannot ask')
   expect(gate.prompt()).toContain('separate user approval')
-})
-
-test('plugin approval shows the display name, ID and exact scopes', async () => {
-  const { registerSettingsAgentHost } = await import('../src/main/plugins/pig-settings-host')
-  const slot = globalThis as Record<symbol, SettingsAgentHost | undefined>
-  const key = Symbol.for('pig:settings-agent-host')
-  const previous = slot[key]
-  registerSettingsAgentHost({ list: async () => ({ plugins: [{ id: 'web', name: 'Web' }] }) } as unknown as SettingsAgentHost)
-  try {
-    const gate = await setup()
-    await gate.call(update('plugins', { scopes: { web: ['project', 'chat'] } }))
-    expect(gate.asked[0]!.message).toContain('"web": "Web"')
-    expect(gate.asked[0]!.message).toContain('"project"')
-    expect(gate.asked[0]!.message).toContain('"chat"')
-    await gate.call(update('plugins', { scopes: { web: [] } }))
-    expect(gate.asked[1]!.message).toContain('"web": []')
-    await expect(gate.call(update('plugins', { scopes: { unknown: [] } }))).rejects.toThrow('plugin name')
-  } finally { slot[key] = previous }
 })
 
 test('read-only refuses without asking and full access skips approval', async () => {
@@ -244,29 +225,6 @@ test('the mode is checked again after subscribing, before displaying an approval
   const gate = await setup('default', path, () => reads++ === 0 ? 'default' : 'read-only')
   await expect(gate.call(update('general', { locale: 'en' }))).rejects.toThrow('Permission mode changed')
   expect(gate.asked).toHaveLength(0)
-})
-
-test('a mode change during the async plugin catalog lookup cannot create a stale approval', async () => {
-  const { registerSettingsAgentHost } = await import('../src/main/plugins/pig-settings-host')
-  const slot = globalThis as Record<symbol, SettingsAgentHost | undefined>
-  const key = Symbol.for('pig:settings-agent-host')
-  const previous = slot[key]
-  const entered = deferred<void>()
-  const catalog = deferred<{ plugins: { id: string; name: string }[] }>()
-  registerSettingsAgentHost({ list: () => { entered.resolve(undefined); return catalog.promise } } as unknown as SettingsAgentHost)
-  try {
-    const gate = await setup()
-    const pending = gate.call(update('plugins', { scopes: { web: ['project'] } }))
-    const outcome = pending.then(() => 'allowed', (error: unknown) => error)
-    await entered.promise
-    await store.saveSessionPermission(sessionId, 'read-only')
-    expect(await outcome).toMatchObject({ message: 'Permission mode changed; request the settings update again' })
-    await store.saveSessionPermission(sessionId, 'default')
-    catalog.resolve({ plugins: [{ id: 'web', name: 'Web' }] })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(gate.asked).toHaveLength(0)
-  } finally { slot[key] = previous }
 })
 
 test('a same-name replacement is blocked rather than trusted in restricted modes', async () => {

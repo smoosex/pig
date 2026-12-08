@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { GLASS_SURFACE_ARGUMENT } from '../shared/surface-style'
-import type { DiffScope, DiffWatchError, FileStamp, ModelCatalog, SessionApi, WorktreeDeletionJob, SessionNameUpdate, SessionTreeView, SessionWindowMessage, SettingsAuthEvent, SystemUIEvent, FileMemorySettingsPatch, MemorySettingsPatch, PluginScope, WebSearchSettingsPatch, ExtensionUIEvent, SubagentListUpdate, SubagentSettingsPatch } from '../shared/api'
+import type { DiffScope, DiffWatchError, FileStamp, ModelCatalog, SessionApi, WorktreeDeletionJob, SessionNameUpdate, SessionTreeView, SessionWindowMessage, SettingsAuthEvent, SystemUIEvent, FileMemorySettingsPatch, MemorySettingsPatch, WebSearchSettingsPatch, ExtensionUIEvent, SubagentListUpdate, SubagentSettingsPatch } from '../shared/api'
 
 /** Keep the IPC channel allowlist here; the renderer never receives ipcRenderer itself. */
 const api: SessionApi = {
@@ -500,11 +500,6 @@ const api: SessionApi = {
     ipcRenderer.on('skills:changed', handler)
     return () => ipcRenderer.off('skills:changed', handler)
   },
-  listPlugins: () => ipcRenderer.invoke('plugins:list'),
-  installPlugin: (source: string) => ipcRenderer.invoke('plugins:install', source),
-  setPluginScopes: (id: string, scopes: PluginScope[]) => ipcRenderer.invoke('plugins:scopes', id, scopes),
-  updatePlugin: (id: string) => ipcRenderer.invoke('plugins:update', id),
-  removePlugin: (id: string) => ipcRenderer.invoke('plugins:remove', id),
   isMemoryEnabled: (sessionId: string) => ipcRenderer.invoke('memory:enabled', sessionId),
   getMemorySettings: () => ipcRenderer.invoke('memory:get'),
   setMemorySettings: (patch: FileMemorySettingsPatch) => ipcRenderer.invoke('memory:set', patch),

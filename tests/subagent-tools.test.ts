@@ -15,8 +15,6 @@ async function fixture(): Promise<void> {
   const runtime = await ModelRuntime.create({ refreshOnCreate: false, modelsPath: null })
   mock.module('../src/main/pi/model-settings', () => ({ startModelRuntime: async () => runtime, availableModels: () => [] }))
   const { saveSessionCapability, readSessionCapabilities } = await import('../src/main/pi/session-capabilities')
-  const { installPlugin, listPlugins, setPluginScopes } = await import('../src/main/pi/plugins')
-  const { createSdkRunner } = await import('../src/main/subagents/sdk-runner')
   const plugin = join(root, 'fixture.ts')
   await writeFile(plugin, `export default (pi) => {
     for (const name of ['fixture_deferred', 'spawn']) pi.registerTool({
@@ -24,10 +22,12 @@ async function fixture(): Promise<void> {
       parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [], details: {} })
     })
   }`)
-  await installPlugin(plugin)
-  await setPluginScopes((await listPlugins()).find((item) => item.source === plugin)!.id, ['project'])
-  await setPluginScopes('pig-review', [])
-  await setPluginScopes('pig-web', [])
+  const realPlugins = await import('../src/main/pi/plugins')
+  mock.module('../src/main/pi/plugins', () => ({
+    ...realPlugins,
+    enabledPluginPaths: async () => [plugin]
+  }))
+  const { createSdkRunner } = await import('../src/main/subagents/sdk-runner')
   saveSessionCapability('parent', 'tools', 'read', false)
   saveSessionCapability('parent', 'tools', 'codemode', false)
   saveSessionCapability('parent', 'tools', 'fixture_deferred', false)

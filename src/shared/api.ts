@@ -777,34 +777,6 @@ export interface AppSettings extends ThemePrefs {
   providers: SettingsProvider[]
 }
 
-export interface PluginSettingsField {
-  key: string
-  label: string
-  description?: string
-  type: 'string' | 'integer' | 'boolean' | 'select'
-  options?: string[]
-  min?: number
-  max?: number
-}
-
-export interface PluginSettingsSchema {
-  namespace: string
-  fields: PluginSettingsField[]
-}
-
-export type PluginScope = 'project' | 'chat'
-
-export interface PluginInfo {
-  id: string
-  name: string
-  source: string
-  kind: 'system' | 'local' | 'npm' | 'git'
-  scopes: PluginScope[]
-  available: boolean
-  error?: string
-  settings?: PluginSettingsSchema
-}
-
 export type ReviewStep = 'preset' | 'branch' | 'commit' | 'instructions' | 'folders' | 'pr' | 'start' | 'finish'
 
 export interface ReviewOption {
@@ -1187,11 +1159,6 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   /** Records the settled workspace's geometry blueprint so the next cold launch aligns 1:1. */
   saveStartupBlueprint: (blueprint: import('./startup-blueprint').StartupBlueprint) => Promise<void>
   getSettings: () => Promise<SettingsReply<AppSettings>>
-  listPlugins: () => Promise<PluginInfo[]>
-  installPlugin: (source: string) => Promise<PluginInfo[]>
-  setPluginScopes: (id: string, scopes: PluginScope[]) => Promise<PluginInfo[]>
-  updatePlugin: (id: string) => Promise<PluginInfo[]>
-  removePlugin: (id: string) => Promise<PluginInfo[]>
   isMemoryEnabled: (sessionId: string) => Promise<boolean>
   getMemorySettings: () => Promise<FileMemorySettings>
   setMemorySettings: (patch: FileMemorySettingsPatch) => Promise<FileMemorySettings>

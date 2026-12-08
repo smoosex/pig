@@ -131,11 +131,6 @@ async function fixture(): Promise<void> {
     typeof registry.createPendingSession
   >[1]
   try {
-    const plugins = await import('../src/main/pi/plugins')
-    await plugins.setPluginScopes('pig-web', [])
-    await plugins.setPluginScopes('pig-settings', [])
-    await plugins.setPluginScopes('pig-session', [])
-    await plugins.setPluginScopes('pig-kanban', [])
     const cwds = [
       join(root, 'project'),
       join(root, 'other'),
@@ -148,8 +143,11 @@ async function fixture(): Promise<void> {
       ids.push(pending.sessionId)
       await registry.prepareSession(pending.sessionId)
     }
+    const hasReview = (index: number) => sessions[index].paths.some((path) => path.endsWith(join('pig-review', 'index.ts')))
     assert.ok(sessions[0].paths.length > 0)
-    assert.deepEqual(sessions[2].paths, [], 'Chat starts without project-only plugins')
+    assert.equal(hasReview(0), true, 'project sessions load Review')
+    assert.equal(hasReview(2), false, 'Chat starts without project-only Review plugin')
+    assert.ok(sessions[2].paths.some((path) => path.endsWith(join('pig-browser', 'index.ts'))), 'Chat loads the remaining fixed built-in plugins')
     const { currentModelCatalog } = await import('../src/main/pi/model-catalog')
     assert.deepEqual((await currentModelCatalog()).models.map((model) => model.id), ids)
     assert.deepEqual(pushed.at(-1)!.models.map((model) => model.id), ids, 'binding extensions updates every selector')
@@ -198,26 +196,17 @@ async function fixture(): Promise<void> {
       sessions.map((session) => session.reloads),
       [3, 3, 3]
     )
-    const hasReview = (index: number) => sessions[index].paths.some((path) => path.endsWith(join('pig-review', 'index.ts')))
-    await plugins.setPluginScopes('pig-review', ['chat'])
     await registry.refreshPluginSessions()
-    assert.deepEqual(sessions.map((session) => session.reloads), [4, 4, 4])
-    assert.deepEqual(sessions.map((_, index) => hasReview(index)), [false, false, true])
-    await plugins.setPluginScopes('pig-review', ['project', 'chat'])
-    await registry.refreshPluginSessions()
-    assert.deepEqual(sessions.map((session) => session.reloads), [5, 5, 4], 'unchanged Chat resources are not reloaded')
-    assert.deepEqual(sessions.map((_, index) => hasReview(index)), [true, true, true])
+    assert.deepEqual(sessions.map((session) => session.reloads), [3, 3, 3], 'unchanged fixed plugin paths do not trigger redundant reloads')
     sessions[2].isIdle = false
-    await plugins.setPluginScopes('pig-review', [])
-    await registry.refreshPluginSessions()
-    assert.deepEqual(sessions.map((session) => session.reloads), [6, 6, 4])
-    assert.equal(hasReview(2), true, 'a busy Chat retains its runtime until idle')
+    await registry.refreshPluginSessions(true)
+    assert.deepEqual(sessions.map((session) => session.reloads), [4, 4, 3], 'forced plugin config refresh reloads idle sessions now and defers busy sessions')
     sessions[2].isIdle = true
-    for (let n = 0; n < 100 && hasReview(2); n++)
+    const reloadsOf = (index: number) => sessions[index].reloads
+    for (let n = 0; n < 100 && reloadsOf(2) === 3; n++)
       await new Promise((resolve) => setTimeout(resolve, 10))
     await registry.prepareSession(ids[2])
-    assert.equal(sessions[2].reloads, 5)
-    assert.deepEqual(sessions[2].paths, [], 'Chat unloads the plugin after becoming idle')
+    assert.equal(sessions[2].reloads, 4, 'busy Chat reloads once idle')
     for (const error of ['Invalid JSON in tool-settings.json', 'EACCES reading mcp.json']) {
       const starts = sessions.map((session) => session.starts)
       const reloads = sessions.map((session) => session.reloads)
@@ -276,16 +265,16 @@ async function fixture(): Promise<void> {
     const managedRuntime = sessions.at(-1)!
     managedRuntime.isIdle = true
     const bundleNames = () => managedRuntime.paths.map(path => path.split('/').at(-2))
-    assert.deepEqual(bundleNames(), ['pig-subagent'], 'read runs cannot load process/browser, even with browser opt-in')
-    await plugins.setPluginScopes('pig-settings', ['project'])
-    await plugins.setPluginScopes('pig-subagent', [])
-    await registry.refreshPluginSessions()
-    assert.deepEqual(bundleNames(), [], 'reload applies the same allowlist and project scope')
+    assert.ok(bundleNames().includes('pig-subagent') && bundleNames().includes('pig-kanban'), 'read runs load read-safe managed bundles')
+    assert.equal(bundleNames().includes('pig-process'), false, 'read runs cannot load process, even with browser opt-in')
+    assert.equal(bundleNames().includes('pig-browser'), false, 'read runs cannot load browser, even with browser opt-in')
+    assert.equal(bundleNames().includes('pig-settings'), false, 'managed runs exclude global settings')
     const restore = registry.restoreManagedOverlay(managed.sessionId)
     const prepared = registry.prepareSession(managed.sessionId)
     await restore
     await prepared
     assert.ok(bundleNames().includes('pig-settings'), 'takeover awaits ordinary resource reload')
+    assert.ok(bundleNames().includes('pig-browser'), 'takeover restores full project built-ins')
     assert.equal(sessionPermission(managed.sessionId).mode, 'read-only')
     assert.equal(readSessionCapabilities(managed.sessionId).tools.bash, false)
   } finally {

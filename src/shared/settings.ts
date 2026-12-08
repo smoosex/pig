@@ -1,9 +1,9 @@
 /** Allowlisted Agent settings and the versioned UI handoff; neither contract exposes credentials or paths. */
-import type { AppSettings, LocaleSetting, PluginScope, SendShortcut, SessionModelInfo, SurfaceStyle, ThemePrefs, ThinkingLevel } from './api'
+import type { AppSettings, LocaleSetting, SendShortcut, SessionModelInfo, SurfaceStyle, ThemePrefs, ThinkingLevel } from './api'
 import type { PersonaMoodValues } from './persona'
 import type { ShortcutActionId, ShortcutBindings, ShortcutOverrides, ShortcutPatch } from './shortcuts'
 
-export const SETTINGS_GROUPS = ['theme', 'general', 'notifications', 'shortcuts', 'defaults', 'plugins', 'mcp', 'persona'] as const
+export const SETTINGS_GROUPS = ['theme', 'general', 'notifications', 'shortcuts', 'defaults', 'mcp', 'persona'] as const
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 /**
  * `sessions-reload`: idle sessions reload now, running ones (including the caller) after their run.
@@ -17,8 +17,6 @@ export interface SettingsValuesByGroup {
   notifications: { completionNotifications: boolean; approvalNotifications: boolean }
   shortcuts: { sendShortcut: SendShortcut; bindings: ShortcutOverrides }
   defaults: { model: { provider: string; id: string } | null; thinkingLevel: ThinkingLevel | null }
-  /** Plugin ID to enabled session types; an empty list means disabled. */
-  plugins: { scopes: Record<string, PluginScope[]> }
   /** Global enablement by MCP server name; per-session overrides are not settings. */
   mcp: { enabled: Record<string, boolean> }
   persona: { automatic: boolean; mood: PersonaMoodValues }
@@ -30,7 +28,6 @@ export interface SettingsPatchesByGroup {
   notifications: { completionNotifications?: boolean; approvalNotifications?: boolean }
   shortcuts: { sendShortcut?: SendShortcut; bindings?: ShortcutPatch }
   defaults: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }
-  plugins: { scopes?: Record<string, PluginScope[]> }
   mcp: { enabled?: Record<string, boolean> }
   persona: { automatic?: boolean; mood?: Partial<PersonaMoodValues> }
 }
@@ -67,7 +64,7 @@ export interface SettingsListOptions {
 
 export interface SettingsField {
   key: string
-  type: 'enum' | 'boolean' | 'model' | 'shortcut-map' | 'scope-map' | 'boolean-map' | 'mood'
+  type: 'enum' | 'boolean' | 'model' | 'shortcut-map' | 'boolean-map' | 'mood'
   description: string
   values?: string[]
 }
@@ -84,7 +81,6 @@ export interface SettingsCatalog {
   }>
   models?: { items: SessionModelInfo[]; total: number; offset: number; hasMore: boolean }
   shortcuts?: Array<{ id: ShortcutActionId; label: string; binding: string | null; default: string | null }>
-  plugins?: Array<{ id: string; name: string; kind: 'system' | 'local' | 'npm' | 'git'; scopes: PluginScope[]; available: boolean; error?: string; locked?: string }>
   /** Server identity only: commands, URLs, headers and environment can hold credentials and are never listed. */
   mcpServers?: Array<{ name: string; description?: string; transport: 'stdio' | 'http'; enabled: boolean }>
 }

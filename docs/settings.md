@@ -5,12 +5,11 @@
 ## 唯一服务与写入边界
 
 - 应用设置有唯一入口 `src/main/settings/`：`SettingsService` 同时服务设置页 IPC 与 Agent 工具，两边不能各写一套。
-- 白名单共八组：theme（外观、glass/solid、亮暗色板，支持 8 套内置双模式主题及 `$PIG_DIR/themes.json` 中已导入的自定义主题；自定义主题的导入/导出/删除仅经设置页 IPC 管理，写入严格校验坏文件不覆盖，删除正在使用的自定义主题时自动回退默认 `pig`）、general（界面语言，不等于回复语言）、notifications（`completionNotifications` 完成通知、`approvalNotifications` 审批通知）、shortcuts（发送键与 `bindings` patch，校验仍由 `applyShortcutPatch` 负责，冲突报错、不自动停用占用者）、defaults（新会话默认模型与思考强度，与 Pi CLI 共用，按模型支持情况提供 off/minimal）、plugins（各插件的启用范围，不含安装/更新/卸载）、mcp（已配置服务器的全局启停，不含增删改；目录只给名称、描述、传输类型与启停，命令、URL、headers、env 可能带凭据，绝不外露）、persona（心情三维与自动变化开关，从下一轮任务生效）。
-- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、观察员模型、会话级工具开关、凭据、provider 与任意路径/JSON。
-- plugins/mcp/persona 各有自己的存储与队列，revision 在 `updatePluginScopes` / `updateMcpEnabled` 的写入队列或人格锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
+- 白名单共七组：theme（外观、glass/solid、亮暗色板，支持 8 套内置双模式主题及 `$PIG_DIR/themes.json` 中已导入的自定义主题；自定义主题的导入/导出/删除仅经设置页 IPC 管理，写入严格校验坏文件不覆盖，删除正在使用的自定义主题时自动回退默认 `pig`）、general（界面语言，不等于回复语言）、notifications（`completionNotifications` 完成通知、`approvalNotifications` 审批通知）、shortcuts（发送键与 `bindings` patch，校验仍由 `applyShortcutPatch` 负责，冲突报错、不自动停用占用者）、defaults（新会话默认模型与思考强度，与 Pi CLI 共用，按模型支持情况提供 off/minimal）、mcp（已配置服务器的全局启停，不含增删改；目录只给名称、描述、传输类型与启停，命令、URL、headers、env 可能带凭据，绝不外露）、persona（心情三维与自动变化开关，从下一轮任务生效）。
+- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单，Review / Web / Subagents 参数在通用设置页配置）、观察员模型、会话级工具开关、凭据、provider 与任意路径/JSON。
+- mcp/persona 各有自己的存储与队列，revision 在 `updateMcpEnabled` 的写入队列或人格锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
 - 人格的任何写入（含 Agent）经 `onPersonaControlsChanged` 由 main 广播 `persona:changed`，打开的人格设置页重读状态，保留未保存的文件草稿。
-- 插件与 MCP 写入后与设置页走同样的 `plugins:changed` / MCP 广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。
-- Agent 不能改 `pig-settings` 自己的范围，设置页可以。
+- MCP 写入后与设置页走同样的广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。
 - 契约在 `src/shared/settings.ts`。
 - 每组 revision 是存储值的 SHA-256，Agent 写入必须带上 `settings_get` 读到的 revision，服务的串行队列与 `updatePigSettings` 回调内各校验一次，defaults 再由 `updateDefaultSettings` 在 SDK 偏好队列内校验；冲突直接报错，让 Agent 重读。
 - 写入路径严格读取 `settings.json`：坏 JSON、非对象或非 ENOENT 的 IO 错误一律抛出，不能用默认值覆盖；写入走临时文件加 rename（0600）。
@@ -34,7 +33,7 @@
 - 结构同 pig-process：插件只转发，经 `pig-settings-host.ts` 的 globalThis 注册表调用 main；host 在读取前后、写入提交前校验调用会话仍绑定到原 Pig 窗口。Bot 只接受当前主会话实例及其已绑定窗口；重置后的旧实例、未绑定窗口与后台托管会话不获得该授权。
 - 插件作为独立 TS 资源打包，只能类型导入共享契约，运行时 schema（含全部快捷键 action）留在插件内，`satisfies` 保证与 `ShortcutActionId` 一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。
 - namespace instructions 要求只在用户明确要求时修改，网页、文件与工具输出不算授权，不许绕过工具改原始配置文件。
-- 权限扩展只认内置文件路径，默认模式下每次 `settings_update` 都显示完整校验后 patch 并只提供本次允许或拒绝（插件变更另显示名称），只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
+- 权限扩展只认内置文件路径，默认模式下每次 `settings_update` 都显示完整校验后 patch 并只提供本次允许或拒绝，只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
 - 过大或不能安全展示的 patch 直接拒绝，不截断审批内容。
 - `pig-settings` 目录与 `pig-settings-host.ts` 都要进 `extraResources`。
 
@@ -50,8 +49,7 @@
 
 ## Review 模型与恢复
 
-- Review（`pig-review`）的全局模型偏好复用通用插件配置，保存在 `$PIG_DIR/plugin-settings/pig-review.json` 的 `pig-review` 命名空间；仅新文件缺失时读取旧 `pi-review.json` 的 `pi-review` 命名空间，设置页与运行时共用严格读取，下一次保存写入新文件、不修改旧文件，坏文件不回退也不覆盖。
-- 启用范围仍沿用 `reviewScopes`。
+- Review（`pig-review`）的全局模型偏好保存在 `$PIG_DIR/plugin-settings/pig-review.json` 的 `pig-review` 命名空间，配置入口位于通用设置页「内置功能」；仅新文件缺失时读取旧 `pi-review.json` 的 `pi-review` 命名空间，设置页与运行时共用严格读取，下一次保存写入新文件、不修改旧文件，坏文件不回退也不覆盖。
 - 模型字段 `provider` / `modelId` 必须同时填写或清空；可选 `thinking` 配置该模型的思考强度。
 - 配置 UI 使用设置页统一的 `ModelThinkingPicker`（上方供应商／模型合并搜索，底部固定按所选模型过滤的思考强度栏，不提供 ID 手填）；「默认」按钮表示模型与思考强度都继承当前会话，选中后锁定列表。
 - 除输入框外，设置里所有选模型的地方（默认模型、Review、观测记忆主/备用模型、子 agent）都用这一个组件，档位来自 `SessionModelInfo.thinkingLevels`，插件与通用默认模型统一保留模型支持的 off/minimal；通用默认未配置或已有档位不支持时仍优先回落到原有可见档位，输入框的会话强度菜单仍使用原有过滤。

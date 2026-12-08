@@ -40,7 +40,6 @@ async function fixture(name: string) {
       return defaults
     }
   }))
-  let scopes: Record<string, string[]> = { 'pig-review': ['project'], 'pig-settings': ['project', 'chat'] }
   let servers: Record<string, boolean> = { docs: false, files: true }
   const guarded = <T extends Record<string, unknown>>(current: () => T, apply: (patch: T) => void) =>
     async (patch: T, check?: (value: T) => void) => {
@@ -48,14 +47,6 @@ async function fixture(name: string) {
       apply(patch)
       return structuredClone(current())
     }
-  mock.module(fileURLToPath(new URL('../src/main/pi/plugins.ts', import.meta.url)), () => ({
-    pluginScopes: async () => structuredClone(scopes),
-    updatePluginScopes: guarded(() => scopes, (patch) => {
-      for (const id of Object.keys(patch)) if (!scopes[id]) throw new Error('Plugin not found')
-      scopes = { ...scopes, ...patch }
-    }),
-    listPlugins: async () => Object.entries(scopes).map(([id, value]) => ({ id, name: id, source: 'Pig built-in', kind: 'system', scopes: value, available: true }))
-  }))
   mock.module(fileURLToPath(new URL('../src/main/mcp/settings.ts', import.meta.url)), () => ({
     mcpEnabled: async () => structuredClone(servers),
     updateMcpEnabled: guarded(() => servers, (patch) => {
@@ -133,11 +124,10 @@ async function fixture(name: string) {
       applyLocale: (locale) => log.push(['locale', locale]),
       publish: (event) => log.push(['publish', event]),
       isDark: () => true,
-      pluginsChanged: async () => {
-        log.push('plugins-changed')
+      mcpChanged: async () => {
+        log.push('mcp-changed')
         if (reloadFails) throw new Error('reload failed')
-      },
-      mcpChanged: async () => { log.push('mcp-changed') },
+      }
     })
 
     if (name === 'validation') {
@@ -265,50 +255,34 @@ async function fixture(name: string) {
     }
 
     if (name === 'external') {
-      const plugins = await service.get('plugins')
-      assert.deepEqual(plugins.values, { scopes })
-      const enabled = await service.update({ group: 'plugins', expectedRevision: plugins.revision, patch: { scopes: { 'pig-review': ['project', 'chat'] } } })
-      assert.equal(enabled.ok, true)
-      assert.equal(enabled.application, 'sessions-reload')
-      assert.deepEqual(scopes['pig-review'], ['project', 'chat'])
-      assert.deepEqual(log.splice(0).filter((entry) => typeof entry === 'string'), ['plugins-changed'])
-      assert.equal((await service.get('plugins')).revision, enabled.after.revision)
-      await assert.rejects(service.update({ group: 'plugins', expectedRevision: plugins.revision, patch: { scopes: { 'pig-review': [] } } }), /revision conflict/)
-      for (const patch of [{ scopes: { 'pig-settings': [] } }, { scopes: { 'pig-review': ['web'] } }, { scopes: { 'pig-review': ['chat', 'chat'] } }, { scopes: { missing: [] } }]) {
-        await assert.rejects(service.update({ group: 'plugins', expectedRevision: enabled.after.revision, patch } as never), JSON.stringify(patch))
-      }
-      assert.deepEqual(scopes['pig-settings'], ['project', 'chat'], 'a conversation cannot unload its own settings tools')
-      await service.updateUi('plugins', { scopes: { 'pig-settings': ['project'] } })
-      assert.deepEqual(scopes['pig-settings'], ['project'], 'the settings page still can')
-      const same = await service.update({ group: 'plugins', expectedRevision: (await service.get('plugins')).revision, patch: { scopes: { 'pig-review': ['project', 'chat'] } } })
-      assert.equal(same.changed, false)
-      log.length = 0
-      reloadFails = true
-      const failed = await service.update({ group: 'plugins', expectedRevision: same.after.revision, patch: { scopes: { 'pig-review': [] } } })
-      assert.equal(failed.ok, false)
-      assert.match(failed.error!, /saved but sessions could not reload: reload failed/)
-      assert.deepEqual(scopes['pig-review'], [], 'a reload failure does not pretend to roll back')
-      assert.deepEqual(log.filter((entry) => typeof entry === 'string'), ['plugins-changed'])
-      const catalog = await service.list({ group: 'plugins' })
-      assert.ok(catalog.plugins?.find((plugin) => plugin.id === 'pig-settings')?.locked)
+      await assert.rejects(service.get('plugins' as never), /Unknown settings group/)
 
       const mcp = await service.get('mcp')
       const toggled = await service.update({ group: 'mcp', expectedRevision: mcp.revision, patch: { enabled: { docs: true, files: false } } })
+      assert.equal(toggled.ok, true)
+      assert.equal(toggled.application, 'sessions-reload')
       assert.deepEqual(toggled.after.values, { enabled: { docs: true, files: false } })
       assert.ok(log.includes('mcp-changed'))
       await assert.rejects(service.update({ group: 'mcp', expectedRevision: toggled.after.revision, patch: { enabled: { ghost: true } } }), /not found/)
       await assert.rejects(service.update({ group: 'mcp', expectedRevision: mcp.revision, patch: { enabled: { docs: false } } }), /revision conflict/)
+      const same = await service.update({ group: 'mcp', expectedRevision: toggled.after.revision, patch: { enabled: { docs: true } } })
+      assert.equal(same.changed, false)
+      log.length = 0
+      reloadFails = true
+      const failed = await service.update({ group: 'mcp', expectedRevision: same.after.revision, patch: { enabled: { docs: false } } })
+      assert.equal(failed.ok, false)
+      assert.match(failed.error!, /saved but sessions could not reload: reload failed/)
+      assert.equal(servers.docs, false, 'a reload failure does not pretend to roll back')
+      assert.deepEqual(log.filter((entry) => typeof entry === 'string'), ['mcp-changed'])
+      reloadFails = false
       const listed = JSON.stringify(await service.list({ group: 'mcp' }))
       assert.doesNotMatch(listed, /secret|hidden|npx|example\.test/, 'commands, URLs and environment never leave main')
       assert.deepEqual((await service.list({ group: 'mcp' })).mcpServers, [
-        { name: 'docs', transport: 'http', enabled: true, description: 'Docs search' },
+        { name: 'docs', transport: 'http', enabled: false, description: 'Docs search' },
         { name: 'files', transport: 'stdio', enabled: false }
       ])
 
       await assert.rejects(service.get('features' as never), /Unknown settings group/)
-      const pluginScopes = (await service.get('plugins')).values as { scopes: Record<string, unknown> }
-      assert.equal('pig-persona' in pluginScopes.scopes, false)
-      assert.equal('observational-memory' in pluginScopes.scopes, false)
 
       const persona = await service.get('persona')
       const { setActivity } = await import('../src/main/features/persona/kernel')

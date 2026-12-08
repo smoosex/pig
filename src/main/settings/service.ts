@@ -21,7 +21,6 @@ import {
   availableModels, readDefaultSettings, startModelRuntime, updateDefaultSettings,
   type DefaultSettingsSnapshot
 } from '../pi/model-settings'
-import { listPlugins, pluginScopes, updatePluginScopes } from '../pi/plugins'
 import { configuredServers, mcpEnabled, updateMcpEnabled } from '../mcp/settings'
 import { getPersonaControls, updatePersonaControls, type PersonaControls } from '../features/persona/service'
 import { loadCustomThemes, removeStoredTheme, saveImportedTheme } from '../themes/store'
@@ -34,23 +33,18 @@ export interface SettingsServiceDeps {
   applyLocale(locale: PigSettings['locale']): void
   publish(event: SettingsChanged): void
   isDark(): boolean
-  /** Broadcast and reload sessions after a plugin scope change; running sessions reload once idle. */
-  pluginsChanged(): Promise<void>
-  /** Same for global MCP enablement. */
+  /** Broadcast and reload sessions after a global MCP enablement change; running sessions reload once idle. */
   mcpChanged(): Promise<void>
 }
 
 type ObjectValue = Record<string, unknown>
 type PigGroup = 'theme' | 'general' | 'notifications' | 'shortcuts'
-type ToolGroup = 'plugins' | 'mcp'
-// The Agent changing this would unload the very tools it is using; the settings page still can.
-const SELF_PLUGIN = 'pig-settings'
 // Built-in palette list comes from the shared registry; custom themes are merged dynamically per mode.
 const PALETTES: string[] = [...BUILT_IN_PALETTES]
 const LOCALE_SETTINGS = Object.keys({ system: true, ...Object.fromEntries(LOCALES.map((locale) => [locale, true])) } as Record<LocaleSetting, true>)
 const applications: Record<SettingsGroup, SettingsApplication> = {
   theme: 'applied', general: 'applied', notifications: 'future-notifications', shortcuts: 'applied', defaults: 'new-sessions',
-  plugins: 'sessions-reload', mcp: 'sessions-reload', persona: 'next-prompt'
+  mcp: 'sessions-reload', persona: 'next-prompt'
 }
 const fields: SettingsCatalog['groups'] = [
   { id: 'theme', description: 'Application appearance, native material and light/dark palettes.', scope: 'application', applies: 'applied', fields: [
@@ -74,10 +68,7 @@ const fields: SettingsCatalog['groups'] = [
     { key: 'model', type: 'model', description: 'An available model, identified by provider and id. Use settings_list with group defaults to find candidates.' },
     { key: 'thinkingLevel', type: 'enum', values: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Must be supported by the selected/default model.' }
   ] },
-  { id: 'plugins', description: 'Which session types load each installed plugin. Installing, updating and removing plugins are not available here. Idle sessions reload immediately; running sessions, including this one, reload after their current run.', scope: 'application', applies: 'sessions-reload', fields: [
-    { key: 'scopes', type: 'scope-map', values: ['project', 'chat'], description: `Patch plugin IDs to the session types that load them; [] disables. Use settings_list with group plugins for IDs. ${SELF_PLUGIN} cannot be changed from a conversation.` }
-  ] },
-  { id: 'mcp', description: 'Global enablement of MCP servers already configured in Pig. Adding, editing and removing servers are not available here. Sessions reload like plugins.', scope: 'application', applies: 'sessions-reload', fields: [
+  { id: 'mcp', description: 'Global enablement of MCP servers already configured in Pig. Adding, editing and removing servers are not available here. Idle sessions reload immediately; running sessions, including this one, reload after their current run.', scope: 'application', applies: 'sessions-reload', fields: [
     { key: 'enabled', type: 'boolean-map', description: 'Patch server names to true or false. Use settings_list with group mcp for names.' }
   ] },
   { id: 'persona', description: 'The global persona\'s expressive mood and whether it changes automatically. It shapes wording only, never accuracy or capability. Takes effect when a conversation next starts a task.', scope: 'application', applies: 'next-prompt', fields: [
@@ -135,9 +126,9 @@ function personaSnapshot(state: PersonaControls): SettingsGroupSnapshot {
   return { group: 'persona', revision: state.revision, values, effective: { ...values, feeling: state.feeling }, scope: 'application', applies: 'next-prompt' }
 }
 
-function toolSnapshot(group: ToolGroup, map: Record<string, unknown>): SettingsGroupSnapshot {
-  const values = group === 'plugins' ? { scopes: map as SettingsValuesByGroup['plugins']['scopes'] } : { enabled: map as Record<string, boolean> }
-  return { group, revision: revision(values), values, effective: values, scope: 'application', applies: 'sessions-reload' }
+function mcpSnapshot(enabled: Record<string, boolean>): SettingsGroupSnapshot {
+  const values = { enabled }
+  return { group: 'mcp', revision: revision(values), values, effective: values, scope: 'application', applies: 'sessions-reload' }
 }
 
 function isPigGroup(group: SettingsGroup): group is PigGroup {
@@ -184,8 +175,7 @@ export class SettingsService {
 
   private async snapshot(group: SettingsGroup): Promise<SettingsGroupSnapshot> {
     if (isPigGroup(group)) return this.pigSnapshot(await loadPigSettings(true), group)
-    if (group === 'plugins') return toolSnapshot(group, await pluginScopes())
-    if (group === 'mcp') return toolSnapshot(group, await mcpEnabled())
+    if (group === 'mcp') return mcpSnapshot(await mcpEnabled())
     if (group === 'persona') return personaSnapshot(await getPersonaControls())
     return defaultsSnapshot(await readDefaultSettings())
   }
@@ -221,12 +211,6 @@ export class SettingsService {
         const query = options.query?.trim().toLowerCase() ?? ''
         const models = availableModels().filter((model) => `${model.provider} ${model.providerName} ${model.id} ${model.name}`.toLowerCase().includes(query))
         catalog.models = { items: models.slice(offset, offset + limit), total: models.length, offset, hasMore: offset + limit < models.length }
-      }
-      if (options.group === 'plugins') {
-        catalog.plugins = (await listPlugins()).map(({ id, name, kind, scopes, available, error }) => ({
-          id, name, kind, scopes, available, ...(error ? { error } : {}),
-          ...(id === SELF_PLUGIN ? { locked: 'Provides these settings tools; change it in Pig settings.' } : {})
-        }))
       }
       if (options.group === 'mcp') {
         catalog.mcpServers = (await configuredServers()).map(({ name, config }) => ({
@@ -301,14 +285,6 @@ export class SettingsService {
         if (typeof model.provider !== 'string' || !model.provider || typeof model.id !== 'string' || !model.id) throw new Error('Provider and model id are required')
       }
       if (field.type === 'shortcut-map') object(input, [...SHORTCUT_ACTIONS], false)
-      if (field.type === 'scope-map') {
-        for (const [id, scopes] of Object.entries(object(input, Object.keys(input as object)))) {
-          if (!Array.isArray(scopes) || scopes.some((scope) => scope !== 'project' && scope !== 'chat') || new Set(scopes).size !== scopes.length) {
-            throw new Error(`Invalid scopes for plugin ${id}; expected a list of project and chat`)
-          }
-          if (agent && id === SELF_PLUGIN) throw new Error(`${SELF_PLUGIN} provides the settings tools and cannot be changed from a conversation`)
-        }
-      }
       if (field.type === 'boolean-map') {
         for (const [name, enabled] of Object.entries(object(input, Object.keys(input as object)))) {
           if (typeof enabled !== 'boolean') throw new Error(`Expected a boolean for MCP server ${name}`)
@@ -392,26 +368,23 @@ export class SettingsService {
   }
 
   /**
-   * Plugins, MCP and persona keep their own stores and queues; revisions are
+   * MCP and persona keep their own stores and queues; revisions are
    * checked there again. Their dedicated events refresh the corresponding settings pages.
    */
   private async mutateExternal(
     group: Exclude<SettingsGroup, PigGroup | 'defaults'>, value: ObjectValue, before: SettingsGroupSnapshot,
     expectedRevision: string | undefined, authorize: () => void
   ): Promise<{ result: SettingsMutationResult; event: SettingsChanged }> {
-    const check = (current: Record<string, unknown>) => {
+    const check = (current: Record<string, boolean>) => {
       authorize()
-      if (expectedRevision !== undefined && toolSnapshot(group as ToolGroup, current).revision !== expectedRevision) {
+      if (expectedRevision !== undefined && mcpSnapshot(current).revision !== expectedRevision) {
         throw new Error('Settings revision conflict; read the group again before saving')
       }
     }
     let after: SettingsGroupSnapshot
     let apply: (() => Promise<void>) | undefined
-    if (group === 'plugins') {
-      after = toolSnapshot(group, await updatePluginScopes(value.scopes as SettingsValuesByGroup['plugins']['scopes'], check))
-      apply = this.deps.pluginsChanged
-    } else if (group === 'mcp') {
-      after = toolSnapshot(group, await updateMcpEnabled(value.enabled as Record<string, boolean>, check))
+    if (group === 'mcp') {
+      after = mcpSnapshot(await updateMcpEnabled(value.enabled as Record<string, boolean>, check))
       apply = this.deps.mcpChanged
     } else {
       authorize()

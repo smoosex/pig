@@ -1,9 +1,21 @@
 /** Pig's global review model preference; resolved at review start so edits need no extension reload. */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { PluginSettingsSchema, ThinkingLevel } from '../../../shared/api'
+import type { ThinkingLevel } from '../../../shared/api'
 
-export const reviewSettingsSchema: PluginSettingsSchema = {
+export interface ReviewSettingsField {
+  key: 'provider' | 'modelId' | 'thinking'
+  label: string
+  type: 'string' | 'select'
+  options?: string[]
+}
+
+export interface ReviewSettingsSchema {
+  namespace: 'pig-review'
+  fields: ReviewSettingsField[]
+}
+
+export const reviewSettingsSchema: ReviewSettingsSchema = {
   namespace: 'pig-review',
   fields: [
     { key: 'provider', label: 'Provider', type: 'string' },
@@ -15,7 +27,7 @@ export const reviewSettingsSchema: PluginSettingsSchema = {
 /** New files take precedence, including empty preferences; only a missing file reads the old name. */
 export async function readReviewSettingsFile(root: string): Promise<Record<string, unknown>> {
   let text: string
-  let namespace = reviewSettingsSchema.namespace
+  let namespace: string = reviewSettingsSchema.namespace
   try {
     text = await readFile(join(root, 'plugin-settings', `${namespace}.json`), 'utf8')
   } catch (error) {

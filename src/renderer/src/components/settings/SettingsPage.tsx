@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Bot, Brain, ChevronLeft, Component, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Webhook } from 'lucide-react'
+import { BookOpen, Bot, Brain, ChevronLeft, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Webhook } from 'lucide-react'
 import { useT } from '../../hooks/useT'
 import { useSettingsStore } from '../../stores/settings'
 import { cn } from '../../lib/utils'
@@ -16,7 +16,6 @@ import { BotPane } from './BotPane'
 import { ThemePane } from './ThemePane'
 import { ShortcutsPane, ShortcutsResetAll } from './ShortcutsPane'
 import { ProvidersPane } from './ProvidersPane'
-import { PluginsPane } from './PluginsPane'
 import { PersonaMemoryPane } from './PersonaMemoryPane'
 import { McpPane } from './McpPane'
 import { SkillsPane } from './SkillsPane'
@@ -79,13 +78,6 @@ const sections = [
     description: 'skills.description',
     icon: BookOpen,
     component: SkillsPane
-  },
-  {
-    id: 'plugins',
-    title: 'settings.sectionPlugins',
-    description: 'settings.sectionPluginsDescription',
-    icon: Component,
-    component: PluginsPane
   },
   {
     id: 'permissions',

@@ -1,7 +1,6 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import type { MemorySettings, MemorySettingsPatch, PluginInfo, PluginScope } from '../src/shared/api'
-import { reviewSettingsSchema } from '../src/main/plugins/pig-review/settings'
+import type { MemorySettings, MemorySettingsPatch, SubagentSettings, SubagentSettingsPatch, WebSearchSettingsState } from '../src/shared/api'
 import { PERSONA_FILES, type PersonaSnapshot } from '../src/shared/persona'
 import { runSelf } from './helpers/subprocess.ts'
 
@@ -16,18 +15,15 @@ async function fixture(): Promise<void> {
   GlobalRegistrator.register({ url: 'http://localhost' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const patches: MemorySettingsPatch[] = []
-  const scopeChanges: { id: string; scopes: PluginScope[] }[] = []
   let reviewConfig: Record<string, string | number | boolean> = {}
   const reviewPatches: Record<string, string | number | boolean | null>[] = []
-  const scopeWaits = new Map<string, Promise<void>>()
-  const installedSources: string[] = []
-  let installation: ReturnType<typeof deferred> | null = null
-  let rejectScopeChange = false
-  let plugins: PluginInfo[] = [
-    { id: 'example', kind: 'local', name: 'Example', source: '/example', scopes: ['project'], available: true },
-    { id: 'pig-review', kind: 'system', name: 'Review', source: 'Pig built-in', scopes: ['project'], available: true, settings: reviewSettingsSchema },
-    { id: 'missing', kind: 'local', name: 'Missing plugin', source: '/missing', scopes: ['project', 'chat'], available: false }
-  ]
+  let subagentConfig: SubagentSettings = { maxConcurrent: 3, timeoutMinutes: 10, maxTurns: 30 }
+  const subagentPatches: SubagentSettingsPatch[] = []
+  const webState: WebSearchSettingsState = {
+    settings: { provider: 'duckduckgo', addedProviders: ['duckduckgo'], maxInlineContentChars: null },
+    providers: [{ id: 'duckduckgo', name: 'DuckDuckGo', kind: 'none', source: null, apiKey: '', apiKeySource: 'config', envAvailable: false }],
+    error: null
+  }
   let memoryConfig: MemorySettings = { consolidateWhenIdle: false }
   let memorySaveFailure: 'write' | 'apply' | undefined
   let memoryReadFails = false
@@ -48,28 +44,31 @@ async function fixture(): Promise<void> {
       }),
       onChanged: () => () => {}
     },
-    listPlugins: async () => plugins,
-    setPluginScopes: async (id: string, scopes: PluginScope[]) => {
-      if (rejectScopeChange) throw new Error('Scope save failed')
-      scopeChanges.push({ id, scopes })
-      plugins = plugins.map((plugin) => plugin.id === id ? { ...plugin, scopes } : plugin)
-      const snapshot = plugins
-      await scopeWaits.get(id)
-      return snapshot
-    },
-    installPlugin: async (source: string) => {
-      installedSources.push(source)
-      plugins = [...plugins, { id: 'installed', kind: 'local', name: 'Installed', source, scopes: [], available: true }]
-      const snapshot = plugins
-      await installation?.promise
-      return snapshot
-    },
+    getScopedModels: async () => ({ patterns: [], selections: [], warnings: [], missingProviderPatterns: [] }),
+    setScopedModels: async () => ({ patterns: [], selections: [], warnings: [], missingProviderPatterns: [] }),
+    onScopedModelsChanged: () => () => {},
     onPluginsChanged: () => () => {},
     getPluginSettings: async () => reviewConfig,
     setPluginSettings: async (_id: string, patch: Record<string, string | number | boolean | null>) => {
       reviewPatches.push(patch)
       reviewConfig = Object.fromEntries(Object.entries({ ...reviewConfig, ...patch }).filter(([, value]) => value !== null)) as typeof reviewConfig
       return reviewConfig
+    },
+    getWebSearchSettings: async () => webState,
+    setWebSearchSettings: async () => webState,
+    testWebSearch: async () => ({ ok: true, message: 'OK' }),
+    getSubagentSettings: async () => subagentConfig,
+    setSubagentSettings: async (patch: SubagentSettingsPatch) => {
+      subagentPatches.push(patch)
+      subagentConfig = {
+        ...subagentConfig,
+        ...(patch.model === null ? { model: undefined } : patch.model !== undefined ? { model: patch.model } : {}),
+        ...(patch.thinkingLevel === null ? { thinkingLevel: undefined } : patch.thinkingLevel !== undefined ? { thinkingLevel: patch.thinkingLevel } : {}),
+        ...(patch.maxConcurrent !== undefined ? { maxConcurrent: patch.maxConcurrent } : {}),
+        ...(patch.timeoutMinutes !== undefined ? { timeoutMinutes: patch.timeoutMinutes } : {}),
+        ...(patch.maxTurns !== undefined ? { maxTurns: patch.maxTurns } : {})
+      }
+      return subagentConfig
     },
     getMemorySettings: async () => ({}),
     getMemoryDefaults: async () => ({ observeAfterTokens: 10000, compactAfterTokensRatio: 0.7, compactionCatchUpMaxChunks: 0 }),
@@ -91,12 +90,12 @@ async function fixture(): Promise<void> {
   const { createRoot } = await import('react-dom/client')
   const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
   const { useModelCatalogStore } = await import('../src/renderer/src/stores/model-catalog')
-  useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
+  useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN', systemLocale: 'zh-CN' })
   useModelCatalogStore.setState({ revision: 1, refreshing: false, models: [
     { id: 'm1', name: 'M1', provider: 'test', providerName: 'Test', contextWindow: 100000, reasoning: true, thinkingLevels: ['low', 'medium', 'high'] },
     { id: 'm2', name: 'M2', provider: 'test', providerName: 'Test', contextWindow: 100000, reasoning: true, thinkingLevels: ['off', 'low'] }
   ] })
-  const { PluginsPane } = await import('../src/renderer/src/components/settings/PluginsPane')
+  const { GeneralPane } = await import('../src/renderer/src/components/settings/GeneralPane')
   const { MemorySettings } = await import('../src/renderer/src/components/settings/MemorySettings')
   const { PersonaMemoryPane } = await import('../src/renderer/src/components/settings/PersonaMemoryPane')
   const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
@@ -105,103 +104,6 @@ async function fixture(): Promise<void> {
   const root = createRoot(host)
   const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 15)) }) }
   try {
-    await act(async () => { root.render(h(TooltipProvider, null, h(PluginsPane))) })
-    await flush()
-    assert.equal(document.querySelector('[aria-label="观察阈值（token）"]'), null, 'settings are hidden until configured')
-    const group = document.querySelector<HTMLElement>('[aria-label="Example 启用范围"]')
-    assert.ok(group)
-    assert.equal(group.parentElement?.lastElementChild, group)
-    assert.equal(group.dataset.slot, 'toggle-group')
-    const [all, project, chat] = [...group.querySelectorAll<HTMLButtonElement>('button')]
-    assert.deepEqual([all, project, chat].map((item) => item.textContent), ['全部', '仅项目', '仅对话'])
-    const selected = () => [all, project, chat].map((item) => item.dataset.state === 'on')
-    assert.deepEqual(selected(), [false, true, false])
-    await act(async () => { all.click() })
-    assert.deepEqual(selected(), [true, false, false])
-    await act(async () => { chat.click() })
-    assert.deepEqual(selected(), [false, false, true])
-    await act(async () => { chat.click() })
-    assert.deepEqual(selected(), [false, false, false], 'clicking the lit choice again disables the plugin')
-    await act(async () => { project.click() })
-    assert.deepEqual(scopeChanges.map((change) => change.scopes), [['project', 'chat'], ['chat'], [], ['project']])
-
-    const sourceInput = host.querySelector<HTMLInputElement>('input')!
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => {
-      setValue.call(sourceInput, '/example-plugin')
-      sourceInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const choose = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === '选择本地路径')!
-    const install = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === '安装')!
-    const assertInstallerIdle = () => {
-      assert.equal(choose.disabled, false)
-      assert.equal(install.disabled, false)
-      assert.equal(install.textContent, '安装')
-      assert.equal(sourceInput.disabled, false)
-    }
-    const otherGroup = document.querySelector('[aria-label="Review 启用范围"]')!
-    const [, otherProject, otherChat] = [...otherGroup.querySelectorAll<HTMLButtonElement>('button')]
-    const first = deferred()
-    const second = deferred()
-    scopeWaits.set('example', first.promise)
-    scopeWaits.set('pig-review', second.promise)
-    await act(async () => { chat.click() })
-    assert.equal(project.disabled, true)
-    assert.equal(chat.disabled, true)
-    assert.equal(otherChat.disabled, false, 'another plugin remains interactive during a slow save')
-    assertInstallerIdle()
-    await act(async () => { otherChat.click() })
-    assert.equal(otherProject.disabled, true)
-    await act(async () => { second.resolve() })
-    assert.equal(project.disabled, true, 'another save finishing cannot release this plugin’s pending state')
-    assert.equal(otherProject.disabled, false)
-    assertInstallerIdle()
-    await act(async () => { first.resolve() })
-    assert.equal(project.disabled, false)
-    assert.equal(otherChat.dataset.state, 'on', 'a delayed older reply cannot revert another plugin')
-    assertInstallerIdle()
-    scopeWaits.clear()
-
-    const turningOff = deferred()
-    scopeWaits.set('example', turningOff.promise)
-    await act(async () => { chat.click() })
-    assertInstallerIdle()
-    await act(async () => { turningOff.resolve() })
-    assert.deepEqual(selected(), [false, false, false])
-    assertInstallerIdle()
-    scopeWaits.clear()
-
-    installation = deferred()
-    await act(async () => { install.click() })
-    assert.deepEqual(installedSources, ['/example-plugin'])
-    assert.equal(choose.disabled, true)
-    assert.equal(install.disabled, true)
-    assert.equal(install.textContent, '处理中…')
-    assert.equal(sourceInput.disabled, true)
-    assert.equal(project.disabled, false, 'installing does not lock unrelated plugin rows')
-    await act(async () => { chat.click() })
-    assert.equal(choose.disabled, true, 'a scope save cannot release the installation state')
-    assert.equal(install.textContent, '处理中…')
-    await act(async () => { installation!.resolve() })
-    assert.equal(choose.disabled, false)
-    assert.equal(install.textContent, '安装')
-    assert.equal(install.disabled, true, 'a successful install clears the source')
-    assert.equal(sourceInput.disabled, false)
-    assert.deepEqual(selected(), [false, false, true], 'the installation’s older reply cannot revert a newer scope save')
-    await act(async () => { chat.click() })
-
-    rejectScopeChange = true
-    await act(async () => { chat.click() })
-    assert.deepEqual(selected(), [false, false, false], 'failed saves keep the previous selection')
-    assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /Scope save failed/)
-    rejectScopeChange = false
-    const missing = document.querySelector('[aria-label="Missing plugin 启用范围"]')!
-    const [missingAll, missingProject] = [...missing.querySelectorAll<HTMLButtonElement>('button')]
-    assert.equal(missingProject.disabled, true, 'unavailable plugins cannot change to another scope')
-    assert.equal(missingAll.disabled, false, 'an unavailable plugin can still be disabled')
-    await act(async () => { missingAll.click() })
-    assert.equal(missingAll.disabled, true)
-    assert.deepEqual(scopeChanges.at(-1), { id: 'missing', scopes: [] })
     await act(async () => { root.render(h(TooltipProvider, null, h(MemorySettings))) })
     await flush()
     assert.equal(document.querySelector('[data-slot="dialog-content"]'), null)
@@ -316,14 +218,21 @@ async function fixture(): Promise<void> {
     assert.equal(idleSwitch.disabled, false)
     assert.equal(idleSwitch.getAttribute('aria-checked'), 'true')
 
-    await act(async () => { root.render(h(TooltipProvider, null, h(PluginsPane))) })
+    // GeneralPane hosts Review, Web, and Subagents built-in feature configuration dialogs with live summaries.
+    await act(async () => { root.render(h(TooltipProvider, null, h(GeneralPane))) })
     await flush()
+    assert.ok(host.textContent?.includes('内置功能'))
+    assert.ok(host.textContent?.includes('DuckDuckGo · 无需 API Key'))
+    assert.ok(host.textContent?.includes('跟随当前会话 · 并发上限 3'))
+
     const openReview = document.querySelector<HTMLButtonElement>('[aria-label="配置 Review"]')!
     await act(async () => { openReview.click() })
     await flush()
     assert.equal(document.querySelector('[aria-label="Provider"]'), null, 'provider must not be a text input')
     assert.equal(document.querySelector('[aria-label="Model ID"]'), null, 'model ID must not be a text input')
-    const reviewPicker = buttons('默认')[0]
+    const dialogContent = () => document.querySelector<HTMLElement>('[data-slot="dialog-content"]')!
+    const dialogButtons = (label: string) => [...dialogContent().querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === label)
+    const reviewPicker = dialogButtons('默认')[0]
     assert.ok(reviewPicker)
     await act(async () => { reviewPicker.click() })
     await flush()
@@ -338,13 +247,14 @@ async function fixture(): Promise<void> {
     assert.equal(raise.disabled, true, 'the highest level ends the slider')
     assert.equal(popover().querySelector('[role="slider"]')?.getAttribute('aria-valuetext'), '高')
     assert.equal(reviewPicker.textContent, 'M1高')
-    const saveReview = () => buttons('保存设置')[0]
+    const saveReview = () => dialogButtons('保存设置')[0]
     await act(async () => { saveReview().click() })
     await flush()
     assert.deepEqual(reviewPatches[0], { provider: 'test', modelId: 'm1', thinking: 'high' })
+    assert.ok(host.textContent?.includes('M1 · 高'), 'Review summary reflects saved model and thinking level')
     await act(async () => { openReview.click() })
     await flush()
-    const savedReview = buttons('M1高')[0]
+    const savedReview = dialogButtons('M1高')[0]
     assert.ok(savedReview, 'the trigger shows the saved model and level')
     await act(async () => { useModelCatalogStore.setState({ models: [] }) })
     await act(async () => { savedReview.click() })
@@ -357,6 +267,28 @@ async function fixture(): Promise<void> {
     await act(async () => { saveReview().click() })
     await flush()
     assert.deepEqual(reviewPatches[1], { provider: null, modelId: null, thinking: null }, 'the default choice clears both model and thinking')
+    assert.ok(host.textContent?.includes('跟随当前会话的模型和思考强度'))
+
+    const openWeb = document.querySelector<HTMLButtonElement>('[aria-label="配置 Web"]')!
+    await act(async () => { openWeb.click() })
+    await flush()
+    assert.equal(dialogContent().dataset.plugin, 'pig-web')
+    await act(async () => { dialogButtons('取消')[0]!.click() })
+    await flush()
+
+    const openSubagents = document.querySelector<HTMLButtonElement>('[aria-label="配置 Subagents"]')!
+    await act(async () => { openSubagents.click() })
+    await flush()
+    const maxConcurrent = dialogContent().querySelector<HTMLInputElement>('[aria-label="后台并发上限"]')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setValue.call(maxConcurrent, '5')
+      maxConcurrent.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { dialogButtons('保存设置')[0]!.click() })
+    await flush()
+    assert.equal(subagentPatches.at(-1)?.maxConcurrent, 5)
+    assert.ok(host.textContent?.includes('跟随当前会话 · 并发上限 5'), 'Subagents summary updates after saving')
 
     let dirty = false
     await act(async () => { root.render(h(TooltipProvider, null, h(PersonaMemoryPane, { onDirtyChange: value => { dirty = value } }))) })
@@ -415,7 +347,7 @@ async function fixture(): Promise<void> {
 if (process.argv.includes('--plugins-pane-fixture')) {
   await fixture()
 } else {
-  test('plugin scopes are independently selectable and settings save Pig-only global config', async () => {
+  test('GeneralPane built-in feature dialogs, MemorySettings, and PersonaMemoryPane persist Pig-only global config', async () => {
     const { exitCode: code, stdout, stderr } = await runSelf(import.meta.path, ['--plugins-pane-fixture'], { timeoutMs: 12_000 })
     assert.equal(code, 0, stderr || stdout)
   }, 14_000)
