@@ -11,9 +11,8 @@ import { isComposingKey, isShortcutRecording, matchesShortcut } from '../../lib/
 import { cn } from '../../lib/utils'
 import { useKanbanStore } from '../../stores/kanban'
 import { ShortcutKbd } from '../ShortcutKbd'
-import { sidebarSurfaceHover } from '../sidebar/sidebar-surface'
-import { Button } from '../ui/button'
-import { inputSurface } from '../ui/input-surface'
+import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
+import { inputPlaceholder, inputSurface } from '../ui/input-surface'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 export function KanbanHeader() {
@@ -62,7 +61,7 @@ export function KanbanHeader() {
       {expanded ? (
         <div
           className={cn(
-            'no-drag flex h-7 w-48 translate-y-px items-center rounded-full border px-2.5 text-xs transition-[width] duration-150 ease-out motion-reduce:transition-none',
+            'no-drag flex h-7 w-48 items-center rounded-full border px-2.5 text-xs transition-[width] duration-150 ease-out motion-reduce:transition-none',
             inputSurface
           )}
         >
@@ -86,7 +85,7 @@ export function KanbanHeader() {
             }}
             placeholder={t('kanban.searchPlaceholder')}
             aria-label={t('kanban.searchPlaceholder')}
-            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-glass-prompt-foreground/65 solid:placeholder:text-muted-foreground"
+            className={cn('min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none', inputPlaceholder)}
           />
           <button
             type="button"
@@ -99,58 +98,58 @@ export function KanbanHeader() {
           </button>
         </div>
       ) : (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('kanban.searchIssues')}
-              onClick={openSearch}
-              className={cn('no-drag translate-y-px', sidebarSurfaceHover)}
-            >
-              <Search />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {t('kanban.searchIssues')} <ShortcutKbd action="kanban.search" />
-          </TooltipContent>
-        </Tooltip>
+        <div className={glassOrbSlot}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('kanban.searchIssues')}
+                onClick={openSearch}
+                className={cn('no-drag', glassOrbIconButton)}
+              >
+                <Search />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t('kanban.searchIssues')} <ShortcutKbd action="kanban.search" />
+            </TooltipContent>
+          </Tooltip>
+        </div>
       )}
 
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={nextViewLabel}
-            onClick={() => setViewMode(viewMode === 'board' ? 'list' : 'board')}
-            className={cn('no-drag translate-y-px', sidebarSurfaceHover)}
-          >
-            {viewMode === 'board' ? <List /> : <Columns3 />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{nextViewLabel}</TooltipContent>
-      </Tooltip>
+      <div className={glassOrbSlot}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={nextViewLabel}
+              onClick={() => setViewMode(viewMode === 'board' ? 'list' : 'board')}
+              className={cn('no-drag', glassOrbIconButton)}
+            >
+              {viewMode === 'board' ? <List /> : <Columns3 />}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{nextViewLabel}</TooltipContent>
+        </Tooltip>
+      </div>
 
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('kanban.newIssue')}
-            onClick={() => openCreateDialog()}
-            className={cn('no-drag translate-y-px', sidebarSurfaceHover)}
-          >
-            <Plus />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>
-          {t('kanban.newIssue')} <ShortcutKbd action="tab.new" />
-        </TooltipContent>
-      </Tooltip>
+      <div className={glassOrbSlot}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={t('kanban.newIssue')}
+              onClick={() => openCreateDialog()}
+              className={cn('no-drag', glassOrbIconButton)}
+            >
+              <Plus />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t('kanban.newIssue')} <ShortcutKbd action="tab.new" />
+          </TooltipContent>
+        </Tooltip>
+      </div>
     </>
   )
 }
