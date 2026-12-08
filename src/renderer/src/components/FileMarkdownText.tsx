@@ -3,16 +3,17 @@
  * `<details>`). Kept in its own module so `rehype-raw` / `parse5` (~215 KB) stay inside the lazy
  * `FileView` chunk instead of the cold-start chat bundle.
  */
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 import type { Components, Options } from 'react-markdown'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+import { loadKatexCss } from '../lib/lazy-assets'
 import { cn } from '../lib/utils'
 import {
   MarkdownInlineCodeContext,
   markdownBaseComponents,
-  markdownRehypePlugins,
   markdownRemarkPlugins
 } from './MarkdownText'
 
@@ -34,7 +35,7 @@ const htmlSchema = {
 const htmlRehypePlugins: Options['rehypePlugins'] = [
   rehypeRaw,
   [rehypeSanitize, htmlSchema],
-  ...markdownRehypePlugins
+  rehypeKatex
 ]
 
 /** The sanitizer prefixes ids itself, so footnotes must not arrive already prefixed by remark. */
@@ -53,6 +54,10 @@ export const FileMarkdownText = memo(function FileMarkdownText({
   /** Element renderers that replace the defaults; pass a stable object, the renderer is memoized. */
   overrides?: Components
 }) {
+  const hasMathSyntax = text.includes('$') || text.includes('\\')
+  useEffect(() => {
+    if (hasMathSyntax) loadKatexCss()
+  }, [hasMathSyntax])
   const merged = useMemo(
     () => (overrides ? { ...markdownBaseComponents, ...overrides } : markdownBaseComponents),
     [overrides]

@@ -183,6 +183,48 @@ export function subscribeSessionEvents(): () => void {
         }
         break
       }
+      case 'message_delta': {
+        const timestamp = typeof event.timestamp === 'number' ? event.timestamp : null
+        const contentIndex = typeof event.contentIndex === 'number' ? event.contentIndex : null
+        const deltaType = event.deltaType === 'text_delta' || event.deltaType === 'thinking_delta' ? event.deltaType : null
+        const delta = typeof event.delta === 'string' ? event.delta : null
+        if (timestamp === null || contentIndex === null || !deltaType || !delta) break
+        const pending = updates.get(sessionId)
+        const base = (
+          pending &&
+          pending.instanceId === current.instanceId &&
+          pending.branchRequest === current.branchRequest &&
+          pending.message.role === 'assistant' &&
+          pending.message.timestamp === timestamp
+            ? pending.message
+            : current.liveMessages.findLast(
+                (item): item is Extract<PiMessage, { role: 'assistant' }> =>
+                  item.role === 'assistant' && item.timestamp === timestamp
+              )
+        )
+        if (!base || !Array.isArray(base.content)) break
+        const block = base.content[contentIndex]
+        if (!block) break
+        let nextBlock: typeof block
+        if (deltaType === 'text_delta' && block.type === 'text') {
+          nextBlock = { ...block, text: block.text + delta }
+        } else if (deltaType === 'thinking_delta' && block.type === 'thinking') {
+          nextBlock = { ...block, thinking: block.thinking + delta }
+        } else {
+          break
+        }
+        const nextContent = base.content.slice()
+        nextContent[contentIndex] = nextBlock
+        const streamEvent = { type: deltaType, contentIndex }
+        const nextMessage: PiMessage = { ...base, content: nextContent, streamEvent }
+        thinking.record(sessionId, {
+          type: 'message_update',
+          message: nextMessage,
+          assistantMessageEvent: streamEvent
+        })
+        queueUpdate(sessionId, nextMessage)
+        break
+      }
       case 'message_end':
         if (isPiMessage(event.message)) {
           if (event.message.role === 'toolResult') discardToolSnapshot(sessionId, event.message.toolCallId)

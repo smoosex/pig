@@ -1,8 +1,8 @@
 import { useWorkspaceVisible } from './WorkspaceLayout'
-import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { showsInTranscript } from '../chat/compactions'
 import { toTurn } from '../chat/display-turns'
-import { groupTurns } from '../chat/turns'
+import { groupTurns, type ProcessItem, type Turn } from '../chat/turns'
 import { SCROLL_END, TURN_ALIGN, type ScrollSnapshot } from '../chat/scroll-state'
 import { useSessionsStore, selectActiveSessionId, type OpenTab } from '../stores/sessions'
 import { isSessionEmpty } from '../chat/session-empty'
@@ -20,10 +20,22 @@ const emptyMessages: RuntimeState['liveMessages'] = []
 const emptyCompactions: RuntimeState['liveCompactions'] = []
 const emptyToolUpdates: RuntimeState['toolUpdates'] = {}
 const emptyProcess: RuntimeState['processByTurnId'] = {}
+const emptyProcessItems: ProcessItem[] = []
 const emptyDurations: Record<string, number> = {}
 const emptyGeneration: RuntimeState['generationByTurnId'] = {}
 const MAX_SCROLL_SNAPSHOTS = 32
 const MAX_RETAINED_PANES = 3
+
+const wrappedLiveTurnCache = new WeakMap<Turn, { id: string; workedMs: number | undefined; turn: Turn }>()
+
+function wrapLiveTurn(turn: Turn, index: number, workedMs: number | undefined): Turn {
+  const id = turn.id ?? `live:${turn.renderKey ?? index}`
+  const cached = wrappedLiveTurnCache.get(turn)
+  if (cached && cached.id === id && cached.workedMs === workedMs) return cached.turn
+  const wrapped: Turn = { ...turn, id, workedMs }
+  wrappedLiveTurnCache.set(turn, { id, workedMs, turn: wrapped })
+  return wrapped
+}
 
 type SnapshotCache = Map<string, ScrollSnapshot>
 
@@ -85,20 +97,23 @@ const SessionChatPane = memo(function SessionChatPane({
   const historical = useMemo(
     () => turns.map((turn) => toTurn(
       turn,
-      processByTurnId[turn.id] ?? [],
+      processByTurnId[turn.id] ?? emptyProcessItems,
       elapsedByTurnId[turn.id],
       generationByTurnId[turn.id]
     )),
     [turns, processByTurnId, elapsedByTurnId, generationByTurnId]
   )
+  const hasLiveMessages = liveMessages.length > 0
+  const visibleLiveCompactions = useMemo(() => {
+    if (liveCompactions.length === 0) return emptyCompactions
+    const filtered = liveCompactions.filter((mark) => showsInTranscript(mark, hasLiveMessages))
+    return filtered.length === 0 ? emptyCompactions : filtered
+  }, [liveCompactions, hasLiveMessages])
   const live = useMemo(() => {
-    const marks = liveCompactions.filter((mark) => showsInTranscript(mark, liveMessages.length > 0))
-    const grouped = groupTurns(liveMessages, isStreaming, thinkingDurations, toolUpdates, marks)
-    const turns = grouped.map((turn, index) => ({
-      ...turn,
-      id: turn.id ?? `live:${turn.renderKey ?? index}`,
-      workedMs: index === grouped.length - 1 ? streamElapsedMs ?? undefined : undefined
-    }))
+    const grouped = groupTurns(liveMessages, isStreaming, thinkingDurations, toolUpdates, visibleLiveCompactions)
+    const turns = grouped.map((turn, index) =>
+      wrapLiveTurn(turn, index, index === grouped.length - 1 ? streamElapsedMs ?? undefined : undefined)
+    )
     if (bashExecution) {
       const bash = groupTurns([bashExecution.message], false)[0]
       turns.push({
@@ -109,7 +124,7 @@ const SessionChatPane = memo(function SessionChatPane({
       })
     }
     return turns
-  }, [liveMessages, toolUpdates, bashExecution, isStreaming, thinkingDurations, streamElapsedMs, liveCompactions])
+  }, [liveMessages, toolUpdates, bashExecution, isStreaming, thinkingDurations, streamElapsedMs, visibleLiveCompactions])
 
   const scrollKey = branchViewId ? `${sessionId}\u0000${branchViewId}` : null
   const saveScrollState = useCallback((state: ScrollSnapshot) => {
@@ -121,9 +136,9 @@ const SessionChatPane = memo(function SessionChatPane({
   }, [scrollKey, snapshots])
   const initialScrollState = !forceInitialBottom && scrollKey ? snapshots.get(scrollKey) : undefined
   // Captured once: MessageScroller re-applies a changed default and would move a live pane.
-  const defaultScrollPosition = useRef<'start' | 'end'>(
+  const [defaultScrollPosition] = useState<'start' | 'end'>(() =>
     initialScrollState && !initialScrollState.following ? 'start' : 'end'
-  ).current
+  )
 
   return (
     <div className="absolute inset-0 flex min-h-0 flex-col">
@@ -197,24 +212,27 @@ export function ChatView({ explicitSessionId, active = true }: { explicitSession
   const visible = useWorkspaceVisible()
   const openTabs = useSessionsStore((s) => s.openTabs)
   const storeActiveSessionId = useSessionsStore(selectActiveSessionId)
-  const snapshots = useRef<SnapshotCache>(new Map()).current
+  const [snapshots] = useState<SnapshotCache>(() => new Map())
   const openIds = useMemo(
     () => new Set(openTabs.filter((tab) => tab.kind !== 'diff').map((tab) => tab.id)),
     [openTabs]
   )
-  const previousOpenIds = useRef<Set<string>>(new Set())
-  const newlyOpenedIds = new Set([...openIds].filter((id) => !previousOpenIds.current.has(id)))
+  const [previousOpenIds, setPreviousOpenIds] = useState<Set<string>>(() => new Set())
+  const newlyOpenedIds = useMemo(
+    () => new Set([...openIds].filter((id) => !previousOpenIds.has(id))),
+    [openIds, previousOpenIds]
+  )
 
   useLayoutEffect(() => {
     for (const sessionId of openIds) {
-      if (previousOpenIds.current.has(sessionId)) continue
+      if (previousOpenIds.has(sessionId)) continue
       const prefix = `${sessionId}\u0000`
       for (const key of snapshots.keys()) {
         if (key.startsWith(prefix)) snapshots.delete(key)
       }
     }
-    previousOpenIds.current = openIds
-  }, [openIds, snapshots])
+    if (previousOpenIds !== openIds) setPreviousOpenIds(openIds)
+  }, [openIds, previousOpenIds, snapshots])
 
   return (
     <Activity mode={visible ? 'visible' : 'hidden'}>

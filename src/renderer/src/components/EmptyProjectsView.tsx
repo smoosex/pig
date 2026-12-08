@@ -1,7 +1,8 @@
-import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { forwardRef, useEffect, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { ArrowRight, Folder, FolderInput, Sparkles, Terminal } from 'lucide-react'
 import { resolveProjectSpaceId, type ProjectSpace } from '../../../shared/project-spaces'
 import { useT } from '../hooks/useT'
+import { loadWenkaiFont } from '../lib/lazy-assets'
 import { cn, hideScroll } from '../lib/utils'
 import { spaceDisplayName, useProjectSpacesStore } from '../stores/project-spaces'
 import { useSessionsStore } from '../stores/sessions'
@@ -71,6 +72,9 @@ export function EmptyProjectsView({
   onOpenTerminal: () => void
 }) {
   const t = useT()
+  useEffect(() => {
+    loadWenkaiFont()
+  }, [])
   const projects = useSessionsStore((s) => s.projects)
   const spaces = useProjectSpacesStore((s) => s.spaces)
   const activeSpaceId = useProjectSpacesStore((s) => s.activeSpaceId)

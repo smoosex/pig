@@ -563,4 +563,58 @@ describe('streaming delta coalescing and payload compaction', () => {
     expect(state.events.at(-1)?.type).toBe('message_end')
     state.unsubscribe()
   })
+
+  test('switches to incremental message_delta once a streaming block exceeds 512 chars and reconstructs identically', async () => {
+    const state = fixture()
+    const baseMsg = (text: string): AssistantMessage => ({
+      role: 'assistant',
+      stopReason: 'stop',
+      content: [{ type: 'text', text }],
+      api: 'openai-responses',
+      provider: 'test',
+      model: 'test',
+      timestamp: 99,
+      usage: {
+        input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+      }
+    })
+
+    let accumulated = 'x'.repeat(600)
+    state.emit({ type: 'agent_start' })
+    state.emit({ type: 'message_start', message: baseMsg('') })
+    const first = baseMsg(accumulated)
+    state.emit({
+      type: 'message_update',
+      message: first,
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: accumulated, partial: first }
+    } as unknown as AgentSessionEvent)
+
+    // Subsequent deltas past the 512-char threshold coalesce into lightweight message_delta payloads.
+    for (const part of ['hello ', 'world', '!']) {
+      accumulated += part
+      const msg = baseMsg(accumulated)
+      state.emit({
+        type: 'message_update',
+        message: msg,
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: part, partial: msg }
+      } as unknown as AgentSessionEvent)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    state.emit({ type: 'message_end', message: baseMsg(accumulated) })
+
+    const deltas = state.events.filter((e) => (e as { type: string }).type === 'message_delta') as unknown as Array<{
+      type: 'message_delta'
+      timestamp: number
+      contentIndex: number
+      deltaType: 'text_delta' | 'thinking_delta'
+      delta: string
+    }>
+    expect(deltas).toEqual([
+      { type: 'message_delta', timestamp: 99, contentIndex: 0, deltaType: 'text_delta', delta: 'hello world!' }
+    ])
+    // Only the initial 600-char baseline went through full message_update.
+    expect(state.events.filter((e) => e.type === 'message_update')).toHaveLength(1)
+    state.unsubscribe()
+  })
 })

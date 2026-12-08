@@ -502,6 +502,7 @@ interface CachedChunkTurn {
   chunk: PiMessage[]
   thinkingDurations: ThinkingDurations
   toolUpdates: ToolUpdates
+  hasPendingTools: boolean
   liveCompactions: readonly LiveCompaction[]
   messageOffset: number
   turn: Turn
@@ -510,6 +511,16 @@ interface CachedChunkTurn {
 const completedChunkCache = new WeakMap<PiMessage, CachedChunkTurn>()
 
 function sameChunkElements(a: readonly PiMessage[], b: readonly PiMessage[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function sameCompactions(a: readonly LiveCompaction[], b: readonly LiveCompaction[]): boolean {
+  if (a === b) return true
+  if (a.length === 0 && b.length === 0) return true
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false
@@ -546,8 +557,8 @@ export function groupTurns(
         cached &&
         cached.messageOffset === messageOffset &&
         cached.thinkingDurations === thinkingDurations &&
-        cached.toolUpdates === toolUpdates &&
-        cached.liveCompactions === liveCompactions &&
+        (!cached.hasPendingTools || cached.toolUpdates === toolUpdates) &&
+        sameCompactions(cached.liveCompactions, liveCompactions) &&
         sameChunkElements(cached.chunk, chunk)
       ) {
         messageOffset += chunk.length
@@ -564,10 +575,14 @@ export function groupTurns(
     )
     const startOffset = messageOffset
     messageOffset += chunk.length
+    let hasPendingTools = false
     for (const item of turn.process) {
       if (item.kind !== 'tools') continue
       for (const step of item.tools) {
-        if (!step.result && toolUpdates[step.id]) step.partialResult = toolUpdates[step.id]
+        if (!step.result) {
+          hasPendingTools = true
+          if (toolUpdates[step.id]) step.partialResult = toolUpdates[step.id]
+        }
       }
     }
     if (!chunkStreaming && head) {
@@ -575,6 +590,7 @@ export function groupTurns(
         chunk,
         thinkingDurations,
         toolUpdates,
+        hasPendingTools,
         liveCompactions,
         messageOffset: startOffset,
         turn

@@ -23,12 +23,30 @@ export function renderKeyForDisplayTurn(display: DisplayTurn): string {
   })
 }
 
+interface CachedDisplayTurn {
+  process: ProcessItem[]
+  workedMs: number | undefined
+  generation: GenerationStats | undefined
+  turn: Turn
+}
+
+const toTurnCache = new WeakMap<DisplayTurn, CachedDisplayTurn>()
+
 export function toTurn(
   display: DisplayTurn,
   process: ProcessItem[],
   workedMs?: number,
   generation?: GenerationStats
 ): Turn {
+  const cached = toTurnCache.get(display)
+  if (
+    cached &&
+    cached.process === process &&
+    cached.workedMs === workedMs &&
+    cached.generation === generation
+  ) {
+    return cached.turn
+  }
   const user = display.user
     ? {
         role: 'user' as const,
@@ -51,7 +69,7 @@ export function toTurn(
       }
     : undefined
 
-  return {
+  const turn: Turn = {
     id: display.id,
     user,
     bash: display.bash,
@@ -81,4 +99,6 @@ export function toTurn(
     lastEntryId: display.lastEntryId,
     renderKey: renderKeyForDisplayTurn(display)
   }
+  toTurnCache.set(display, { process, workedMs, generation, turn })
+  return turn
 }

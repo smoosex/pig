@@ -15,11 +15,14 @@ let eventCursor = 0
 export const currentSessionEventCursor = () => eventCursor
 
 const STREAM_DELTA_COALESCE_MS = 16
+/** Once an assistant text/thinking block grows past this size, stream incremental deltas instead of re-cloning the full message. */
+const INCREMENTAL_DELTA_THRESHOLD = 512
 
 const bridged = new WeakSet<AgentSession>()
 const activeRuns = new WeakSet<AgentSession>()
 const activeRunTrackers = new WeakMap<AgentSession, LiveRunTracker>()
 const pendingDeltaFlushes = new WeakMap<AgentSession, () => void>()
+const incrementalResets = new WeakMap<AgentSession, () => void>()
 const activeInputs = new WeakMap<AgentSession, number>()
 
 // `message_update` from pi-agent-core embeds a second full AssistantMessage copy under
@@ -61,6 +64,7 @@ export function isSessionRunActive(session: AgentSession): boolean {
 }
 export function getSessionLiveRun(session: AgentSession): { baseLeafId: string | null; live: SessionLiveState } | null {
   pendingDeltaFlushes.get(session)?.()
+  incrementalResets.get(session)?.()
   return activeRunTrackers.get(session)?.snapshot() ?? null
 }
 export function noteSessionBranchChanged(session: AgentSession): void {
@@ -353,6 +357,23 @@ export function bridgeEvents(
   let deltaTimer: ReturnType<typeof setTimeout> | null = null
   let activeDeltaKey: string | null = null
   let bufferedDelta: object | null = null
+  let bufferedIncremental: {
+    timestamp: number
+    contentIndex: number
+    deltaType: 'text_delta' | 'thinking_delta'
+    delta: string
+  } | null = null
+  let syncedBlock: {
+    timestamp: number
+    contentIndex: number
+    deltaType: 'text_delta' | 'thinking_delta'
+    length: number
+  } | null = null
+
+  const resetSyncedBlock = (): void => {
+    syncedBlock = null
+  }
+  incrementalResets.set(session, resetSyncedBlock)
 
   const sendEvent = (payload: object): void => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
@@ -368,9 +389,26 @@ export function bridgeEvents(
     activeDeltaKey = null
   }
 
-  const flushBufferedDelta = (): void => {
+  const takePendingPayload = (): object | null => {
+    if (bufferedIncremental) {
+      const inc = bufferedIncremental
+      bufferedIncremental = null
+      bufferedDelta = null
+      return {
+        type: 'message_delta' as const,
+        timestamp: inc.timestamp,
+        contentIndex: inc.contentIndex,
+        deltaType: inc.deltaType,
+        delta: inc.delta
+      }
+    }
     const next = bufferedDelta
     bufferedDelta = null
+    return next
+  }
+
+  const flushBufferedDelta = (): void => {
+    const next = takePendingPayload()
     clearDeltaTimer()
     if (next && subscribed) sendEvent(next)
   }
@@ -380,8 +418,7 @@ export function bridgeEvents(
     activeDeltaKey = coalesceKey
     deltaTimer = setTimeout(() => {
       deltaTimer = null
-      const next = bufferedDelta
-      bufferedDelta = null
+      const next = takePendingPayload()
       if (!next || !subscribed) {
         activeDeltaKey = null
         return
@@ -390,6 +427,49 @@ export function bridgeEvents(
       startDeltaCooldown(coalesceKey)
     }, STREAM_DELTA_COALESCE_MS)
     deltaTimer.unref?.()
+  }
+
+  const tryBuildIncrementalDelta = (
+    event: Extract<AgentSessionEvent, { type: 'message_update' }>
+  ): { timestamp: number; contentIndex: number; deltaType: 'text_delta' | 'thinking_delta'; delta: string } | null => {
+    const raw = event.assistantMessageEvent as { type?: unknown; contentIndex?: unknown; delta?: unknown } | undefined
+    if (
+      !raw ||
+      (raw.type !== 'text_delta' && raw.type !== 'thinking_delta') ||
+      typeof raw.contentIndex !== 'number' ||
+      typeof raw.delta !== 'string' ||
+      raw.delta.length === 0
+    ) {
+      syncedBlock = null
+      return null
+    }
+    const msg = event.message as { role?: unknown; timestamp?: unknown; content?: unknown } | undefined
+    if (!msg || msg.role !== 'assistant' || typeof msg.timestamp !== 'number' || !Array.isArray(msg.content)) {
+      syncedBlock = null
+      return null
+    }
+    const block = msg.content[raw.contentIndex] as { type?: unknown; text?: unknown; thinking?: unknown } | undefined
+    const currentText = raw.type === 'text_delta'
+      ? (block?.type === 'text' && typeof block.text === 'string' ? block.text : null)
+      : (block?.type === 'thinking' && typeof block.thinking === 'string' ? block.thinking : null)
+    if (currentText === null) {
+      syncedBlock = null
+      return null
+    }
+    const prev = syncedBlock
+    if (
+      prev &&
+      prev.timestamp === msg.timestamp &&
+      prev.contentIndex === raw.contentIndex &&
+      prev.deltaType === raw.type &&
+      currentText.length === prev.length + raw.delta.length &&
+      currentText.length >= INCREMENTAL_DELTA_THRESHOLD
+    ) {
+      prev.length = currentText.length
+      return { timestamp: msg.timestamp, contentIndex: raw.contentIndex, deltaType: raw.type, delta: raw.delta }
+    }
+    syncedBlock = { timestamp: msg.timestamp, contentIndex: raw.contentIndex, deltaType: raw.type, length: currentText.length }
+    return null
   }
 
   const forward = (event: AgentSessionEvent, metadataChanged = false) => {
@@ -453,31 +533,41 @@ export function bridgeEvents(
     }
     let enriched: object = event
     let coalesceKey: string | null = null
+    let incremental: {
+      timestamp: number
+      contentIndex: number
+      deltaType: 'text_delta' | 'thinking_delta'
+      delta: string
+    } | null = null
     if (event.type === 'message_update') {
       const compacted = compactMessageUpdate(event)
       enriched = compacted.payload
       coalesceKey = compacted.coalesceKey
-    } else if (
-      event.type === 'tool_execution_update' &&
-      !event.parentToolCallId &&
-      typeof event.toolCallId === 'string'
-    ) {
-      coalesceKey = `tool:${event.toolCallId}`
-    } else if (event.type === 'compaction_start' && event.reason === 'manual' && isProactiveMemoryCompaction(sessionId)) {
-      enriched = { ...event, reason: 'memory' as const }
-    } else if (event.type === 'message_end' && message?.role === 'assistant' && generation) {
-      enriched = { ...event, message: { ...message, generation } }
-    } else if (
-      (event.type === 'message_start' || event.type === 'message_end') &&
-      message?.role === 'user' &&
-      (metadata || displayContent !== message.content)
-    ) {
-      enriched = {
-        ...event,
-        message: {
-          ...message,
-          content: displayContent,
-          ...(metadata ? { pastedText: metadata } : {})
+      incremental = tryBuildIncrementalDelta(event)
+    } else {
+      syncedBlock = null
+      if (
+        event.type === 'tool_execution_update' &&
+        !event.parentToolCallId &&
+        typeof event.toolCallId === 'string'
+      ) {
+        coalesceKey = `tool:${event.toolCallId}`
+      } else if (event.type === 'compaction_start' && event.reason === 'manual' && isProactiveMemoryCompaction(sessionId)) {
+        enriched = { ...event, reason: 'memory' as const }
+      } else if (event.type === 'message_end' && message?.role === 'assistant' && generation) {
+        enriched = { ...event, message: { ...message, generation } }
+      } else if (
+        (event.type === 'message_start' || event.type === 'message_end') &&
+        message?.role === 'user' &&
+        (metadata || displayContent !== message.content)
+      ) {
+        enriched = {
+          ...event,
+          message: {
+            ...message,
+            content: displayContent,
+            ...(metadata ? { pastedText: metadata } : {})
+          }
         }
       }
     }
@@ -487,10 +577,32 @@ export function bridgeEvents(
     const windowReady = !win.isDestroyed() && !win.webContents.isDestroyed()
     if (coalesceKey !== null && windowReady) {
       if (deltaTimer !== null && activeDeltaKey === coalesceKey) {
-        bufferedDelta = enriched
+        if (incremental) {
+          if (bufferedIncremental) {
+            bufferedIncremental.delta += incremental.delta
+          } else if (bufferedDelta) {
+            // An earlier full snapshot is still buffered in this cooldown window; keep replacing it with the latest full snapshot.
+            bufferedDelta = enriched
+          } else {
+            bufferedIncremental = incremental
+          }
+        } else {
+          bufferedIncremental = null
+          bufferedDelta = enriched
+        }
       } else {
         flushBufferedDelta()
-        sendEvent(enriched)
+        if (incremental) {
+          sendEvent({
+            type: 'message_delta' as const,
+            timestamp: incremental.timestamp,
+            contentIndex: incremental.contentIndex,
+            deltaType: incremental.deltaType,
+            delta: incremental.delta
+          })
+        } else {
+          sendEvent(enriched)
+        }
         startDeltaCooldown(coalesceKey)
       }
     } else {
@@ -520,6 +632,8 @@ export function bridgeEvents(
   })
   return () => {
     bufferedDelta = null
+    bufferedIncremental = null
+    syncedBlock = null
     clearDeltaTimer()
     subscribed = false
     lifetime.abort()
@@ -528,6 +642,7 @@ export function bridgeEvents(
     activeRuns.delete(session)
     activeRunTrackers.delete(session)
     pendingDeltaFlushes.delete(session)
+    incrementalResets.delete(session)
     bridged.delete(session)
   }
 }

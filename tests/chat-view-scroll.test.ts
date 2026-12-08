@@ -812,8 +812,11 @@ async function runFixture(name: string): Promise<void> {
       const above = row(anchored.index - 2)
       assert.ok(above?.dataset.turnKey, 'an above-viewport history row must be mounted')
       heights.set(above.dataset.turnKey, ROW_HEIGHT + 120)
-      change({ turns: [...store.runtime.s1.turns] })
-      await render()
+      const aboveBody = above.querySelector<HTMLElement>('[data-turn]')
+      assert.ok(aboveBody, 'the above-viewport row must render its body')
+      aboveBody.style.height = `${ROW_HEIGHT + 120}px`
+      aboveBody.dataset.height = String(ROW_HEIGHT + 120)
+      await settle()
       near(viewport().scrollTop, paused + 120, 'an above-viewport growth pushes the viewport down')
       assert.deepEqual(topRow(), anchored, 'the reading row keeps its offset')
     } else if (name === 'settings-return') {

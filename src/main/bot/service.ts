@@ -141,7 +141,14 @@ export class BotService {
   private notificationLifetime = new AbortController()
   private streamingReplyIds = new Map<string, { id: string; createdAt: number }>()
   private activeStreamingReply: BotStreamingReply | null = null
-  private queuedStreamingReply: BotStreamingReply | null = null
+  private queuedStreamingReply: {
+    id: string
+    toolCallId: string
+    messageType: BotStreamingReply['messageType']
+    rawContent: string
+    taskIds?: string[]
+    createdAt: number
+  } | null = null
   private pendingStreamFlush: ReturnType<typeof setTimeout> | null = null
 
   constructor(
@@ -582,36 +589,64 @@ export class BotService {
     return this.sessionInitPromise
   }
 
-  private pushStreamingReply(next: BotStreamingReply, immediate = false): void {
-    const prev = this.queuedStreamingReply ?? this.activeStreamingReply
+  private static sameTaskIds(a?: string[], b?: string[]): boolean {
+    if (a === b) return true
+    if (!a || !b || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false
+    }
+    return true
+  }
+
+  private emitStreamingReply(candidate: NonNullable<BotService['queuedStreamingReply']>): void {
+    const content = stripStreamingBotTags(candidate.rawContent)
+    if (!content) return
+    const prev = this.activeStreamingReply
     if (
       prev &&
-      prev.id === next.id &&
-      prev.content === next.content &&
-      prev.messageType === next.messageType &&
-      JSON.stringify(prev.taskIds ?? null) === JSON.stringify(next.taskIds ?? null)
+      prev.id === candidate.id &&
+      prev.content === content &&
+      prev.messageType === candidate.messageType &&
+      BotService.sameTaskIds(prev.taskIds, candidate.taskIds)
     ) {
       return
     }
-    if (!this.activeStreamingReply || this.activeStreamingReply.id !== next.id || immediate) {
+    const next: BotStreamingReply = {
+      id: candidate.id,
+      toolCallId: candidate.toolCallId,
+      messageType: candidate.messageType,
+      content,
+      ...(candidate.taskIds?.length ? { taskIds: candidate.taskIds } : {}),
+      createdAt: candidate.createdAt
+    }
+    this.dispatcher.markStreamingReplyVisible()
+    this.activeStreamingReply = next
+    this.emit({ type: 'reply_stream', reply: next })
+  }
+
+  private pushStreamingReply(
+    candidate: NonNullable<BotService['queuedStreamingReply']>,
+    immediate = false
+  ): void {
+    // Strip hidden tags only when actually emitting (first frame, 16ms flush, or toolcall_end)
+    // instead of running full-string regexes on every raw toolcall_delta token.
+    if (!this.activeStreamingReply || this.activeStreamingReply.id !== candidate.id || immediate) {
       if (this.pendingStreamFlush) {
         clearTimeout(this.pendingStreamFlush)
         this.pendingStreamFlush = null
       }
       this.queuedStreamingReply = null
-      this.activeStreamingReply = next
-      this.emit({ type: 'reply_stream', reply: next })
+      this.emitStreamingReply(candidate)
       return
     }
-    this.queuedStreamingReply = next
+    this.queuedStreamingReply = candidate
     if (!this.pendingStreamFlush) {
       this.pendingStreamFlush = setTimeout(() => {
         this.pendingStreamFlush = null
         const pending = this.queuedStreamingReply
         this.queuedStreamingReply = null
         if (pending && this.dispatcher.isTurnActive()) {
-          this.activeStreamingReply = pending
-          this.emit({ type: 'reply_stream', reply: pending })
+          this.emitStreamingReply(pending)
         }
       }, 16)
     }
@@ -683,8 +718,7 @@ export class BotService {
           }
           const args = (block.arguments ?? {}) as Record<string, unknown>
           const rawContent = typeof args.content === 'string' ? args.content : ''
-          const content = stripStreamingBotTags(rawContent)
-          if (!content) return
+          if (!rawContent) return
           let entry = this.streamingReplyIds.get(block.id)
           if (!entry) {
             entry = { id: randomUUID(), createdAt: Date.now() }
@@ -700,13 +734,12 @@ export class BotService {
             : Array.isArray(args.taskIds)
               ? args.taskIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
               : undefined
-          this.dispatcher.markStreamingReplyVisible()
           this.pushStreamingReply(
             {
               id: entry.id,
               toolCallId: block.id,
               messageType,
-              content,
+              rawContent,
               ...(taskIds?.length ? { taskIds } : {}),
               createdAt: entry.createdAt
             },

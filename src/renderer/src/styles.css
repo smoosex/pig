@@ -3,7 +3,6 @@
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/lilex';
-@import 'lxgw-wenkai-lite-webfont/lxgwwenkailite-regular.css';
 @import './themes/index.css';
 
 @custom-variant dark (&:is(.dark *));

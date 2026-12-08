@@ -3,19 +3,19 @@ import type { Components, Options } from 'react-markdown'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
 import type { Element } from 'hast'
 import { Streamdown, preprocessLaTeX } from '@lobehub/streamdown'
 import { isChatPassthroughHref, isChatPassthroughImageSrc } from '../../../shared/file-links'
-import { renderMermaid } from '../lib/mermaid-renderer'
+import { useKatexRehypePlugins } from '../lib/lazy-assets'
+import { getCachedMermaidSvg, renderMermaid } from '../lib/mermaid-renderer'
 import { useDarkMode } from '../lib/useDarkMode'
 import { cn } from '../lib/utils'
 import { HighlightedCode } from './HighlightedCode'
 import { Separator } from './ui/separator'
-import 'katex/dist/katex.min.css'
 
+const gfmRemarkPlugins = [remarkGfm]
 export const markdownRemarkPlugins = [remarkGfm, remarkMath]
-export const markdownRehypePlugins = [rehypeKatex]
+const emptyRehypePlugins: NonNullable<Options['rehypePlugins']> = []
 
 const chatUrlTransform: Options['urlTransform'] = (url, key, node) => {
   if (node.tagName === 'a' && key === 'href' && isChatPassthroughHref(url)) return url
@@ -119,9 +119,11 @@ function InlineCodeRenderer({ text, children }: { text: string; children: import
 function MermaidBlock({ code }: { code: string }) {
   const dark = useDarkMode()
   const streaming = useContext(MarkdownStreamingContext)
+  const cachedSvg = getCachedMermaidSvg(code, dark)
   const [result, setResult] = useState<{ code: string; dark: boolean; svg: string | null }>()
 
   useEffect(() => {
+    if (cachedSvg !== undefined) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const run = () => {
@@ -139,13 +141,14 @@ function MermaidBlock({ code }: { code: string }) {
       if (timer !== undefined) clearTimeout(timer)
       controller.abort()
     }
-  }, [code, dark, streaming])
+  }, [cachedSvg, code, dark, streaming])
 
-  if (result?.code !== code || result.dark !== dark || !result.svg) return <CodeFence lang="plaintext" code={code} />
+  const svg = cachedSvg ?? (result?.code === code && result.dark === dark ? result.svg : null)
+  if (!svg) return <CodeFence lang="plaintext" code={code} />
   return (
     <div
       className="my-2 max-w-full overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      dangerouslySetInnerHTML={{ __html: result.svg }}
+      dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
 }
@@ -243,26 +246,31 @@ export const MarkdownText = memo(function MarkdownText({
     return cache.outPrefix + fastPreprocessLaTeX(tail)
   }, [])
 
+  const hasMathSyntax = text.includes('$') || text.includes('\\')
+  const katexRehypePlugins = useKatexRehypePlugins(hasMathSyntax)
+  const remarkPlugins = hasMathSyntax ? markdownRemarkPlugins : gfmRemarkPlugins
+  const rehypePlugins = katexRehypePlugins ?? emptyRehypePlugins
+
   return (
     <div className={cn('min-w-0 [&_.katex]:text-foreground', className)}>
       {streaming ? (
         <MarkdownStreamingContext.Provider value={true}>
           <Streamdown
             content={text}
-            remarkPlugins={markdownRemarkPlugins}
-            rehypePlugins={markdownRehypePlugins}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
             urlTransform={chatUrlTransform}
             components={merged}
             granularity="char"
             smoothing="balanced"
-            latexGuard
+            latexGuard={hasMathSyntax}
             preprocess={incrementalPreprocess}
           />
         </MarkdownStreamingContext.Provider>
       ) : (
         <Markdown
-          remarkPlugins={markdownRemarkPlugins}
-          rehypePlugins={markdownRehypePlugins}
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
           urlTransform={chatUrlTransform}
           components={merged}
         >

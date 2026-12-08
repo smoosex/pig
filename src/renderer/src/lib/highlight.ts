@@ -109,6 +109,21 @@ async function renderHighlight(code: string, lang: string, theme: HighlightTheme
   return hl.codeToHtml(code, { lang: resolved, theme })
 }
 
+/** Synchronous LRU lookup so remounted blocks (e.g. stream settle or tab return) skip an unstyled frame. */
+export function getCachedHighlightHtml(
+  code: string,
+  lang: string,
+  theme: HighlightTheme = 'github-dark'
+): string | undefined {
+  const key = `${theme}\0${lang}\0${code}`
+  const cached = cache.get(key)
+  if (cached !== undefined) {
+    cache.delete(key)
+    cache.set(key, cached)
+  }
+  return cached
+}
+
 /** Share repeated work across mounted code blocks and bound retained HTML for long sessions. */
 export function highlightHtml(
   code: string,
@@ -210,11 +225,12 @@ export function useHighlightHtml(
   streaming = false
 ): string | undefined {
   const theme = useDarkMode() ? 'github-dark' : 'github-light'
+  const cachedHtml = !streaming ? getCachedHighlightHtml(code, lang, theme) : undefined
   const visible = useInView(ref)
   const [result, setResult] = useState<{ code: string; lang: string; theme: HighlightTheme; html: string }>()
   const lastStreamingRunRef = useRef(-STREAMING_HIGHLIGHT_MS)
   useEffect(() => {
-    if (!visible) return
+    if (!visible || cachedHtml !== undefined) return
     let cancelled = false
     if (!streaming) {
       const frame = requestAnimationFrame(() => {
@@ -248,7 +264,8 @@ export function useHighlightHtml(
       if (frame) cancelAnimationFrame(frame)
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [code, lang, streaming, theme, visible])
+  }, [cachedHtml, code, lang, streaming, theme, visible])
+  if (cachedHtml !== undefined) return cachedHtml
   if (result?.code === code && result.lang === lang && result.theme === theme) return result.html
   return streaming ? stitchStreamingHtml(result, code, lang, theme) : undefined
 }
