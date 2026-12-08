@@ -4,7 +4,7 @@ import { constants as fsConstants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { constants as osConstants } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { getShellConfig, type BashOperations } from '@earendil-works/pi-coding-agent'
+import { getShellConfig, SHELL_COMMAND_ENV_VAR, type BashOperations } from '@earendil-works/pi-coding-agent'
 import { sdkFile } from '../mcp/sdk'
 
 type ShellHelpers = {
@@ -36,9 +36,12 @@ export function guardedShellOperations(
       try { await access(cwd, fsConstants.F_OK) } catch { throw new Error(`Working directory does not exist: ${cwd}\nCannot execute bash commands.`) }
       signal?.throwIfAborted()
       guard.check()
-      const stdin = config.commandTransport === 'stdin'
-      const child = spawn(config.shell, stdin ? config.args : [...config.args, command], {
-        cwd, detached: process.platform !== 'win32', env: env ?? shell.getShellEnv(),
+      const transport = config.commandTransport ?? 'argv'
+      const stdin = transport === 'stdin'
+      const shellEnv = env ?? shell.getShellEnv()
+      const child = spawn(config.shell, transport === 'argv' ? [...config.args, command] : config.args, {
+        cwd, detached: process.platform !== 'win32',
+        env: transport === 'env' ? { ...shellEnv, [SHELL_COMMAND_ENV_VAR]: command } : shellEnv,
         stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true
       })
       // Mode changes cannot revoke a process that has already been spawned.

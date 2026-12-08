@@ -140,12 +140,19 @@ test('SDK summaries at the first user attach to root and are never overwritten',
   assert.equal(sm.getEntry(result.leafId!)?.parentId, null)
 })
 
-test('summarizing the current user still restores it when SDK navigation is a no-op', async () => {
-  const { session, sessionManager: sm } = summarizedFixture()
+test('summarizing the current user leaf attaches the SDK summary to its parent and restores the prompt', async () => {
+  const { session, sessionManager: sm, preparations } = summarizedFixture()
   const target = sm.appendMessage(user('首轮'))
-  assert.deepEqual(await switchSessionBranch(session, target, { summarize: true, restoreUserInput: true }), {
-    leafId: null, restoredPrompt: { text: '首轮', images: [] }
-  })
+  const result = await switchSessionBranch(session, target, { summarize: true, restoreUserInput: true })
+  const summary = sm.getEntry(result.leafId!)
+  assert.equal(summary?.type, 'branch_summary')
+  assert.equal(summary?.parentId, null)
+  if (summary?.type === 'branch_summary') assert.equal(summary.fromId, target)
+  assert.deepEqual(
+    (preparations[0] as { entriesToSummarize?: Array<{ id: string }> }).entriesToSummarize?.map((entry) => entry.id),
+    [target]
+  )
+  assert.deepEqual(result.restoredPrompt, { text: '首轮', images: [] })
 })
 
 test('cancelled or aborted SDK navigation preserves leaf and draft; errors propagate and allow retry', async () => {

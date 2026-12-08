@@ -65,10 +65,10 @@ export function initializeMcpDefaults(): Promise<void> {
       return
     }
     const existing = await configuredServers()
-    const { core } = await mcpSdk()
+    const { mcp } = await mcpSdk()
     const servers = object(raw.mcpServers ?? {})
     // A pre-existing or namespace-equivalent entry belongs to the user, including its enabled state.
-    if (!existing.some((entry) => core.mcpNamespace(entry.name) === core.mcpNamespace(name))) {
+    if (!existing.some((entry) => mcp.mcpNamespace(entry.name) === mcp.mcpNamespace(name))) {
       servers[name] = { ...openComputerUseMcp.config }
     }
     privateJson(pigPath('mcp.json'), {
@@ -113,9 +113,9 @@ export async function previewMcpImport(json: string, name?: string): Promise<Mcp
   const raw = object(JSON.parse(json))
   const entries =
     'command' in raw || 'url' in raw ? { [name?.trim() || '']: raw } : object(raw.mcpServers ?? raw)
-  const { core } = await mcpSdk()
+  const { core, mcp } = await mcpSdk()
   const existing = await configuredServers()
-  const namespaces = new Map(existing.map((entry) => [core.mcpNamespace(entry.name), entry.name]))
+  const namespaces = new Map(existing.map((entry) => [mcp.mcpNamespace(entry.name), entry.name]))
   return Object.entries(entries).map(([key, value]) => {
     const config = core.validateMcpServerConfig(key, value)
     if (typeof config === 'string') throw new Error(config)
@@ -123,7 +123,7 @@ export async function previewMcpImport(json: string, name?: string): Promise<Mcp
     // later at launch. Reject it here, where every add/import path passes through.
     if ('command' in config && !config.command.trim())
       throw new Error(`server "${key}": command must not be empty`)
-    const namespace = core.mcpNamespace(key)
+    const namespace = mcp.mcpNamespace(key)
     const other = namespaces.get(namespace)
     if (other && other !== key) throw new Error(`MCP names collide: ${key} / ${other}`)
     namespaces.set(namespace, key)

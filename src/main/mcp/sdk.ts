@@ -15,6 +15,8 @@ type Config =
   typeof import('../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/config.js')
 type Core =
   typeof import('../../../node_modules/@earendil-works/pi-coding-agent/dist/core/mcp-servers.js')
+type Mcp =
+  typeof import('../../../node_modules/@earendil-works/pi-mcp/dist/index.js')
 type Theme =
   typeof import('../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js')
 type Auth =
@@ -26,16 +28,17 @@ export function sdkFile(relative: string): string {
   )
 }
 export type McpConnection = InstanceType<Runtime['McpServerConnection']>
-type SdkModules = { runtime: Runtime; config: Config; core: Core; theme: Theme; auth: Auth }
+type SdkModules = { runtime: Runtime; config: Config; core: Core; mcp: Mcp; theme: Theme; auth: Auth }
 let loaded: Promise<SdkModules> | undefined
 export function mcpSdk(): Promise<SdkModules> {
   return (loaded ??= Promise.all([
     import(pathToFileURL(sdkFile('extensions/mcp/runtime.js')).href),
     import(pathToFileURL(sdkFile('extensions/mcp/config.js')).href),
     import(pathToFileURL(sdkFile('core/mcp-servers.js')).href),
+    import(import.meta.resolve('@earendil-works/pi-mcp')),
     import(pathToFileURL(sdkFile('modes/interactive/theme/theme.js')).href),
     import(pathToFileURL(sdkFile('core/auth-storage.js')).href)
-  ]).then(([runtime, config, core, theme, auth]) => ({ runtime, config, core, theme, auth })))
+  ]).then(([runtime, config, core, mcp, theme, auth]) => ({ runtime, config, core, mcp, theme, auth })))
 }
 
 export function privateJson(path: string, value: unknown): void {

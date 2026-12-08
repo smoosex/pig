@@ -1,0 +1,56 @@
+diff --git a/dist/oauth/auth-provider.js b/dist/oauth/auth-provider.js
+index 3a61b641f88cf2965f7e1103771ab20a360c6e47..38d1192f3ec51744e18d367d0f8e4ef2b885688f 100644
+--- a/dist/oauth/auth-provider.js
++++ b/dist/oauth/auth-provider.js
+@@ -26,7 +26,7 @@ export function createMcpAuthProvider(options) {
+     const { store, redirectUrl } = options;
+     let refreshing;
+     /** Replace `staleToken`, the access token that expired or was rejected. */
+-    const refresh = (staleToken, fetch = globalThis.fetch, challenge) => {
++    const refresh = (staleToken, fetch = options.fetch ?? globalThis.fetch, challenge) => {
+         refreshing ??= store
+             .withRefreshLock(async () => {
+             const state = await store.load();
+@@ -90,7 +90,7 @@ export async function refreshStoredTokens(client, state, options = {}) {
+         serverUrl: client.serverUrl,
+         resourceMetadataUrl: options.challenge?.resourceMetadataUrl,
+         authorizationServerMetadataUrl: client.settings.authServerMetadataUrl,
+-        fetch: timedFetch(options.fetch),
++        fetch: timedFetch(options.fetch ?? client.fetch),
+         refreshOnly: true,
+     });
+ }
+diff --git a/dist/oauth/client-settings.d.ts b/dist/oauth/client-settings.d.ts
+index 019b4b0f421daee9e1e67c0af080501ac9a4c11a..a3c02132ec8259e5ddc5e4ea3a4360681f84bbaf 100644
+--- a/dist/oauth/client-settings.d.ts
++++ b/dist/oauth/client-settings.d.ts
+@@ -73,6 +73,7 @@ export interface McpOAuthClientOptions {
+     clientName: string;
+     /** Omitted: dynamic client registration only. */
+     clientMetadataDocuments?: McpClientMetadataDocuments;
++    fetch?: McpFetch;
+ }
+ /** An `McpOAuthProvider` for the client, redirecting to `redirectUrl` or the document's variant of it. */
+ export declare function createOAuthClientProvider(options: McpOAuthClientOptions, redirectUrl: string, onRedirect?: (url: URL) => void): McpOAuthProvider;
+diff --git a/dist/oauth/sign-in.js b/dist/oauth/sign-in.js
+index 86a305d6d0bfeb48b7c5f9ff0f3905bcb7fbd033..7906727803472939f61a228684a6c9805a934b4b 100644
+--- a/dist/oauth/sign-in.js
++++ b/dist/oauth/sign-in.js
+@@ -49,7 +49,7 @@ async function refreshBeforeSignIn(options) {
+             return "REDIRECT";
+         if (settings.clientRegistration === "cimd" && state.clientInformation && !settings.clientId)
+             return "REDIRECT";
+-        return refreshStoredTokens(options, state, { challenge, redirectUrl });
++        return refreshStoredTokens(options, state, { fetch: options.fetch, challenge, redirectUrl });
+     });
+     try {
+         return await untilAborted(signal, refreshed);
+@@ -159,7 +159,7 @@ export async function completeMcpSignIn(options) {
+ function flowOptions(options) {
+     return {
+         serverUrl: options.serverUrl,
+-        fetch: timedFetch(),
++        fetch: timedFetch(options.fetch),
+         signal: options.signal,
+         resourceMetadataUrl: options.challenge?.resourceMetadataUrl,
+         authorizationServerMetadataUrl: options.settings.authServerMetadataUrl,

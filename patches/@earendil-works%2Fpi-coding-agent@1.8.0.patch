@@ -1,8 +1,5 @@
-diff --git a/node_modules/@earendil-works/pi-coding-agent/.bun-tag-af68c3d906e3f44a b/.bun-tag-af68c3d906e3f44a
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index 2d847a8852537c78076b3b895c3b1a2a167bbd75..26b1b4a8734e39646030ab673bbcccc5e19545a3 100644
+index ea7625e2179a375b22022d6954d7e019c095f737..df2147fe33ecdc29538761aefd058724afb30fdf 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -187,6 +187,8 @@ export interface PromptOptions {
@@ -15,24 +12,24 @@ index 2d847a8852537c78076b3b895c3b1a2a167bbd75..26b1b4a8734e39646030ab673bbcccc5
  /** Options for model/thinking mutations. */
  export interface ModelMutationOptions {
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index ccbb5a96b093a95499f1caa4a30371c3ebd4102a..7f0f2d0539146561b50006eaa53d800d68c94dd9 100644
+index 0d618adc6434e21202f80fa816de2efea16c48d5..6d11536badc4c1797cb7deb71d7f5afacc3ad9f9 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
-@@ -1708,6 +1708,9 @@ export class AgentSession {
-             }
-             throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
+@@ -1761,6 +1761,9 @@ export class AgentSession {
+             await this._queuePrompt(prepared.text, prepared.images, options);
+             return;
          }
 +        // Pig host gate: input hooks and authentication may have outlived the submission.
 +        // Keep this synchronous with _startRun, before compaction or any other run work starts.
 +        options?.beforeStart?.();
-         await this._startRun({ messageType: "user", prompt: expandedText, images: currentImages }, () => preflightResult?.("started"));
+         await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));
      }
      /**
 diff --git a/dist/core/extensions/loader.js b/dist/core/extensions/loader.js
-index 4bf25d50ea728ef1307c166e9f038643b474f101..4e89643547fde05129e55bb2f7bf1bd41b9f5485 100644
+index d8f5ee14b88509731f36c39fef390278287dd13e..c1bee5f406370ea5ae42772b2edc49a2212bd0d5 100644
 --- a/dist/core/extensions/loader.js
 +++ b/dist/core/extensions/loader.js
-@@ -62,6 +62,8 @@ function getAliases() {
+@@ -63,6 +63,8 @@ function getAliases() {
      const piAiOauthEntry = resolveWorkspaceOrImport("ai/dist/oauth.js", "@earendil-works/pi-ai/oauth");
      const piAiProvidersEntry = resolveWorkspaceOrImport("ai/dist/providers/all.js", "@earendil-works/pi-ai/providers/all");
      _aliases = {
@@ -42,7 +39,7 @@ index 4bf25d50ea728ef1307c166e9f038643b474f101..4e89643547fde05129e55bb2f7bf1bd4
          "@earendil-works/pi-agent-core": piAgentCoreEntry,
          "@earendil-works/pi-tui": piTuiEntry,
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 6b59306873b66ac54750ecde8f2036006c5fd90d..8d12ae3e7b7beb58ae5ae4754a7a3f387b8f5c06 100644
+index 524f6f3e55f76aed51c6f10204a4f227b0d5a907..3cdb1553f1f58e6dda125b1adabe08d3629f23c4 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
 @@ -10,7 +10,8 @@
@@ -115,10 +112,10 @@ index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..a1230f90ddd3ed88dc9d1956fdb2fd92
       * Saves `/mcp` changes to the server's config file: its project `override` when set, else its
       * `source`. Defaults to editing that `mcp.json`.
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index 8ebc6df8ab912f6af3ebb1a4446dcb1e285af77f..2ed79a0f7555bc07a56a1b4c259c5b4e6bff07fa 100644
+index 073dcb09d824330d8c8c2bcc709438c7abf55000..cb77da218898a2c8c8cc8c9b48d8567944b69eb2 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -460,8 +460,9 @@ export function createMcpExtension(options = {}) {
+@@ -458,8 +458,9 @@ export function createMcpExtension(options = {}) {
              const connection = new runtime.McpServerConnection({
                  entry: server.entry,
                  cwd: sessionCwd,
@@ -129,7 +126,7 @@ index 8ebc6df8ab912f6af3ebb1a4446dcb1e285af77f..2ed79a0f7555bc07a56a1b4c259c5b4e
                  providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
                  log: getServerLog(runtime),
                  onTools: (connection) => {
-@@ -568,6 +569,7 @@ export function createMcpExtension(options = {}) {
+@@ -566,6 +567,7 @@ export function createMcpExtension(options = {}) {
              try {
                  await track(runtime.signInMcpServer({
                      serverUrl: url,
@@ -137,7 +134,7 @@ index 8ebc6df8ab912f6af3ebb1a4446dcb1e285af77f..2ed79a0f7555bc07a56a1b4c259c5b4e
                      store: getCredentials(runtime).forServer(server.entry.name, url),
                      settings: connection.oauthSettings(),
                      challenge: connection.challenge,
-@@ -801,7 +803,7 @@ export function createMcpExtension(options = {}) {
+@@ -799,7 +801,7 @@ export function createMcpExtension(options = {}) {
              return signIn(server, {
                  showAuthorizationUrl: (url) => {
                      authorizationUrl = url.href;
@@ -146,7 +143,7 @@ index 8ebc6df8ab912f6af3ebb1a4446dcb1e285af77f..2ed79a0f7555bc07a56a1b4c259c5b4e
                  },
                  promptForRedirectUrl: async (signal) => {
                      const value = await ui.redirectUrl(title, authorizationUrl, signal);
-@@ -953,7 +955,7 @@ export function createMcpExtension(options = {}) {
+@@ -951,7 +953,7 @@ export function createMcpExtension(options = {}) {
                  failure = await signIn(server, {
                      showAuthorizationUrl: (url) => {
                          ctx.ui.notify(`Sign in to MCP server "${name}" in your browser:\n${url.href}`, "info");
@@ -156,19 +153,18 @@ index 8ebc6df8ab912f6af3ebb1a4446dcb1e285af77f..2ed79a0f7555bc07a56a1b4c259c5b4e
                      promptForRedirectUrl: (signal) => ctx.ui.input(`Waiting for sign-in to "${name}". If the browser cannot reach this machine, paste the URL it was redirected to.`, "http://127.0.0.1:.../callback?code=...", { signal }),
                  });
 diff --git a/dist/extensions/mcp/oauth.d.ts b/dist/extensions/mcp/oauth.d.ts
-index 8dcb386c4aee449040186f1396c4175d16194c35..08e2df78354c3ce92f7625be09fdd342b14f0048 100644
+index 49020c27cea1aae4fadff430e89924bcbfb933e8..9fba5e47a2e826bba18e2340df12855e3307dcc4 100644
 --- a/dist/extensions/mcp/oauth.d.ts
 +++ b/dist/extensions/mcp/oauth.d.ts
-@@ -9,7 +9,7 @@
+@@ -9,6 +9,7 @@
   *
   * Credentials live in `<agent-dir>/mcp-auth.json`, keyed by server name and URL.
   */
--import type { AuthProvider } from "@earendil-works/pi-mcp";
-+import type { AuthProvider, McpFetch } from "@earendil-works/pi-mcp";
- import { type McpOAuthState, type McpOAuthStateStore, type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
++import type { McpFetch } from "@earendil-works/pi-mcp";
+ import { type McpAuthProvider, type McpOAuthServerStore, type McpOAuthSettings, type McpOAuthState, type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
  import { type AuthStorageBackend } from "../../core/auth-storage.ts";
- export interface McpOAuthSettings {
-@@ -72,10 +72,11 @@ export declare function createMcpAuthProvider(options: {
+ /** Per-server OAuth state (client registration, tokens, pending PKCE verifier) in `mcp-auth.json`. */
+@@ -36,10 +37,11 @@ export declare function createMcpAuthProvider(options: {
      store: McpOAuthServerStore;
      settings: () => McpOAuthSettings;
      onChallenge: (challenge: OAuthChallenge) => void;
@@ -181,7 +177,7 @@ index 8dcb386c4aee449040186f1396c4175d16194c35..08e2df78354c3ce92f7625be09fdd342
      /**
       * Ask for the redirect URL from the browser address bar, for when the browser cannot reach the
       * loopback callback (for example over SSH). Aborted once the callback arrives or the sign-in is
-@@ -97,6 +98,7 @@ export declare function signInMcpServer(options: {
+@@ -59,6 +61,7 @@ export declare function signInMcpServer(options: {
      settings: McpOAuthSettings;
      challenge?: OAuthChallenge;
      prompt: McpSignInPrompt;
@@ -191,38 +187,34 @@ index 8dcb386c4aee449040186f1396c4175d16194c35..08e2df78354c3ce92f7625be09fdd342
  //# sourceMappingURL=oauth.d.ts.map
 \ No newline at end of file
 diff --git a/dist/extensions/mcp/oauth.js b/dist/extensions/mcp/oauth.js
-index 9b02ab844d9adca9e3bbbb0ade3facc3a4847368..13cf4096a05642a0e4a10c2e0e95f5bda363d92d 100644
+index 1b0ce1aebd65ac2d6a46eb280905eee8e416e94f..cb87c123e7cefd49974511c7dd3f246a5e464e64 100644
 --- a/dist/extensions/mcp/oauth.js
 +++ b/dist/extensions/mcp/oauth.js
-@@ -245,7 +245,7 @@ export function createMcpAuthProvider(options) {
-     const { serverUrl, store } = options;
-     let refreshing;
-     /** Replace `staleToken`, the access token that expired or was rejected. */
--    const refresh = (staleToken, fetch = globalThis.fetch, challenge) => {
-+    const refresh = (staleToken, fetch = options.fetch ?? globalThis.fetch, challenge) => {
-         refreshing ??= store
-             .withRefreshLock(async () => {
-             const state = await store.load();
-@@ -417,7 +417,7 @@ export async function signInMcpServer(options) {
-         });
-         const flow = {
-             serverUrl,
--            fetch: timedFetch(),
-+            fetch: timedFetch(options.fetch),
-             signal,
-             resourceMetadataUrl: options.challenge?.resourceMetadataUrl,
-             authorizationServerMetadataUrl: settings.authServerMetadataUrl,
-@@ -434,7 +434,7 @@ export async function signInMcpServer(options) {
-         const state = await provider.state();
-         // The flow picks the redirect URI, which may be specific to the MCP server.
-         const authorizationRedirectUrl = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? redirectUrl);
--        options.prompt.showAuthorizationUrl(authorizationUrl);
-+        await options.prompt.showAuthorizationUrl(authorizationUrl);
-         const { code, iss } = await waitForAuthorizationResponse(callback, state, authorizationRedirectUrl, options.prompt, signal);
-         await authorizeMcp(provider, { ...flow, authorizationCode: code, iss });
-     }
+@@ -158,7 +158,7 @@ function renderCallbackPage(page) {
+  * the authorization server are also time-limited.
+  */
+ export async function signInMcpServer(options) {
+-    const { serverUrl, store, challenge, prompt, signal } = options;
++    const { serverUrl, store, challenge, prompt, fetch, signal } = options;
+     const settings = piSettings(options.settings);
+     const { callback, redirectUrl } = await listenForLoopbackSignIn({
+         serverUrl,
+@@ -168,11 +168,11 @@ export async function signInMcpServer(options) {
+         renderPage: renderCallbackPage,
+     });
+     try {
+-        const signIn = { serverUrl, store, settings, redirectUrl, challenge, signal, ...PI_CLIENT };
++        const signIn = { serverUrl, store, settings, redirectUrl, challenge, fetch, signal, ...PI_CLIENT };
+         const authorization = await startMcpSignIn(signIn);
+         if (authorization.kind === "authorized")
+             return;
+-        prompt.showAuthorizationUrl(new URL(authorization.authorizationUrl));
++        await prompt.showAuthorizationUrl(new URL(authorization.authorizationUrl));
+         const response = await waitForLoopbackSignIn({
+             callback,
+             authorization,
 diff --git a/dist/extensions/mcp/runtime.d.ts b/dist/extensions/mcp/runtime.d.ts
-index 07ef63aa1e32b69a2ea4b2c812ff54aaa5f361a6..a54281701f24d72e89525ff71781afc0041fb7aa 100644
+index f1526873d261d175fbe68b1d492ca9a91ed979bd..de1e866bcee8ed6cb37347d0a2713a9ab94c6da1 100644
 --- a/dist/extensions/mcp/runtime.d.ts
 +++ b/dist/extensions/mcp/runtime.d.ts
 @@ -3,7 +3,7 @@
@@ -231,10 +223,10 @@ index 07ef63aa1e32b69a2ea4b2c812ff54aaa5f361a6..a54281701f24d72e89525ff71781afc0
   */
 -import { type AuthProvider, type CallToolResult, type ListResourcesResult, type ListResourceTemplatesResult, McpClient, type McpRequestOptions, type Tool as McpTool, type McpTransport, type ReadResourceResult, type Resource, type ResourceTemplate } from "@earendil-works/pi-mcp";
 +import { type AuthProvider, type McpFetch, type CallToolResult, type ListResourcesResult, type ListResourceTemplatesResult, McpClient, type McpRequestOptions, type Tool as McpTool, type McpTransport, type ReadResourceResult, type Resource, type ResourceTemplate } from "@earendil-works/pi-mcp";
- import { type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
+ import { type McpOAuthSettings, type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
  import type { McpServerEntry } from "./config.ts";
  import type { McpServerLog } from "./log.ts";
-@@ -18,7 +18,7 @@ export { McpOAuthCredentialStore, McpSignInCancelledError, signInMcpServer } fro
+@@ -19,7 +19,7 @@ export { McpOAuthCredentialStore, signInMcpServer } from "./oauth.ts";
   */
  type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";
  export type McpTransportFactory = (entry: McpServerEntry, cwd: string, authProvider: AuthProvider | undefined) => McpTransport;
@@ -243,7 +235,7 @@ index 07ef63aa1e32b69a2ea4b2c812ff54aaa5f361a6..a54281701f24d72e89525ff71781afc0
  /** One configured server. Reconnects lazily when a call finds the connection gone. */
  export declare class McpServerConnection implements McpToolCaller, McpResourceServer {
      readonly entry: McpServerEntry;
-@@ -51,6 +51,7 @@ export declare class McpServerConnection implements McpToolCaller, McpResourceSe
+@@ -52,6 +52,7 @@ export declare class McpServerConnection implements McpToolCaller, McpResourceSe
          cwd: string;
          createTransport: McpTransportFactory;
          credentials: McpOAuthCredentialStore;
@@ -252,10 +244,10 @@ index 07ef63aa1e32b69a2ea4b2c812ff54aaa5f361a6..a54281701f24d72e89525ff71781afc0
          providerToken?: (provider: string) => Promise<string | undefined>;
          onTools: (connection: McpServerConnection) => void;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
-index 833ea47b21071c2abcda79b70549f58a62affa39..a2b44cecdc394cbaa846786698298f253205f5ad 100644
+index 2041fff32a8634f18ea095cf613debbe4b92023e..0926fd58f5371638f20b30e06fa685c61671d2fc 100644
 --- a/dist/extensions/mcp/runtime.js
 +++ b/dist/extensions/mcp/runtime.js
-@@ -48,13 +48,14 @@ function expandHome(value) {
+@@ -61,13 +61,14 @@ function expandHome(value) {
      }
      return value;
  }
@@ -271,7 +263,7 @@ index 833ea47b21071c2abcda79b70549f58a62affa39..a2b44cecdc394cbaa846786698298f25
          });
      }
      const env = {};
-@@ -124,6 +125,7 @@ export class McpServerConnection {
+@@ -137,6 +138,7 @@ export class McpServerConnection {
                  serverUrl: url,
                  store: options.credentials.forServer(this.entry.name, url),
                  settings: () => this.oauthSettings(),
@@ -280,7 +272,7 @@ index 833ea47b21071c2abcda79b70549f58a62affa39..a2b44cecdc394cbaa846786698298f25
                      this.challenge = challenge;
                  },
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 247233807ec7ba7b5c897b162eff9f40d0985e30..0b5e12fc6782e09f642f67e8abc79c6fdcd57b9d 100644
+index 69cd52b208d7bd8f22e4f71178f0ab80a3185493..9113ad429717e24075eea9c9f10dfba17359224c 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -11,7 +11,7 @@ export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts"
@@ -293,7 +285,7 @@ index 247233807ec7ba7b5c897b162eff9f40d0985e30..0b5e12fc6782e09f642f67e8abc79c6f
  export type { PackageInstallFailure, PackageManager, PathMetadata, ProgressCallback, ProgressEvent, ResolvedPaths, ResolvedResource, } from "./core/package-manager.ts";
  export { DefaultPackageManager } from "./core/package-manager.ts";
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfccc3a90939e533b9118122189507a7af326..4d82b03a7b7b739cb23bf133254728f19c2710eb 100644
+index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..4b154d30b8ce296d8798da7c375af235fcae6c42 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -10,7 +10,7 @@ export { createEventBus } from "./core/event-bus.js";
