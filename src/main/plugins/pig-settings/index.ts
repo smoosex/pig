@@ -1,19 +1,29 @@
 /** Deferred, allowlisted application preferences; main owns validation, revisions and persistence. */
 import type { JsonValue } from '@earendil-works/pi-ai'
-import { arr, bool, int, lit, map, nul, num, obj, oneOf, opt, str, union, compile } from '@earendil-works/pi-schema'
+import { arr, bool, int, lit, map, nul, num, obj, oneOf, opt, str, union, unsafe, compile } from '@earendil-works/pi-schema'
 import { defineTool, type ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import type {
   SettingsCatalog, SettingsGroup, SettingsGroupSnapshot, SettingsMutationResult
 } from '../../../shared/settings'
-import type { LocaleSetting, PaletteId, PluginScope } from '../../../shared/api'
+import type { BuiltInPaletteId, CustomPaletteId, LocaleSetting, PluginScope } from '../../../shared/api'
 import type { ShortcutActionId } from '../../../shared/shortcuts'
 import { settingsAgentHost } from '../pig-settings-host.js'
 import { listPigServer } from '../pig-servers.js'
 
 const group = oneOf(['theme', 'general', 'notifications', 'shortcuts', 'defaults', 'plugins', 'mcp', 'persona'] as const satisfies readonly SettingsGroup[])
 const revision = str({ pattern: '^[a-f0-9]{64}$', description: 'Exact revision returned by settings_get for this group' })
-// Records keyed by the union fail to typecheck when a palette or locale ships without being listed here.
-const palette = oneOf(Object.keys({ pig: true, everforest: true } satisfies Record<PaletteId, true>) as PaletteId[])
+// Records keyed by the union fail to typecheck when a built-in palette or locale ships without being listed here.
+const builtInPalette = oneOf(Object.keys({
+  pig: true,
+  everforest: true,
+  catppuccin: true,
+  'tokyo-night': true,
+  gruvbox: true,
+  nord: true,
+  'rose-pine': true,
+  one: true
+} satisfies Record<BuiltInPaletteId, true>) as BuiltInPaletteId[])
+const palette = union([builtInPalette, unsafe<CustomPaletteId>(str({ pattern: '^custom:[a-z0-9][a-z0-9-]{0,47}$' }))])
 const locale = oneOf(Object.keys({ system: true, 'zh-CN': true, en: true } satisfies Record<LocaleSetting, true>) as LocaleSetting[])
 const sendShortcut = oneOf(['enter', 'shift-enter'] as const)
 const binding = union([str(), nul()], { description: 'Canonical physical-key binding (e.g. Mod+Shift+KeyE), null to disable, or "default" to reset. Main validates platform rules and conflicts.' })

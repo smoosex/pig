@@ -485,70 +485,82 @@ else {
   }
 
   test('chat glass: semantic surfaces are palette-independent, readable and scoped while solid stays themed', async () => {
+    const { BUILT_IN_PALETTES, THEME_COLOR_TOKENS } = await import('../src/shared/themes')
     const contracts: string[][] = []
     const materials = new Map<string, [string, string][]>()
-    const solidSurfaces = new Map<string, string[]>()
+    const solidSurfaces = new Map<string, Set<string>>()
     const luminance = (hex: string) => [1, 3, 5].map((offset) => {
       const channel = parseInt(hex.slice(offset, offset + 2), 16) / 255
       return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
     }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0)
-    for (const palette of ['pig', 'everforest']) {
+    const glassCss = await Bun.file(new URL('../src/renderer/src/themes/glass.css', import.meta.url)).text()
+    const glassBlocks = [...glassCss.matchAll(/(html[^{}]+)\{([^{}]+)\}/g)]
+    assert.equal(glassBlocks.length, 2, 'shared glass.css defines light and dark neutral materials')
+    for (const [, selector, body] of glassBlocks) {
+      const appearance = selector.includes('.dark') ? 'dark' : 'light'
+      const values = new Map([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]]))
+      const glass = [...values.entries()].filter(([role]) => role.startsWith('glass-')).sort(([a], [b]) => a.localeCompare(b))
+      for (const role of [
+        'background', 'pane-background', 'pane-sheen', 'pane-shadow', 'content-background', 'content-sheen', 'content-border', 'content-shadow', 'window-background', 'tab-bar-background', 'tab-active-background', 'tab-active-sheen',
+        'tab-active-border', 'tab-active-shadow', 'composer-background', 'prompt-background', 'prompt-foreground',
+        'border', 'highlight', 'shadow', 'code-gutter-background', 'card-border', 'card-shadow', 'card-edge-shadow',
+        'button-background', 'button-hover-background', 'button-border', 'button-sheen', 'button-shadow',
+        'button-hover-shadow', 'primary-button-shadow', 'inline-code-shadow', 'popover-background', 'popover-sheen', 'badge-sheen', 'badge-shadow', 'switch-thumb', 'switch-thumb-sheen', 'switch-thumb-shadow', 'switch-track-sheen', 'switch-track-shadow', 'orb-background', 'orb-sheen', 'orb-shadow', 'popover-shadow',
+        'overlay-background', 'overlay-sheen', 'overlay-border', 'overlay-shadow'
+      ]) assert.ok(values.get(`glass-${role}`)?.trim(), `shared glass ${appearance} defines glass-${role}`)
+      materials.set(appearance, glass)
+      for (const role of ['glass-window-background', 'glass-composer-background', 'glass-prompt-background', 'glass-prompt-foreground']) {
+        assert.match(values.get(role)!, /^#[\da-f]{6}$/)
+      }
+      const sheenStops = [...values.get('glass-button-sheen')!.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)]
+      assert.ok(sheenStops.length > 0, 'button contrast includes the actual sheen colors')
+      for (const role of ['glass-button-background', 'glass-button-hover-background']) {
+        const [, r, g, b, alpha] = values.get(role)!.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)!
+        const panel = values.get('glass-prompt-background')!
+        for (const [, sr, sg, sb, sheen] of [['', '0', '0', '0', '0'], ...sheenStops]) {
+          const background = luminance('#' + [r, g, b].map((channel, index) => {
+            const base = parseInt(panel.slice(index * 2 + 1, index * 2 + 3), 16)
+            const fill = Number(channel) * Number(alpha) + base * (1 - Number(alpha))
+            const sheenChannel = Number([sr, sg, sb][index])
+            return Math.round(fill * (1 - Number(sheen)) + sheenChannel * Number(sheen)).toString(16).padStart(2, '0')
+          }).join(''))
+          const text = luminance(values.get('glass-prompt-foreground')!)
+          assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} ${role} is readable over the neutral panel including its sheen`)
+        }
+      }
+      const overlaySheenStops = [...values.get('glass-overlay-sheen')!.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)]
+      assert.ok(overlaySheenStops.length > 0, 'overlay contrast includes the actual sheen colors')
+      {
+        const [, r, g, b, alpha] = values.get('glass-overlay-background')!.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)!
+        const panel = values.get('glass-prompt-background')!
+        for (const [, sr, sg, sb, sheen] of [['', '0', '0', '0', '0'], ...overlaySheenStops]) {
+          const background = luminance('#' + [r, g, b].map((channel, index) => {
+            const base = parseInt(panel.slice(index * 2 + 1, index * 2 + 3), 16)
+            const fill = Number(channel) * Number(alpha) + base * (1 - Number(alpha))
+            const sheenChannel = Number([sr, sg, sb][index])
+            return Math.round(fill * (1 - Number(sheen)) + sheenChannel * Number(sheen)).toString(16).padStart(2, '0')
+          }).join(''))
+          const text = luminance(values.get('glass-prompt-foreground')!)
+          assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} glass-overlay-background is readable over the neutral panel including its sheen`)
+        }
+      }
+      const foreground = luminance(values.get('glass-prompt-foreground')!)
+      const background = luminance(values.get('glass-prompt-background')!)
+      assert.ok((Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05) >= 4.5)
+    }
+
+    const expectedPaletteKeys = [...THEME_COLOR_TOKENS, 'composer-input-background', 'dot-base'].sort()
+    for (const palette of BUILT_IN_PALETTES) {
       const css = await Bun.file(new URL(`../src/renderer/src/themes/theme-${palette}.css`, import.meta.url)).text()
       const blocks = [...css.matchAll(/(html[^{}]+)\{([^{}]+)\}/g)]
-      assert.equal(blocks.length, 2)
+      assert.equal(blocks.length, 2, `${palette} defines light and dark blocks`)
       for (const [, selector, body] of blocks) {
         const appearance = selector.includes('.dark') ? 'dark' : 'light'
         const values = new Map([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]]))
-        contracts.push([...values.keys()].sort())
-        const glass = [...values.entries()].filter(([role]) => role.startsWith('glass-')).sort(([a], [b]) => a.localeCompare(b))
-        for (const role of [
-          'background', 'pane-background', 'pane-sheen', 'pane-shadow', 'content-background', 'content-sheen', 'content-border', 'content-shadow', 'window-background', 'tab-bar-background', 'tab-active-background', 'tab-active-sheen',
-          'tab-active-border', 'tab-active-shadow', 'composer-background', 'prompt-background', 'prompt-foreground',
-          'border', 'highlight', 'shadow', 'code-gutter-background', 'card-border', 'card-shadow', 'card-edge-shadow',
-          'button-background', 'button-hover-background', 'button-border', 'button-sheen', 'button-shadow',
-          'button-hover-shadow', 'primary-button-shadow', 'inline-code-shadow', 'popover-background', 'popover-sheen', 'badge-sheen', 'badge-shadow', 'switch-thumb', 'switch-thumb-sheen', 'switch-thumb-shadow', 'switch-track-sheen', 'switch-track-shadow', 'orb-background', 'orb-sheen', 'orb-shadow', 'popover-shadow',
-          'overlay-background', 'overlay-sheen', 'overlay-border', 'overlay-shadow'
-        ]) assert.ok(values.get(`glass-${role}`)?.trim(), `${palette} ${appearance} defines glass-${role}`)
-        if (materials.has(appearance)) assert.deepEqual(glass, materials.get(appearance), 'glass colors cannot follow the palette')
-        else materials.set(appearance, glass)
-        for (const role of ['glass-window-background', 'glass-composer-background', 'glass-prompt-background', 'glass-prompt-foreground', 'code-background']) {
-          assert.match(values.get(role)!, /^#[\da-f]{6}$/)
-        }
-        const sheenStops = [...values.get('glass-button-sheen')!.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)]
-        assert.ok(sheenStops.length > 0, 'button contrast includes the actual sheen colors')
-        for (const role of ['glass-button-background', 'glass-button-hover-background']) {
-          const [, r, g, b, alpha] = values.get(role)!.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)!
-          const panel = values.get('glass-prompt-background')!
-          for (const [, sr, sg, sb, sheen] of [['', '0', '0', '0', '0'], ...sheenStops]) {
-            const background = luminance('#' + [r, g, b].map((channel, index) => {
-              const base = parseInt(panel.slice(index * 2 + 1, index * 2 + 3), 16)
-              const fill = Number(channel) * Number(alpha) + base * (1 - Number(alpha))
-              const sheenChannel = Number([sr, sg, sb][index])
-              return Math.round(fill * (1 - Number(sheen)) + sheenChannel * Number(sheen)).toString(16).padStart(2, '0')
-            }).join(''))
-            const text = luminance(values.get('glass-prompt-foreground')!)
-            assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} ${role} is readable over the neutral panel including its sheen`)
-          }
-        }
-        const overlaySheenStops = [...values.get('glass-overlay-sheen')!.matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)]
-        assert.ok(overlaySheenStops.length > 0, 'overlay contrast includes the actual sheen colors')
-        {
-          const [, r, g, b, alpha] = values.get('glass-overlay-background')!.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)!
-          const panel = values.get('glass-prompt-background')!
-          for (const [, sr, sg, sb, sheen] of [['', '0', '0', '0', '0'], ...overlaySheenStops]) {
-            const background = luminance('#' + [r, g, b].map((channel, index) => {
-              const base = parseInt(panel.slice(index * 2 + 1, index * 2 + 3), 16)
-              const fill = Number(channel) * Number(alpha) + base * (1 - Number(alpha))
-              const sheenChannel = Number([sr, sg, sb][index])
-              return Math.round(fill * (1 - Number(sheen)) + sheenChannel * Number(sheen)).toString(16).padStart(2, '0')
-            }).join(''))
-            const text = luminance(values.get('glass-prompt-foreground')!)
-            assert.ok((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05) >= 4.5, `${appearance} glass-overlay-background is readable over the neutral panel including its sheen`)
-          }
-        }
-        const foreground = luminance(values.get('glass-prompt-foreground')!)
-        const background = luminance(values.get('glass-prompt-background')!)
-        assert.ok((Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05) >= 4.5)
+        const keys = [...values.keys()].sort()
+        assert.deepEqual(keys, expectedPaletteKeys, `${palette} ${appearance} matches exact palette token contract without overriding glass`)
+        contracts.push(keys)
+        assert.match(values.get('code-background')!, /^#[\da-f]{6}$/)
         const tabForeground = luminance(values.get('foreground')!)
         const tabRoles = ['tab-bar-background', 'tab-active-background', 'tab-hover-background']
         const tabSurfaces = tabRoles.map((role) => {
@@ -562,9 +574,11 @@ else {
         assert.equal(new Set(tabSurfaces).size, 3, 'rail, selection and hover have distinct colors')
         assert.notEqual(tabSurfaces[0], values.get('background'), 'the tab rail cannot disappear into the page')
         assert.equal(values.get('composer-input-background'), `color-mix(in srgb, ${values.get('input')} 30%, transparent)`, 'the independently configurable composer control matches the common input fill by default')
-        const solid = ['chat-background', 'composer-background', 'user-message-background', ...tabRoles].map((role) => values.get(role)!)
-        if (solidSurfaces.has(appearance)) assert.notDeepEqual(solid, solidSurfaces.get(appearance), 'solid keeps its palette')
-        else solidSurfaces.set(appearance, solid)
+        const solidKey = JSON.stringify(['chat-background', 'composer-background', 'user-message-background', ...tabRoles].map((role) => values.get(role)!))
+        const seen = solidSurfaces.get(appearance) ?? new Set<string>()
+        assert.ok(!seen.has(solidKey), `${palette} ${appearance} keeps distinct solid surfaces`)
+        seen.add(solidKey)
+        solidSurfaces.set(appearance, seen)
       }
     }
     for (const contract of contracts.slice(1)) assert.deepEqual(contract, contracts[0])

@@ -1,8 +1,12 @@
-import { ipcMain } from 'electron'
+import { dialog, ipcMain } from 'electron'
+import { readFile, stat } from 'node:fs/promises'
+import { basename } from 'node:path'
 import { windowForEvent } from './window'
 import { assertBrowserSender } from '../browser/validation'
 import { createSettingsRuntime, type SettingsSessions } from '../settings'
-import type { LocaleSetting, SendShortcut, SettingsLoginResult, ThemePrefs } from '../../shared/api'
+import { writeFileAtomic } from '../atomic-write'
+import type { CustomPaletteId, LocaleSetting, SendShortcut, SettingsLoginResult, ThemePrefs } from '../../shared/api'
+import { MAX_THEME_JSON_BYTES } from '../../shared/themes'
 import {
   cancelProviderLogin,
   listProviders,
@@ -43,6 +47,59 @@ export function registerSettingsIpc(sessions?: SettingsSessions): void {
     service.updateUi('notifications', { approvalNotifications: enabled }))
   ipcMain.handle('settings:set-locale', (_event, locale: LocaleSetting) => service.updateUi('general', { locale }))
   ipcMain.handle('settings:set-theme', (_event, patch: Partial<ThemePrefs>) => service.updateUi('theme', patch))
+
+  ipcMain.handle('settings:import-theme', (event, json: unknown, options?: { replace?: boolean }) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    if (typeof json !== 'string') throw new Error('Theme JSON must be a string')
+    if (options !== undefined && (typeof options !== 'object' || options === null || Array.isArray(options))) {
+      throw new Error('Invalid theme import options')
+    }
+    return service.importCustomTheme(json, options?.replace === true ? { replace: true } : undefined)
+  })
+
+  ipcMain.handle('settings:delete-theme', (event, id: unknown) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    if (typeof id !== 'string') throw new Error('Theme id must be a string')
+    return service.deleteCustomTheme(id as CustomPaletteId)
+  })
+
+  ipcMain.handle('settings:pick-theme-file', async (event) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    const picked = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'Pig Theme JSON', extensions: ['json'] }]
+    })
+    const filePath = picked.canceled ? undefined : picked.filePaths[0]
+    if (!filePath) return null
+    const info = await stat(filePath)
+    if (info.size > MAX_THEME_JSON_BYTES) throw new Error('Theme file exceeds the 256 KB size limit')
+    const content = await readFile(filePath, 'utf8')
+    return { name: basename(filePath), content }
+  })
+
+  ipcMain.handle('settings:export-theme-file', async (event, defaultFileName: unknown, json: unknown) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    if (typeof defaultFileName !== 'string' || typeof json !== 'string') {
+      throw new Error('Invalid theme export parameters')
+    }
+    if (Buffer.byteLength(json, 'utf8') > MAX_THEME_JSON_BYTES) {
+      throw new Error('Theme JSON exceeds the 256 KB size limit')
+    }
+    JSON.parse(json)
+    const rawName = basename(defaultFileName).replace(/[^a-zA-Z0-9._-]/g, '-')
+    const safeName = rawName.endsWith('.json') ? rawName : `${rawName || 'pig-theme'}.json`
+    const saved = await dialog.showSaveDialog(win, {
+      defaultPath: safeName,
+      filters: [{ name: 'Pig Theme JSON', extensions: ['json'] }]
+    })
+    if (saved.canceled || !saved.filePath) return null
+    await writeFileAtomic(saved.filePath, json.endsWith('\n') ? json : `${json}\n`)
+    return { path: saved.filePath }
+  })
 
   const defaultsReply = async (patch: { model?: { provider: string; id: string }; thinkingLevel?: SessionThinkingLevel }) => {
     const next = await service.updateUi('defaults', patch)

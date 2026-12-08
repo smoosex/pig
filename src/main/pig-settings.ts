@@ -4,6 +4,7 @@ import { pigPath } from './pig-dir'
 import { supportsGlass } from './surface-support'
 import { parseLocaleSetting } from '../shared/i18n'
 import { parseSurfaceStyle } from '../shared/surface-style'
+import { parsePaletteId } from '../shared/themes'
 import type { Appearance, LocaleSetting, PaletteId, SendShortcut, ThemePrefs } from '../shared/api'
 import { parseShortcutOverrides, type ShortcutOverrides } from '../shared/shortcuts'
 import { writeFileAtomic } from './atomic-write'
@@ -43,7 +44,7 @@ function parseAppearance(value: unknown): Appearance {
 }
 
 function parsePalette(value: unknown): PaletteId {
-  return value === 'everforest' ? 'everforest' : 'pig'
+  return parsePaletteId(value)
 }
 
 function normalize(data: Partial<PigSettings> | null | undefined): PigSettings {

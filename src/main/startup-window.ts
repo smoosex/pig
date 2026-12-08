@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { WebContentsView, type BrowserWindow } from 'electron'
 import type { SurfaceStyle } from '../shared/api'
 import { parseSurfaceStyle } from '../shared/surface-style'
+import { hexToRgb, parsePaletteId, resolveThemePreview, validateStoredCustomTheme, type CustomThemeRecord } from '../shared/themes'
 import { readStartupBlueprintSync } from './startup-blueprint'
 import {
   STARTUP_EXIT_MS,
@@ -55,8 +56,27 @@ function readInitialSceneConfig(): StartupSceneConfig {
   const blueprint = readStartupBlueprintSync(dir)
 
   const surfaceStyle = parseSurfaceStyle(settings?.surfaceStyle, supportsGlass)
-  const lightTheme = settings?.lightTheme === 'everforest' ? 'everforest' : 'pig'
-  const darkTheme = settings?.darkTheme === 'everforest' ? 'everforest' : 'pig'
+  const themesHint = readJsonHint(dir, 'themes.json')
+  const customThemes: CustomThemeRecord[] = []
+  if (Array.isArray(themesHint?.themes)) {
+    for (const item of themesHint.themes) {
+      try { customThemes.push(validateStoredCustomTheme(item)) } catch { /* ignore malformed hints at cold boot */ }
+    }
+  }
+  const lightTheme = parsePaletteId(settings?.lightTheme)
+  const darkTheme = parsePaletteId(settings?.darkTheme)
+  const lightPreview = resolveThemePreview(lightTheme, 'light', customThemes)
+  const darkPreview = resolveThemePreview(darkTheme, 'dark', customThemes)
+  const lightColors = {
+    background: lightPreview.background,
+    card: lightPreview.card,
+    primaryRgb: hexToRgb(lightPreview.primary).join(', ')
+  }
+  const darkColors = {
+    background: darkPreview.background,
+    card: darkPreview.card,
+    primaryRgb: hexToRgb(darkPreview.primary).join(', ')
+  }
   const sidebarTab = sidebar?.sidebarTab === 'chats' || sidebar?.sidebarTab === 'kanban'
     ? sidebar.sidebarTab
     : 'projects'
@@ -65,7 +85,7 @@ function readInitialSceneConfig(): StartupSceneConfig {
   const rightOpen = blueprint ? blueprint.rightOpen : Boolean(sidebar?.reviewOpen && hasWorkspace)
   const leftOpen = blueprint ? blueprint.leftOpen : true
 
-  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, blueprint }
+  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, lightColors, darkColors, blueprint }
 }
 
 export function attachStartupScreen(window: BrowserWindow): StartupScreen {

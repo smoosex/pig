@@ -274,8 +274,12 @@ async function fixture(scenario: Scenario): Promise<void> {
       const css = await Bun.file(new URL('../src/renderer/src/styles.css', import.meta.url)).text()
       const contract = css.match(/@theme inline \{[\s\S]*?\n\}/)![0]
       const compiler = await compile(`${contract}\n@tailwind utilities;`)
+      const { BUILT_IN_PALETTES } = await import('../src/shared/themes')
       const styles = document.createElement('style')
-      styles.textContent = (await Promise.all(['pig', 'everforest'].map((palette) => Bun.file(new URL(`../src/renderer/src/themes/theme-${palette}.css`, import.meta.url)).text()))).join('\n')
+      styles.textContent = (await Promise.all([
+        Bun.file(new URL('../src/renderer/src/themes/glass.css', import.meta.url)).text(),
+        ...BUILT_IN_PALETTES.map((palette) => Bun.file(new URL(`../src/renderer/src/themes/theme-${palette}.css`, import.meta.url)).text())
+      ])).join('\n')
         + compiler.build([
           'text-muted-foreground!', 'hover:bg-accent!', 'hover:border-border!', 'fixed', 'z-40',
           'text-glass-prompt-foreground!', 'opacity-70', 'bg-[image:var(--glass-popover-sheen)]!',
@@ -299,7 +303,7 @@ async function fixture(scenario: Scenario): Promise<void> {
         const values = [luminance(blended), luminance(background)].sort((a, b) => b - a)
         return (values[0] + 0.05) / (values[1] + 0.05)
       }
-      for (const surfaceStyle of ['solid', 'glass'] as const) for (const palette of ['pig', 'everforest'] as const) {
+      for (const surfaceStyle of ['solid', 'glass'] as const) for (const palette of BUILT_IN_PALETTES) {
         for (const appearance of ['light', 'dark'] as const) {
           await act(async () => {
             useSettingsStore.setState({ appearance, surfaceStyle })

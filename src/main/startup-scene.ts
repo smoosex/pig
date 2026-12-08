@@ -8,12 +8,20 @@
  */
 import type { StartupBlueprint, StartupBlueprintItem } from '../shared/startup-blueprint'
 
+export interface StartupThemeColors {
+  background: string
+  card: string
+  primaryRgb: string
+}
+
 export interface StartupSceneConfig {
   surfaceStyle?: 'glass' | 'solid'
   leftOpen?: boolean
   rightOpen?: boolean
-  lightTheme?: 'pig' | 'everforest'
-  darkTheme?: 'pig' | 'everforest'
+  lightTheme?: string
+  darkTheme?: string
+  lightColors?: StartupThemeColors
+  darkColors?: StartupThemeColors
   blueprint?: StartupBlueprint | null
 }
 
@@ -30,8 +38,18 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
   const leftPref = bp ? bp.leftOpen : initialConfig.leftOpen !== false
   const rightPref = bp ? bp.rightOpen : Boolean(initialConfig.rightOpen)
   const refCardW = bp ? bp.refCardW : 836
-  const lightTheme = initialConfig.lightTheme === 'everforest' ? 'everforest' : 'pig'
-  const darkTheme = initialConfig.darkTheme === 'everforest' ? 'everforest' : 'pig'
+  const lightTheme = initialConfig.lightTheme ?? 'pig'
+  const darkTheme = initialConfig.darkTheme ?? 'pig'
+  const lightColors: StartupThemeColors = initialConfig.lightColors ?? (
+    lightTheme === 'everforest'
+      ? { background: '#efebd4', card: '#fdf6e3', primaryRgb: '67, 84, 22' }
+      : { background: '#e5eaf0', card: '#f8f8fa', primaryRgb: '56, 103, 80' }
+  )
+  const darkColors: StartupThemeColors = initialConfig.darkColors ?? (
+    darkTheme === 'everforest'
+      ? { background: '#343f44', card: '#2d353b', primaryRgb: '167, 192, 128' }
+      : { background: '#282f32', card: '#1e1f21', primaryRgb: '131, 192, 146' }
+  )
   let dpr = 1
   let w = 0
   let h = 0
@@ -215,7 +233,7 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
     ctx.clearRect(0, 0, w, h)
     if (beamFade <= 0.002) return
 
-    const palette = dark ? darkTheme : lightTheme
+    const colors = dark ? darkColors : lightColors
     const headerH = 40
     const leftW = leftPref && w >= 648 ? 248 : 0
     const rightW = rightPref && w >= (leftW > 0 ? 896 : 648) ? 248 : 0
@@ -226,27 +244,21 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
     const cardR = 11.2
     const cardPath = roundRect(cardX, cardY, cardW, cardH, cardR)
 
-    const primaryRgb = dark
-      ? (palette === 'everforest' ? '167, 192, 128' : '131, 192, 146')
-      : (palette === 'everforest' ? '67, 84, 22' : '56, 103, 80')
+    const primaryRgb = colors.primaryRgb
 
     // 1. Static window & center-card frame (only while underlying real DOM is hidden).
     // Once exit starts, `[data-app-surface]` and `[data-content-surface]` are live at 100% opacity
     // directly underneath at the exact same coordinates, so dropping the canvas fill avoids doubling.
     if (!exiting) {
       if (!glass) {
-        ctx.fillStyle = dark
-          ? (palette === 'everforest' ? '#343f44' : '#282f32')
-          : (palette === 'everforest' ? '#efebd4' : '#e5eaf0')
+        ctx.fillStyle = colors.background
         ctx.fillRect(0, 0, w, h)
 
         ctx.save()
         ctx.shadowColor = dark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(0, 0, 0, 0.08)'
         ctx.shadowBlur = 10
         ctx.shadowOffsetY = 2
-        ctx.fillStyle = dark
-          ? (palette === 'everforest' ? '#2d353b' : '#1e1f21')
-          : (palette === 'everforest' ? '#fdf6e3' : '#f8f8fa')
+        ctx.fillStyle = colors.card
         ctx.fill(cardPath)
         ctx.restore()
       } else {

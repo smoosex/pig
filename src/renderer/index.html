@@ -7,17 +7,32 @@
     <script>
       (function () {
         var t = JSON.parse(localStorage.getItem('pig.theme') ?? '{}')
+        var builtIns = {
+          pig: 1,
+          everforest: 1,
+          catppuccin: 1,
+          'tokyo-night': 1,
+          gruvbox: 1,
+          nord: 1,
+          'rose-pine': 1,
+          one: 1
+        }
+        var customRe = /^custom:[a-z0-9][a-z0-9-]{0,47}$/
+        var pick = function (v) {
+          return typeof v === 'string' && (builtIns[v] || customRe.test(v)) ? v : 'pig'
+        }
+        var customCss = localStorage.getItem('pig.customThemesCss')
+        if (customCss) {
+          var style = document.createElement('style')
+          style.id = 'pig-custom-themes'
+          style.textContent = customCss
+          document.head.appendChild(style)
+        }
         var a = t.appearance === 'light' || t.appearance === 'dark' ? t.appearance : 'system'
         var dark =
           a === 'dark' || (a === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.classList.toggle('dark', dark)
-        document.documentElement.dataset.palette = dark
-          ? t.darkTheme === 'everforest'
-            ? 'everforest'
-            : 'pig'
-          : t.lightTheme === 'everforest'
-            ? 'everforest'
-            : 'pig'
+        document.documentElement.dataset.palette = dark ? pick(t.darkTheme) : pick(t.lightTheme)
         document.documentElement.dataset.surfaceStyle = window.api.supportsGlass && t.surfaceStyle !== 'solid' ? 'glass' : 'solid'
         document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
         // Mirrors lib/locale.ts: the last resolved locale, so a switch survives the next launch.

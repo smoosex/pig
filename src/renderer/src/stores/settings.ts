@@ -3,6 +3,8 @@ import { resolveLocale, type Locale, type LocaleSetting } from '../../../shared/
 import {
   api,
   type AppSettings,
+  type CustomPaletteId,
+  type CustomThemeRecord,
   type SendShortcut,
   type SessionModelInfo,
   type SettingsProvider,
@@ -13,7 +15,7 @@ import {
 import { applyShortcutPatch, type ShortcutPatch } from '../../../shared/shortcuts'
 import { applyDocumentLocale, storedLocale } from '../lib/locale'
 import { IS_MAC } from '../lib/platform'
-import { applyDocumentTheme, storedThemePrefs } from '../lib/theme'
+import { applyCustomThemesCss, applyDocumentTheme, storedThemePrefs } from '../lib/theme'
 import { waitForSurfacePaint } from '../lib/surface-transition'
 import type { SettingsChanged, SettingsSurfaceRequest } from '../../../shared/settings'
 import { failureMessage } from '../lib/ipc-error'
@@ -31,6 +33,8 @@ interface SettingsStore extends AppSettings {
   setApprovalNotifications: (enabled: boolean) => Promise<void>
   setLocale: (locale: LocaleSetting) => Promise<void>
   setTheme: (patch: Partial<ThemePrefs>) => Promise<void>
+  importCustomTheme: (json: string, options?: { replace?: boolean }) => Promise<{ theme: CustomThemeRecord; replaced: boolean }>
+  deleteCustomTheme: (id: CustomPaletteId) => Promise<void>
   setDefaultModel: (provider: string, id: string) => Promise<void>
   setDefaultThinking: (level: ThinkingLevel) => Promise<void>
   setProviders: (providers: SettingsProvider[]) => void
@@ -48,6 +52,8 @@ const empty: AppSettings = {
   defaultModel: null,
   defaultThinkingLevel: null,
   thinkingLevels: [],
+  customThemes: [],
+  customThemesError: null,
   providers: []
 }
 
@@ -78,6 +84,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
   // Main asks every window to paint solid before it removes the native material.
   const solidHolds = new Set<string>()
   let revision = 0
+  let customThemesSynced = false
+  let lastAppliedCustomThemes: CustomThemeRecord[] | null = null
   let writes = Promise.resolve()
   let loading: Promise<void> | null = null
   const pending: Partial<AppSettings>[] = []
@@ -90,6 +98,10 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     const locale = resolveLocale(merged.localeSetting, merged.systemLocale)
     const next = { ...merged, locale }
     const current = get()
+    if (customThemesSynced && next.customThemes !== lastAppliedCustomThemes) {
+      lastAppliedCustomThemes = next.customThemes
+      applyCustomThemesCss(next.customThemes)
+    }
     if (
       !current.loaded ||
       current.appearance !== next.appearance ||
@@ -116,6 +128,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
         if (settingsRevision < (fieldRevisions[key] ?? -1)) continue
         fieldRevisions[key] = settingsRevision
       }
+      if (key === 'customThemes') customThemesSynced = true
       next[key] = value
     }
     confirmed = next
@@ -265,6 +278,42 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
           settingsRevision: next.settingsRevision
         }
       })
+    },
+
+    importCustomTheme: (json, options) => {
+      revision += 1
+      let result!: { theme: CustomThemeRecord; replaced: boolean }
+      const run = writes.then(async () => {
+        const next = await api.importCustomTheme(json, options)
+        confirm({
+          customThemes: next.customThemes,
+          customThemesError: null,
+          lightTheme: next.lightTheme,
+          darkTheme: next.darkTheme,
+          settingsRevision: next.settingsRevision
+        })
+        publish()
+        result = { theme: next.theme, replaced: next.replaced }
+      })
+      writes = run.catch(() => undefined)
+      return run.then(() => result)
+    },
+
+    deleteCustomTheme: (id) => {
+      revision += 1
+      const run = writes.then(async () => {
+        const next = await api.deleteCustomTheme(id)
+        confirm({
+          customThemes: next.customThemes,
+          customThemesError: null,
+          lightTheme: next.lightTheme,
+          darkTheme: next.darkTheme,
+          settingsRevision: next.settingsRevision
+        })
+        publish()
+      })
+      writes = run.catch(() => undefined)
+      return run
     },
 
     setDefaultModel: (provider, id) =>

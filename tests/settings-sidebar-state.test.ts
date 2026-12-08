@@ -43,6 +43,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings & { settingsRev
     defaultModel: null,
     defaultThinkingLevel: null,
     thinkingLevels: [],
+    customThemes: [],
     providers: [],
     ...patch
   }

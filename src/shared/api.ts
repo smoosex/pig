@@ -17,10 +17,12 @@ import type { BotApi } from './bot'
 import type { KanbanApi } from './kanban'
 import type { ProjectSpacesApi } from './project-spaces'
 import type { CustomModelsApi } from './custom-models'
+import type { CustomPaletteId, CustomThemeRecord, PaletteId } from './themes'
 export type * from './bot'
 export type * from './kanban'
 export type * from './project-spaces'
 export type * from './custom-models'
+export type * from './themes'
 export type * from './session-capabilities'
 export type * from './tool-settings'
 export type * from './skills'
@@ -704,7 +706,6 @@ export interface SessionTreeRow {
 export type SendShortcut = 'enter' | 'shift-enter'
 export type Appearance = 'system' | 'light' | 'dark'
 export type SurfaceStyle = 'glass' | 'solid'
-export type PaletteId = 'pig' | 'everforest'
 
 export type ProviderAuthType = 'oauth' | 'api_key'
 
@@ -769,6 +770,10 @@ export interface AppSettings extends ThemePrefs {
   thinkingLevels: ThinkingLevel[]
   /** Pi's shared settings could not be read; Pig's own preferences still load. Null once they read or save again. */
   defaultSettingsError?: string | null
+  /** User-imported custom themes from `$PIG_DIR/themes.json`. */
+  customThemes: CustomThemeRecord[]
+  /** Set when `$PIG_DIR/themes.json` is malformed or unreadable; cleared on next clean read or save. */
+  customThemesError?: string | null
   providers: SettingsProvider[]
 }
 
@@ -1218,6 +1223,15 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
     locale: LocaleSetting
   ) => Promise<SettingsReply<{ localeSetting: LocaleSetting; systemLocale: Locale }>>
   setTheme: (patch: Partial<ThemePrefs>) => Promise<SettingsReply<ThemePrefs>>
+  importCustomTheme: (
+    json: string,
+    options?: { replace?: boolean }
+  ) => Promise<SettingsReply<{ theme: CustomThemeRecord; customThemes: CustomThemeRecord[]; replaced: boolean; lightTheme: PaletteId; darkTheme: PaletteId }>>
+  deleteCustomTheme: (
+    id: CustomPaletteId
+  ) => Promise<SettingsReply<{ customThemes: CustomThemeRecord[]; lightTheme: PaletteId; darkTheme: PaletteId }>>
+  pickThemeFile: () => Promise<{ name: string; content: string } | null>
+  exportThemeFile: (defaultFileName: string, json: string) => Promise<{ path: string } | null>
   setDefaultModelSetting: (provider: string, id: string) => Promise<SettingsReply<DefaultSessionSettings>>
   setDefaultThinkingSetting: (level: ThinkingLevel) => Promise<SettingsReply<DefaultSessionSettings>>
   listProviders: () => Promise<SettingsProvider[]>

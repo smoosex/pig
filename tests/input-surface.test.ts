@@ -67,6 +67,7 @@ else {
     assert.equal(result.exitCode, 0, result.stdout + result.stderr)
   })
   test('input text and placeholders stay readable on both palettes and materials', async () => {
+    const { BUILT_IN_PALETTES } = await import('../src/shared/themes')
     const rgb = (hex: string) => [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16))
     const mix = (background: number[], foreground: number[], alpha: number) => background.map((channel, index) => channel * (1 - alpha) + foreground[index]! * alpha)
     const luminance = (color: number[]) => color.map(channel => channel / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0)
@@ -74,17 +75,21 @@ else {
       const a = luminance(background), b = luminance(foreground)
       assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5)
     }
-    for (const palette of ['pig', 'everforest']) {
+    const glassCss = await Bun.file(new URL('../src/renderer/src/themes/glass.css', import.meta.url)).text()
+    for (const block of glassCss.matchAll(/html[^{}]*\{([^{}]+)\}/g)) {
+      const colors = new Map([...block[1]!.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(match => [match[1]!, match[2]!]))
+      const neutral = rgb(colors.get('glass-prompt-foreground')!)
+      const glass = mix(rgb(colors.get('glass-prompt-background')!), neutral, 0.06)
+      readable(glass, neutral)
+      readable(glass, mix(glass, neutral, 0.75))
+    }
+    for (const palette of BUILT_IN_PALETTES) {
       const css = await Bun.file(new URL(`../src/renderer/src/themes/theme-${palette}.css`, import.meta.url)).text()
       for (const block of css.matchAll(/html[^{}]+\{([^{}]+)\}/g)) {
         const colors = new Map([...block[1]!.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(match => [match[1]!, match[2]!]))
         for (const parent of ['background', 'card', 'popover', 'sidebar', 'chat-background']) {
           readable(mix(rgb(colors.get(parent)!), rgb(colors.get('input')!), 0.3), rgb(colors.get('foreground')!))
         }
-        const neutral = rgb(colors.get('glass-prompt-foreground')!)
-        const glass = mix(rgb(colors.get('glass-prompt-background')!), neutral, 0.06)
-        readable(glass, neutral)
-        readable(glass, mix(glass, neutral, 0.75))
       }
     }
   })

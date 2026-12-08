@@ -28,8 +28,10 @@
 
 ## 主题契约
 
-- 色板放在 `themes/theme-<name>.css`：light 用 `html[data-palette='<name>']`，dark 用 `html.dark[data-palette='<name>']`，每个 selector 定义相同的完整语义契约。
-- `styles.css` 只注册 Tailwind token，不把某套基础色板硬映射成角色；字面颜色只放色板 selector，不进业务组件或通用 .dark 覆盖。
+- 中性 Glass 材质 token 集中定义在 `themes/glass.css`（`html` 浅色、`html.dark` 暗色），所有内置与自定义主题共享，不在各色板中重复声明 `--glass-*`；主色光晕通过 `var(--primary)` 动态跟随当前色板。
+- 内置色板共 8 套（`pig`、`everforest`、`catppuccin`、`tokyo-night`、`gruvbox`、`nord`、`rose-pine`、`one`），放在 `themes/theme-<name>.css`：light 用 `html[data-palette='<name>']`，dark 用 `html.dark[data-palette='<name>']`，每个 selector 定义相同的完整 78 项颜色 token + 2 项派生 `color-mix` 契约。
+- 自定义主题使用 Pig JSON 规范（`schemaVersion: 1`，定义在 `src/shared/themes.ts`，持久化于 `$PIG_DIR/themes.json`），支持仅浅色、仅暗色或双模式；导入时严格校验 `#rrggbb` 与白名单 token 并编译为 `<style id="pig-custom-themes">` 注入（同步镜像至 `localStorage` 避免冷启动闪烁），禁止任意 CSS 注入或覆盖 `--glass-*`。
+- `styles.css` 只注册 Tailwind token，不把某套基础色板硬映射成角色；字面颜色只放色板 selector（或主题预览色卡的数据映射），不进业务组件或通用 .dark 覆盖。
 - 使用 shadcn 的 background／foreground、card、popover、primary、secondary、muted、accent、destructive 及对应前景色，另有 border／input／ring／sidebar-*。基础色名不是组件 API。
 - chat-background、composer-background、composer-input-background、user-message-background／user-message-foreground 独立可配，不把消息绑定到主按钮颜色；input 用于控件边框／半透明填充，不能直接充当聊天编辑器的背景角色。
 - 页面、侧栏、卡片、聊天没有固定明度顺序，各色板自行建立可读层次。菜单 hover／键盘选择用 accent，不用与 popover 同底的 muted。

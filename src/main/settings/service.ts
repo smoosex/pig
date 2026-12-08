@@ -4,7 +4,8 @@
  * Native material handoff is injected so persistence and concurrency can be tested without Electron.
  */
 import { createHash } from 'node:crypto'
-import type { AppSettings, LocaleSetting, PaletteId, SurfaceStyle, ThemePrefs } from '../../shared/api'
+import type { AppSettings, CustomPaletteId, CustomThemeRecord, LocaleSetting, PaletteId, SurfaceStyle, ThemePrefs } from '../../shared/api'
+import { BUILT_IN_PALETTES, resolvePaletteForMode } from '../../shared/themes'
 import { LOCALES, resolveLocale } from '../../shared/i18n'
 import {
   SETTINGS_GROUPS,
@@ -23,6 +24,7 @@ import {
 import { listPlugins, pluginScopes, updatePluginScopes } from '../pi/plugins'
 import { configuredServers, mcpEnabled, updateMcpEnabled } from '../mcp/settings'
 import { getPersonaControls, updatePersonaControls, type PersonaControls } from '../features/persona/service'
+import { loadCustomThemes, removeStoredTheme, saveImportedTheme } from '../themes/store'
 
 export interface SurfaceHandoff { finish(style: SurfaceStyle): void }
 export interface SettingsServiceDeps {
@@ -43,8 +45,8 @@ type PigGroup = 'theme' | 'general' | 'notifications' | 'shortcuts'
 type ToolGroup = 'plugins' | 'mcp'
 // The Agent changing this would unload the very tools it is using; the settings page still can.
 const SELF_PLUGIN = 'pig-settings'
-// Records keyed by the union fail to typecheck when a palette or locale is added without listing it here.
-const PALETTES = Object.keys({ pig: true, everforest: true } satisfies Record<PaletteId, true>)
+// Built-in palette list comes from the shared registry; custom themes are merged dynamically per mode.
+const PALETTES: string[] = [...BUILT_IN_PALETTES]
 const LOCALE_SETTINGS = Object.keys({ system: true, ...Object.fromEntries(LOCALES.map((locale) => [locale, true])) } as Record<LocaleSetting, true>)
 const applications: Record<SettingsGroup, SettingsApplication> = {
   theme: 'applied', general: 'applied', notifications: 'future-notifications', shortcuts: 'applied', defaults: 'new-sessions',
@@ -206,6 +208,14 @@ export class SettingsService {
         groups: structuredClone(fields.filter((entry) => options.group === undefined || entry.id === options.group))
       }
       if (!supportsGlass) catalog.groups.find((group) => group.id === 'theme')?.fields.find((field) => field.key === 'surfaceStyle')?.values?.splice(0, 1)
+      const themeGroup = catalog.groups.find((group) => group.id === 'theme')
+      if (themeGroup) {
+        const { themes: customThemes } = await loadCustomThemes(false)
+        const lightField = themeGroup.fields.find((field) => field.key === 'lightTheme')
+        const darkField = themeGroup.fields.find((field) => field.key === 'darkTheme')
+        if (lightField) lightField.values = [...BUILT_IN_PALETTES, ...customThemes.filter((item) => item.light).map((item) => item.id)]
+        if (darkField) darkField.values = [...BUILT_IN_PALETTES, ...customThemes.filter((item) => item.dark).map((item) => item.id)]
+      }
       if (options.group === 'defaults') {
         await startModelRuntime()
         const query = options.query?.trim().toLowerCase() ?? ''
@@ -235,8 +245,9 @@ export class SettingsService {
 
   getUi(): Promise<SettingsReply<Omit<AppSettings, 'providers'>>> {
     return this.serial(async () => {
-      const [pig, defaults] = await Promise.all([
+      const [pig, custom, defaults] = await Promise.all([
         loadPigSettings(),
+        loadCustomThemes(false),
         // Read-only boundary: a broken Pi settings.json is shared with the CLI and must not hide Pig's own
         // preferences. The error is shown beside the default model; writes still fail strictly.
         readDefaultSettings().then(
@@ -244,12 +255,18 @@ export class SettingsService {
           (error: unknown) => ({ model: null, thinkingLevel: null, thinkingLevels: [], error: errorText(error) })
         )
       ])
+      const resolvedTheme: ThemePrefs = {
+        ...theme(pig),
+        lightTheme: resolvePaletteForMode(pig.lightTheme, 'light', custom.themes),
+        darkTheme: resolvePaletteForMode(pig.darkTheme, 'dark', custom.themes)
+      }
       return {
-        ...theme(pig), sendShortcut: pig.sendShortcut, shortcuts: pig.shortcuts,
+        ...resolvedTheme, sendShortcut: pig.sendShortcut, shortcuts: pig.shortcuts,
         completionNotifications: pig.completionNotifications, approvalNotifications: pig.approvalNotifications,
         localeSetting: pig.locale, systemLocale: systemLocale(), defaultModel: defaults.model,
         defaultThinkingLevel: defaults.thinkingLevel, thinkingLevels: defaults.thinkingLevels,
-        defaultSettingsError: defaults.error, settingsRevision: this.uiRevision
+        defaultSettingsError: defaults.error, customThemes: custom.themes, customThemesError: custom.error,
+        settingsRevision: this.uiRevision
       }
     })
   }
@@ -263,12 +280,21 @@ export class SettingsService {
     }
   }
 
-  private validatePatch(group: SettingsGroup, patch: unknown, agent: boolean): ObjectValue {
+  private validatePatch(
+    group: SettingsGroup, patch: unknown, agent: boolean, customThemes: readonly CustomThemeRecord[] = []
+  ): ObjectValue {
     const allowed = fields.find((entry) => entry.id === group)!.fields.map((field) => field.key)
     const value = object(patch, allowed)
     for (const [key, input] of Object.entries(value)) {
       const field = fields.find((entry) => entry.id === group)!.fields.find((entry) => entry.key === key)!
-      if (field.type === 'enum') member(input, field.values!, key)
+      if (field.type === 'enum') {
+        const options = group === 'theme' && key === 'lightTheme'
+          ? [...BUILT_IN_PALETTES, ...customThemes.filter((item) => item.light).map((item) => item.id)]
+          : group === 'theme' && key === 'darkTheme'
+            ? [...BUILT_IN_PALETTES, ...customThemes.filter((item) => item.dark).map((item) => item.id)]
+            : field.values!
+        member(input, options, key)
+      }
       if (field.type === 'boolean' && typeof input !== 'boolean') throw new Error(`Expected a boolean ${key}`)
       if (field.type === 'model') {
         const model = object(input, ['provider', 'id'])
@@ -305,7 +331,8 @@ export class SettingsService {
   ): Promise<{ result: SettingsMutationResult; event: SettingsChanged }> {
     authorize()
     signal?.throwIfAborted()
-    const value = this.validatePatch(group, patch, agent)
+    const customThemes = group === 'theme' ? (await loadCustomThemes(false)).themes : []
+    const value = this.validatePatch(group, patch, agent, customThemes)
     const before = await this.snapshot(group)
     if (expectedRevision !== undefined && expectedRevision !== before.revision) throw new Error('Settings revision conflict; read the group again before saving')
     authorize()
@@ -414,6 +441,65 @@ export class SettingsService {
       const { result, event } = await this.mutate(group, patch)
       if (!result.ok) throw new Error(result.error)
       return { ...event.values, settingsRevision: event.revision }
+    })
+  }
+
+  importCustomTheme(
+    json: string,
+    options?: { replace?: boolean }
+  ): Promise<SettingsReply<{ theme: CustomThemeRecord; customThemes: CustomThemeRecord[]; replaced: boolean; lightTheme: PaletteId; darkTheme: PaletteId }>> {
+    return this.serial(async () => {
+      const saved = await saveImportedTheme(json, options)
+      const current = await loadPigSettings(false)
+      // Replacing a theme could remove a previously provided light/dark variant; reset any orphaned slot.
+      const fallback: Partial<ThemePrefs> = {}
+      if (current.lightTheme === saved.theme.id && !saved.theme.light) fallback.lightTheme = 'pig'
+      if (current.darkTheme === saved.theme.id && !saved.theme.dark) fallback.darkTheme = 'pig'
+      let nextTheme = theme(current)
+      if (fallback.lightTheme || fallback.darkTheme) {
+        nextTheme = theme(await updatePigSettings(() => fallback))
+      }
+      const event = this.publish({
+        customThemes: saved.customThemes,
+        customThemesError: null,
+        lightTheme: nextTheme.lightTheme,
+        darkTheme: nextTheme.darkTheme
+      })
+      return {
+        ...saved,
+        lightTheme: nextTheme.lightTheme,
+        darkTheme: nextTheme.darkTheme,
+        settingsRevision: event.revision
+      }
+    })
+  }
+
+  deleteCustomTheme(
+    id: CustomPaletteId
+  ): Promise<SettingsReply<{ customThemes: CustomThemeRecord[]; lightTheme: PaletteId; darkTheme: PaletteId }>> {
+    return this.serial(async () => {
+      const customThemes = await removeStoredTheme(id)
+      const current = await loadPigSettings(true)
+      const fallback: Partial<ThemePrefs> = {}
+      if (current.lightTheme === id) fallback.lightTheme = 'pig'
+      if (current.darkTheme === id) fallback.darkTheme = 'pig'
+      let nextTheme = theme(current)
+      if (fallback.lightTheme || fallback.darkTheme) {
+        nextTheme = theme(await updatePigSettings(() => fallback))
+        this.deps.applyTheme(nextTheme)
+      }
+      const event = this.publish({
+        customThemes,
+        customThemesError: null,
+        lightTheme: nextTheme.lightTheme,
+        darkTheme: nextTheme.darkTheme
+      })
+      return {
+        customThemes,
+        lightTheme: nextTheme.lightTheme,
+        darkTheme: nextTheme.darkTheme,
+        settingsRevision: event.revision
+      }
     })
   }
 }

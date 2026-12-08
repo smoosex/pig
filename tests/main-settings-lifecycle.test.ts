@@ -495,6 +495,7 @@ async function fixture(name: string): Promise<void> {
     mock.module('electron', () => ({
       app: { isPackaged: false, getAppPath: () => process.cwd() },
       BrowserWindow: { getAllWindows: () => [window] },
+      dialog: {},
       nativeTheme,
       ipcMain: { handle: (channel: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(channel, handler) }
     }))
@@ -623,6 +624,7 @@ async function fixture(name: string): Promise<void> {
     mock.module('electron', () => ({
       app: { isPackaged: false, getAppPath: () => process.cwd() },
       BrowserWindow: { getAllWindows: () => [window], fromWebContents: () => window },
+      dialog: {},
       nativeTheme: { themeSource: 'system' },
       ipcMain: { handle: (channel: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(channel, handler) }
     }))

@@ -1,0 +1,121 @@
+/**
+ * Palette-independent neutral Glass material tokens (shared by every built-in and custom theme).
+ * Light lives on `html`, dark on `html.dark`; primary-derived glow/shadow tokens resolve `var(--primary)`
+ * against the active palette on `<html>`.
+ */
+html {
+  --glass-background: color-mix(in srgb, #f8f8f8 50%, transparent);
+  --glass-pane-background: transparent;
+  --glass-pane-sheen: var(--glass-popover-sheen);
+  --glass-pane-shadow: var(--glass-card-shadow), var(--glass-card-edge-shadow);
+  --glass-content-background: var(--glass-background);
+  --glass-content-sheen: none;
+  --glass-content-border: var(--glass-border);
+  --glass-content-shadow: 0 8px 28px -8px var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  --glass-window-background: #eaeaea;
+  --glass-tab-bar-background: color-mix(in srgb, #292929 12%, transparent);
+  --glass-tab-active-background: rgb(255 255 255 / 0.65);
+  --glass-tab-active-sheen: none;
+  --glass-tab-active-border: rgb(255 255 255 / 0.65);
+  --glass-tab-active-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --glass-composer-background: #ebebeb;
+  --glass-card-border: rgb(0 0 0 / 0.08);
+  --glass-card-shadow: 0 2px 8px rgb(0 0 0 / 0.035), 0 12px 28px -16px rgb(0 0 0 / 0.14);
+  --glass-inline-code-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.6), inset 0 -1px 0 rgb(0 0 0 / 0.06), 0 1px 1px rgb(0 0 0 / 0.04);
+  --glass-card-edge-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), inset 1px 0 0 rgb(255 255 255 / 0.32), inset -1px 0 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.06);
+  --glass-code-gutter-background: rgb(245 245 245 / 0.85);
+  --glass-button-background: rgb(255 255 255 / 0.72);
+  --glass-button-hover-background: rgb(255 255 255 / 0.9);
+  --glass-button-border: rgb(0 0 0 / 0.1);
+  --glass-badge-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 60%, rgb(0 0 0 / 0.04));
+  --glass-badge-shadow: 0 1px 1.5px rgb(0 0 0 / 0.1), 0 0 0 0.5px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.6), inset 0 -1px 0 rgb(0 0 0 / 0.06);
+  --glass-switch-thumb: #ffffff;
+  --glass-switch-thumb-sheen: linear-gradient(180deg, rgb(255 255 255 / 1), rgb(0 0 0 / 0.06));
+  --glass-switch-thumb-shadow: 0 1px 3px rgb(0 0 0 / 0.25), 0 2px 6px -1px rgb(0 0 0 / 0.14), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+  --glass-switch-track-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.32), rgb(255 255 255 / 0) 55%, rgb(0 0 0 / 0.06));
+  --glass-switch-track-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 2px 5px -2px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.5), inset 0 -1px 0 rgb(0 0 0 / 0.1);
+  --glass-orb-background: rgb(255 255 255 / 0.45);
+  --glass-orb-sheen: radial-gradient(ellipse 38% 20% at 36% 22%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)), radial-gradient(ellipse 42% 22% at 64% 84%, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0)), radial-gradient(circle at 35% 28%, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0.1) 35%, rgb(0 0 0 / 0.04) 65%, rgb(0 0 0 / 0.2));
+  --glass-orb-shadow: 0 3px 8px -2px rgb(0 0 0 / 0.35), 0 1px 2px rgb(0 0 0 / 0.18), inset 0 0 0 1px rgb(255 255 255 / 0.6);
+  --bot-orb-ring: color-mix(in srgb, var(--primary) 38%, transparent);
+  --bot-orb-glow: color-mix(in srgb, var(--primary) 26%, transparent);
+  --glass-primary-button-shadow: 0 4px 6px -1px color-mix(in srgb, var(--primary) 40%, transparent), 0 2px 4px -2px color-mix(in srgb, var(--primary) 40%, transparent), inset 0 1px 0 color-mix(in srgb, var(--primary) 75%, white);
+  --glass-button-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.6), rgb(0 0 0 / 0.03));
+  --glass-button-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 10px -2px rgb(0 0 0 / 0.1), 0 10px 20px -10px rgb(0 0 0 / 0.18), inset 0 1px 0 rgb(255 255 255 / 1), inset 0 -1px 0 rgb(0 0 0 / 0.08);
+  --glass-button-hover-shadow: 0 1px 2px rgb(0 0 0 / 0.1), 0 6px 14px -2px rgb(0 0 0 / 0.13), 0 14px 26px -10px rgb(0 0 0 / 0.22), inset 0 1px 0 rgb(255 255 255 / 1), inset 0 -1px 0 rgb(0 0 0 / 0.08);
+  --glass-prompt-background: #e5e5e5;
+  --glass-prompt-foreground: #292929;
+  --glass-border: color-mix(in srgb, #292929 14%, transparent);
+  --glass-highlight: rgb(255 255 255 / 0.65);
+  --glass-popover-background: rgb(236 236 236 / 0.97);
+  --glass-popover-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.25), rgb(255 255 255 / 0.05) 30%, rgb(255 255 255 / 0));
+  --glass-popover-shadow: 0 20px 44px -12px rgb(0 0 0 / 0.3), 0 4px 12px rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.95), inset 1px 0 0 rgb(255 255 255 / 0.4), inset -1px 0 0 rgb(255 255 255 / 0.25), inset 0 -1px 0 rgb(0 0 0 / 0.08);
+  --glass-overlay-background: rgb(255 255 255 / 0.62);
+  --glass-overlay-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.5) 0%, rgb(255 255 255 / 0.16) 18%, rgb(255 255 255 / 0.04) 55%, rgb(255 255 255 / 0.14) 100%);
+  --glass-overlay-border: rgb(0 0 0 / 0.09);
+  --glass-overlay-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.95), inset 1px 0 0 rgb(255 255 255 / 0.55), inset -1px 0 0 rgb(255 255 255 / 0.4), inset 0 -1px 0 rgb(0 0 0 / 0.06);
+  --glass-shadow: rgb(0 0 0 / 0.18);
+}
+
+html.dark {
+  --glass-background: color-mix(in srgb, #202020 50%, transparent);
+  --glass-pane-background: rgb(255 255 255 / 0.008);
+  --glass-pane-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.07) 0%, rgb(255 255 255 / 0.025) 3%, rgb(255 255 255 / 0.008) 20%, transparent 55%);
+  --glass-pane-shadow: 0 2px 8px rgb(0 0 0 / 0.16), 0 12px 28px -16px rgb(0 0 0 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.07), inset -1px 0 0 rgb(255 255 255 / 0.04), inset 0 -1px 0 rgb(255 255 255 / 0.08), inset 0 -2px 0 rgb(0 0 0 / 0.18);
+  --glass-content-background: rgb(255 255 255 / 0.018);
+  --glass-content-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.045) 0%, rgb(255 255 255 / 0.012) 14%, transparent 45%);
+  --glass-content-border: rgb(236 236 236 / 0.08);
+  --glass-content-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.38), 0 2px 6px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 -1px 0 rgb(255 255 255 / 0.09), inset 0 -2px 0 rgb(0 0 0 / 0.12);
+  --glass-window-background: #2f2f2f;
+  --glass-tab-bar-background: color-mix(in srgb, #ececec 12%, transparent);
+  --glass-tab-active-background: rgb(255 255 255 / 0.035);
+  --glass-tab-active-sheen: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.07),
+    rgb(255 255 255 / 0) 42%,
+    rgb(255 255 255 / 0.025)
+  );
+  --glass-tab-active-border: rgb(255 255 255 / 0.18);
+  --glass-tab-active-shadow:
+    0 1px 3px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06),
+    inset 0 1px 5px rgb(255 255 255 / 0.04);
+  --glass-composer-background: #272727;
+  --glass-card-border: rgb(255 255 255 / 0.12);
+  --glass-card-shadow: 0 2px 8px rgb(0 0 0 / 0.16), 0 12px 28px -16px rgb(0 0 0 / 0.36);
+  --glass-inline-code-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.25), 0 1px 1px rgb(0 0 0 / 0.2);
+  --glass-card-edge-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.07), inset -1px 0 0 rgb(255 255 255 / 0.04), inset 0 -1px 0 rgb(0 0 0 / 0.24);
+  --glass-code-gutter-background: rgb(57 57 59 / 0.88);
+  --glass-button-background: rgb(64 64 68 / 0.72);
+  --glass-button-hover-background: rgb(82 82 86 / 0.8);
+  --glass-button-border: rgb(255 255 255 / 0.16);
+  --glass-badge-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0) 60%, rgb(0 0 0 / 0.1));
+  --glass-badge-shadow: 0 1px 1.5px rgb(0 0 0 / 0.35), 0 0 0 0.5px rgb(0 0 0 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.25);
+  --glass-switch-thumb: #e8e8e8;
+  --glass-switch-thumb-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.25), rgb(0 0 0 / 0.1));
+  --glass-switch-thumb-shadow: 0 1px 3px rgb(0 0 0 / 0.55), 0 2px 6px -1px rgb(0 0 0 / 0.35), 0 0 0 0.5px rgb(0 0 0 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.5);
+  --glass-switch-track-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0) 55%, rgb(0 0 0 / 0.12));
+  --glass-switch-track-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 5px -2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.3);
+  --glass-orb-background: rgb(255 255 255 / 0.08);
+  --glass-orb-sheen: radial-gradient(ellipse 38% 20% at 36% 22%, rgb(255 255 255 / 0.8), rgb(255 255 255 / 0)), radial-gradient(ellipse 42% 22% at 64% 84%, rgb(255 255 255 / 0.35), rgb(255 255 255 / 0)), radial-gradient(circle at 35% 28%, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.06) 35%, rgb(0 0 0 / 0.12) 65%, rgb(0 0 0 / 0.48));
+  --glass-orb-shadow: 0 4px 10px -2px rgb(0 0 0 / 0.75), 0 0 8px rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.35);
+  --bot-orb-ring: color-mix(in srgb, var(--primary) 48%, transparent);
+  --bot-orb-glow: color-mix(in srgb, var(--primary) 34%, transparent);
+  --glass-primary-button-shadow: 0 2px 3px rgb(0 0 0 / 0.38), 0 6px 12px -4px rgb(0 0 0 / 0.55), 0 1px 0 color-mix(in srgb, var(--primary) 55%, black), inset 0 1px 0 color-mix(in srgb, var(--primary) 55%, white), inset 0 3px 5px -3px rgb(255 255 255 / 0.35), inset 0 -2px 2px color-mix(in srgb, var(--primary) 75%, black);
+  --glass-button-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(0 0 0 / 0.06));
+  --glass-button-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 10px -2px rgb(0 0 0 / 0.3), 0 10px 20px -10px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 -1px 0 rgb(0 0 0 / 0.3);
+  --glass-button-hover-shadow: 0 1px 2px rgb(0 0 0 / 0.32), 0 6px 14px -2px rgb(0 0 0 / 0.34), 0 14px 26px -10px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -1px 0 rgb(0 0 0 / 0.3);
+  --glass-prompt-background: #2b2b2b;
+  --glass-prompt-foreground: #ececec;
+  --glass-border: color-mix(in srgb, #ececec 14%, transparent);
+  --glass-highlight: rgb(255 255 255 / 0.1);
+  --glass-popover-background: rgb(40 40 42 / 0.97);
+  --glass-popover-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02) 30%, rgb(255 255 255 / 0));
+  --glass-popover-shadow: 0 20px 44px -12px rgb(0 0 0 / 0.65), 0 4px 12px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.08), inset -1px 0 0 rgb(255 255 255 / 0.05), inset 0 -1px 0 rgb(0 0 0 / 0.3);
+  --glass-overlay-background: rgb(26 26 30 / 0.58);
+  --glass-overlay-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.07) 0%, rgb(255 255 255 / 0.022) 14%, rgb(255 255 255 / 0.006) 45%, rgb(255 255 255 / 0.02) 100%);
+  --glass-overlay-border: rgb(255 255 255 / 0.14);
+  --glass-overlay-shadow: 0 20px 44px -10px rgb(0 0 0 / 0.58), 0 4px 14px rgb(0 0 0 / 0.26), inset 0 1px 0 rgb(255 255 255 / 0.24), inset 1px 0 0 rgb(255 255 255 / 0.1), inset -1px 0 0 rgb(255 255 255 / 0.08), inset 0 -1px 0 rgb(255 255 255 / 0.08), inset 0 -2px 0 rgb(0 0 0 / 0.24);
+  --glass-shadow: rgb(0 0 0 / 0.4);
+}
