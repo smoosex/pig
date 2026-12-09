@@ -132,7 +132,7 @@ function GenUiCardBody({ card, surface, sessionId, animateIn, className }: GenUi
 
   return (
     <div data-gen-ui-card={card.id} data-gen-ui-tone={tone} className={cn(cardSurface, border, animateIn && 'gen-ui-reveal', 'flex flex-col gap-2.5', className)}>
-      <div className={cn('flex gap-2', spec.html || spec.fields?.length || footerActions.length ? 'items-start' : 'items-center')}>
+      <div className="flex items-start gap-2">
         <ToneIcon className={cn('mt-0.5 size-4 shrink-0', color)} aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -142,7 +142,7 @@ function GenUiCardBody({ card, surface, sessionId, animateIn, className }: GenUi
           {spec.description ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{spec.description}</p> : null}
         </div>
         {headerAction || spec.html ? (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className={cn('flex shrink-0 items-center gap-1', !spec.html && !spec.fields?.length && !footerActions.length && 'self-center')}>
             {headerAction ? <GenUiActionButton action={headerAction} surface={surface} sessionId={sessionId} size="xs" /> : null}
             {spec.html ? <Button type="button" variant="ghost" size="icon-xs" aria-label={t('genUi.expandWidget')} title={t('genUi.expandWidget')} onClick={() => setExpanded(true)}><Maximize2 /></Button> : null}
           </div>
