@@ -6,12 +6,6 @@ function appRoot(): string {
   return electron.app?.getAppPath?.() ?? process.cwd()
 }
 
-export function sessionToolPath(): string {
-  return electron.app?.isPackaged
-    ? join(process.resourcesPath, 'system-plugins', 'pig-session', 'index.ts')
-    : join(appRoot(), 'src', 'main', 'plugins', 'pig-session', 'index.ts')
-}
-
 export function settingsToolPath(): string {
   return electron.app?.isPackaged
     ? join(process.resourcesPath, 'system-plugins', 'pig-settings', 'index.ts')

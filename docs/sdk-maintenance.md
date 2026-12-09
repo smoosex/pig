@@ -7,7 +7,7 @@
 - Pi SDK 当前固定为 1.8.0，直接依赖 `pi-ai` 同步固定为 1.8.0。
 - `patches/@earendil-works%2Fpi-coding-agent@1.8.0.patch` 与 `patches/@earendil-works%2Fpi-mcp@1.8.0.patch` 保留六项上游尚未合入的改动：允许自定义 `preamble` 而保留默认 tools/rules/docs；MCP HTTP 传输、OAuth 登录及刷新（含拆入 `@earendil-works/pi-mcp/oauth` 的 `createMcpAuthProvider`／`startMcpSignIn`／`completeMcpSignIn`）统一注入宿主 `fetch`，并等待异步 `openUrl` 以传播打开失败；从包入口导出 `resolveModelScopeFromModels`（含类型声明）；扩展 `ToolDefinition`／`defineTool`／`registerTool` 的参数推导改用 pi-schema 的 `Static`（继续兼容 SDK 内部 TypeBox schema）；jiti 增加 `pi-schema` 与 `pi-schema/formats` 的宿主入口 alias，确保独立 TS 资源可加载；`PromptOptions.beforeStart` 在异步输入/鉴权预检及并发流式复查后、`_startRun` 前同步执行宿主门控，抛出即拒绝，不留下 busy 状态或启动压缩。
 - `tests/sdk-preflight-patch.test.ts` 以真实 SDK 阻塞输入/鉴权验证取消后零运行/请求/工具执行。
-- 插件注册、子 agent 排除和权限来源验证统一用 `system-plugin-paths.ts` 的 `sessionToolPath`，不能复制路径实现。
+- 插件注册、子 agent 排除和权限来源验证统一用 `system-plugin-paths.ts`，不能复制路径实现。
 - 升级 SDK 时逐项核对，不能只迁移 preamble 补丁；`tests/sdk-schema-patch.test.ts` 守护原生 schema 的类型推导和脱离项目目录的插件加载。
 
 ## 工具 schema 与严格校验
@@ -37,6 +37,6 @@
 
 - `tsconfig` 开启 `allowImportingTsExtensions`，vendored 插件保留 `.ts` 后缀 import。
 - 独立 TS 插件只能依赖宿主 alias 提供的 Pi/schema 入口和允许的 Node 内置模块；共享契约尽量使用 type import，不从外部资源直接导入 Electron 或项目运行时模块。
-- `sessionToolPath` 是内置插件路径、子 agent 排除和权限来源验证的统一入口；新 host bridge 与插件目录需同步 `extraResources`。
+- `system-plugin-paths.ts` 是内置插件路径、子 agent 排除和权限来源验证的统一入口；新 host bridge 与插件目录需同步 `extraResources`。
 - sandbox preload 必须独立打成单文件，不能拆出需要本地 `require` 的公共 chunk，详见 [浏览器](browser.md)。
 - 包管理、验证命令和测试进程规则统一见根 [AGENTS.md](../AGENTS.md)。

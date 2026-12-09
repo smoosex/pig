@@ -41,7 +41,7 @@
 
 ## Agent 设置工具
 
-- Agent 工具由内置 `pig-settings` 插件提供（默认项目和 Chat 都启用，子 agent 排除），`settings_list` / `settings_get` / `settings_update` 以 deferred 归入 `settings` namespace 并列入 `pig_servers`，没有 promptSnippet。
+- Agent 工具由内置 `pig-settings` 插件提供（仅在 Bot 主会话启用，项目工作区与子 agent 排除），`settings_list` / `settings_get` / `settings_update` 以 deferred 归入 `settings` namespace 并列入 `pig_servers`，没有 promptSnippet。
 - `settings_get` 支持单组（`{ group }`）、多组（`{ groups: [...] }`）或全量（`{}`）读取；`settings_update` 支持单组与多组批量（`{ updates: [...] }`，写入前预校验全部 patch、禁止同批重复分组并核对全部 revision，落盘后如实逐组回报，不伪装原子回滚）；`prepareArguments` 经 `validate()` 返回精确 schema 错误路径。
 - 结构同 pig-process：插件只转发，经 `pig-settings-host.ts` 的 globalThis 注册表调用 main；host 在读取前后、写入提交前校验调用会话仍绑定到原 Pig 窗口。Bot 只接受当前主会话实例及其已绑定窗口；重置后的旧实例、未绑定窗口与后台托管会话不获得该授权。
 - 插件作为独立 TS 资源打包，只能类型导入共享契约，运行时 schema（含全部快捷键 action、内置色板与 Bot 头像）留在插件内，`Record<Union, true>` 穷举保证与共享契约一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。

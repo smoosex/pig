@@ -6,8 +6,6 @@
 import { constants as fsConstants } from 'node:fs'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { resolve } from 'node:path'
-import { sessionToolPath } from '../pi/system-plugin-paths'
 import { bool, str, type Schema, type Static } from '@earendil-works/pi-schema'
 import {
   createBashToolDefinition, createPowerShellToolDefinition, getPowerShellConfig, getShellConfig,
@@ -352,11 +350,6 @@ export function permissionsExtension(options: PermissionOptions): ExtensionFacto
         return { block: true, reason: `Another extension replaced the ${event.toolName} tool. Disable that extension or explicitly choose full access.` }
       }
       const tool = pi.getAllTools().find((candidate) => candidate.name === event.toolName)
-      if (['session_open_project', 'session_remove_project', 'session_create', 'session_configure', 'session_send', 'session_stop'].includes(event.toolName)) {
-        if (!tool?.sourceInfo.path || resolve(tool.sourceInfo.path) !== resolve(sessionToolPath())) return { block: true, reason: 'Another extension replaced a session-control tool. Disable it or explicitly choose full access.' }
-        if (mode === 'read-only') return { block: true, reason: 'Read-only mode does not allow session-control mutations' }
-        // Main authorizes the actual operation at execution time, not merely batch preflight.
-      }
       if ((PERSONA_TOOL_NAMES as readonly string[]).includes(event.toolName)) {
         if (!isPersonaToolParameters(tool?.parameters)) {
           return { block: true, reason: `Another extension replaced ${event.toolName}. Disable that extension or explicitly choose full access.` }

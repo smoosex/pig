@@ -1,8 +1,8 @@
 # 会话控制与子 agent
 
-修改独立会话控制（`pig-session`）、项目移除、任务跟踪、审批委派或子 agent（`src/main/subagents/`、`pig-subagent`）前阅读。
+修改独立会话控制（供 Bot 委派任务复用）、项目移除、任务跟踪、审批委派或子 agent（`src/main/subagents/`、`pig-subagent`）前阅读。
 
-内置 `pig-session` 插件固定启用，工具位于 deferred 的 `session` namespace，由 `tool_search` 按需加载；子 agent 与 Bot 主会话／托管会话均不加载此插件。
+原普通工作区内置的 `pig-session` 插件已移除，会话控制能力保留在 main 的 `SessionAgentController`／`SessionTaskTracker` 中供 Bot（见 [Bot](bot.md)）内部复用。
 
 ## 工具
 
@@ -73,7 +73,7 @@
 
 ## 子 agent（pig-subagent）
 
-普通独立会话（上方 `pig-session`）与子 agent（`pig-subagent`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/plugins/pig-subagent/prompts.ts`。
+普通独立会话控制与子 agent（`pig-subagent`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/plugins/pig-subagent/prompts.ts`。
 
 - `pig-subagent` 注册 `spawn({ title, prompt, background })` 和 `subagent_restart({ id, instruction? })`：后者仅显式恢复当前父会话中已结束但未完成的任务，复用原 ID 与 JSONL 并后台发送继续指令；缺少原始记录报错，运行中或已完成任务不可重启。失败通知由主 agent 自行判断，不自动重试；输出因长度截断不算完成。
 - 两层架构：`src/main/plugins/pig-subagent/` 是 jiti 加载的扩展，负责工具与 `pi.sendMessage({ triggerTurn: true, deliverAs: 'steer' })` 投递后台结果；子会话由 main 的 `src/main/subagents/` 构造，经 `pig-subagent-host.ts` 的 globalThis 注册表连接（两者均须进 `extraResources`）。
@@ -84,7 +84,7 @@
 
 ## 会话控制实现入口
 
-- `pig-session-host.ts` 连接插件与 main；`src/main/ipc/session-agent.ts` 的 `session:agent-request/answer` 负责所属窗口的 UI 往返。
+- `src/main/ipc/session-agent.ts` 的 `session:agent-request/answer` 负责所属窗口的 UI 往返。
 - `src/shared/session-agent.ts` 统一配置、任务和 UI request/answer；`src/main/pi/session-agent.ts` 复用项目注册、pending/live runtime、能力偏好与 prompt 链路，不另造 Agent。
 - `project-open.ts` 与目录选择器共用；移出项目经 `project-unpin.ts`，不是删除源码。项目锁及 blocked cwd 期间持有控制租约，UI remove-project 为 check/apply 两阶段。
 - create 先配置并发布空 JSONL、持久化成员，再请求所属 UI 添加精确 ID 的后台标签；`attachAgentSession` 不复用草稿或切前台，项目清单以递增 catalog membership revision 合并，失败按 runtime 实例回收。

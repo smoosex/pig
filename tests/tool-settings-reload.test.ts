@@ -273,7 +273,8 @@ async function fixture(): Promise<void> {
     const prepared = registry.prepareSession(managed.sessionId)
     await restore
     await prepared
-    assert.ok(bundleNames().includes('pig-settings'), 'takeover awaits ordinary resource reload')
+    assert.equal(bundleNames().includes('pig-settings'), false, 'ordinary project sessions stay free of Bot-only settings')
+    assert.ok(bundleNames().includes('pig-process'), 'takeover awaits ordinary resource reload')
     assert.ok(bundleNames().includes('pig-browser'), 'takeover restores full project built-ins')
     assert.equal(sessionPermission(managed.sessionId).mode, 'read-only')
     assert.equal(readSessionCapabilities(managed.sessionId).tools.bash, false)

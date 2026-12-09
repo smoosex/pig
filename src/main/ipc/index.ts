@@ -18,7 +18,6 @@ import { getLive } from '../pi/session-registry'
 import { isChatCwd } from '../chats'
 import { registerProcessIpc } from './processes'
 import { registerPermissionsIpc } from './permissions'
-import { registerSessionReader } from '../pi/session-read'
 import { registerSessionAgentIpc } from './session-agent'
 import { registerBotIpc } from './bot'
 import { registerKanbanIpc } from './kanban'
@@ -31,7 +30,6 @@ export function registerIpc(): void {
   registerSessionIpc()
   registerBookmarksIpc()
   registerKanbanIpc()
-  registerSessionReader()
   registerSessionAgentIpc()
   registerBotIpc()
   registerSystemIpc()

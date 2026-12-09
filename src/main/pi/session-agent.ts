@@ -2,9 +2,8 @@
 import { basename, isAbsolute } from 'node:path'
 import { resolveProjectDirectory } from '../project-directory-browser'
 import type { BrowserWindow } from 'electron'
+import type { ExtensionUIContext } from '@earendil-works/pi-coding-agent'
 import type { SessionAgentConfig, SessionAgentCreate, SessionAgentInfo, SessionAgentUiRequest } from '../../shared/session-agent'
-import type { SessionActionContext, SessionAgentHost } from '../plugins/pig-session-host'
-import { registerSessionAgentHost } from '../plugins/pig-session-host'
 import { approve } from '../permissions/approval'
 import { delegateApprovals } from '../permissions/delegation'
 import { hasSessionGrant } from '../permissions/grants'
@@ -37,7 +36,12 @@ export interface SessionAgentUiTransport {
   remove(win: BrowserWindow, sessionId: string): void
 }
 
-export class SessionAgentController implements SessionAgentHost {
+export interface SessionActionContext {
+  signal?: AbortSignal
+  ui?: Pick<ExtensionUIContext, 'select'>
+}
+
+export class SessionAgentController {
   private taskOwners = new Map<string, { caller: string; instance: WeakRef<NonNullable<ReturnType<typeof getLive>>>; win: BrowserWindow }>()
   readonly tasks = new SessionTaskTracker({
     current: id => getLive(id)?.agentSession,
@@ -399,6 +403,5 @@ export function registerSessionController(ui: SessionAgentUiTransport): SessionA
   activeController?.dispose()
   const controller = new SessionAgentController(ui)
   activeController = controller
-  registerSessionAgentHost(controller)
   return controller
 }

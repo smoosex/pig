@@ -11,7 +11,7 @@ import type { SessionToolProvider } from '../../shared/session-capabilities'
 import { pigPath } from '../pig-dir'
 import { readReviewSettingsFile, reviewSettingsSchema } from '../plugins/pig-review/settings'
 import { saveNamespacedSettings } from '../settings/json-file'
-import { genUiToolPath, kanbanToolPath, sessionToolPath as sessionPath, settingsToolPath } from './system-plugin-paths'
+import { genUiToolPath, kanbanToolPath, settingsToolPath } from './system-plugin-paths'
 
 export type PluginScope = 'project' | 'chat'
 
@@ -51,8 +51,8 @@ const BUILT_IN_PLUGINS: readonly BuiltInPluginEntry[] = [
   { id: 'pig-browser', name: 'Browser', label: 'browser', scopes: ['project', 'chat'], path: browserPath },
   { id: 'pig-terminal', name: 'Terminal', label: 'terminal', scopes: ['project', 'chat'], path: terminalPath },
   { id: 'pig-process', name: 'Background Processes', label: 'background process', scopes: ['project', 'chat'], path: processPath },
-  { id: 'pig-settings', name: 'Settings', label: 'settings', scopes: ['project', 'chat'], path: settingsToolPath },
-  { id: 'pig-session', name: 'Sessions', label: 'session', scopes: ['project', 'chat'], path: sessionPath },
+  // Bot-only global preferences: never loaded into project/chat workspaces, kept here for provider display metadata.
+  { id: 'pig-settings', name: 'Settings', label: 'settings', scopes: [], path: settingsToolPath },
   { id: 'pig-kanban', name: 'Board', label: 'kanban', scopes: ['project', 'chat'], path: kanbanToolPath },
   { id: 'pig-gen-ui', name: 'Interactive UI', label: 'interactive ui', scopes: ['project', 'chat'], path: genUiToolPath }
 ]
@@ -88,7 +88,7 @@ export async function botManagedPluginPaths(overlay: { mode: 'read' | 'write'; b
 export async function enabledPluginPaths(scope: PluginScope | 'any'): Promise<string[]> {
   const paths: string[] = []
   for (const bundled of BUILT_IN_PLUGINS) {
-    if (scope !== 'any' && !bundled.scopes.includes(scope)) continue
+    if (!bundled.scopes.length || (scope !== 'any' && !bundled.scopes.includes(scope))) continue
     const path = bundled.path()
     if (!existsSync(path)) {
       console.warn(`Bundled ${bundled.label} extension is missing: ${path}`)
@@ -104,7 +104,7 @@ export async function enabledPluginPaths(scope: PluginScope | 'any'): Promise<st
  * application settings (only the parent handles the user's global preferences).
  * Persona and memory are separately excluded by createSessionRuntime's identity:false. */
 export function subagentPluginPaths(parentPaths: string[]): string[] {
-  const excluded = new Set([subagentPath(), browserPath(), terminalPath(), processPath(), settingsToolPath(), sessionPath(), kanbanToolPath(), genUiToolPath()].map((path) => resolve(path)))
+  const excluded = new Set([subagentPath(), browserPath(), terminalPath(), processPath(), settingsToolPath(), kanbanToolPath(), genUiToolPath()].map((path) => resolve(path)))
   return parentPaths.filter((path) => !excluded.has(resolve(path)))
 }
 

@@ -44,9 +44,9 @@ $PIG_DIR/bot/
   - **`send_message` 为唯一用户可见出口**（支持 `type: 'text' | 'delivery' | 'attachment'` 与可选 `reactToUser`），普通 assistant 文本视为内部思考不渲染气泡；另提供 `react_message` 允许寒暄收尾时仅贴表情结轮（任务汇报轮仍强制要求 `send_message`）。
   - **三层防漏**：① `promptSnippet/promptGuidelines` + `context_with_system` 收口为唯一动态 `[Style reminder: ...]`（不写 JSONL）；② 整轮零 `send_message` 时宿主注入内部纠偏提醒最多补调 1 次；③ 仍零输出或模型报错时，用户对话落明确系统兜底提示卡，后台终结 Notice 落轻量系统交付卡并置 `delivery.state = 'fallback'`，绝不把内部草稿伪装成气泡或重跑后台任务。
   - **专属编排工具**：`bot_list_projects`、`bot_open_project`（仅注册已有目录）、`bot_request_move_project`（非阻塞唤起 `MoveProjectDialog`）、`bot_start_task`（`<50ms` Fast Ack 异步秒返，建 worktree 与启动 Session 全部移出同步工具调用）、`bot_list_tasks` / `bot_get_task`、`bot_inspect_task`（仅实时读取受托管活跃 Run，终结/接管只读账本回执）、`bot_stop_task`、`bot_followup_task`、`bot_cleanup_worktree`。
-  - **工具裁剪**：保留单文件 `read`、`pig-persona`（含 `persona_soul`/`persona_user`）、`memory_*`、OM `recall`、`pig-web`、`pig-settings`、`pig-kanban`、`pig-gen-ui`、`tool_search`/`codemode`；双重拦截禁用 `edit`/`write`/`bash`/`powershell`/`grep`/`find`/`ls` 及 `pig-session`/`pig-subagent`/`pig-terminal`/`pig-process`/`pig-browser`/`pig-review`。
+  - **工具裁剪**：保留单文件 `read`、`pig-persona`（含 `persona_soul`/`persona_user`）、`memory_*`、OM `recall`、`pig-web`、`pig-settings`、`pig-kanban`、`pig-gen-ui`、`tool_search`/`codemode`；双重拦截禁用 `edit`/`write`/`bash`/`powershell`/`grep`/`find`/`ls` 及 `pig-subagent`/`pig-terminal`/`pig-process`/`pig-browser`/`pig-review`。
 - **后台托管执行（Managed Overlay）**：
-  - 经 `botManagedPluginPaths(overlay)` 按固定内置清单加载，一律排除 `send_message`/`bot_*`/`pig-session`/`pig-settings`/`pig-gen-ui`/`pig-persona`/OM/文件记忆写工具/`pig-review`/`pig-terminal`。
+  - 经 `botManagedPluginPaths(overlay)` 按固定内置清单加载，一律排除 `send_message`/`bot_*`/`pig-settings`/`pig-gen-ui`/`pig-persona`/OM/文件记忆写工具/`pig-review`/`pig-terminal`。
   - `mode: 'read'` 锁死 `read-only` 并隐藏 `edit`/`write`/`pig-process`/`pig-browser`；`mode: 'write'` 保留读写、进程、子 agent、Web、看板与 MCP，`pig-browser` 仅在显式声明 `capabilities.browser: true` 时启用且默认后台标签；Run 结束或停止时回收该 Run 挂起的 `pig-process` 进程组。
 
 ### 权限上限、审批矩阵与模型分工

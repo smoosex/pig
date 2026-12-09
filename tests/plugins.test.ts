@@ -21,20 +21,19 @@ async function fixture(): Promise<void> {
   const webAccessBundle = join(process.cwd(), 'out', 'system-plugins', 'pig-web', 'index.js')
   const personaBundle = join(process.cwd(), 'out', 'system-plugins', 'pig-persona', 'index.js')
   const settingsPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-settings', 'index.ts')
-  const sessionPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-session', 'index.ts')
   const kanbanPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-kanban', 'index.ts')
   const genUiPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-gen-ui', 'index.ts')
   try {
     const module = { ...await import('../src/main/pi/plugins'), ...await import('../src/main/features/observational-memory-settings') }
-    const { sessionToolPath } = await import('../src/main/pi/system-plugin-paths')
-    assert.equal(sessionToolPath(), sessionPath)
+    const { settingsToolPath } = await import('../src/main/pi/system-plugin-paths')
+    assert.equal(settingsToolPath(), settingsPath)
     const originalResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
     try {
       app.isPackaged = true
       Object.defineProperty(process, 'resourcesPath', { value: join(root, 'resources'), configurable: true })
-      const packagedSession = join(process.resourcesPath, 'system-plugins', 'pig-session', 'index.ts')
-      assert.equal(sessionToolPath(), packagedSession)
-      assert.deepEqual(module.subagentPluginPaths([packagedSession, '/unrelated.ts']), ['/unrelated.ts'], 'packaged exclusion and permission identity share the same path')
+      const packagedSettings = join(process.resourcesPath, 'system-plugins', 'pig-settings', 'index.ts')
+      assert.equal(settingsToolPath(), packagedSettings)
+      assert.deepEqual(module.subagentPluginPaths([packagedSettings, '/unrelated.ts']), ['/unrelated.ts'], 'packaged exclusion and permission identity share the same path')
     } finally {
       app.isPackaged = false
       if (originalResources) Object.defineProperty(process, 'resourcesPath', originalResources)
@@ -103,9 +102,10 @@ async function fixture(): Promise<void> {
     const processPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-process', 'index.ts')))!
     assert.deepEqual(
       chatPaths,
-      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, genUiPath].filter(existsSync),
-      'all built-in plugins except Review are enabled across project and chat scopes'
+      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, kanbanPath, genUiPath].filter(existsSync),
+      'workspace scopes exclude Bot-only pig-settings and project-only pig-review'
     )
+    assert.equal(bundledPaths.includes(settingsPath), false, 'pig-settings is Bot-only')
     const providers = module.toolProvidersByPath()
     assert.deepEqual(providers.get(terminalPath), { kind: 'pig', id: 'pig-terminal', name: 'Terminal' })
     assert.deepEqual(providers.get(processPath), { kind: 'pig', id: 'pig-process', name: 'Background Processes' })
@@ -114,7 +114,7 @@ async function fixture(): Promise<void> {
     await assert.rejects(module.getPluginSettings('pig-settings'), /Plugin not found/, 'only Review exposes plugin settings')
     assert.deepEqual(
       module.subagentPluginPaths(bundledPaths),
-      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, genUiPath, personaBundle].includes(path)),
+      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, kanbanPath, genUiPath, personaBundle].includes(path)),
       'children cannot alter global mood or settings, spawn, control window tools, pop interactive UI or own processes'
     )
     assert.deepEqual(

@@ -111,8 +111,8 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 
 ## 内置扩展、工具分组与系统 UI
 
-- Pig 固定内置 10 项系统扩展，不提供外部 npm/Git/本地包安装或独立插件设置页，也不会因 Pi 设置存在而自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式清单。
-- 固定作用域（忽略旧 `plugins.json`）：`pig-review` 仅在项目工作区加载；`pig-web`、`pig-subagent`、`pig-browser`、`pig-terminal`、`pig-process`、`pig-settings`、`pig-session`、`pig-kanban`、`pig-gen-ui` 在项目和历史 Chat 目录均启用。`enabledPluginPaths(scope)` 按作用域过滤并跳过缺失文件；Bot 与子 agent 的裁剪分别走 `botMainPluginPaths()`、`botManagedPluginPaths(overlay)` 与 `subagentPluginPaths()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
+- Pig 固定内置 9 项系统扩展，不提供外部 npm/Git/本地包安装或独立插件设置页，也不会因 Pi 设置存在而自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式清单。
+- 固定作用域（忽略旧 `plugins.json`）：`pig-review` 仅在项目工作区加载；`pig-settings` 仅在 Bot 主会话加载（不暴露给项目工作区）；`pig-web`、`pig-subagent`、`pig-browser`、`pig-terminal`、`pig-process`、`pig-kanban`、`pig-gen-ui` 在项目工作区启用。`enabledPluginPaths(scope)` 按作用域过滤并跳过缺失文件；Bot 与子 agent 的裁剪分别走 `botMainPluginPaths()`、`botManagedPluginPaths(overlay)` 与 `subagentPluginPaths()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
 - 人格与观测记忆属于 `src/main/features/` 内置会话特性，不经内置扩展路径清单。
 - 普通会话以 `rpc` 模式经 `src/main/pi/session-registry.ts` 的 `createExtensionUI` 绑定扩展，对话框与审批应答按窗口绑定，明确拒绝扩展驱动的 new-session／fork 替换。
 - 系统通知（`src/main/plugins/pig-ui.ts` + `src/main/pi/system-plugin-ui.ts`）仅对活动会话展示、收到后 8 秒过期（非活动期间照常计时，切换会话不续期），每会话最多留 5 条、每窗口最多 20 条（超限丢弃旧条）；长消息不自动弹框，通过显式详情动作消费通知并保留正文。
