@@ -42,10 +42,15 @@ export async function readSubagentSettings(): Promise<SubagentSettings> {
 
 let writing: Promise<unknown> = Promise.resolve()
 
-export function writeSubagentSettings(patch: SubagentSettingsPatch): Promise<SubagentSettings> {
+export function writeSubagentSettings(
+  patch: SubagentSettingsPatch,
+  check?: (current: SubagentSettings) => void
+): Promise<SubagentSettings> {
   const run = writing.then(async () => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid subagent settings')
-    const next: SubagentSettings = { ...(await readSubagentSettings()) }
+    const current = await readSubagentSettings()
+    check?.(current)
+    const next: SubagentSettings = { ...current }
     if (patch.model === null) delete next.model
     else if (patch.model !== undefined) {
       if (!isModel(patch.model)) throw new Error('Invalid subagent model')

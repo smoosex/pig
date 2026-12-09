@@ -12,7 +12,7 @@ async function fixture(name: string) {
   const root = await mkdtemp(join(tmpdir(), 'pig-settings-service-'))
   process.env.PIG_DIR = join(root, 'pig')
   mock.module('electron', () => ({ app: { isPackaged: false } }))
-  mock.module(fileURLToPath(new URL('../src/main/i18n.ts', import.meta.url)), () => ({ systemLocale: () => 'en' }))
+  mock.module(fileURLToPath(new URL('../src/main/i18n.ts', import.meta.url)), () => ({ systemLocale: () => 'en', currentLocale: () => 'en', t: (key: string) => key }))
   const defaultsCalls: unknown[] = []
   let defaultsRevision = 'd'.repeat(64)
   let defaultsFail = false
@@ -110,6 +110,9 @@ async function fixture(name: string) {
     let applyFails = false
     let reloadFails = false
     let prepareFails = false
+    let botState = { avatar: 'clover' as const, delegateModel: null as { provider: string; id: string } | null, delegateThinkingLevel: null as 'high' | null }
+    let skillReloadFails = false
+    let dreamDisabledCount = 0
     const service = new SettingsService({
       prepareSolid: async () => {
         log.push('prepare')
@@ -127,6 +130,28 @@ async function fixture(name: string) {
       mcpChanged: async () => {
         log.push('mcp-changed')
         if (reloadFails) throw new Error('reload failed')
+      },
+      skillsChanged: async () => {
+        log.push('skills-changed')
+        if (skillReloadFails) throw new Error('skills reload failed')
+      },
+      memoryDisabled: async () => {
+        dreamDisabledCount += 1
+        log.push('dream-disabled')
+      },
+      bot: {
+        get: async () => structuredClone(botState),
+        update: async (patch, check) => {
+          check?.(structuredClone(botState))
+          botState = {
+            avatar: (patch.avatar ?? botState.avatar) as typeof botState.avatar,
+            delegateModel: patch.delegateModel === undefined ? botState.delegateModel : patch.delegateModel,
+            delegateThinkingLevel: patch.delegateModel === null
+              ? null
+              : (patch.delegateThinkingLevel === undefined ? botState.delegateThinkingLevel : patch.delegateThinkingLevel as typeof botState.delegateThinkingLevel)
+          }
+          return structuredClone(botState)
+        }
       }
     })
 
@@ -336,6 +361,92 @@ async function fixture(name: string) {
       return
     }
 
+    if (name === 'extended-batch-undo') {
+      const { buildSettingsUndoPatch, formatAgentUpdatedToast } = await import('../src/main/settings/format')
+      const apply = async (group: 'review' | 'subagents' | 'bot' | 'skills' | 'memory' | 'theme', patch: Record<string, unknown>) =>
+        service.update({ group, expectedRevision: (await service.get(group)).revision, patch } as never)
+
+      // Custom theme catalog metadata + managed skill catalog (no paths) + reload failure reporting
+      const imported = await service.importCustomTheme(JSON.stringify({
+        schemaVersion: 1, id: 'my-mint', name: 'My Mint',
+        light: { background: '#f8fafc', foreground: '#0f172a', card: '#ffffff', primary: '#10b981' }
+      }))
+      assert.equal(imported.theme.id, 'custom:my-mint')
+      assert.deepEqual((await service.list({ group: 'theme' })).customThemes, [{ id: 'custom:my-mint', name: 'My Mint', light: true, dark: false }])
+
+      const skillId = '11111111-1111-4111-8111-111111111111'
+      const skillDir = join(process.env.PIG_DIR!, 'skills', skillId)
+      await mkdir(skillDir, { recursive: true })
+      await writeFile(join(skillDir, 'SKILL.md'), '---\nname: sample-skill\ndescription: A safe sample skill\n---\nBody\n')
+      await writeFile(join(process.env.PIG_DIR!, 'skills.json'), JSON.stringify({
+        version: 1, skills: [{ id: skillId, name: 'sample-skill', source: 'local', kind: 'local', enabled: true, addedAt: 1 }],
+        disabledPaths: [], enabledPaths: []
+      }))
+      const listedSkill = (await service.list({ group: 'skills' })).skills?.find((s) => s.id === skillId)
+      assert.ok(listedSkill && listedSkill.name === 'sample-skill' && listedSkill.enabled && !('filePath' in (listedSkill as Record<string, unknown>)))
+      skillReloadFails = true
+      const skillsFailed = await apply('skills', { enabled: { [skillId]: false } })
+      assert.equal(skillsFailed.ok, false)
+      assert.equal(skillsFailed.changed && skillsFailed.application === 'failed', true)
+      assert.equal((skillsFailed.after.values as { enabled: Record<string, boolean> }).enabled[skillId], false)
+      skillReloadFails = false
+
+      // Multi-group read & model catalogs across model-bearing groups
+      assert.equal((await service.getMany()).length, 12)
+      assert.deepEqual((await service.getMany(['review', 'subagents', 'bot', 'memory'])).map((g) => g.group), ['review', 'subagents', 'bot', 'memory'])
+      for (const group of ['review', 'subagents', 'bot'] as const) assert.equal((await service.list({ group })).models?.items.length, 2)
+
+      // Review (with CAS & model:null cascade undo), Subagents, Memory (stops Dream)
+      const reviewBefore = await service.get('review')
+      const reviewSaved = await apply('review', { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'high' })
+      assert.deepEqual(reviewSaved.after.values, { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'high' })
+      await assert.rejects(service.update({ group: 'review', expectedRevision: reviewBefore.revision, patch: { model: null } }), /revision conflict/)
+      const reviewCleared = await apply('review', { model: null })
+      assert.deepEqual(reviewCleared.after.values, { model: null, thinkingLevel: null })
+      assert.deepEqual(buildSettingsUndoPatch('review', { model: null }, reviewSaved.after.values), { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'high' })
+
+      const subSaved = await apply('subagents', { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'low', maxConcurrent: 6, timeoutMinutes: 30, maxTurns: 50 })
+      assert.deepEqual(subSaved.after.values, { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'low', maxConcurrent: 6, timeoutMinutes: 30, maxTurns: 50 })
+      assert.deepEqual((await apply('memory', { fileMemoryEnabled: false })).after.values, { fileMemoryEnabled: false })
+      assert.equal(dreamDisabledCount, 1)
+
+      // Batch preflight prevents partial writes; valid batch + conflict-safe undo + toast formatting
+      const [themeBefore, botBefore] = await service.getMany(['theme', 'bot'])
+      await assert.rejects(service.updateBatch({
+        updates: [
+          { group: 'theme', expectedRevision: themeBefore!.revision, patch: { appearance: 'dark' } },
+          { group: 'bot', expectedRevision: '0'.repeat(64), patch: { avatar: 'cat' } }
+        ]
+      }), /revision conflict/)
+      assert.equal((await service.get('theme')).revision, themeBefore!.revision)
+
+      const batch = await service.updateBatch({
+        updates: [
+          { group: 'theme', expectedRevision: themeBefore!.revision, patch: { appearance: 'dark', darkTheme: 'nord' } },
+          { group: 'bot', expectedRevision: botBefore!.revision, patch: { avatar: 'cat' } }
+        ]
+      })
+      assert.equal(batch.ok && batch.changed && batch.results.length === 2, true)
+      assert.equal(((await service.get('theme')).values as { appearance: string }).appearance, 'dark')
+      assert.equal(((await service.get('bot')).values as { avatar: string }).avatar, 'cat')
+
+      const toastPayload = formatAgentUpdatedToast([
+        { group: 'theme', patch: { appearance: 'dark' }, before: themeBefore! },
+        { group: 'bot', patch: { avatar: 'cat' }, before: botBefore! }
+      ], false)
+      assert.ok(toastPayload.description?.includes('→ dark') && toastPayload.description?.includes('→ cat'))
+
+      const undoEntries = [
+        { group: 'theme' as const, patch: buildSettingsUndoPatch('theme', { appearance: 'dark', darkTheme: 'nord' }, themeBefore!.values)!, expectedRevision: batch.results[0]!.after!.revision },
+        { group: 'bot' as const, patch: buildSettingsUndoPatch('bot', { avatar: 'cat' }, botBefore!.values)!, expectedRevision: batch.results[1]!.after!.revision }
+      ]
+      assert.equal((await service.undoBatch(undoEntries)).ok, true)
+      assert.equal(((await service.get('theme')).values as { appearance: string }).appearance, (themeBefore!.values as { appearance: string }).appearance)
+      assert.equal(((await service.get('bot')).values as { avatar: string }).avatar, 'clover')
+      assert.match((await service.undoBatch(undoEntries)).error ?? '', /changed since/)
+      return
+    }
+
     throw new Error(`Unknown fixture: ${name}`)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -351,6 +462,7 @@ if (process.argv[2] === '--settings-service-fixture') {
     'surface-order': 'solid and glass hand off around the native material, and apply failures are reported',
     corrupt: 'unreadable settings fail instead of being overwritten',
     external: 'plugin scopes, MCP enablement and persona mood use their own stores with checked revisions',
+    'extended-batch-undo': 'review/subagents/bot/skills/memory groups, multi-group reads, batch updates and conflict-safe undo work cleanly',
     'pi-corrupt': "a broken Pi settings file is reported beside the default model without hiding Pig's preferences",
     surface: 'the paint barrier waits for loaded UIs only and restores the old surface on cancel'
   })) {

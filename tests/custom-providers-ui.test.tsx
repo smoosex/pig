@@ -33,6 +33,8 @@ async function fixture(): Promise<void> {
     supportsGlass: false,
     onSettingsChanged: () => () => {},
     onSettingsSurface: () => () => {},
+    onSettingsAgentUpdated: () => () => {},
+    undoAgentSettingsUpdate: async () => ({ ok: true }),
     getCustomModels: async () => state,
     discoverCustomModels: async (input: DiscoverModelsInput): Promise<DiscoveredRemoteModel[]> => {
       discoveryInputs.push(input)

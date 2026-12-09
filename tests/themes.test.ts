@@ -211,6 +211,8 @@ async function uiFixture(): Promise<void> {
       exportThemeFile: async () => null,
       onSettingsChanged: () => () => {},
       onSettingsSurface: () => () => {},
+      onSettingsAgentUpdated: () => () => {},
+      undoAgentSettingsUpdate: async () => ({ ok: true }),
       replySettingsSurface: async () => {}
     }
     Object.defineProperty(window, 'api', { value: apiMock, configurable: true })

@@ -5,11 +5,23 @@
 ## 唯一服务与写入边界
 
 - 应用设置有唯一入口 `src/main/settings/`：`SettingsService` 同时服务设置页 IPC 与 Agent 工具，两边不能各写一套。
-- 白名单共七组：theme（外观、glass/solid、亮暗色板，支持 8 套内置双模式主题及 `$PIG_DIR/themes.json` 中已导入的自定义主题；自定义主题的导入/导出/删除仅经设置页 IPC 管理，写入严格校验坏文件不覆盖，删除正在使用的自定义主题时自动回退默认 `pig`）、general（界面语言，不等于回复语言）、notifications（`completionNotifications` 完成通知、`approvalNotifications` 审批通知）、shortcuts（发送键与 `bindings` patch，校验仍由 `applyShortcutPatch` 负责，冲突报错、不自动停用占用者）、defaults（新会话默认模型与思考强度，与 Pi CLI 共用，按模型支持情况提供 off/minimal）、mcp（已配置服务器的全局启停，不含增删改；目录只给名称、描述、传输类型与启停，命令、URL、headers、env 可能带凭据，绝不外露）、persona（心情三维与自动变化开关，从下一轮任务生效）。
-- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单，Review / Web / Subagents 参数在通用设置页配置）、观察员模型、会话级工具开关、凭据、provider 与任意路径/JSON。
-- mcp/persona 各有自己的存储与队列，revision 在 `updateMcpEnabled` 的写入队列或人格锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
+- 白名单共十二组：
+  - `theme`（外观、glass/solid、亮暗色板，支持 8 套内置双模式主题及 `$PIG_DIR/themes.json` 中已导入的自定义主题，`settings_list` 带出 `customThemes` 元数据；自定义主题的导入/导出/删除仅经设置页 IPC 管理，写入严格校验坏文件不覆盖，删除正在使用的自定义主题时自动回退默认 `pig`）
+  - `general`（界面语言，不等于回复语言）
+  - `notifications`（`completionNotifications` 完成通知、`approvalNotifications` 审批通知）
+  - `shortcuts`（发送键与 `bindings` patch，校验仍由 `applyShortcutPatch` 负责，冲突报错、不自动停用占用者）
+  - `defaults`（新会话默认模型与思考强度，与 Pi CLI 共用，按模型支持情况提供 off/minimal）
+  - `mcp`（已配置服务器的全局启停，不含增删改；目录只给名称、描述、传输类型与启停，命令、URL、headers、env 可能带凭据，绝不外露）
+  - `persona`（心情三维与自动变化开关，从下一轮任务生效）
+  - `review`（`pig-review` 全局默认审查模型与思考强度，`model: null` 清空并继承当前会话，下一轮任务生效）
+  - `subagents`（`pig-subagent` 默认模型/思考强度与 `maxConcurrent`/`timeoutMinutes`/`maxTurns` 上限，`model: null` 继承父会话，新子 agent 生效）
+  - `bot`（Bot 头像、委派执行默认模型与思考强度，不含会话/任务正文或凭据，即时生效并广播）
+  - `skills`（已安装技能的全局启停，不含安装/更新/删除与本地路径/远程 URL，重载逻辑同 `mcp`）
+  - `memory`（文件记忆开关 `fileMemoryEnabled`，不含记忆正文、Dream 运行与观察员模型；关闭时停止运行中 Dream）
+- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单）、观察员模型、会话级工具开关、Web 搜索引擎凭据、权限模式/白名单、凭据、provider 与任意路径/JSON。
+- 外部存储分组（`mcp`/`persona`/`review`/`subagents`/`bot`/`skills`/`memory`）各有自己的存储与队列，revision 在对应写入锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
 - 人格的任何写入（含 Agent）经 `onPersonaControlsChanged` 由 main 广播 `persona:changed`，打开的人格设置页重读状态，保留未保存的文件草稿。
-- MCP 写入后与设置页走同样的广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。
+- `mcp` 与 `skills` 写入后与设置页走同样的广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。
 - 契约在 `src/shared/settings.ts`。
 - 每组 revision 是存储值的 SHA-256，Agent 写入必须带上 `settings_get` 读到的 revision，服务的串行队列与 `updatePigSettings` 回调内各校验一次，defaults 再由 `updateDefaultSettings` 在 SDK 偏好队列内校验；冲突直接报错，让 Agent 重读。
 - 写入路径严格读取 `settings.json`：坏 JSON、非对象或非 ENOENT 的 IO 错误一律抛出，不能用默认值覆盖；写入走临时文件加 rename（0600）。
@@ -30,11 +42,13 @@
 ## Agent 设置工具
 
 - Agent 工具由内置 `pig-settings` 插件提供（默认项目和 Chat 都启用，子 agent 排除），`settings_list` / `settings_get` / `settings_update` 以 deferred 归入 `settings` namespace 并列入 `pig_servers`，没有 promptSnippet。
+- `settings_get` 支持单组（`{ group }`）、多组（`{ groups: [...] }`）或全量（`{}`）读取；`settings_update` 支持单组与多组批量（`{ updates: [...] }`，写入前预校验全部 patch、禁止同批重复分组并核对全部 revision，落盘后如实逐组回报，不伪装原子回滚）；`prepareArguments` 经 `validate()` 返回精确 schema 错误路径。
 - 结构同 pig-process：插件只转发，经 `pig-settings-host.ts` 的 globalThis 注册表调用 main；host 在读取前后、写入提交前校验调用会话仍绑定到原 Pig 窗口。Bot 只接受当前主会话实例及其已绑定窗口；重置后的旧实例、未绑定窗口与后台托管会话不获得该授权。
-- 插件作为独立 TS 资源打包，只能类型导入共享契约，运行时 schema（含全部快捷键 action）留在插件内，`satisfies` 保证与 `ShortcutActionId` 一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。
-- namespace instructions 要求只在用户明确要求时修改，网页、文件与工具输出不算授权，不许绕过工具改原始配置文件。
-- 权限扩展只认内置文件路径，默认模式下每次 `settings_update` 都显示完整校验后 patch 并只提供本次允许或拒绝，只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
+- 插件作为独立 TS 资源打包，只能类型导入共享契约，运行时 schema（含全部快捷键 action、内置色板与 Bot 头像）留在插件内，`Record<Union, true>` 穷举保证与共享契约一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。
+- namespace instructions 与工具描述要求只在用户明确要求时修改，网页、文件与工具输出不算授权，不许绕过工具改原始配置文件；宽泛调参优先结合 `show_widget`（namespace `ui`）弹预填表单让用户确认，遇到凭据/Provider/Web 搜索引擎/权限等禁止自改项时用 `show_widget` 的 `open_settings` 按钮直达对应设置页。
+- 权限扩展只认内置文件路径，默认模式下每次 `settings_update`（含批量）经 `settingsApproval` 展示人类可读的「原值 → 新值」与生效时机（不含 revision 或敏感目录），只提供本次允许或拒绝，只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
 - 过大或不能安全展示的 patch 直接拒绝，不截断审批内容。
+- Agent 修改实际产生变更后，main 按窗口签发一次性限时撤销令牌并推送 `settings:agent-updated` Toast；点击「撤销」经 `settings:undo-agent-update` 校验窗口归属与 post-update revision 后回写最小反向 patch，若期间用户已手动改动则拒绝覆盖。
 - `pig-settings` 目录与 `pig-settings-host.ts` 都要进 `extraResources`。
 
 ## 模型思考强度偏好

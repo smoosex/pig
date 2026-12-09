@@ -369,6 +369,8 @@ async function runFixture(name: string): Promise<void> {
     const replies: unknown[][] = []
     api.onSettingsChanged = (listener) => { changed = listener; return () => {} }
     api.onSettingsSurface = (listener) => { surface = listener; return () => {} }
+    api.onSettingsAgentUpdated = () => () => {}
+    api.undoAgentSettingsUpdate = async () => ({ ok: true })
     api.replySettingsSurface = async (...args) => { replies.push(args) }
     api.getSettings = async () => ({ ...settings(), settingsRevision: 3 })
     const unsubscribe = subscribeSettingsChanges()

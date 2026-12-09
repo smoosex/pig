@@ -1419,7 +1419,16 @@ export class BotService {
     this.noticeQueue.notifyStateChanged()
   }
 
-  async updatePreferences(patch: BotPreferencesPatch): Promise<BotState> {
+  async getPreferences(): Promise<{ avatar: BotState['avatar']; delegateModel: BotState['delegateModel']; delegateThinkingLevel: BotState['delegateThinkingLevel'] }> {
+    await this.initialize()
+    const state = await this.store.readState()
+    return { avatar: state?.avatar, delegateModel: state?.delegateModel, delegateThinkingLevel: state?.delegateThinkingLevel }
+  }
+
+  async updatePreferences(
+    patch: BotPreferencesPatch,
+    check?: (current: { avatar: BotState['avatar']; delegateModel: BotState['delegateModel']; delegateThinkingLevel: BotState['delegateThinkingLevel'] }) => void
+  ): Promise<BotState> {
     await this.initialize()
     if (patch.avatar === undefined && patch.delegateModel === undefined && patch.delegateThinkingLevel === undefined) {
       throw new Error('Bot preferences update is empty')
@@ -1464,6 +1473,7 @@ export class BotService {
     }
 
     const next = await this.store.updateState((current) => {
+      check?.({ avatar: current.avatar, delegateModel: current.delegateModel, delegateThinkingLevel: current.delegateThinkingLevel })
       const updated: BotState = { ...current }
       if (patch.avatar !== undefined) {
         updated.avatar = patch.avatar

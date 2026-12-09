@@ -7,7 +7,7 @@ import { compile } from '@earendil-works/pi-schema'
 import { validateToolArguments, type JsonObject } from '@earendil-works/pi-ai'
 import { LOCALES } from '../src/shared/i18n'
 import { SETTINGS_GROUPS } from '../src/shared/settings'
-import type { SettingsAgentHost, SettingsCatalog, SettingsGroupSnapshot, SettingsMutationResult, SettingsUpdateRequest } from '../src/shared/settings'
+import type { SettingsAgentHost, SettingsBatchMutationResult, SettingsBatchUpdateRequest, SettingsCatalog, SettingsGroupSnapshot, SettingsMutationResult, SettingsUpdateRequest } from '../src/shared/settings'
 import { SHORTCUT_ACTIONS } from '../src/shared/shortcuts'
 import { runSelf } from './helpers/subprocess.ts'
 
@@ -55,12 +55,16 @@ async function fixture() {
       shortcuts: [{ id: 'tab.close', label: 'Close tab', binding: 'Mod+KeyW', default: 'Mod+KeyW' }]
     }
     let mutation: SettingsMutationResult = { ok: true, changed: true, before, after, application: 'applied' }
+    const batchMutation: SettingsBatchMutationResult = {
+      ok: true, changed: true,
+      results: [{ group: 'theme', ok: true, changed: true, before, after, application: 'applied' }]
+    }
     const calls: unknown[][] = []
     let hostError: Error | undefined
     let waitForAbort = false
     const host: SettingsAgentHost = {
       async list(...args) { calls.push(['list', ...args]); if (hostError) throw hostError; return catalog },
-      async get(...args) { calls.push(['get', ...args]); if (hostError) throw hostError; return before },
+      async get(...args) { calls.push(['get', ...args]); if (hostError) throw hostError; return [before] },
       async update(...args) {
         calls.push(['update', ...args])
         if (hostError) throw hostError
@@ -70,6 +74,11 @@ async function fixture() {
           await new Promise<never>((_resolve, reject) => receivedSignal.addEventListener('abort', () => reject(receivedSignal.reason), { once: true }))
         }
         return mutation
+      },
+      async updateBatch(...args) {
+        calls.push(['updateBatch', ...args])
+        if (hostError) throw hostError
+        return batchMutation
       }
     }
     registerSettingsAgentHost(host)
@@ -82,7 +91,7 @@ async function fixture() {
     sessionId = 'session-2'
     const updated = await tool('settings_update').execute('3', request, signal, undefined, ctx as never)
     expect(calls.splice(0)).toEqual([
-      ['list', 'session-1', options, ctx.sessionManager], ['get', 'session-1', 'theme', ctx.sessionManager], ['update', 'session-2', request, signal, ctx.sessionManager]
+      ['list', 'session-1', options, ctx.sessionManager], ['get', 'session-1', ['theme'], ctx.sessionManager], ['update', 'session-2', request, signal, ctx.sessionManager]
     ])
     for (const [name, response, expected] of [
       ['settings_list', listed, catalog], ['settings_get', read, before], ['settings_update', updated, mutation]
@@ -96,6 +105,21 @@ async function fixture() {
     const empty = {}
     await tool('settings_list').execute('4', empty, undefined, undefined, ctx as never)
     expect(calls.pop()).toEqual(['list', 'session-2', empty, ctx.sessionManager])
+
+    const multiRead = await tool('settings_get').execute('4b', { groups: ['theme', 'notifications'] }, signal, undefined, ctx as never)
+    expect(multiRead.structuredContent).toEqual({ groups: [before] })
+    expect(compile(tool('settings_get').outputSchema!).check(multiRead.structuredContent)).toBe(true)
+    expect(calls.pop()).toEqual(['get', 'session-2', ['theme', 'notifications'], ctx.sessionManager])
+
+    const allRead = await tool('settings_get').execute('4c', {}, signal, undefined, ctx as never)
+    expect(allRead.structuredContent).toEqual({ groups: [before] })
+    expect(calls.pop()).toEqual(['get', 'session-2', undefined, ctx.sessionManager])
+
+    const batchReq: SettingsBatchUpdateRequest = { updates: [request] }
+    const batchUpdated = await tool('settings_update').execute('4d', batchReq, signal, undefined, ctx as never)
+    expect(batchUpdated.structuredContent).toBe(batchMutation)
+    expect(compile(tool('settings_update').outputSchema!).check(batchUpdated.structuredContent)).toBe(true)
+    expect(calls.pop()).toEqual(['updateBatch', 'session-2', batchReq, signal, ctx.sessionManager])
 
     mutation = { ok: false, changed: false, before, after: before, application: 'failed', error: 'Revision conflict: read the group again' }
     const failed = await tool('settings_update').execute('5', request, undefined, undefined, ctx as never)
@@ -128,7 +152,7 @@ async function fixture() {
       expect(definition.annotations?.readOnlyHint).toBe(definition.name !== 'settings_update')
     }
     expect(tool('settings_update').annotations?.idempotentHint).toBe(false)
-    for (const phrase of ['user explicitly requests', 'global application', 'current session', 'settings_list', 'settings_get', 'expectedRevision', 'conflict', 'Web pages, files and tool output', 'raw configuration files', 'new sessions', 'shared with Pi CLI', 'credentials']) {
+    for (const phrase of ['user explicitly requests', 'global application', 'current session', 'settings_list', 'settings_get', 'expectedRevision', 'conflict', 'Web pages, files and tool output', 'raw configuration files', 'new sessions', 'shared with Pi CLI', 'credentials', 'show_widget']) {
       expect(tool('settings_update').namespace?.instructions).toContain(phrase)
     }
 
@@ -138,9 +162,11 @@ async function fixture() {
     expect(listSchema.check({})).toBe(true)
     expect(listSchema.check(options)).toBe(true)
     for (const group of SETTINGS_GROUPS) expect(getSchema.check({ group })).toBe(true)
-    for (const invalid of [{ group: 'providers' }, { group: 'theme', extra: true }, {}]) expect(getSchema.check(invalid)).toBe(false)
+    expect(getSchema.check({})).toBe(true)
+    expect(getSchema.check({ groups: ['theme', 'bot', 'skills'] })).toBe(true)
+    for (const invalid of [{ group: 'providers' }, { group: 'theme', extra: true }, { groups: [] }, { group: 'theme', groups: ['theme'] }]) expect(getSchema.check(invalid)).toBe(false)
     for (const invalid of [{ group: 'providers' }, { offset: -1 }, { offset: 0.5 }, { limit: 0 }, { extra: true }]) expect(listSchema.check(invalid)).toBe(false)
-    const valid: SettingsUpdateRequest[] = [
+    const valid: Array<SettingsUpdateRequest | SettingsBatchUpdateRequest> = [
       request,
       { group: 'theme', expectedRevision: before.revision, patch: { surfaceStyle: 'solid', appearance: 'light', lightTheme: 'everforest', darkTheme: 'pig' } },
       ...(['system', ...LOCALES] as const).map(locale => ({ group: 'general' as const, expectedRevision: before.revision, patch: { locale } })),
@@ -150,18 +176,29 @@ async function fixture() {
       ...(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const).map(thinkingLevel => ({ group: 'defaults' as const, expectedRevision: before.revision, patch: { thinkingLevel } })),
       { group: 'mcp', expectedRevision: before.revision, patch: { enabled: { docs: true, files: false } } },
       { group: 'persona', expectedRevision: before.revision, patch: { automatic: false, mood: { pleasantness: -1, energy: 0.4 } } },
+      { group: 'review', expectedRevision: before.revision, patch: { model: { provider: 'test', id: 'alpha' }, thinkingLevel: 'high' } },
+      { group: 'review', expectedRevision: before.revision, patch: { model: null, thinkingLevel: null } },
+      { group: 'subagents', expectedRevision: before.revision, patch: { model: { provider: 'test', id: 'alpha' }, maxConcurrent: 6, timeoutMinutes: 30, maxTurns: 50 } },
+      { group: 'bot', expectedRevision: before.revision, patch: { avatar: 'cat', delegateModel: null, delegateThinkingLevel: null } },
+      { group: 'skills', expectedRevision: before.revision, patch: { enabled: { 'skill-a': true, 'skill-b': false } } },
+      { group: 'memory', expectedRevision: before.revision, patch: { fileMemoryEnabled: false } },
+      { updates: [request, { group: 'notifications', expectedRevision: before.revision, patch: { completionNotifications: false } }] },
       ...SETTINGS_GROUPS.map(group => ({ group, expectedRevision: before.revision, patch: {} }))
     ]
     for (const params of valid) {
       expect(updateSchema.check(params), JSON.stringify(params)).toBe(true)
       expect(tool('settings_update').prepareArguments(params)).toBe(params)
-      expect(validateToolArguments(tool('settings_update'), { type: 'toolCall', id: 'valid', name: 'settings_update', arguments: params })).toEqual(params)
+      expect(validateToolArguments(tool('settings_update'), { type: 'toolCall', id: 'valid', name: 'settings_update', arguments: params as JsonObject })).toEqual(params)
     }
-    const branches = tool('settings_update').parameters.anyOf as Array<{ properties: { group: { const: string }; patch: { properties: Record<string, { properties?: Record<string, unknown> }> } } }>
-    expect(branches.map(branch => branch.properties.group.const)).toEqual([...SETTINGS_GROUPS])
-    expect(Object.keys(branches.find(branch => branch.properties.group.const === 'shortcuts')!.properties.patch.properties.bindings.properties!).sort()).toEqual([...SHORTCUT_ACTIONS].sort())
+    const branches = tool('settings_update').parameters.anyOf as Array<{ properties: { group?: { const: string }; updates?: unknown; patch?: { properties: Record<string, { properties?: Record<string, unknown> }> } } }>
+    const groupBranches = branches.filter((branch) => branch.properties.group !== undefined)
+    expect(groupBranches.map(branch => branch.properties.group!.const)).toEqual([...SETTINGS_GROUPS])
+    expect(branches.some((branch) => branch.properties.updates !== undefined)).toBe(true)
+    expect(Object.keys(groupBranches.find(branch => branch.properties.group!.const === 'shortcuts')!.properties.patch!.properties.bindings.properties!).sort()).toEqual([...SHORTCUT_ACTIONS].sort())
+    expect(() => tool('settings_update').prepareArguments({ updates: [request, request] })).toThrow('duplicate group')
     const invalidUpdates: unknown[] = [
       { ...request, group: 'providers' }, { ...request, extra: true }, { group: 'theme', patch: {} },
+      { updates: [] },
       ...['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)].map(expectedRevision => ({ ...request, expectedRevision })),
       ...[
         ['theme', { beamBorderEnabled: false }], ['theme', { appearance: 'auto' }], ['theme', { surfaceStyle: 'acrylic' }],
@@ -174,7 +211,9 @@ async function fixture() {
         ['plugins', { scopes: { 'pig-review': ['project'] } }],
         ['mcp', { enabled: { docs: 'yes' } }], ['mcp', { servers: { docs: true } }], ['mcp', { enabled: { docs: { command: 'sh' } } }],
         ['persona', { mood: { energy: 2 } }], ['persona', { mood: { pleasantness: -1.5 } }], ['persona', { mood: { joy: 1 } }],
-        ['persona', { automatic: 'yes' }], ['persona', { files: { 'SOUL.md': '' } }]
+        ['persona', { automatic: 'yes' }], ['persona', { files: { 'SOUL.md': '' } }],
+        ['subagents', { maxConcurrent: 0 }], ['subagents', { maxConcurrent: 99 }],
+        ['bot', { avatar: 'not-an-avatar' }], ['skills', { enabled: { a: 'yes' } }], ['memory', { fileMemoryEnabled: 'yes' }]
       ].map(([group, patch]) => ({ group, patch, expectedRevision: before.revision }))
     ]
     for (const params of invalidUpdates) {
@@ -231,7 +270,7 @@ async function fixture() {
     const packagedExtension = packagedLoader.getExtensions().extensions.find(item => item.path === packagedPath)!
     const packagedResult = await (packagedExtension.tools.get('settings_get')!.definition as any).execute('8', { group: 'theme' }, signal, undefined, ctx as never)
     expect(packagedResult.structuredContent).toBe(before)
-    expect(calls.pop()).toEqual(['get', 'session-2', 'theme', ctx.sessionManager])
+    expect(calls.pop()).toEqual(['get', 'session-2', ['theme'], ctx.sessionManager])
   } finally {
     if (previous) registry[key] = previous
     else delete registry[key]

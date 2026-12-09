@@ -142,7 +142,8 @@ export async function getPluginSettings(id: string): Promise<Record<string, stri
 
 export function setPluginSettings(
   id: string,
-  patch: Record<string, string | number | boolean | null>
+  patch: Record<string, string | number | boolean | null>,
+  check?: (current: Record<string, string | number | boolean>) => void
 ): Promise<Record<string, string | number | boolean>> {
   return serialize(async () => {
     if (id !== 'pig-review') throw new Error('Plugin not found')
@@ -156,6 +157,7 @@ export function setPluginSettings(
     }
     const path = pigPath('plugin-settings', `${reviewSettingsSchema.namespace}.json`)
     const settings = await readReviewSettingsFile(pigPath())
+    check?.(reviewValues(settings))
     const previous = settings[reviewSettingsSchema.namespace]
     if (previous !== undefined && (!previous || typeof previous !== 'object' || Array.isArray(previous))) {
       throw new Error('Invalid plugin config namespace')

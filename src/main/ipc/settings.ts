@@ -19,7 +19,7 @@ import {
 import type { SessionThinkingLevel } from '../pi/model-settings'
 
 export function registerSettingsIpc(sessions?: SettingsSessions): void {
-  const { service, surface } = createSettingsRuntime(sessions)
+  const { service, surface, undoAgentUpdate } = createSettingsRuntime(sessions)
   ipcMain.handle('settings:get', async (event) => {
     if (event.sender) {
       const win = windowForEvent(event)
@@ -35,6 +35,13 @@ export function registerSettingsIpc(sessions?: SettingsSessions): void {
     assertBrowserSender(event, win)
     if (typeof requestId !== 'string' || (error !== undefined && typeof error !== 'string')) throw new Error('Invalid settings surface reply')
     surface.reply(win, requestId, error?.slice(0, 500))
+  })
+
+  ipcMain.handle('settings:undo-agent-update', (event, undoId: unknown) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    if (typeof undoId !== 'string' || !undoId.trim()) throw new Error('Invalid undo token')
+    return undoAgentUpdate(win, undoId)
   })
 
   ipcMain.handle('settings:set-send-shortcut', (_event, shortcut: SendShortcut) =>

@@ -470,6 +470,12 @@ const api: SessionApi = {
     ipcRenderer.on('settings:surface', handler)
     return () => ipcRenderer.off('settings:surface', handler)
   },
+  onSettingsAgentUpdated: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/settings').SettingsAgentUpdatedEvent) => listener(event)
+    ipcRenderer.on('settings:agent-updated', handler)
+    return () => ipcRenderer.off('settings:agent-updated', handler)
+  },
+  undoAgentSettingsUpdate: (undoId) => ipcRenderer.invoke('settings:undo-agent-update', undoId),
   onQuitConfirm: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, request: import('../shared/quit').QuitConfirmRequest) => listener(request)
     ipcRenderer.on('quit:confirm', handler)

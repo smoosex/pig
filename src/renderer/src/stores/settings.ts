@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { resolveLocale, type Locale, type LocaleSetting } from '../../../shared/i18n'
+import { toast } from 'sonner'
+import { resolveLocale, translate, type Locale, type LocaleSetting } from '../../../shared/i18n'
 import {
   api,
   type AppSettings,
@@ -17,7 +18,7 @@ import { applyDocumentLocale, storedLocale } from '../lib/locale'
 import { IS_MAC } from '../lib/platform'
 import { applyCustomThemesCss, applyDocumentTheme, storedThemePrefs } from '../lib/theme'
 import { waitForSurfacePaint } from '../lib/surface-transition'
-import type { SettingsChanged, SettingsSurfaceRequest } from '../../../shared/settings'
+import type { SettingsAgentUpdatedEvent, SettingsChanged, SettingsSurfaceRequest } from '../../../shared/settings'
 import { failureMessage } from '../lib/ipc-error'
 
 interface SettingsStore extends AppSettings {
@@ -334,12 +335,39 @@ export function modelKey(model: Pick<SessionModelInfo, 'provider' | 'id'>): stri
   return `${model.provider}/${model.id}`
 }
 
+function showAgentSettingsToast(event: SettingsAgentUpdatedEvent): void {
+  const locale = useSettingsStore.getState().locale
+  toast(event.title, {
+    duration: 8000,
+    ...(event.description ? { description: event.description } : {}),
+    ...(event.undoId
+      ? {
+          action: {
+            label: translate(locale, 'settings.agent.toastUndo'),
+            onClick: () => {
+              void api.undoAgentSettingsUpdate(event.undoId!).then(
+                (result) => {
+                  const activeLocale = useSettingsStore.getState().locale
+                  if (result.ok) toast.success(translate(activeLocale, 'settings.agent.toastUndone'))
+                  else toast.error(result.error || failureMessage(new Error('Undo failed')))
+                },
+                (error: unknown) => toast.error(failureMessage(error))
+              )
+            }
+          }
+        }
+      : {})
+  })
+}
+
 /** Follow settings changed by other windows or the Agent; App mounts this once per window. */
 export function subscribeSettingsChanges(): () => void {
   const offChanged = api.onSettingsChanged((event) => receiveChange(event))
   const offSurface = api.onSettingsSurface((request) => receiveSurface(request))
+  const offAgentUpdated = api.onSettingsAgentUpdated?.((event) => showAgentSettingsToast(event)) ?? (() => {})
   return () => {
     offChanged()
     offSurface()
+    offAgentUpdated()
   }
 }

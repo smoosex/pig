@@ -15,7 +15,7 @@ async function fixture(scenario: string): Promise<void> {
     browser: { onShortcutRequested: (listener: typeof browserShortcut) => { browserShortcut = listener; return () => { browserShortcut = noop } } },
     bookmarks: { list: async () => ({ revision: 0, items: [] }), onChanged: () => noop },
     supportsGlass: true,
-    onMcpChanged: () => noop, onSettingsChanged: () => noop, onSettingsSurface: () => noop, onQuitConfirm: () => noop,
+    onMcpChanged: () => noop, onSettingsChanged: () => noop, onSettingsSurface: () => noop, onSettingsAgentUpdated: () => noop, undoAgentSettingsUpdate: async () => ({ ok: true }), onQuitConfirm: () => noop,
     onNotificationClick: () => noop,
     setVisibleNotificationSessions: async () => {},
     getCommands: async () => [],

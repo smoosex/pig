@@ -89,10 +89,11 @@ test('the SDK-loaded built-in path and schema pass the identity and display chec
   const tool = extension.tools.get('settings_update')!
   expect(isSettingsToolPath(tool.sourceInfo.path)).toBe(true)
   const shown = await settingsApproval(update('general', { locale: 'en' }), tool.definition.parameters, 'settings-test')
-  expect(shown.patch).toContain('"locale": "en"')
+  expect(shown.changes).toContain('(general)')
+  expect(shown.changes).toContain('→ en')
 })
 
-test('default asks every time, shows the exact patch without revision, and only offers once or deny', async () => {
+test('default asks every time, shows human-readable Before -> After diffs without revision, and only offers once or deny', async () => {
   const gate = await setup()
   const input = update('mcp', { enabled: { docs: true, other: false } })
   expect(await gate.call(input)).toBeUndefined()
@@ -101,9 +102,51 @@ test('default asks every time, shows the exact patch without revision, and only 
   const card = gate.asked[0]!
   expect(card.choices).toHaveLength(2)
   expect(card.message).toContain('mcp')
-  expect(card.message).toContain('"docs": true')
-  expect(card.message).toContain('"other": false')
+  expect(card.message).toContain('docs:')
+  expect(card.message).toContain('other:')
   expect(card.message).not.toContain(revision)
+
+  // With a live settings host, approval includes actual Before -> After values and applies scope for batch updates.
+  const { registerSettingsAgentHost } = await import('../src/main/plugins/pig-settings-host')
+  const registry = globalThis as Record<symbol, unknown>
+  const key = Symbol.for('pig:settings-agent-host')
+  const prevHost = registry[key]
+  try {
+    registerSettingsAgentHost({
+      list: async () => ({ platform: 'darwin', supportsGlass: true, groups: [] }),
+      get: async (_sid, groups) => (groups ?? []).map((group) => ({
+        group,
+        revision,
+        values: group === 'theme'
+          ? { appearance: 'system', surfaceStyle: 'glass', lightTheme: 'pig', darkTheme: 'pig' }
+          : { completionNotifications: true, approvalNotifications: true },
+        effective: group === 'theme'
+          ? { appearance: 'light', surfaceStyle: 'glass', lightTheme: 'pig', darkTheme: 'pig' }
+          : { completionNotifications: true, approvalNotifications: true },
+        scope: 'application',
+        applies: group === 'theme' ? 'applied' : 'future-notifications'
+      })),
+      update: async () => { throw new Error('unused') },
+      updateBatch: async () => { throw new Error('unused') }
+    })
+    const batch = {
+      updates: [
+        update('theme', { appearance: 'dark', darkTheme: 'nord' }),
+        update('notifications', { completionNotifications: false })
+      ]
+    }
+    expect(await gate.call(batch)).toBeUndefined()
+    const batchCard = gate.asked.at(-1)!
+    expect(batchCard.message).toContain('system → dark')
+    expect(batchCard.message).toContain('pig → nord')
+    expect(batchCard.message).toContain('(notifications)')
+    expect(batchCard.message).not.toContain(revision)
+    await expect(gate.call({ updates: [update('theme', { appearance: 'dark' }), update('theme', { darkTheme: 'nord' })] })).rejects.toThrow('Duplicate settings group')
+  } finally {
+    if (prevHost === undefined) delete registry[key]
+    else registry[key] = prevHost
+  }
+
   gate.setAnswer(1)
   await expect(gate.call(input)).rejects.toThrow('did not allow')
   await expect(gate.call(input, { hasUI: false })).rejects.toThrow('cannot ask')

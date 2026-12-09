@@ -41,12 +41,17 @@ export function getMemorySettings(): Promise<FileMemorySettings> {
   return serialize(read)
 }
 
-export function setMemorySettings(patch: FileMemorySettingsPatch): Promise<FileMemorySettings> {
+export function setMemorySettings(
+  patch: FileMemorySettingsPatch,
+  check?: (current: FileMemorySettings) => void
+): Promise<FileMemorySettings> {
   return serialize(async () => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid memory settings')
     if (Object.keys(patch).some(key => key !== 'fileMemory')) throw new Error('Unknown memory setting')
     if (patch.fileMemory != null) validateLongTermSettings(patch.fileMemory)
-    const next = await read()
+    const current = await read()
+    check?.(current)
+    const next = { ...current }
     if (patch.fileMemory === null) delete next.fileMemory
     else if (patch.fileMemory !== undefined) next.fileMemory = patch.fileMemory
     await saveNamespacedSettings(fileMemorySettingsPath(), { ...next })

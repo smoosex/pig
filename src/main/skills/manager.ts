@@ -309,21 +309,46 @@ export async function readSkill(id: string): Promise<string> {
 }
 export function setSkillEnabled(id: string, enabled: boolean): Promise<void> {
   if (typeof id !== 'string' || typeof enabled !== 'boolean') return Promise.reject(new Error('Invalid skill preference'))
+  return updateSkillsEnabled({ [id]: enabled }).then(() => undefined)
+}
+export async function skillsEnabled(): Promise<Record<string, boolean>> {
+  const { skills } = await listSkills()
+  return Object.fromEntries(skills.map((skill) => [skill.id, skill.enabled]))
+}
+export function updateSkillsEnabled(
+  patch: Record<string, boolean>,
+  check?: (current: Record<string, boolean>) => void
+): Promise<Record<string, boolean>> {
+  const entries = Object.entries(patch)
+  if (!entries.length || entries.some(([id, enabled]) => typeof id !== 'string' || !id || typeof enabled !== 'boolean')) {
+    return Promise.reject(new Error('Invalid skill preference'))
+  }
   return change(async () => {
     const state = registry()
-    const managed = state.skills.find((skill) => skill.id === id)
-    if (managed) managed.enabled = enabled
-    else {
-      const skill = (await inventory()).skills.find((skill) => skill.id === id && !skill.managed)
-      if (!skill) throw new Error('Skill not found')
-      // Persist the discovery path so versioned symlink targets can change without losing preferences.
-      const path = resolve(skill.filePath)
-      const target = canonical(path)
-      const list = skill.agent ? 'enabledPaths' : 'disabledPaths'
-      state[list] = state[list].filter((item) => canonical(item) !== target)
-      if (enabled === !!skill.agent) state[list].push(path)
+    const discovered = (await inventory()).skills
+    const current = Object.fromEntries(discovered.map((skill) => [skill.id, skill.enabled]))
+    check?.(current)
+    const managedById = new Map(state.skills.map((skill) => [skill.id, skill]))
+    const discoveredById = new Map(discovered.map((skill) => [skill.id, skill]))
+    for (const [id] of entries) {
+      if (!managedById.has(id) && !discoveredById.has(id)) throw new Error(`Skill not found: ${id}`)
+    }
+    for (const [id, enabled] of entries) {
+      const managed = managedById.get(id)
+      if (managed) {
+        managed.enabled = enabled
+      } else {
+        const skill = discoveredById.get(id)!
+        // Persist the discovery path so versioned symlink targets can change without losing preferences.
+        const path = resolve(skill.filePath)
+        const target = canonical(path)
+        const list = skill.agent ? 'enabledPaths' : 'disabledPaths'
+        state[list] = state[list].filter((item) => canonical(item) !== target)
+        if (enabled === !!skill.agent) state[list].push(path)
+      }
     }
     await save(state)
+    return { ...current, ...patch }
   })
 }
 export function removeSkill(id: string): Promise<void> {
