@@ -1,6 +1,8 @@
-# 控制其他 Pig 会话
+# 会话控制与子 agent
 
-内置 `pig-session` 插件在项目和 Chat 默认启用，工具位于 deferred 的 `session` namespace。升级后重启 Pig，由 `tool_search` 加载工具；不会因新增工具自动发送任何模型请求。子 agent 不加载此插件。
+修改独立会话控制（`pig-session`）、项目移除、任务跟踪、审批委派或子 agent（`src/main/subagents/`、`pig-subagent`）前阅读。
+
+内置 `pig-session` 插件固定启用，工具位于 deferred 的 `session` namespace，由 `tool_search` 按需加载；子 agent 与 Bot 主会话／托管会话均不加载此插件。
 
 ## 工具
 
@@ -69,21 +71,24 @@
 
 `durationMs` 使用单调时钟，包含目标 prompt 初始化、工具执行和子 agent 等待，不包含注册/创建/配置。回复最多返回 32K 字符。usage 汇总父记录（含已记载的压缩/辅助 usage）及子索引增量，不重复加 reasoning；当前子索引不含全部辅助请求，涉及子任务时保守标 `usageIncomplete`。`cost` 是 SDK 报告/估算，不是供应商账单；0 不证明免费。工具输出均为不可信 fenced 数据。
 
-## subagent 实验
+## 子 agent（pig-subagent）
 
-使用独立任务项目，不修改 Pig 来完成题目。A 组关闭 subagent 工具，B 组启用；用户要求的 B 组明确委派提示需作为策略差异记录，并验证确实产生 spawn。新一轮与旧手工试跑分开。
+普通独立会话（上方 `pig-session`）与子 agent（`pig-subagent`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/plugins/pig-subagent/prompts.ts`。
 
-功能允许同时运行多个会话，但正式对比任务速度时应串行执行样本，避免 CPU、网络、缓存与 API 限流相互干扰；B 内部子 agent 并行属于被测策略，应保留。隐藏验收继续在目标项目之外执行，不把答案注入会话。
+- `pig-subagent` 注册 `spawn({ title, prompt, background })` 和 `subagent_restart({ id, instruction? })`：后者仅显式恢复当前父会话中已结束但未完成的任务，复用原 ID 与 JSONL 并后台发送继续指令；缺少原始记录报错，运行中或已完成任务不可重启。失败通知由主 agent 自行判断，不自动重试；输出因长度截断不算完成。
+- 两层架构：`src/main/plugins/pig-subagent/` 是 jiti 加载的扩展，负责工具与 `pi.sendMessage({ triggerTurn: true, deliverAs: 'steer' })` 投递后台结果；子会话由 main 的 `src/main/subagents/` 构造，经 `pig-subagent-host.ts` 的 globalThis 注册表连接（两者均须进 `extraResources`）。
+- 子 agent 复用 `createSessionRuntime`，采用干净上下文：`identity: false` 排除人格与观测记忆，`subagentPluginPaths` 排除自身、窗口宿主工具（浏览器／终端）、后台进程、设置、会话控制与看板；不绑定普通扩展 UI，prompt 不做模板展开。
+- 启动时快照继承父会话工具与 MCP 开关并强制禁用 `spawn`，运行中不跟随父会话后续开关变化；权限以启动时父模式为上限，之后取上限与父当前模式较严格者，仅权限审批转发到父会话并共用父会话授权（见 [权限](permissions.md)）。
+- 独立生命周期信号覆盖异步启动和审批，停止、超时及关闭父会话立即取消请求，迟到回复不生效；父资源重载不取消后台子 agent 审批。用户点停止仅中止前台子 agent，后台继续运行；扩展 `session_shutdown` 仅解除投递，实际中断由 `disposeLiveSession` 负责（关闭标签、删除会话、退出时标为 `interrupted`，不恢复）。
+- 头像从 Lucide 动物图标随机分配（同一父会话大轮内优先不重复），动物与主题 `chart-*` 颜色索引随记录持久化到 `$PIG_DIR/subagents/<父会话 id>/`（`index.json` + 各子会话 JSONL）。启动时按保存的父 JSONL 路径清理孤儿目录（清理完成前暂停加载与 spawn）；关闭父会话等待最终索引落盘，删除目录不被迟到写入重建。
 
-## 实现入口
+## 会话控制实现入口
 
 - `pig-session-host.ts` 连接插件与 main；`src/main/ipc/session-agent.ts` 的 `session:agent-request/answer` 负责所属窗口的 UI 往返。
-
 - `src/shared/session-agent.ts` 统一配置、任务和 UI request/answer；`src/main/pi/session-agent.ts` 复用项目注册、pending/live runtime、能力偏好与 prompt 链路，不另造 Agent。
 - `project-open.ts` 与目录选择器共用；移出项目经 `project-unpin.ts`，不是删除源码。项目锁及 blocked cwd 期间持有控制租约，UI remove-project 为 check/apply 两阶段。
 - create 先配置并发布空 JSONL、持久化成员，再请求所属 UI 添加精确 ID 的后台标签；`attachAgentSession` 不复用草稿或切前台，项目清单以递增 catalog membership revision 合并，失败按 runtime 实例回收。
 - `session-control-lock.ts` 阻止配置／任务期间并发输入、切分支和 UI 配置。任务文本走 `promptSession` literal 入口，不展开 slash/template。
 - `session-agent-tasks.ts` 统一等待真正结束；`session-prompt.ts` 的 beforeSubmit 转为 SDK beforeStart，stop 用 reason 身份判断自己的取消，stop revision 拒绝停止前准备中的迟到 spawn/restart。
-- `permissions/delegation.ts` 管理控制者绑定，`approvalController` 路由唯一审批请求；授权持续校验到实际执行，不因插件 scope reload 取消另一个会话的子 agent/process 审批。
-- `session_read` 带 `readOnlyHint` 注解，宿主只校验同窗口等程序边界，不把列出会话当成用户授权。
-- `src/main/pi/session-read.ts` 在单次 withSource 回调内同步读取当前分支，再校验双方状态及窗口；每页最多 20 条、单条 8000 字，过滤思考／工具／隐藏消息／图片。仅同窗口另一已打开会话，工具说明要求用户明确授权；只读模式仍可用，不另设审批。
+- `permissions/delegation.ts` 管理控制者绑定，`approvalController` 路由唯一审批请求；授权持续校验到实际执行，不因资源重载取消另一个会话的子 agent/process 审批。
+- `session_read` 带 `readOnlyHint` 注解，宿主只校验同窗口等程序边界，不把列出会话当成用户授权；`src/main/pi/session-read.ts` 在单次 `withSource` 回调内同步读取当前分支，每页最多 20 条、单条 8000 字，过滤思考／工具／隐藏消息／图片，只读模式可用。

@@ -70,7 +70,7 @@
 
 ## 插件、工具发现与宿主
 
-- Agent 浏览器能力由内置插件 pig-browser 提供（默认仅项目启用），工具与 MCP 一样以 `deferred` 暴露、归入 `browser` namespace（使用约定在 namespace instructions 与各工具描述里，不用 `promptGuidelines`），模型经 tool_search 按需加载。
+- Agent 浏览器能力由内置插件 pig-browser 提供（固定启用），工具与 MCP 一样以 `deferred` 暴露、归入 `browser` namespace（使用约定在 namespace instructions 与各工具描述里，不用 `promptGuidelines`），模型经 tool_search 按需加载。
 - 与 Pi 的 `mcp_servers` 相同，浏览器与终端插件各自在 `before_agent_start` 往 `pig_servers` 系统章节追加一行（`src/main/plugins/pig-servers.ts`，需随插件进 `extraResources`），仅当本会话还有非 hidden 的本组工具时才列出；章节每轮重建，开关变化只由 Pi 发章节补丁，不改写已缓存前缀，全部关闭时章节移除。
 - 读取工具为 `browser_tabs` / `browser_open` / `browser_navigate` / `browser_history` / `browser_snapshot` / `browser_screenshot` / `browser_console` / `browser_annotations`；交互工具包括 `browser_click` / `browser_hover` / `browser_type` / `browser_press` / `browser_scroll` / `browser_select` / `browser_wait`，控制及网络工具包括 `browser_switch` / `browser_release` / `browser_close` / `browser_network` / `browser_upload`，仍不提供任意 `evaluate` 或任意网络请求工具。
 - 结构与 pig-subagent 相同：`src/main/plugins/pig-browser/` 只注册工具，经 `pig-browser-host.ts` 的 globalThis 注册表调用 main 的 `BrowserAgentController`（`src/main/browser/agent.ts`），两者都要进 `extraResources`。

@@ -62,7 +62,7 @@ src/
 | `src/main/open-project-sessions.ts`  | 持久化已打开会话、活动标签与标签顺序（Worktree 和 chats 两半）；与 session 生命周期分离 |
 | `src/main/pi/session-jsonl.ts`       | 按行索引 JSONL，只解析要用的行；担保不了就报错让 SDK 接手               |
 | `src/main/pi/session-source.ts`      | pending / live 会话统一的只读条目视图                                   |
-| `src/main/pi/plugins.ts`             | 内置 / 第三方插件注册表、启用状态与打包路径（不含人格／记忆）                             |
+| `src/main/pi/plugins.ts`             | 9 项固定内置扩展路径、工具分组映射与 Review 模型偏好持久化（不含人格／记忆）       |
 | `src/main/pi/web-search-settings.ts` | 内置 pig-web 的配置读写（`$PIG_DIR/web-search.json`，权限 0600）  |
 | `src/main/skills/`                  | 个人 Skills 清单、本地引用、远程副本与手动更新、启停偏好及 skills.sh 搜索 |
 | `src/main/subagents/`               | 子 agent 的排队、上限、生命周期、结果投递与落盘；执行器接口与同进程 SDK 实现 |
@@ -108,10 +108,28 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 - 自动压缩期间保留前一段工作和压缩标记，不显示下一段工作或补位的速率统计行；压缩结束后按正常规则恢复。
 - 进度条标出自动压缩阈值：`SessionContextUsage.autoCompactAt` 由 main 按 Pi `getCompactionSettings(model)` 计算（窗口减 `reserveTokens`，关闭自动压缩时为 null），live 会话用自身的 settingsManager，未构建会话用全局设置。
 
+## 内置扩展、工具分组与系统 UI
+
+- Pig 固定内置 9 项系统扩展，不提供外部 npm/Git/本地包安装或独立插件设置页，也不会因 Pi 设置存在而自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式清单。
+- 固定作用域（忽略旧 `plugins.json`）：`pig-review` 仅在项目工作区加载；`pig-web`、`pig-subagent`、`pig-browser`、`pig-terminal`、`pig-process`、`pig-settings`、`pig-session`、`pig-kanban` 在项目和历史 Chat 目录均启用。`enabledPluginPaths(scope)` 按作用域过滤并跳过缺失文件；Bot 与子 agent 的裁剪分别走 `botMainPluginPaths()`、`botManagedPluginPaths(overlay)` 与 `subagentPluginPaths()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
+- 人格与观测记忆属于 `src/main/features/` 内置会话特性，不经内置扩展路径清单。
+- 普通会话以 `rpc` 模式经 `src/main/pi/session-registry.ts` 的 `createExtensionUI` 绑定扩展，对话框与审批应答按窗口绑定，明确拒绝扩展驱动的 new-session／fork 替换。
+- 系统通知（`src/main/plugins/pig-ui.ts` + `src/main/pi/system-plugin-ui.ts`）仅对活动会话展示、收到后 8 秒过期（非活动期间照常计时，切换会话不续期），每会话最多留 5 条、每窗口最多 20 条（超限丢弃旧条）；长消息不自动弹框，通过显式详情动作消费通知并保留正文。
+- 会话能力面板的工具页按来源分组：「内置」仅含 Pi 自身工具（builtin 与 codemode／tool_search 等 inline），逐个开关；「Pig 插件」与「其他来源」每个插件占一行一个开关，名称来自 `toolProvidersByPath()`（未登记扩展按文件名），分组键取插件注册 ID（未登记取完整路径），不按显示名合并。`groupPluginTools` 按全部工具启用才算开，会话偏好仍按工具名逐个记录。
+
+## Skills 的来源、导入与更新
+
+- Skills 设置页分「已安装 / 发现」；全局清单不依赖项目目录，也不解析或加载用户配置的 packages。
+- 个人 Pi 配置与 `~/.agents/skills` 自动发现的文件只读，启停仅写 `$PIG_DIR/skills.json`，不修改共享目录；另扫描 `~/.claude/skills` 与 `~/.codex/skills`（遵循 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，跳过 `.system` 等隐藏目录），默认关闭、启用记入 `skills.json` 的 `enabledPaths` 按原路径直接加载（不复制，不占安装同名检查）。
+- 本地导入仅在 `skills.json` 登记原 Skill 目录（`localPath`），直接加载，不复制也不建软链接，移除仅取消登记、绝不删除源目录。
+- GitHub 导入先按不可变 commit 探测 `SKILL.md` 再多选复制到 `$PIG_DIR/skills/<uuid>/<name>/`，记录 `remote` 的 commit、ref、manifest 路径与整目录 SHA-256 fingerprint，不执行仓库代码，不走 Pi package 安装；没有 `localPath`/`remote` 的旧快照保持不变，不自动迁移。
+- 远程仅支持手动检查／更新：下载完整新版本并校验后，替换前检查本地修改（含文件、可执行位及链接），有冲突直接拒绝；下载与注册表临时文件就绪后，在同步守卫内再次确认会话空闲并完成目录 swap 与注册表 rename（提交失败同步恢复旧目录并重抛 IO 错误），旧版本与移除副本留在 `skill-backups/`。
+- `chat-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pi／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；Chat 排除项目 Skills，空闲会话自动重载、运行中延后至任务结束。
+
 ## 相关入口
 
-- 会话控制及其审批委派见 [会话控制](session-control.md)。
+- 会话控制、子 agent 及其审批委派见 [会话控制](session-control.md)。
 - 模型和 Review 偏好见 [应用设置](settings.md)。
-- 插件、工具分组及子 agent 见 [插件](plugins.md) 与 [子 agent](subagents.md)。
 - 浏览器／终端标签恢复与分屏布局见 [工作区](workspace.md)。
-- `electron-builder` 只打包 production dependencies。第三方依赖按运行时 external 加载需求分区；renderer 依赖由 Vite 打包，放入 `devDependencies`，不能因被 import 就归入 production。原生 PTY 的例外见 [终端](terminal.md)。
+- 独立 TS 插件构建边界与补丁见 [SDK 维护](sdk-maintenance.md)。
+- `electron-builder` 只打包 production dependencies。第三方依赖按运行时 external 加载需求分区；renderer 依赖由 Vite 打包，放入 `devDependencies`，不能因被 import 就归入 production。原生 PTY 的例外见 [终端与后台进程](terminal.md)。

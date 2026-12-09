@@ -38,7 +38,7 @@
 - link、selection-background／selection-foreground、success、warning、info、destructive-background、各状态背景对和 chart-1…7 与 primary 独立。
 - 代码容器使用 code-background／code-foreground／code-border，高亮交给 Shiki；dot-base 只控制装饰性活动点。
 - 普通文字与按钮标签对实际背景至少 4.5:1，大字和必要非文字指示至少 3:1；装饰色可例外，但一旦用于文字仍需检查。
-- 验证两套亮暗模式的正文、说明、按钮、输入、弹层和选中态，不只看色卡。
+- 验证亮暗模式与内置色板下的正文、说明、按钮、输入、弹层和选中态，不只看色卡。
 
 ## Glass 合成边界
 

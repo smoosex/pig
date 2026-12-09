@@ -1,6 +1,6 @@
-# 内置终端
+# 内置终端与 Agent 后台进程
 
-修改 PTY worker、终端输入／历史、控制租约或 Agent 终端工具前阅读。
+修改 PTY worker、终端输入／历史、控制租约、Agent 终端工具、`src/main/processes/`、pig-process 或进程状态面板前阅读。
 
 ## 进程、环境、显示与快捷键
 
@@ -32,7 +32,7 @@
 
 ## Agent 工具与输入审批
 
-- Agent 终端能力由内置 `pig-terminal` 插件提供（默认仅项目启用，子 agent 排除），沿用浏览器的 deferred 工具与 globalThis host bridge，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个工具。
+- Agent 终端能力由内置 `pig-terminal` 插件提供（固定启用，子 agent 排除），沿用浏览器的 deferred 工具与 globalThis host bridge，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个工具。
 - main 的 `TerminalAgentController` 校验会话所属窗口并维护独占控制，一个会话同时控制一个终端；接管另一个释放旧控制，不结束 shell。
 - 新建经 `terminal:agent-open-request/answer` 让所属 renderer 在会话 worktree（Chat 为 Home）后台创建，`ensureTerminal` 初始化并停放同一 xterm，等待 shell 就绪才应答，不切标签、不抢焦点；拒绝迟到应答后清理孤立标签。
 - worker 用 `@xterm/headless` 和同版本 Unicode11 解析 PTY 输出，串行处理输出、resize、快照，滚动历史最多 5000 行、读取最多 500 行／32768 字符，返回光标、备用屏幕、输入模式及输出版本，不把 headless 自动响应再写回 PTY。
@@ -51,8 +51,21 @@
 - 用户可同时人工输入；面板右上 Bot 按钮复用浏览器的运行中直接释放／停止后释放及空闲确认，main 按 expectedSessionId 拒绝迟到确认。
 - `pig-terminal` 目录和 `pig-terminal-host.ts` 都必须进入 extraResources。
 
+## Agent 后台进程（pig-process）
+
+用于 dev server、watch、长构建等非交互长任务（交互程序使用上方 PTY 终端，不要复用 PTY 来推断退出码）；后台进程记录不跨重启恢复。
+
+- 由内置 `pig-process` 插件提供（固定启用，子 agent 排除），以 deferred 工具归入 `process` namespace 并列入 `pig_servers`，提供 `process_start/list/read/wait/stop`；结构同 `pig-terminal`，经 `pig-process-host.ts` 的 globalThis 注册表调用 main 的 `BackgroundProcessController`（`src/main/processes/`），两者均须进 `extraResources`。
+- 启动区分沙箱与无沙箱路径：沙箱路径由可信 `/bin/sh -c` 启动包装命令，环境经 `sandboxEnvironment` 工具链白名单过滤；无沙箱路径在 Unix 用选定 shell 的 `-c`，Windows 用非交互 PowerShell。基础环境来自已导入登录环境的 `process.env`，去掉 `PIG_DIR`、`ELECTRON_*`、`FORCE_COLOR`，设置 `NO_COLOR=1`、`TERM=dumb`；沙箱与降级审批见 [权限](permissions.md)。
+- stdin 关闭、stdout/stderr 走管道而非 PTY；默认目录为会话 worktree（Chat 为 Home），可传相对或绝对 cwd，目录不存在直接报错。
+- 每个进程独占进程组，停止时先 SIGTERM，1 秒后对进程组 SIGKILL（shell 退出后仍执行，子进程可能忽略 SIGTERM）；Windows 改用 `taskkill /T /F` 杀整棵树（未验证）。脱离进程组的守护进程可能持续占管道，因此 shell 退出 1 秒后强制断开管道，防止停止、等待与关会话挂起。
+- 行输出版本取首次出现时版本，未完成行补换行后不变；输出去 ANSI，`\r` 进度只留末段，每进程最多 5000 行／1M 字符，读取最多 500 行／32K 字符并以不可信 fence 返回（两管道无共同顺序）。
+- `process_wait` 带 text 时字面匹配最近 500 行（`afterVersion` 限定新输出），进程先退出则报错；不带 text 时等退出并返回退出码，默认 10 秒、最多 120 秒，超时报错，取消不停止进程。每会话最多同时运行 8 个、保留 32 条记录。
+- 进程归会话所有：`disposeLiveSession` 调 `closeSessionProcesses` 杀掉并忘记该会话进程；应用退出时 `shutdownProcesses` 等待全部进程组 SIGKILL 完成。
+- Agent 未观察到的结束（自行退出含退出码 0，或用户在 UI 停止）由插件 `session_start` 挂载的投递函数发隐藏 `process-exit` custom message（`triggerTurn: false`：运行中排在本批工具结果后，空闲写入会话等下一轮，不开新一轮）；Pig 自身清理（关会话、退出）不投递。
+- 输入框右侧 `ProcessStatus` 按钮（位于子 agent 与 Review 状态左侧，无记录时隐藏）订阅 `src/shared/processes.ts` 契约的 250ms 合并快照 `processes:changed`（stop/remove 仅接受 UI 主 frame）；运行中外环转动、有 `failed` 时右上红点；UI 状态区分用户／Agent 停止（`stopped`）、自行退出码 0（`exited`）与其余失败（`failed`）。
+
 ## 相关入口
 
 - 标签、cwd、分屏的重启恢复见 [工作区](workspace.md)。
-- 非交互长任务使用 [后台进程](processes.md)，不要复用 PTY 来推断退出码。
-- 终端进程不在命令沙箱内，具体审批范围见 [权限](permissions.md)。
+- 终端进程不在命令沙箱内；后台进程命令权限和域名询问见 [权限](permissions.md)。

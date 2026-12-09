@@ -66,21 +66,17 @@ bun run build
 
 | 改动范围 | 文档 |
 | --- | --- |
-| 会话、投影、分支、书签、数据路径、IPC 入口 | [架构与会话](docs/architecture.md) |
+| 会话、投影、分支、书签、内置扩展与工具分组、Skills、数据路径与 IPC | [架构与会话](docs/architecture.md) |
 | 组件、主题、输入框、对话框、glass 合成 | [UI 规范](docs/ui-conventions.md) |
 | 文件／变更面板、设置轨道、目录选择、快捷键、标签与分屏恢复 | [工作区](docs/workspace.md) |
-| 插件安装／范围、工具分组、扩展 UI、打包导入 | [插件](docs/plugins.md) |
-| Skills 发现、导入、更新与引用 | [Skills](docs/skills.md) |
 | 设置服务、模型强度、Review 模型及恢复 | [应用设置](docs/settings.md) |
 | 人格前缀、心情、情绪观察员与用量 | [人格](docs/persona.md) |
-| OM、文件记忆、Dream、修复及回执 | [记忆](docs/long-term-memory.md) |
-| 子任务生命周期、审批和结果投递 | [子 agent](docs/subagents.md) |
+| OM、文件记忆、Dream、体检、修复及回执 | [记忆](docs/long-term-memory.md) |
 | 原生网页、DevTools、浏览器工具、网络、Cookie、历史 | [浏览器](docs/browser.md) |
-| PTY、终端输入、输出历史、终端工具 | [终端](docs/terminal.md) |
-| 非交互长任务、进程组、退出通知 | [后台进程](docs/processes.md) |
+| PTY、终端输入／历史／工具、非交互后台进程与退出通知 | [终端与后台进程](docs/terminal.md) |
 | 模式、沙箱、文件／网络门控、审批和授权 | [权限](docs/permissions.md) |
-| 独立会话控制、项目移除、任务跟踪与审批委派 | [会话控制](docs/session-control.md) |
-| 单 Bot 入口、异步任务委派、Notice 队列与 Bot 页面交互 | [Bot 编排](docs/bot-plan.md) · [Bot UI](docs/bot-ui-design.md) |
+| 独立会话控制、项目移除、任务跟踪、审批委派与子 agent | [会话控制与子 agent](docs/session-control.md) |
+| 单 Bot 入口、异步任务委派、Notice 队列与 Bot 页面交互 | [Bot](docs/bot.md) |
 | MCP、OAuth、Codemode、Open Computer Use | [MCP](docs/mcp.md) |
 | 网页供应商、凭据、读取回退与页面缓存 | [Web](docs/pig-web.md) |
 | SDK／schema 升级、补丁、资源 alias 与滚动补丁 | [SDK 维护](docs/sdk-maintenance.md) |

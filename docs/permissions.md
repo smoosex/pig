@@ -75,6 +75,5 @@
 
 ## 相关入口
 
-- 普通会话的审批委派、镜像卡片与控制者授权见 [会话控制](session-control.md)。
-- 浏览器上传、终端输入、应用设置各有专用校验：见 [浏览器](browser.md)、[终端](terminal.md)、[应用设置](settings.md)。
-- 子 agent 权限和生命周期见 [子 agent](subagents.md)。
+- 普通会话的审批委派、镜像卡片、控制者授权及子 agent 权限与生命周期见 [会话控制与子 agent](session-control.md)。
+- 浏览器上传、终端输入、应用设置各有专用校验：见 [浏览器](browser.md)、[终端与后台进程](terminal.md)、[应用设置](settings.md)。
