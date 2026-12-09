@@ -56,6 +56,12 @@ export const BOT_ACTIVITY_LINE_KEYS: Record<BotActivityPhase, readonly MessageKe
     'bot.wait.toolWrite2',
     'bot.wait.toolWrite3',
     'bot.wait.toolWrite4'
+  ],
+  tool_ui: [
+    'bot.wait.toolUi1',
+    'bot.wait.toolUi2',
+    'bot.wait.toolUi3',
+    'bot.wait.toolUi4'
   ]
 }
 

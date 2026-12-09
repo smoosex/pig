@@ -23,6 +23,7 @@ import { registerSessionAgentIpc } from './session-agent'
 import { registerBotIpc } from './bot'
 import { registerKanbanIpc } from './kanban'
 import { registerProjectSpacesIpc } from './project-spaces'
+import { registerGenUiHost } from '../gen-ui/service'
 
 export function registerIpc(): void {
   registerProjectIpc()
@@ -42,9 +43,14 @@ export function registerIpc(): void {
   registerMcpIpc()
   registerModelIpc()
   registerSkillsIpc()
-  const sessions = { sessionWindow: (id: string) => getLive(id)?.win, isSessionLive: (id: string) => getLive(id) !== undefined }
+  const sessions = {
+    sessionWindow: (id: string) => getLive(id)?.win,
+    isSessionLive: (id: string) => getLive(id) !== undefined,
+    sessionInstance: (id: string) => getLive(id)?.agentSession.sessionManager
+  }
   registerSubagentIpc(getLive)
   registerSettingsIpc(sessions)
+  registerGenUiHost(sessions)
   registerTerminalIpc(sessions)
   registerBrowserIpc({
     ...sessions,

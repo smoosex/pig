@@ -23,6 +23,7 @@ async function fixture(): Promise<void> {
   const settingsPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-settings', 'index.ts')
   const sessionPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-session', 'index.ts')
   const kanbanPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-kanban', 'index.ts')
+  const genUiPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-gen-ui', 'index.ts')
   try {
     const module = { ...await import('../src/main/pi/plugins'), ...await import('../src/main/features/observational-memory-settings') }
     const { sessionToolPath } = await import('../src/main/pi/system-plugin-paths')
@@ -102,18 +103,24 @@ async function fixture(): Promise<void> {
     const processPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-process', 'index.ts')))!
     assert.deepEqual(
       chatPaths,
-      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath].filter(existsSync),
+      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, genUiPath].filter(existsSync),
       'all built-in plugins except Review are enabled across project and chat scopes'
     )
     const providers = module.toolProvidersByPath()
     assert.deepEqual(providers.get(terminalPath), { kind: 'pig', id: 'pig-terminal', name: 'Terminal' })
     assert.deepEqual(providers.get(processPath), { kind: 'pig', id: 'pig-process', name: 'Background Processes' })
     assert.deepEqual(providers.get(settingsPath), { kind: 'pig', id: 'pig-settings', name: 'Settings' })
+    assert.deepEqual(providers.get(genUiPath), { kind: 'pig', id: 'pig-gen-ui', name: 'Interactive UI' })
     await assert.rejects(module.getPluginSettings('pig-settings'), /Plugin not found/, 'only Review exposes plugin settings')
     assert.deepEqual(
       module.subagentPluginPaths(bundledPaths),
-      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, personaBundle].includes(path)),
-      'children cannot alter global mood or settings, spawn, control window tools or own processes'
+      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, sessionPath, kanbanPath, genUiPath, personaBundle].includes(path)),
+      'children cannot alter global mood or settings, spawn, control window tools, pop interactive UI or own processes'
+    )
+    assert.deepEqual(
+      module.botMainPluginPaths(),
+      [webAccessBundle, settingsPath, kanbanPath, genUiPath].filter(existsSync),
+      'Bot main session includes pig-gen-ui alongside web, settings and kanban'
     )
     assert.equal(bundledPaths.some((path) => path.endsWith(join('system-plugins', 'pig-web', 'index.js'))), existsSync(webAccessBundle))
 
@@ -268,6 +275,8 @@ async function fixture(): Promise<void> {
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-process-host\.ts\s+to: system-plugins\/pig-process-host\.ts/)
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-settings-host\.ts\s+to: system-plugins\/pig-settings-host\.ts/)
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-settings\s+to: system-plugins\/pig-settings\s+filter:\s+- '\*\*\/\*\.ts'/)
+    assert.match(builderConfig, /from: src\/main\/plugins\/pig-gen-ui-host\.ts\s+to: system-plugins\/pig-gen-ui-host\.ts/)
+    assert.match(builderConfig, /from: src\/main\/plugins\/pig-gen-ui\s+to: system-plugins\/pig-gen-ui\s+filter:\s+- '\*\*\/\*\.ts'/)
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-process\s+to: system-plugins\/pig-process\s+filter:\s+- '\*\*\/\*\.ts'/)
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-servers\.ts\s+to: system-plugins\/pig-servers\.ts/)
     assert.match(builderConfig, /from: src\/main\/plugins\/pig-terminal\s+to: system-plugins\/pig-terminal\s+filter:\s+- '\*\*\/\*\.ts'/)

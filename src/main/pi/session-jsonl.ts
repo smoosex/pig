@@ -18,6 +18,7 @@ import { appendFileSync, closeSync, openSync, readSync, statSync } from 'node:fs
 import { randomUUID } from 'node:crypto'
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import type { SessionTokenStats, TurnSummary } from '../../shared/api'
+import { GEN_UI_CARD_MARKER } from '../../shared/gen-ui'
 import { PASTED_TEXT_CUSTOM_TYPE } from '../../shared/pasted-text'
 import { isHiddenEntryType } from './session-display-model'
 
@@ -58,6 +59,8 @@ const ROLE_PROBE_LIMIT = 512
 const IMAGE_BLOCK = Buffer.from('"type":"image"')
 /** The attachment marker of a pasted text: that custom row belongs to the user message after it. */
 const PASTED_TEXT_MARKER = Buffer.from(`"customType":"${PASTED_TEXT_CUSTOM_TYPE}"`)
+/** Tool results carrying rendered `gen-ui` cards must be parsed in full when projecting display turns. */
+const GEN_UI_CARD_MARKER_BYTES = Buffer.from(`"marker":"${GEN_UI_CARD_MARKER}"`)
 /** The fields the session tree reads from an otherwise heavy row. */
 const TOOL_CALL_ID_KEY = Buffer.from('"toolCallId":"')
 const TOOL_NAME_KEY = Buffer.from('"toolName":"')
@@ -458,8 +461,10 @@ export function indexSessionFile(path: string): SessionFileIndex {
 /**
  * Extract the top-level ISO timestamp of a probed `toolResult` row so first-paint tail projection
  * skips re-reading and parsing multi-megabyte tool payloads it never renders.
+ * Tool results containing `gen-ui` cards return `null` so their `details` are parsed in full.
  */
 function probeToolResultTimestamp(line: Buffer): string | null {
+  if (line.includes(GEN_UI_CARD_MARKER_BYTES)) return null
   const head = line.subarray(0, Math.min(line.length, ROLE_PROBE_LIMIT))
   const messageAt = head.indexOf(MESSAGE_OBJECT_KEY)
   if (messageAt < 0) return null

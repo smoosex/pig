@@ -63,6 +63,9 @@ export function classifyBotToolPhase(
   annotations?: BotToolHintAttributes,
   namespace?: string
 ): Exclude<BotActivityPhase, 'waiting' | 'thinking'> {
+  if (toolName === 'gen-ui' || namespace === 'gen-ui') {
+    return 'tool_ui'
+  }
   if (
     namespace === 'memory' ||
     namespace === 'persona' ||

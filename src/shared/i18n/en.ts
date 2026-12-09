@@ -1566,7 +1566,11 @@ export const en: Messages = {
       toolWrite1: 'Popping open the toolbox to make the changes…',
       toolWrite2: 'Updating items and settings hands-on…',
       toolWrite3: 'Applying the updates nice and steady…',
-      toolWrite4: 'Wrench in hand, tightening the last bolt…'
+      toolWrite4: 'Wrench in hand, tightening the last bolt…',
+      toolUi1: 'Sketching out an interactive card…',
+      toolUi2: 'Putting the widget together, coming right up…',
+      toolUi3: 'Arranging controls and layout details…',
+      toolUi4: 'Adding the finishing touches to the widget…'
     },
     tasksButton: '{count} active',
     tasksFailed: '{count} failed',
@@ -1778,5 +1782,28 @@ export const en: Messages = {
     columnEmpty: 'No issues',
     issueNotFound: 'Issue #{number} was not found or has been deleted',
     loadFailed: 'Could not load board: {error}'
+  },
+  genUi: {
+    sendSelection: 'Send to Agent',
+    submitting: 'Sending…',
+    fillComposer: 'Insert into composer',
+    sentBadge: 'Sent',
+    expandWidget: 'Expand view',
+    widgetStateReady: 'Selection ready to send to Agent',
+    sessionUnavailable: 'Current session is unavailable; please retry',
+    selectPlaceholder: 'Select an option…',
+    optional: 'Optional',
+    selectionRange: 'Select {min} to {max}',
+    selectionMin: 'Select at least {min}',
+    selectionMax: 'Select up to {max}',
+    copiedText: 'Copied to clipboard',
+    filledPrompt: 'Inserted into composer — review and send when ready',
+    invalidColor: 'Enter a valid #rrggbb hex color',
+    askAgentToFix: 'Ask Agent to fix',
+    repairPromptPrefix: 'The rendered gen-ui widget threw a runtime error. Please fix it and call gen-ui again:',
+    boolOn: 'On',
+    boolOff: 'Off',
+    generatingTitle: 'Crafting interactive component…',
+    generatingBadge: 'Building'
   }
 }

@@ -48,7 +48,8 @@ const BOT_EXTERNAL_MUTATING_TOOLS = new Set<string>([
   'settings_update',
   'kanban_create',
   'kanban_update',
-  'kanban_delete'
+  'kanban_delete',
+  'gen-ui'
 ])
 
 export interface BotToolsHost {

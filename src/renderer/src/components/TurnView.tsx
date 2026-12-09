@@ -18,6 +18,7 @@ import { formatWorkBlockSummary } from './turn/process-model'
 import { LiveProcessList, ProcessList, ProcessOutline } from './turn/TurnProcess'
 import { useWorkBlockMs } from './turn/useWorkBlockMs'
 import { TurnFileChanges } from './turn/TurnFileChanges'
+import { GenUiCardList } from './gen-ui/GenUiCardView'
 import { failureMessage } from '../lib/ipc-error'
 import { useBookmarksStore } from '../stores/bookmarks'
 import { useSessionsStore } from '../stores/sessions'
@@ -239,7 +240,7 @@ function AgentTurnView({
   }
 
   const showActions = actions && !turn.streaming &&
-    (turn.answer.length > 0 || Boolean(turn.errorMessage) || Boolean(turn.usage))
+    (turn.answer.length > 0 || Boolean(turn.uiCards?.length) || Boolean(turn.errorMessage) || Boolean(turn.usage))
 
   return (
     <FileMentionProvider value={mentionContext}>
@@ -331,6 +332,7 @@ function AgentTurnView({
           ) : null}
           <div data-bookmarked={bookmarked || undefined}
             className={cn(bookmarked && 'rounded-xl bg-primary/5 px-3 pt-3 pb-2 ring-1 ring-primary/15 shadow-sm')}>
+            <GenUiCardList cards={turn.uiCards} pendingCards={turn.pendingUiCards} surface="session" sessionId={sessionId} className="mt-0 mb-3" />
             {turn.streaming && turn.answer.length === 0 ? null : (
               <Answer blocks={turn.answer} errorMessage={turn.errorMessage} streaming={turn.streaming} />
             )}
@@ -363,7 +365,7 @@ function AgentTurnView({
 // the command, so the leftovers are projected onto a turn without command metadata.
 function withoutCommand(turn: Turn): Turn | null {
   const process = turn.process.filter((item) => item.kind !== 'bash')
-  if (process.length === 0 && turn.answer.length === 0 && !turn.errorMessage &&
+  if (process.length === 0 && turn.answer.length === 0 && !turn.uiCards?.length && !turn.pendingUiCards?.length && !turn.errorMessage &&
     (turn.compactions?.length ?? 0) === 0 && (turn.branchSummaries?.length ?? 0) === 0) return null
   return { ...turn, process, bash: undefined, hasProcess: process.length > 0 }
 }

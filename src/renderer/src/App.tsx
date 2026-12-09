@@ -34,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { Sidebar } from './components/Sidebar'
 import { useDreamStore } from './stores/dream'
 import { useBotStore } from './stores/bot'
+import { useGenUiStore } from './stores/gen-ui'
 import { useComposerDraftsStore } from './stores/composer-drafts'
 import { useKanbanStore } from './stores/kanban'
 import { BotOrbButton } from './components/bot/BotOrbButton'
@@ -575,6 +576,10 @@ export default function App() {
       }
     )
   }, [])
+  const settingsNavToken = useGenUiStore((s) => s.settingsNav?.token ?? 0)
+  useEffect(() => {
+    if (settingsNavToken) openSettings()
+  }, [settingsNavToken, openSettings])
   const toggleSettings = useCallback(() => {
     if (settingsOpen || settingsOpeningRef.current) closeSettings()
     else openSettings()

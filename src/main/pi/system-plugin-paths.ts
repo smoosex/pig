@@ -23,3 +23,9 @@ export function kanbanToolPath(): string {
     ? join(process.resourcesPath, 'system-plugins', 'pig-kanban', 'index.ts')
     : join(appRoot(), 'src', 'main', 'plugins', 'pig-kanban', 'index.ts')
 }
+
+export function genUiToolPath(): string {
+  return electron.app?.isPackaged
+    ? join(process.resourcesPath, 'system-plugins', 'pig-gen-ui', 'index.ts')
+    : join(appRoot(), 'src', 'main', 'plugins', 'pig-gen-ui', 'index.ts')
+}

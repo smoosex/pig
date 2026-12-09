@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import type { SessionControls, ThinkingLevel } from '../../../shared/api'
+import type { GenUiPendingCard } from '../../../shared/gen-ui'
 import type { PermissionMode } from '../../../shared/permissions'
 import {
   BOT_TIMELINE_PAGE_SIZE,
@@ -73,6 +74,7 @@ export interface BotStoreState {
   activityPhase: BotActivityPhase
   reportingTaskIds: string[]
   streamingReply: BotStreamingReply | null
+  streamingUiCard: GenUiPendingCard | null
   unreadCount: number
   approvals: BotMirroredApproval[]
   controls: SessionControls | null
@@ -192,6 +194,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   activityPhase: 'waiting',
   reportingTaskIds: [],
   streamingReply: null,
+  streamingUiCard: null,
   unreadCount: 0,
   approvals: [],
   controls: null,
@@ -280,6 +283,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
         activityPhase: snapshot.activityPhase ?? 'waiting',
         reportingTaskIds: snapshot.streaming ? (snapshot.reportingTaskIds ?? []) : [],
         streamingReply: snapshot.streamingReply ?? null,
+        streamingUiCard: snapshot.streamingUiCard ?? null,
         unreadCount: open ? 0 : snapshot.unreadCount,
         approvals: snapshot.approvals,
         controls: snapshot.controls,
@@ -298,9 +302,11 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
             event.item.kind === 'assistant' && prev.streamingReply?.id === event.item.id
               ? null
               : prev.streamingReply
+          const nextStreamingUiCard = event.item.kind === 'ui_card' ? null : prev.streamingUiCard
           return {
             timeline: upsertTimeline(prev.timeline, event.item),
             streamingReply: nextStreamingReply,
+            streamingUiCard: nextStreamingUiCard,
             unreadCount: !prev.open && !event.silent && isAssistantOrFallback && !prev.timeline.some((item) => item.id === event.item.id) ? prev.unreadCount + 1 : prev.unreadCount
           }
         }
@@ -312,6 +318,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
             loadingOlderTimeline: false,
             loadOlderTimelineError: null,
             streamingReply: null,
+            streamingUiCard: null,
             reportingTaskIds: [],
             activityPhase: 'waiting',
             replyTarget: null
@@ -325,7 +332,7 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
             streaming: event.streaming,
             activityPhase: event.streaming ? (event.activityPhase ?? 'waiting') : 'waiting',
             reportingTaskIds: event.streaming ? (event.reportingTaskIds ?? []) : [],
-            ...(event.streaming ? {} : { streamingReply: null })
+            ...(event.streaming ? {} : { streamingReply: null, streamingUiCard: null })
           }
         case 'activity_changed':
           return { activityPhase: event.activityPhase }
@@ -335,6 +342,8 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
           }
           return { streamingReply: event.reply }
         }
+        case 'ui_card_stream':
+          return { streamingUiCard: event.card }
         case 'task_updated': {
           const stopping = { ...prev.stoppingTaskIds }
           const nextProgress = { ...prev.taskProgress }

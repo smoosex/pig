@@ -1,6 +1,8 @@
 /** Core application behavior: interface language, notifications, default models, and built-in feature settings. */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GenUiSettingsSubtarget } from '../../../../shared/gen-ui'
 import { LOCALES, type Locale, type MessageKey } from '../../../../shared/i18n'
+import { useGenUiStore } from '../../stores/gen-ui'
 import { useT } from '../../hooks/useT'
 import {
   api,
@@ -65,6 +67,12 @@ function modelLabel(
     : base
 }
 
+const SUBTARGET_TO_FEATURE: Record<GenUiSettingsSubtarget, BuiltInFeatureId> = {
+  review: 'pig-review',
+  web: 'pig-web',
+  subagents: 'pig-subagent'
+}
+
 export function GeneralPane() {
   const t = useT()
   const localeSetting = useSettingsStore((s) => s.localeSetting)
@@ -83,6 +91,12 @@ export function GeneralPane() {
   const setDefaultThinking = useSettingsStore((s) => s.setDefaultThinking)
 
   const [activeFeature, setActiveFeature] = useState<BuiltInFeatureId | null>(null)
+  const settingsNav = useGenUiStore((s) => s.settingsNav)
+  useEffect(() => {
+    if (!settingsNav || settingsNav.subtargetConsumed || settingsNav.target.section !== 'general' || !settingsNav.target.subtarget) return
+    setActiveFeature(SUBTARGET_TO_FEATURE[settingsNav.target.subtarget])
+    useGenUiStore.getState().markSettingsConsumed('subtarget')
+  }, [settingsNav])
   const [summaries, setSummaries] = useState<FeatureSummaries>({ review: {}, web: {}, subagent: {} })
   const summaryRequest = useRef(0)
 

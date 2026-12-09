@@ -76,6 +76,7 @@ export function toTurn(
     process,
     compactions: display.compactions.map((landmark) => ({ kind: 'compaction' as const, ...landmark })),
     branchSummaries: display.branchSummaries,
+    ...(display.uiCards?.length ? { uiCards: display.uiCards } : {}),
     workBlocks: display.workBlocks,
     workBlockCounts: display.workBlockCounts,
     answer: display.answer.map((block) =>

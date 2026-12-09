@@ -1563,7 +1563,11 @@ export const zh = {
       toolWrite1: '正在打开工具箱咔咔一顿操作…',
       toolWrite2: '正在动手调整配置与事项…',
       toolWrite3: '正在施展手艺把改动稳稳落下去…',
-      toolWrite4: '扳手已就位，正在拧紧最后一颗螺丝…'
+      toolWrite4: '扳手已就位，正在拧紧最后一颗螺丝…',
+      toolUi1: '正在铺开画纸拼交互小组件…',
+      toolUi2: '正在搭交互卡片，马上端上来…',
+      toolUi3: '正在排兵布阵摆好控件与样式…',
+      toolUi4: '正在给小组件做最后的细节打磨…'
     },
     tasksButton: '{count} 进行中',
     tasksFailed: '{count} 失败',
@@ -1775,6 +1779,29 @@ export const zh = {
     columnEmpty: '暂无事项',
     issueNotFound: '事项 #{number} 不存在或已被删除',
     loadFailed: '读取看板失败：{error}'
+  },
+  genUi: {
+    sendSelection: '发送给 Agent',
+    submitting: '正在发送…',
+    fillComposer: '填入输入框',
+    sentBadge: '已发送',
+    expandWidget: '放大查看',
+    widgetStateReady: '已记录你的选择，可发送给 Agent',
+    sessionUnavailable: '当前会话不可用，请重试',
+    selectPlaceholder: '请选择…',
+    optional: '可选',
+    selectionRange: '选择 {min} 到 {max} 项',
+    selectionMin: '至少选择 {min} 项',
+    selectionMax: '最多选择 {max} 项',
+    copiedText: '已复制到剪贴板',
+    filledPrompt: '已填入输入框，确认后可发送',
+    invalidColor: '请输入有效的 #rrggbb 十六进制颜色',
+    askAgentToFix: '让 Agent 修复',
+    repairPromptPrefix: '刚才渲染的组件运行报错，请修复并重新调用 gen-ui：',
+    boolOn: '开启',
+    boolOff: '关闭',
+    generatingTitle: '正在生成交互组件…',
+    generatingBadge: '生成中'
   }
 }
 

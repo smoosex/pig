@@ -64,6 +64,12 @@ extraResources:
     to: system-plugins/pig-settings
     filter:
       - '**/*.ts'
+  - from: src/main/plugins/pig-gen-ui-host.ts
+    to: system-plugins/pig-gen-ui-host.ts
+  - from: src/main/plugins/pig-gen-ui
+    to: system-plugins/pig-gen-ui
+    filter:
+      - '**/*.ts'
   - from: src/main/features/memory/LICENSE
     to: licenses/observational-memory-LICENSE
   - from: src/main/plugins/pig-review

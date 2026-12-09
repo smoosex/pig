@@ -1,4 +1,5 @@
-import type { DisplayCompaction, DisplayTurn, GenerationStats, TurnUsage } from '../../../shared/api'
+import type { DisplayCompaction, DisplayTurn, GenerationStats, GenUiTurnCard, TurnUsage } from '../../../shared/api'
+import { extractGenUiPendingFromToolCall, extractGenUiTurnCardsFromToolResult, type GenUiPendingCard } from '../../../shared/gen-ui'
 import { addUsage } from '../../../shared/turn-usage'
 import { turnTiming } from '../../../shared/turn-timing'
 export { userTurnRenderKey as renderKeyForUser } from '../../../shared/turn-identity'
@@ -80,6 +81,10 @@ export interface Turn {
    */
   compactions?: CompactionItem[]
   branchSummaries?: DisplayTurn['branchSummaries']
+  /** Inline Generative UI cards and prompt result summaries belonging to this turn. */
+  uiCards?: GenUiTurnCard[]
+  /** In-flight `gen-ui` placeholders while the turn is actively streaming tool arguments. */
+  pendingUiCards?: GenUiPendingCard[]
   /** Persisted work layout, available before the process bodies are read. */
   workBlocks?: DisplayTurn['workBlocks']
   workBlockCounts?: DisplayTurn['workBlockCounts']
@@ -325,6 +330,8 @@ export function buildTurn(
   const process: ProcessItem[] = []
   const stepsById = new Map<string, ToolStep>()
   const branchSummaries: DisplayTurn['branchSummaries'] = []
+  const uiCards: GenUiTurnCard[] = []
+  const pendingUiById = new Map<string, GenUiPendingCard>()
   let thinkingBoundary = 0
   let textBoundary = 0
   let answer: AnswerBlock[] = []
@@ -392,7 +399,11 @@ export function buildTurn(
       if (streaming) {
         waitingForModel = assistantWaitingForModel(message, thinkingDurations)
         for (const block of message.content) {
-          if (block.type === 'toolCall' && !failed) (pendingToolCalls ??= new Set<string>()).add(block.id)
+          if (block.type === 'toolCall' && !failed) {
+            ;(pendingToolCalls ??= new Set<string>()).add(block.id)
+            const pendingCard = extractGenUiPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
+            if (pendingCard) pendingUiById.set(block.id, pendingCard)
+          }
         }
       }
       const isLast = i === lastAssistant
@@ -436,6 +447,9 @@ export function buildTurn(
     }
     if (message.role === 'toolResult') {
       addToolResult(process, message, stepsById)
+      const extractedCards = extractGenUiTurnCardsFromToolResult(message.toolName, message.details)
+      if (extractedCards.length) uiCards.push(...extractedCards)
+      pendingUiById.delete(message.toolCallId)
       // Matched results update earlier tools instead of appending a visible boundary.
       thinkingBoundary = process.length
       pendingToolCalls?.delete(message.toolCallId)
@@ -485,6 +499,8 @@ export function buildTurn(
     bash: bash ? { command: bash.command, exitCode: bash.exitCode, cancelled: bash.cancelled } : undefined,
     process,
     branchSummaries,
+    ...(uiCards.length > 0 ? { uiCards } : {}),
+    ...(streaming && pendingUiById.size > 0 ? { pendingUiCards: [...pendingUiById.values()] } : {}),
     answer,
     errorMessage,
     startedAt,

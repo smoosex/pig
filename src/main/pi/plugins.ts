@@ -11,7 +11,7 @@ import type { SessionToolProvider } from '../../shared/session-capabilities'
 import { pigPath } from '../pig-dir'
 import { readReviewSettingsFile, reviewSettingsSchema } from '../plugins/pig-review/settings'
 import { saveNamespacedSettings } from '../settings/json-file'
-import { kanbanToolPath, sessionToolPath as sessionPath, settingsToolPath } from './system-plugin-paths'
+import { genUiToolPath, kanbanToolPath, sessionToolPath as sessionPath, settingsToolPath } from './system-plugin-paths'
 
 export type PluginScope = 'project' | 'chat'
 
@@ -53,10 +53,11 @@ const BUILT_IN_PLUGINS: readonly BuiltInPluginEntry[] = [
   { id: 'pig-process', name: 'Background Processes', label: 'background process', scopes: ['project', 'chat'], path: processPath },
   { id: 'pig-settings', name: 'Settings', label: 'settings', scopes: ['project', 'chat'], path: settingsToolPath },
   { id: 'pig-session', name: 'Sessions', label: 'session', scopes: ['project', 'chat'], path: sessionPath },
-  { id: 'pig-kanban', name: 'Board', label: 'kanban', scopes: ['project', 'chat'], path: kanbanToolPath }
+  { id: 'pig-kanban', name: 'Board', label: 'kanban', scopes: ['project', 'chat'], path: kanbanToolPath },
+  { id: 'pig-gen-ui', name: 'Interactive UI', label: 'interactive ui', scopes: ['project', 'chat'], path: genUiToolPath }
 ]
 
-/** Built-in plugins permitted for the main Bot session per §5.2 matrix (pig-web + pig-settings + pig-kanban). */
+/** Built-in plugins permitted for the main Bot session per §5.2 matrix (pig-web + pig-settings + pig-kanban + pig-gen-ui). */
 export function botMainPluginPaths(): string[] {
   const paths: string[] = []
   const web = webAccessPath()
@@ -65,6 +66,8 @@ export function botMainPluginPaths(): string[] {
   if (existsSync(settings)) paths.push(settings)
   const kanban = kanbanToolPath()
   if (existsSync(kanban)) paths.push(kanban)
+  const genUi = genUiToolPath()
+  if (existsSync(genUi)) paths.push(genUi)
   return paths
 }
 
@@ -101,7 +104,7 @@ export async function enabledPluginPaths(scope: PluginScope | 'any'): Promise<st
  * application settings (only the parent handles the user's global preferences).
  * Persona and memory are separately excluded by createSessionRuntime's identity:false. */
 export function subagentPluginPaths(parentPaths: string[]): string[] {
-  const excluded = new Set([subagentPath(), browserPath(), terminalPath(), processPath(), settingsToolPath(), sessionPath(), kanbanToolPath()].map((path) => resolve(path)))
+  const excluded = new Set([subagentPath(), browserPath(), terminalPath(), processPath(), settingsToolPath(), sessionPath(), kanbanToolPath(), genUiToolPath()].map((path) => resolve(path)))
   return parentPaths.filter((path) => !excluded.has(resolve(path)))
 }
 

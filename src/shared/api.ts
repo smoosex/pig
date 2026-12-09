@@ -18,7 +18,9 @@ import type { KanbanApi } from './kanban'
 import type { ProjectSpacesApi } from './project-spaces'
 import type { CustomModelsApi } from './custom-models'
 import type { CustomPaletteId, CustomThemeRecord, PaletteId } from './themes'
+import type { GenUiTurnCard } from './gen-ui'
 export type * from './bot'
+export type * from './gen-ui'
 export type * from './kanban'
 export type * from './project-spaces'
 export type * from './custom-models'
@@ -569,6 +571,8 @@ export interface DisplayTurn {
   compactions: DisplayCompaction[]
   /** Review branch handoffs stay visible without loading the turn's process bodies. */
   branchSummaries: DisplayBranchSummary[]
+  /** Persisted Generative UI cards and interactive prompt summaries projected from tool results. */
+  uiCards?: GenUiTurnCard[]
   /**
    * Work presence in each interval separated by an inline compaction, including the final interval.
    * Empty intervals stay false; trailing compactions and the standalone command card are excluded.

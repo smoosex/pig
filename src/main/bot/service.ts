@@ -68,6 +68,8 @@ import { closeSessionProcesses } from '../processes'
 import { onPermissionsChanged, saveSessionPermission, sessionPermission } from '../permissions/store'
 import { delegateApprovals } from '../permissions/delegation'
 import { createExtensionUI, listPendingApprovals, onApprovalLifecycle } from '../extension-ui'
+import type { GenUiBotTarget } from '../gen-ui/service'
+import { extractGenUiPendingFromToolCall, type GenUiPendingCard, type GenUiTurnCard } from '../../shared/gen-ui'
 import {
   startModelRuntime,
   toModelInfo,
@@ -141,6 +143,7 @@ export class BotService {
   private notificationLifetime = new AbortController()
   private streamingReplyIds = new Map<string, { id: string; createdAt: number }>()
   private activeStreamingReply: BotStreamingReply | null = null
+  private activeStreamingUiCard: GenUiPendingCard | null = null
   private queuedStreamingReply: {
     id: string
     toolCallId: string
@@ -247,6 +250,7 @@ export class BotService {
       onStreamingChanged: (streaming, activityPhase, reportingTaskIds) => {
         if (!streaming) {
           this.clearStreamingReplies(true)
+          this.clearStreamingUiCard(true)
         }
         this.emit({
           type: 'streaming_changed',
@@ -328,6 +332,7 @@ export class BotService {
       this.peekVersion += 1
     } else if (
       event.type !== 'reply_stream' &&
+      event.type !== 'ui_card_stream' &&
       event.type !== 'activity_changed' &&
       event.type !== 'streaming_changed' &&
       event.type !== 'permission_changed' &&
@@ -670,6 +675,20 @@ export class BotService {
     }
   }
 
+  private pushStreamingUiCard(card: GenUiPendingCard): void {
+    const prev = this.activeStreamingUiCard
+    if (prev && prev.id === card.id && prev.title === card.title && prev.description === card.description && prev.height === card.height && prev.kind === card.kind) return
+    const next: GenUiPendingCard = { ...card, createdAt: prev?.id === card.id ? prev.createdAt : Date.now() }
+    this.activeStreamingUiCard = next
+    this.emit({ type: 'ui_card_stream', card: next })
+  }
+
+  private clearStreamingUiCard(emitNull: boolean, toolCallId?: string): void {
+    if (!this.activeStreamingUiCard || (toolCallId && this.activeStreamingUiCard.id !== toolCallId)) return
+    this.activeStreamingUiCard = null
+    if (emitNull) this.emit({ type: 'ui_card_stream', card: null })
+  }
+
   private clearStreamingReplies(emitNull: boolean): void {
     if (this.pendingStreamFlush) {
       clearTimeout(this.pendingStreamFlush)
@@ -750,6 +769,12 @@ export class BotService {
         if (aEvent.type === 'toolcall_start') {
           const def = session.getToolDefinition(block.name)
           this.dispatcher.markToolPreparation(block.name, def?.annotations, def?.namespace?.name)
+        } else if (aEvent.type === 'toolcall_delta' && block.name === 'codemode' && typeof (block.arguments as Record<string, unknown> | undefined)?.code === 'string' && ((block.arguments as Record<string, unknown>).code as string).includes('gen_ui(')) {
+          this.dispatcher.markToolPreparation('gen-ui', undefined, 'gen-ui')
+        }
+        if ((block.name === 'gen-ui' || block.name === 'codemode') && this.dispatcher.isTurnActive()) {
+          const pendingUi = extractGenUiPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
+          if (pendingUi) this.pushStreamingUiCard(pendingUi)
         }
       }
       return
@@ -763,10 +788,12 @@ export class BotService {
       if (event.toolName === 'send_message' && event.isError) {
         this.clearSingleStreamingReply(event.toolCallId, true)
       }
+      this.clearStreamingUiCard(true, event.toolCallId)
       return
     }
     if (event.type === 'agent_end') {
       this.clearStreamingReplies(true)
+      this.clearStreamingUiCard(true)
     }
   }
 
@@ -863,13 +890,17 @@ export class BotService {
     }
 
     await this.store.appendTimelineItem(item)
+    if (item.kind === 'ui_card') this.clearStreamingUiCard(false)
     if (item.kind === 'assistant') {
       this.speakingTiming.onAssistantReply()
       this.progressMonitor.onAssistantReply()
     }
     this.emit({ type: 'timeline_item', item })
 
-    if (item.kind === 'assistant' || item.kind === 'system_fallback') {
+    if (item.kind === 'ui_card') {
+      if (this.currentSurface !== 'bot') this.unreadCount++
+      this.emit({ type: 'peek', message: { id: item.id, kind: 'message', text: item.card.spec.title.slice(0, 240), createdAt: item.createdAt } })
+    } else if (item.kind === 'assistant' || item.kind === 'system_fallback') {
       if (this.currentSurface !== 'bot') {
         this.unreadCount++
       }
@@ -1350,6 +1381,7 @@ export class BotService {
         activityPhase: this.dispatcher.getActivityPhase(),
         reportingTaskIds: this.dispatcher.getReportingTaskIds(),
         streamingReply: this.activeStreamingReply,
+        streamingUiCard: this.activeStreamingUiCard,
         unreadCount: this.unreadCount,
         approvals,
         controls,
@@ -1692,6 +1724,19 @@ export class BotService {
     return win
   }
 
+  genUiTarget(sessionId: string, manager?: object): GenUiBotTarget | undefined {
+    const win = this.settingsWindow(sessionId, manager)
+    if (!win) return undefined
+    return {
+      win,
+      appendCard: async (card: GenUiTurnCard, options?: { notifyVisible?: boolean }) => {
+        if (this.settingsWindow(sessionId, manager) !== win) throw new Error('The requesting Bot session is no longer open in a Pig window')
+        await this.appendTimelineAndBroadcast({ id: `ui-${card.id}`, kind: 'ui_card', card, createdAt: Date.now() })
+        if (options?.notifyVisible) this.dispatcher.markSideEffect('gen-ui')
+      }
+    }
+  }
+
   async shutdown(): Promise<void> {
     this.notificationLifetime.abort()
     this.notificationLifetime = new AbortController()
@@ -1711,6 +1756,7 @@ export class BotService {
     this.sessionUnsub?.()
     this.sessionUnsub = null
     this.clearStreamingReplies(true)
+    this.clearStreamingUiCard(true)
     if (this.agentSession) {
       try { await this.agentSession.abort() } catch {}
       try { this.agentSession.dispose() } catch {}
@@ -1731,6 +1777,10 @@ export function botService(): BotService {
 
 export function liveBotSettingsWindow(sessionId: string, manager?: object): BrowserWindow | undefined {
   return singleton?.settingsWindow(sessionId, manager)
+}
+
+export function liveBotGenUiTarget(sessionId: string, manager?: object): GenUiBotTarget | undefined {
+  return singleton?.genUiTarget(sessionId, manager)
 }
 
 export async function assertBotUserInputAvailable(sessionId: string): Promise<void> {

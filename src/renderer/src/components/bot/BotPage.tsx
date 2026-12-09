@@ -56,6 +56,7 @@ import { useBotStore } from '../../stores/bot'
 import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
 import { ApprovalPrompt, useApprovalPrompt } from '../composer/ApprovalPrompt'
+import { GenUiCardView, GenUiPendingCardView } from '../gen-ui/GenUiCardView'
 import { botColumn } from '../../chat/layout'
 import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
@@ -333,6 +334,7 @@ export const BotPage = memo(function BotPage({
   const visibleStreamingReplyId = useBotStore((s) =>
     s.streamingReply && !s.timeline.some((item) => item.id === s.streamingReply!.id) ? s.streamingReply.id : null
   )
+  const streamingUiCard = useBotStore((s) => s.streamingUiCard)
   const approvals = useBotStore((s) => s.approvals)
   const drawerOpen = useBotStore((s) => s.drawerOpen)
   const closeBot = useBotStore((s) => s.closeBot)
@@ -365,7 +367,7 @@ export const BotPage = memo(function BotPage({
   const latestCardItemByTaskId = useMemo(() => {
     const owners = new Map<string, string>()
     for (const item of timeline) {
-      if (item.kind === 'user' || !item.taskIds?.length) continue
+      if (item.kind === 'user' || item.kind === 'ui_card' || !item.taskIds?.length) continue
       for (const id of item.taskIds) {
         owners.set(id, item.id)
       }
@@ -518,7 +520,7 @@ export const BotPage = memo(function BotPage({
     return [t('bot.empty.suggestionChat')]
   }, [projects, t])
 
-  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReplyId && !activeApprovalPrompt
+  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReplyId && !streamingUiCard && !activeApprovalPrompt
   const tasksButtonLabel = activeTaskCount > 0
     ? `${t('bot.tasksButtonAll')} · ${t('bot.tasksButton', { count: activeTaskCount })}`
     : t('bot.tasksButtonAll')
@@ -770,6 +772,7 @@ const BotTimelineViewport = memo(function BotTimelineViewport({
   onRetry: () => void
 }) {
   const t = useT()
+  const streamingUiCard = useBotStore((s) => s.streamingUiCard)
   const reportingHintText = useMemo(() => {
     if (!streaming || reportingTaskIds.length === 0) return null
     const resolved = reportingTaskIds
@@ -808,6 +811,8 @@ const BotTimelineViewport = memo(function BotTimelineViewport({
     loadingOlder,
     onLoadOlder
   })
+
+  const mountedAtRef = useRef(Date.now())
 
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null)
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null)
@@ -937,6 +942,7 @@ const BotTimelineViewport = memo(function BotTimelineViewport({
             <BotTimelineRow
               key={item.id}
               item={item}
+              animateUiCard={item.kind === 'ui_card' && item.createdAt >= mountedAtRef.current}
               avatar={avatar}
               tasks={tasks}
               projects={projects}
@@ -971,7 +977,13 @@ const BotTimelineViewport = memo(function BotTimelineViewport({
             />
           ) : null}
 
-          {!hasMoreBelow && !visibleStreamingReplyId && (streaming || resumedApprovalTask) ? (
+          {!hasMoreBelow && streamingUiCard ? (
+            <MessageScrollerItem messageId={`bot-streaming-ui-${streamingUiCard.id}`} className={cn(unclippedItem, 'flex justify-start')}>
+              <div className="w-full max-w-2xl"><GenUiPendingCardView card={streamingUiCard} /></div>
+            </MessageScrollerItem>
+          ) : null}
+
+          {!hasMoreBelow && !visibleStreamingReplyId && !streamingUiCard && (streaming || resumedApprovalTask) ? (
             <MessageScrollerItem
               messageId="bot-working-hint"
               data-bot-post-approval-hint={!streaming ? resumedApprovalTask?.taskId : undefined}
@@ -1071,6 +1083,7 @@ const BotStreamingAssistantRow = memo(function BotStreamingAssistantRow({
 
 const BotTimelineRow = memo(function BotTimelineRow({
   item,
+  animateUiCard,
   avatar,
   tasks,
   projects,
@@ -1087,6 +1100,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
   onRetry
 }: {
   item: BotTimelineItem
+  animateUiCard?: boolean
   avatar: BotAvatarId
   tasks: readonly BotTask[]
   projects: readonly { cwd: string; worktrees?: readonly { cwd: string; missing: boolean }[] }[]
@@ -1108,7 +1122,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow(item.id, element), [registerRow, item.id])
 
   const mentionScope = useMemo(() => {
-    if (item.kind === 'user') return null
+    if (item.kind === 'user' || item.kind === 'ui_card') return null
     if (item.kind === 'system_fallback') {
       const relatedTasks = [...new Set(item.taskIds ?? [])]
         .filter((id) => latestCardItemByTaskId.get(id) === item.id)
@@ -1165,6 +1179,14 @@ const BotTimelineRow = memo(function BotTimelineRow({
         onReply={onReply}
         onJumpToMessage={onJumpToMessage}
       />
+    )
+  }
+
+  if (item.kind === 'ui_card') {
+    return (
+      <MessageScrollerItem ref={rowRef} messageId={item.id} data-bot-row-id={item.id} className={cn(unclippedItem, 'flex justify-start')}>
+        <div className="w-full max-w-2xl"><GenUiCardView card={item.card} surface="bot" animateIn={animateUiCard} /></div>
+      </MessageScrollerItem>
     )
   }
 

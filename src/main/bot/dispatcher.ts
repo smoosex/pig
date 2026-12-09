@@ -312,7 +312,7 @@ export class BotDispatcher {
     this.setActivityPhase('thinking')
   }
 
-  /** Called as soon as a non-`send_message` tool call begins streaming its arguments (`toolcall_start`). */
+  /** Called on `toolcall_start`; re-shows working state for substantive post-reply tools while keeping delegations/check-ins quiet. */
   markToolPreparation(toolName: string, annotations?: BotToolHintAttributes, namespace?: string): void {
     if (!this.activeTurn || this.activeTurn.preempted || toolName === 'send_message' || toolName === 'react_message') {
       return
@@ -320,9 +320,13 @@ export class BotDispatcher {
     if (this.activeTurn.kind === 'user' && BOT_TASK_TOPIC_TOOLS.has(toolName)) {
       this.deps.onTaskTopicTouched?.()
     }
-    if (this.visibleStreaming) {
-      this.setActivityPhase(classifyBotToolPhase(toolName, annotations, namespace))
+    if (this.activeTurn.kind === 'progress' || this.isTakeoverOnlyTurn()) return
+    const phase = classifyBotToolPhase(toolName, annotations, namespace)
+    if (toolName === 'bot_start_task' || toolName === 'bot_followup_task') {
+      if (this.visibleStreaming) this.setActivityPhase(phase)
+      return
     }
+    this.setVisibleStreaming(true, phase)
   }
 
   /** Called when the SDK agent loop consumes a queued steered user message (`message_start` with role `user`). */
@@ -357,9 +361,10 @@ export class BotDispatcher {
         this.activeTurn.repliedBeforePendingSteer = true
         this.setVisibleStreaming(true, 'waiting')
       }
-    } else if (toolName === 'react_message' && this.activeTurn.kind === 'user') {
+    } else if ((toolName === 'react_message' || toolName === 'gen-ui') && this.activeTurn.kind === 'user') {
       const hasReportableNotices = this.activeTurn.notices.some((n) => !isSilentNoticeKind(n.kind))
       if (!hasReportableNotices) {
+        if (toolName === 'gen-ui') this.activeTurn.sentMessageCount++
         if (!hasPendingUserInput) {
           this.activeTurn.repliedSinceLastInput = true
           this.setVisibleStreaming(false)

@@ -44,9 +44,9 @@ $PIG_DIR/bot/
   - **`send_message` 为唯一用户可见出口**（支持 `type: 'text' | 'delivery' | 'attachment'` 与可选 `reactToUser`），普通 assistant 文本视为内部思考不渲染气泡；另提供 `react_message` 允许寒暄收尾时仅贴表情结轮（任务汇报轮仍强制要求 `send_message`）。
   - **三层防漏**：① `promptSnippet/promptGuidelines` + `context_with_system` 收口为唯一动态 `[Style reminder: ...]`（不写 JSONL）；② 整轮零 `send_message` 时宿主注入内部纠偏提醒最多补调 1 次；③ 仍零输出或模型报错时，用户对话落明确系统兜底提示卡，后台终结 Notice 落轻量系统交付卡并置 `delivery.state = 'fallback'`，绝不把内部草稿伪装成气泡或重跑后台任务。
   - **专属编排工具**：`bot_list_projects`、`bot_open_project`（仅注册已有目录）、`bot_request_move_project`（非阻塞唤起 `MoveProjectDialog`）、`bot_start_task`（`<50ms` Fast Ack 异步秒返，建 worktree 与启动 Session 全部移出同步工具调用）、`bot_list_tasks` / `bot_get_task`、`bot_inspect_task`（仅实时读取受托管活跃 Run，终结/接管只读账本回执）、`bot_stop_task`、`bot_followup_task`、`bot_cleanup_worktree`。
-  - **工具裁剪**：保留单文件 `read`、`pig-persona`（含 `persona_soul`/`persona_user`）、`memory_*`、OM `recall`、`pig-web`、`pig-settings`、`pig-kanban`、`tool_search`/`codemode`；双重拦截禁用 `edit`/`write`/`bash`/`powershell`/`grep`/`find`/`ls` 及 `pig-session`/`pig-subagent`/`pig-terminal`/`pig-process`/`pig-browser`/`pig-review`。
+  - **工具裁剪**：保留单文件 `read`、`pig-persona`（含 `persona_soul`/`persona_user`）、`memory_*`、OM `recall`、`pig-web`、`pig-settings`、`pig-kanban`、`pig-gen-ui`、`tool_search`/`codemode`；双重拦截禁用 `edit`/`write`/`bash`/`powershell`/`grep`/`find`/`ls` 及 `pig-session`/`pig-subagent`/`pig-terminal`/`pig-process`/`pig-browser`/`pig-review`。
 - **后台托管执行（Managed Overlay）**：
-  - 经 `botManagedPluginPaths(overlay)` 按固定内置清单加载，一律排除 `send_message`/`bot_*`/`pig-session`/`pig-settings`/`pig-persona`/OM/文件记忆写工具/`pig-review`/`pig-terminal`。
+  - 经 `botManagedPluginPaths(overlay)` 按固定内置清单加载，一律排除 `send_message`/`bot_*`/`pig-session`/`pig-settings`/`pig-gen-ui`/`pig-persona`/OM/文件记忆写工具/`pig-review`/`pig-terminal`。
   - `mode: 'read'` 锁死 `read-only` 并隐藏 `edit`/`write`/`pig-process`/`pig-browser`；`mode: 'write'` 保留读写、进程、子 agent、Web、看板与 MCP，`pig-browser` 仅在显式声明 `capabilities.browser: true` 时启用且默认后台标签；Run 结束或停止时回收该 Run 挂起的 `pig-process` 进程组。
 
 ### 权限上限、审批矩阵与模型分工
@@ -75,7 +75,7 @@ $PIG_DIR/bot/
 - **Bot 对话剧场（`BotPage`）**：
   - 极简顶栏左侧依次为圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环）、`KanbanToggleButton`、分隔线与 `BotOrbButton`，右侧为导出会话按钮（HTML/JSONL）。
   - 顶部 `BotLiveTaskBar` 仅在有活跃或待汇报任务时展开，居中对齐 `max-w-3xl`，按 `blocked_approval > running/starting > stopping` 最多显示 3 张胶囊（超出折叠 `+M 个任务`），提供实时阶段、跳转现场与精确停止。
-  - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影 5 类内容：用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
+  - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `gen-ui` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
   - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持 `@` 项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、模型/思考与权限切换器，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
   - 左侧按需浮动抽屉 `BotTaskDrawer`（Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
 - **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Session 顶部显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。
