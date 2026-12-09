@@ -69,7 +69,7 @@ import { onPermissionsChanged, saveSessionPermission, sessionPermission } from '
 import { delegateApprovals } from '../permissions/delegation'
 import { createExtensionUI, listPendingApprovals, onApprovalLifecycle } from '../extension-ui'
 import type { GenUiBotTarget } from '../gen-ui/service'
-import { extractGenUiPendingFromToolCall, type GenUiPendingCard, type GenUiTurnCard } from '../../shared/gen-ui'
+import { GEN_UI_NAMESPACE, GEN_UI_TOOL_NAME, extractGenUiPendingFromToolCall, type GenUiPendingCard, type GenUiTurnCard } from '../../shared/gen-ui'
 import {
   startModelRuntime,
   toModelInfo,
@@ -769,10 +769,10 @@ export class BotService {
         if (aEvent.type === 'toolcall_start') {
           const def = session.getToolDefinition(block.name)
           this.dispatcher.markToolPreparation(block.name, def?.annotations, def?.namespace?.name)
-        } else if (aEvent.type === 'toolcall_delta' && block.name === 'codemode' && typeof (block.arguments as Record<string, unknown> | undefined)?.code === 'string' && ((block.arguments as Record<string, unknown>).code as string).includes('gen_ui(')) {
-          this.dispatcher.markToolPreparation('gen-ui', undefined, 'gen-ui')
+        } else if (aEvent.type === 'toolcall_delta' && block.name === 'codemode' && typeof (block.arguments as Record<string, unknown> | undefined)?.code === 'string' && ((block.arguments as Record<string, unknown>).code as string).includes(`${GEN_UI_TOOL_NAME}(`)) {
+          this.dispatcher.markToolPreparation(GEN_UI_TOOL_NAME, undefined, GEN_UI_NAMESPACE)
         }
-        if ((block.name === 'gen-ui' || block.name === 'codemode') && this.dispatcher.isTurnActive()) {
+        if ((block.name === GEN_UI_TOOL_NAME || block.name === 'codemode') && this.dispatcher.isTurnActive()) {
           const pendingUi = extractGenUiPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
           if (pendingUi) this.pushStreamingUiCard(pendingUi)
         }
@@ -1732,7 +1732,7 @@ export class BotService {
       appendCard: async (card: GenUiTurnCard, options?: { notifyVisible?: boolean }) => {
         if (this.settingsWindow(sessionId, manager) !== win) throw new Error('The requesting Bot session is no longer open in a Pig window')
         await this.appendTimelineAndBroadcast({ id: `ui-${card.id}`, kind: 'ui_card', card, createdAt: Date.now() })
-        if (options?.notifyVisible) this.dispatcher.markSideEffect('gen-ui')
+        if (options?.notifyVisible) this.dispatcher.markSideEffect(GEN_UI_TOOL_NAME)
       }
     }
   }

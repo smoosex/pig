@@ -1,5 +1,5 @@
 /**
- * Main-process Generative UI coordinator for the single non-blocking `gen-ui` tool.
+ * Main-process Generative UI coordinator for the single non-blocking `show_widget` tool.
  * Validates specs, verifies owning window/session instance, and appends Bot cards into the Bot timeline.
  */
 import { randomUUID } from 'node:crypto'

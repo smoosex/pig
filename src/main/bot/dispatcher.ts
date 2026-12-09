@@ -17,6 +17,7 @@ import type {
   BotTimelineItem
 } from '../../shared/bot'
 import { isFileMentionAt, isFileMentionShape, rangesAreDisjoint, type FileMention } from '../../shared/file-mentions'
+import { GEN_UI_TOOL_NAME } from '../../shared/gen-ui'
 import { isInlinePastedTextAttachments, utf8ByteLength } from '../../shared/pasted-text'
 import { classifyBotToolPhase, type BotToolHintAttributes } from './projection'
 import { isSilentNoticeKind } from './notice-queue'
@@ -361,10 +362,10 @@ export class BotDispatcher {
         this.activeTurn.repliedBeforePendingSteer = true
         this.setVisibleStreaming(true, 'waiting')
       }
-    } else if ((toolName === 'react_message' || toolName === 'gen-ui') && this.activeTurn.kind === 'user') {
+    } else if ((toolName === 'react_message' || toolName === GEN_UI_TOOL_NAME) && this.activeTurn.kind === 'user') {
       const hasReportableNotices = this.activeTurn.notices.some((n) => !isSilentNoticeKind(n.kind))
       if (!hasReportableNotices) {
-        if (toolName === 'gen-ui') this.activeTurn.sentMessageCount++
+        if (toolName === GEN_UI_TOOL_NAME) this.activeTurn.sentMessageCount++
         if (!hasPendingUserInput) {
           this.activeTurn.repliedSinceLastInput = true
           this.setVisibleStreaming(false)

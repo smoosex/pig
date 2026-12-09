@@ -50,16 +50,16 @@ async function runPackagedPluginFixture(): Promise<void> {
       activeSessionId = session.sessionId; activeManager = session.sessionManager
       await session.bindExtensions({ mode: 'rpc' })
       const tools = session.extensionRunner.getAllRegisteredTools()
-      assert.deepEqual(tools.map((item) => item.definition.name), ['gen-ui'])
+      assert.deepEqual(tools.map((item) => item.definition.name), ['show_widget'])
       const genUiTool = tools[0]!.definition
       assert.equal(genUiTool.exposure, 'deferred')
-      assert.equal(genUiTool.namespace?.name, 'gen-ui')
+      assert.equal(genUiTool.namespace?.name, 'ui')
       assert.match(genUiTool.description, /CRITICAL contrast rule/)
       assert.match(genUiTool.description, /\.ui-root/)
-      assert.throws(() => genUiTool.prepareArguments?.({ title: 123 }), /Invalid gen-ui spec.*\/title/)
+      assert.throws(() => genUiTool.prepareArguments?.({ title: 123 }), /Invalid show_widget spec.*\/title/)
       assert.throws(
         () => genUiTool.prepareArguments?.({ title: 'x', fields: [{ name: 'p', label: 'P', type: 'switch', required: true }] }),
-        /Invalid gen-ui spec.*\/fields\/0\/required/
+        /Invalid show_widget spec.*\/fields\/0\/required/
       )
 
       const ctx = { sessionManager: session.sessionManager } as unknown as Parameters<typeof genUiTool.execute>[4]
@@ -72,10 +72,10 @@ async function runPackagedPluginFixture(): Promise<void> {
       const parsed = parseGenUiTurnCard(out.details)
       assert.ok(parsed && parsed.spec.title === 'Interactive Theme Explorer' && parsed.spec.height === 240 && parsed.spec.fields?.length === 1 && parsed.spec.actions?.length === 1)
 
-      await session.extensionRunner.emitToolResult({ type: 'tool_result', toolName: 'gen-ui', toolCallId: 'cm-parent/1', parentToolCallId: 'cm-parent', input: {}, content: out.content, details: out.details, isError: false })
+      await session.extensionRunner.emitToolResult({ type: 'tool_result', toolName: 'show_widget', toolCallId: 'cm-parent/1', parentToolCallId: 'cm-parent', input: {}, content: out.content, details: out.details, isError: false })
       const parentResult = await session.extensionRunner.emitToolResult({
-        type: 'tool_result', toolName: 'codemode', toolCallId: 'cm-parent', input: { code: 'await tools.gen_ui(...)' },
-        content: [{ type: 'text', text: 'Script completed' }], details: { calls: [{ id: 'cm-parent/1', name: 'gen-ui', status: 'ok' }] }, isError: false
+        type: 'tool_result', toolName: 'codemode', toolCallId: 'cm-parent', input: { code: 'await tools.show_widget(...)' },
+        content: [{ type: 'text', text: 'Script completed' }], details: { calls: [{ id: 'cm-parent/1', name: 'show_widget', status: 'ok' }] }, isError: false
       })
       const parentDetails = parentResult?.details as { calls?: unknown[]; genUiCards?: unknown[] } | undefined
       assert.equal(parentDetails?.calls?.length, 1)
@@ -185,9 +185,9 @@ if (process.argv.includes('--gen-ui-plugin-fixture')) {
     const ts = Date.parse('2026-12-09T10:00:00.000Z')
     const entries = [
       msgEntry('u1', null, { role: 'user', content: 'Show me a theme picker' }, ts),
-      msgEntry('a1', 'u1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'gen-ui', arguments: {} }] }, ts + 1000),
-      msgEntry('tr1', 'a1', { role: 'toolResult', toolCallId: 'tc1', toolName: 'gen-ui', content: [{ type: 'text', text: '{}' }], details: card, isError: false }, ts + 2000),
-      msgEntry('tr2', 'tr1', { role: 'toolResult', toolCallId: 'tc2', toolName: 'gen-ui', content: [{ type: 'text', text: '{}' }], details: { corrupted: true }, isError: false }, ts + 3000),
+      msgEntry('a1', 'u1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'show_widget', arguments: {} }] }, ts + 1000),
+      msgEntry('tr1', 'a1', { role: 'toolResult', toolCallId: 'tc1', toolName: 'show_widget', content: [{ type: 'text', text: '{}' }], details: card, isError: false }, ts + 2000),
+      msgEntry('tr2', 'tr1', { role: 'toolResult', toolCallId: 'tc2', toolName: 'show_widget', content: [{ type: 'text', text: '{}' }], details: { corrupted: true }, isError: false }, ts + 3000),
       msgEntry('a2', 'tr2', { role: 'assistant', content: [{ type: 'text', text: 'Pick an option above!' }] }, ts + 4000)
     ] as unknown as SessionEntry[]
     assert.deepEqual(displayTurnsFromEntries('s1', entries)[0]?.uiCards, [card])
@@ -196,21 +196,21 @@ if (process.argv.includes('--gen-ui-plugin-fixture')) {
     assert.equal(liveTurn.pendingUiCards, undefined)
 
     const codemodeEntries = [
-      msgEntry('u2', null, { role: 'user', content: 'Run codemode gen-ui' }, ts),
-      msgEntry('a3', 'u2', { role: 'assistant', content: [{ type: 'toolCall', id: 'cm1', name: 'codemode', arguments: { code: 'tools.gen_ui(...)' } }] }, ts + 1000),
-      msgEntry('tr3', 'a3', { role: 'toolResult', toolCallId: 'cm1', toolName: 'codemode', content: [{ type: 'text', text: 'Script completed' }], details: { calls: [{ id: 'cm1/1', name: 'gen-ui', status: 'ok' }], genUiCards: [card, { corrupted: true }] }, isError: false }, ts + 2000)
+      msgEntry('u2', null, { role: 'user', content: 'Run codemode show_widget' }, ts),
+      msgEntry('a3', 'u2', { role: 'assistant', content: [{ type: 'toolCall', id: 'cm1', name: 'codemode', arguments: { code: 'tools.show_widget(...)' } }] }, ts + 1000),
+      msgEntry('tr3', 'a3', { role: 'toolResult', toolCallId: 'cm1', toolName: 'codemode', content: [{ type: 'text', text: 'Script completed' }], details: { calls: [{ id: 'cm1/1', name: 'show_widget', status: 'ok' }], genUiCards: [card, { corrupted: true }] }, isError: false }, ts + 2000)
     ] as unknown as SessionEntry[]
     assert.deepEqual(displayTurnsFromEntries('s2', codemodeEntries)[0]?.uiCards, [card])
     assert.deepEqual(buildTurn(codemodeEntries.map((e) => (e as unknown as { message: PiMessage }).message), false).uiCards, [card])
 
-    const streamingMessages = [{ role: 'user', content: 'Show fireworks', timestamp: ts }, { role: 'assistant', content: [{ type: 'toolCall', id: 'tc-live', name: 'gen-ui', arguments: { title: '打铁花小戏台', description: '互动夜空场景', html: '<div>...', height: 320 } }], timestamp: ts + 500 }] as unknown as PiMessage[]
+    const streamingMessages = [{ role: 'user', content: 'Show fireworks', timestamp: ts }, { role: 'assistant', content: [{ type: 'toolCall', id: 'tc-live', name: 'show_widget', arguments: { title: '打铁花小戏台', description: '互动夜空场景', html: '<div>...', height: 320 } }], timestamp: ts + 500 }] as unknown as PiMessage[]
     assert.deepEqual(buildTurn(streamingMessages, true).pendingUiCards, [{ id: 'tc-live', title: '打铁花小戏台', description: '互动夜空场景', height: 320, kind: 'html' }])
     assert.equal(buildTurn(streamingMessages, false).pendingUiCards, undefined)
-    assert.deepEqual(extractGenUiPendingFromToolCall('cm-1', 'codemode', { code: 'await tools.gen_ui({ title: "配色预览", description: "挑选主题", height: 260, html: "<div>" })' }), { id: 'cm-1', title: '配色预览', description: '挑选主题', height: 260, kind: 'html' })
+    assert.deepEqual(extractGenUiPendingFromToolCall('cm-1', 'codemode', { code: 'await tools.show_widget({ title: "配色预览", description: "挑选主题", height: 260, html: "<div>" })' }), { id: 'cm-1', title: '配色预览', description: '挑选主题', height: 260, kind: 'html' })
     assert.equal(extractGenUiPendingFromToolCall('cm-2', 'codemode', { code: 'await tools.settings_get({ group: "theme" })' }), null)
   })
 
-  test('reopening a persisted JSONL session preserves direct and codemode gen-ui cards via openTail and indexed reads', async () => {
+  test('reopening a persisted JSONL session preserves direct and codemode show_widget cards via openTail and indexed reads', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'pig-jsonl-gen-ui-'))
     try {
       const directCard: GenUiTurnCard = { marker: GEN_UI_CARD_MARKER, version: 1, id: 'gen-direct', spec: { title: 'Direct Widget', html: '<div>direct</div>' } }
@@ -219,10 +219,10 @@ if (process.argv.includes('--gen-ui-plugin-fixture')) {
       const header = { type: 'session', version: CURRENT_SESSION_VERSION, id: 'sess-disk', timestamp: new Date(ts).toISOString(), cwd: dir }
       const rows = [
         header,
-        msgEntry('u1', null, { role: 'user', content: 'Show gen-ui' }, ts),
-        msgEntry('a1', 'u1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'gen-ui', arguments: {} }] }, ts + 1000),
-        msgEntry('tr1', 'a1', { role: 'toolResult', toolCallId: 'tc1', toolName: 'gen-ui', content: [{ type: 'text', text: '{}' }], details: directCard, isError: false }, ts + 2000),
-        msgEntry('a2', 'tr1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc2', name: 'codemode', arguments: { code: 'tools.gen_ui(...)' } }] }, ts + 3000),
+        msgEntry('u1', null, { role: 'user', content: 'Show widget' }, ts),
+        msgEntry('a1', 'u1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'show_widget', arguments: {} }] }, ts + 1000),
+        msgEntry('tr1', 'a1', { role: 'toolResult', toolCallId: 'tc1', toolName: 'show_widget', content: [{ type: 'text', text: '{}' }], details: directCard, isError: false }, ts + 2000),
+        msgEntry('a2', 'tr1', { role: 'assistant', content: [{ type: 'toolCall', id: 'tc2', name: 'codemode', arguments: { code: 'tools.show_widget(...)' } }] }, ts + 3000),
         msgEntry('tr2', 'a2', { role: 'toolResult', toolCallId: 'tc2', toolName: 'codemode', content: [{ type: 'text', text: 'Script completed' }], details: { genUiCards: [nestedCard] }, isError: false }, ts + 4000),
         msgEntry('a3', 'tr2', { role: 'assistant', content: [{ type: 'text', text: 'Done!' }] }, ts + 5000)
       ]
@@ -257,7 +257,7 @@ if (process.argv.includes('--gen-ui-plugin-fixture')) {
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 
-  test('packaged pig-gen-ui plugin loads in isolation and exposes only gen-ui', async () => {
+  test('packaged pig-gen-ui plugin loads in isolation and exposes only show_widget', async () => {
     const { exitCode, stdout, stderr } = await runSelf(import.meta.path, ['--gen-ui-plugin-fixture'], { cwd: new URL('..', import.meta.url).pathname, timeoutMs: 20_000 })
     assert.equal(exitCode, 0, stderr || stdout)
   })

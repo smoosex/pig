@@ -75,7 +75,7 @@ $PIG_DIR/bot/
 - **Bot 对话剧场（`BotPage`）**：
   - 极简顶栏左侧依次为圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环）、`KanbanToggleButton`、分隔线与 `BotOrbButton`，右侧为导出会话按钮（HTML/JSONL）。
   - 顶部 `BotLiveTaskBar` 仅在有活跃或待汇报任务时展开，居中对齐 `max-w-3xl`，按 `blocked_approval > running/starting > stopping` 最多显示 3 张胶囊（超出折叠 `+M 个任务`），提供实时阶段、跳转现场与精确停止。
-  - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `gen-ui` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
+  - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `show_widget` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
   - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持 `@` 项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、模型/思考与权限切换器，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
   - 左侧按需浮动抽屉 `BotTaskDrawer`（Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
 - **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Session 顶部显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。

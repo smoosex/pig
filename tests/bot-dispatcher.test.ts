@@ -253,7 +253,7 @@ describe('BotDispatcher', () => {
     expect(dispatcher.isStreaming()).toBe(false)
     dispatcher.markToolActivity('bot_start_task')
     expect(dispatcher.isStreaming()).toBe(false)
-    dispatcher.markToolPreparation('gen-ui', undefined, 'gen-ui')
+    dispatcher.markToolPreparation('show_widget', undefined, 'ui')
     expect(dispatcher.isStreaming()).toBe(true)
     expect(dispatcher.getActivityPhase()).toBe('tool_ui')
     dispatcher.markToolActivity('read')
@@ -473,7 +473,7 @@ describe('BotDispatcher', () => {
     expect(classifyBotToolPhase('mcp__docs__search', { readOnlyHint: true, openWorldHint: true }, 'mcp__docs')).toBe('tool_web')
     expect(classifyBotToolPhase('bot_list_projects', { readOnlyHint: true, openWorldHint: false })).toBe('tool_read')
     expect(classifyBotToolPhase('kanban_update', { readOnlyHint: false, destructiveHint: false })).toBe('tool_write')
-    expect(classifyBotToolPhase('gen-ui', { readOnlyHint: false }, 'gen-ui')).toBe('tool_ui')
+    expect(classifyBotToolPhase('show_widget', { readOnlyHint: false }, 'ui')).toBe('tool_ui')
 
     expect(stripStreamingBotTags('你好 **老大** ')).toBe('你好 **老大** ')
     expect(stripStreamingBotTags('<system_reminder>secret</system_reminder>收到啦 <system_rem')).toBe('收到啦 ')

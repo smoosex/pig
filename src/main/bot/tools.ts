@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { arr, bool, compile, int, obj, oneOf, opt, str, type Schema } from '@earendil-works/pi-schema'
 import { defineTool, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { THINKING_LEVELS } from '../../shared/api'
+import { GEN_UI_TOOL_NAME } from '../../shared/gen-ui'
 import type { PermissionMode } from '../../shared/permissions'
 import { restrictPermissionMode } from '../permissions/mode'
 import {
@@ -49,7 +50,7 @@ const BOT_EXTERNAL_MUTATING_TOOLS = new Set<string>([
   'kanban_create',
   'kanban_update',
   'kanban_delete',
-  'gen-ui'
+  GEN_UI_TOOL_NAME
 ])
 
 export interface BotToolsHost {

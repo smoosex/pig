@@ -1,5 +1,5 @@
 /**
- * Built-in single Generative UI tool (`gen-ui`).
+ * Built-in single Generative UI tool (`show_widget` in namespace `ui`).
  * Ships as a standalone TS resource: keep runtime schemas local and type-only import shared types.
  */
 import type { JsonValue } from '@earendil-works/pi-ai'
@@ -55,28 +55,28 @@ const genUiValidator = compile(genUiParameters)
 const genUiOutput = obj({ ok: bool(), id: str(), rendered: bool(), error: opt(str()) }, { open: true })
 
 const genUiGuidance = [
-  'Use `gen-ui` to render rich visual or interactive components inline in the conversation. Non-blocking; never replaces the composer.',
+  'Use `show_widget` to render rich visual or interactive components inline in the conversation. Non-blocking; never replaces the composer.',
   '- `html`: HTML fragment only (no `<!doctype>`/`<html>`/`<head>`/`<body>`; offline CSP, zero external URLs; no `100vh` on root containers — give canvases/charts explicit px heights or pair `height`). CRITICAL contrast rule: the iframe background is transparent over Pig’s active theme (Light OR Dark, Glass or Solid). Never put hardcoded white/pale text on transparent areas — use `.ui-*` + `var(--fg)`/`var(--muted-fg)` for UI and outer toolbars, or enclose the ENTIRE dark visual (including bottom buttons/captions) inside the opaque dark surface. Wrap structured cards in `.ui-root` (omit only for full-bleed `<canvas>`). Built-in `@layer` classes: `.ui-root`, `.ui-stack`, `.ui-row`, `.ui-wrap`, `.ui-between`, `.ui-grid`, `.ui-grid-2..4`, `.ui-card` (`.ui-card-header`, `.ui-card-title`, `.ui-card-desc`, `.ui-card-footer`), `.ui-well`, `.ui-callout` (`.is-info|.is-success|.is-warning|.is-destructive`), `.ui-stat` (`.ui-stat-label`, `.ui-stat-value`, `.ui-stat-delta.is-up|.is-down`), `.ui-badge`/`.ui-pill`, `.ui-table-wrap > table.ui-table`, `.ui-progress > .ui-progress-bar`, `.ui-chart`, `.ui-legend` + `.ui-dot.c1..c7`, `.ui-btn` (`.is-primary|.is-secondary|.is-ghost|.is-destructive|.is-sm|.is-active`), `.ui-btn-group`, `.ui-controls`, `.ui-field`, `.ui-input`, `.ui-select`, `.ui-textarea`, `.ui-range`, `.ui-check`, `.ui-switch`, zero-JS `.ui-tabs` (`[data-tab]`/`[data-tab-panel]`), `[data-tooltip]`. Tokens: `--bg`, `--fg`, `--card`, `--muted`, `--muted-fg`, `--border`, `--primary`, `--primary-fg`, `--secondary`, `--accent`, `--success`/`--success-bg`, `--warning`/`--warning-bg`, `--info`/`--info-bg`, `--destructive`/`--destructive-bg`, `--code-bg`, `--chart-1..7`, `--radius`, `--font-sans`, `--font-mono`. Bridge: `window.pigUI.{setState(values, summary?), clearState(), openSettings(section, subtarget?), copyText(text), theme(), resize()}` and `pig-ui:theme` window event.',
   '- `fields`: concise native Pig controls (`choice`, `multi_choice`, `select`, `text`, `textarea`, `switch`, `slider`, `color`) rendered inline; submitting sends selections as the next message. Only `choice`, `select`, `text`, and `textarea` accept `required` (`multi_choice` uses `minSelected`/`maxSelected`; `switch`/`slider`/`color` do not accept `required`).',
   '- `actions`: allowlisted buttons (`open_settings`, `copy_text`, `fill_prompt`). `open_settings` accepts `general`, `bot`, `persona-memory`, `shortcuts`, `theme`, `providers`, `mcp`, `skills`, `permissions` (`subtarget`: `review` | `web` | `subagents` only with `section: "general"`).',
-  'Provide at least one of `html`, `fields`, or `actions`. Every successful call immediately renders a visible card in the user’s conversation — NEVER call `gen-ui` with test/placeholder specs or loop/probe it in `codemode` to debug schema errors.',
+  'Provide at least one of `html`, `fields`, or `actions`. Every successful call immediately renders a visible card in the user’s conversation — NEVER call `show_widget` with test/placeholder specs or loop/probe it in `codemode` to debug schema errors.',
   'NEVER ask for API keys, passwords, OAuth credentials, or secrets in `fields` or `html`; use an `open_settings` action pointing to `providers`, `mcp`, or `general` (`subtarget: "web"`).',
-  'After calling `gen-ui` for user input/choices, finish your turn cleanly so the user can interact inline or reply in the composer.'
+  'After calling `show_widget` for user input/choices, finish your turn cleanly so the user can interact inline or reply in the composer.'
 ].join('\n')
 
 const namespace = {
-  name: 'gen-ui',
-  description: 'Render rich interactive or visual UI inline in the conversation: sandboxed HTML/CSS/SVG/JS widgets, native inline forms, and direct Pig Settings links.',
+  name: 'ui',
+  description: 'Render rich interactive or visual UI widgets inline in the conversation: sandboxed HTML/CSS/SVG/JS widgets, native inline forms, and direct Pig Settings links.',
   instructions: genUiGuidance
 }
 
 export default function genUiExtension(pi: ExtensionAPI) {
   listPigServer(pi, namespace)
 
-  // Propagate nested `gen-ui` cards invoked inside parent tools (e.g. `codemode`) onto parent `details.genUiCards`.
+  // Propagate nested `show_widget` cards invoked inside parent tools (e.g. `codemode`) onto parent `details.genUiCards`.
   const nestedCards = new Map<string, GenUiTurnCard[]>()
   pi.on('tool_result', (event) => {
-    if (event.toolName === 'gen-ui' && event.parentToolCallId && !event.isError) {
+    if (event.toolName === 'show_widget' && event.parentToolCallId && !event.isError) {
       const card = event.details as GenUiTurnCard | undefined
       if (card && typeof card === 'object' && card.marker === 'pig:gen-ui-card') {
         const list = nestedCards.get(event.parentToolCallId)
@@ -95,15 +95,15 @@ export default function genUiExtension(pi: ExtensionAPI) {
   pi.registerTool(defineTool({
     exposure: 'deferred',
     namespace,
-    name: 'gen-ui',
-    label: 'Render Gen UI',
-    description: `Render an inline visual or interactive component directly in the conversation (sandboxed HTML/CSS/SVG/JS widget, native inline form fields, and Pig settings deep-link buttons). Non-blocking.\n\n${genUiGuidance}`,
+    name: 'show_widget',
+    label: 'Show Widget',
+    description: `Render an inline visual or interactive widget directly in the conversation (sandboxed HTML/CSS/SVG/JS widget, native inline form fields, and Pig settings deep-link buttons). Non-blocking.\n\n${genUiGuidance}`,
     parameters: genUiParameters,
     prepareArguments(args) {
       const checked = genUiValidator.validate(args)
       if (!checked.ok) {
         const detail = checked.errors.slice(0, 6).map((e) => `${e.path || '/'}: ${e.message}`).join('; ')
-        throw new Error(`Invalid gen-ui spec; fix these schema errors and retry directly: ${detail}`)
+        throw new Error(`Invalid show_widget spec; fix these schema errors and retry directly: ${detail}`)
       }
       return checked.value
     },

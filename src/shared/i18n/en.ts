@@ -1800,7 +1800,7 @@ export const en: Messages = {
     filledPrompt: 'Inserted into composer — review and send when ready',
     invalidColor: 'Enter a valid #rrggbb hex color',
     askAgentToFix: 'Ask Agent to fix',
-    repairPromptPrefix: 'The rendered gen-ui widget threw a runtime error. Please fix it and call gen-ui again:',
+    repairPromptPrefix: 'The rendered widget threw a runtime error. Please fix it and call show_widget again:',
     boolOn: 'On',
     boolOff: 'Off',
     generatingTitle: 'Crafting interactive component…',

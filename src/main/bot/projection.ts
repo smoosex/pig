@@ -4,6 +4,7 @@
 import { stat } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import type { BotActivityPhase, BotAttachmentItem, BotPeekMessage, BotTimelineItem } from '../../shared/bot'
+import { GEN_UI_NAMESPACE, GEN_UI_TOOL_NAME } from '../../shared/gen-ui'
 
 const HIDDEN_BLOCK_RE = /<(?:system_reminder|host_notice)>[\s\S]*?<\/(?:system_reminder|host_notice)>/gi
 const TRAILING_PARTIAL_HIDDEN_TAG_RE =
@@ -63,7 +64,7 @@ export function classifyBotToolPhase(
   annotations?: BotToolHintAttributes,
   namespace?: string
 ): Exclude<BotActivityPhase, 'waiting' | 'thinking'> {
-  if (toolName === 'gen-ui' || namespace === 'gen-ui') {
+  if (toolName === GEN_UI_TOOL_NAME || namespace === GEN_UI_NAMESPACE) {
     return 'tool_ui'
   }
   if (

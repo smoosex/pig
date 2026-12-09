@@ -1,7 +1,10 @@
 /**
- * Shared contract, validation, formatting, and live streaming helpers for the single `gen-ui` tool.
+ * Shared contract, validation, formatting, and live streaming helpers for the `show_widget` tool.
  * Supports sandboxed HTML/CSS/SVG/JS widgets, native inline form fields, and allowlisted Pig actions.
  */
+
+export const GEN_UI_TOOL_NAME = 'show_widget' as const
+export const GEN_UI_NAMESPACE = 'ui' as const
 
 export const GEN_UI_SETTINGS_SECTIONS = [
   'general', 'bot', 'persona-memory', 'shortcuts', 'theme', 'providers', 'mcp', 'skills', 'permissions'
@@ -268,12 +271,12 @@ function extractCodeField(snippet: string, key: string, max: number): string | u
 
 export function extractGenUiPendingFromToolCall(id: string, toolName: string, args: Record<string, unknown> | undefined): GenUiPendingCard | null {
   if (!id) return null
-  if (toolName === 'gen-ui') {
+  if (toolName === GEN_UI_TOOL_NAME) {
     const kind: GenUiPendingCard['kind'] = typeof args?.html === 'string' ? 'html' : Array.isArray(args?.fields) && args.fields.length ? 'form' : 'card'
     return compact({ id, kind, height: validHeight(args?.height), title: typeof args?.title === 'string' ? args.title.trim().slice(0, GEN_UI_LIMITS.maxTitle) || undefined : undefined, description: typeof args?.description === 'string' ? args.description.trim().slice(0, GEN_UI_LIMITS.maxDescription) || undefined : undefined })
   }
   if (toolName !== 'codemode') return null
-  const code = typeof args?.code === 'string' ? args.code : '', idx = Math.max(code.lastIndexOf('gen_ui('), code.lastIndexOf("['gen-ui']"), code.lastIndexOf('["gen-ui"]'))
+  const code = typeof args?.code === 'string' ? args.code : '', idx = Math.max(code.lastIndexOf(`${GEN_UI_TOOL_NAME}(`), code.lastIndexOf(`['${GEN_UI_TOOL_NAME}']`), code.lastIndexOf(`["${GEN_UI_TOOL_NAME}"]`))
   if (idx < 0) return null
   const snippet = code.slice(idx), hm = snippet.match(/(?:^|[,\s{])height\s*:\s*(\d{2,4})\b/)
   const kind: GenUiPendingCard['kind'] = /(?:^|[,\s{])html\s*:/.test(snippet) ? 'html' : /(?:^|[,\s{])fields\s*:/.test(snippet) ? 'form' : 'card'
@@ -286,6 +289,6 @@ export function parseGenUiTurnCard(raw: unknown): GenUiTurnCard | null {
 }
 
 export function extractGenUiTurnCardsFromToolResult(toolName: string | undefined, details: unknown): GenUiTurnCard[] {
-  if (toolName === 'gen-ui') { const single = parseGenUiTurnCard(details); return single ? [single] : [] }
+  if (toolName === GEN_UI_TOOL_NAME) { const single = parseGenUiTurnCard(details); return single ? [single] : [] }
   return isRecord(details) && Array.isArray(details.genUiCards) ? details.genUiCards.map(parseGenUiTurnCard).filter((c): c is GenUiTurnCard => c !== null) : []
 }

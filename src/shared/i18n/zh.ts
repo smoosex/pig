@@ -1797,7 +1797,7 @@ export const zh = {
     filledPrompt: '已填入输入框，确认后可发送',
     invalidColor: '请输入有效的 #rrggbb 十六进制颜色',
     askAgentToFix: '让 Agent 修复',
-    repairPromptPrefix: '刚才渲染的组件运行报错，请修复并重新调用 gen-ui：',
+    repairPromptPrefix: '刚才渲染的组件运行报错，请修复并重新调用 show_widget：',
     boolOn: '开启',
     boolOff: '关闭',
     generatingTitle: '正在生成交互组件…',

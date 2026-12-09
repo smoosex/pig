@@ -3,7 +3,7 @@
  * Renders in-flight placeholders, sandboxed HTML/CSS/SVG/JS widgets, native inline forms, and actions.
  */
 import { Component, memo, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, ArrowUpRight, Check, CheckCircle2, Copy, CornerDownLeft, Info, Maximize2, Send, Sparkles, Wrench } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowUpRight, Blocks, Check, CheckCircle2, Copy, CornerDownLeft, Info, LayoutGrid, Maximize2, Send, Wrench } from 'lucide-react'
 import { toast } from 'sonner'
 import { GEN_UI_CARD_MARKER, formatGenUiWidgetMessage, type GenUiAction, type GenUiCardTone, type GenUiPendingCard, type GenUiSurface, type GenUiTurnCard } from '../../../../shared/gen-ui'
 import { useT } from '../../hooks/useT'
@@ -20,7 +20,7 @@ import { GenUiSandboxFrame, type GenUiWidgetDraftState } from './GenUiSandboxFra
 const barBase = 'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2'
 const cardSurface = 'rounded-xl border border-glass-card-border bg-glass-pane-background/70 bg-[image:var(--glass-popover-sheen)] px-3.5 py-3 text-glass-prompt-foreground shadow-glass-bubble solid:border-border solid:bg-card solid:bg-none solid:text-foreground solid:shadow-none'
 const TONE_META: Record<GenUiCardTone, { border: string; icon: typeof Info; color: string }> = {
-  default: { border: '', icon: Sparkles, color: 'text-primary' },
+  default: { border: '', icon: LayoutGrid, color: 'text-primary' },
   info: { border: 'border-l-2 border-l-info', icon: Info, color: 'text-info' },
   success: { border: 'border-l-2 border-l-success', icon: CheckCircle2, color: 'text-success' },
   warning: { border: 'border-l-2 border-l-warning', icon: AlertTriangle, color: 'text-warning' }
@@ -59,7 +59,7 @@ export const GenUiPendingCardView = memo(function GenUiPendingCardView({ card, c
   return (
     <div data-gen-ui-pending-card={card.id} aria-busy="true" className={cn(cardSurface, 'gen-ui-reveal flex flex-col gap-2.5', className)}>
       <div className="flex items-start gap-2">
-        <Sparkles className="mt-0.5 size-4 shrink-0 text-primary motion-safe:animate-pulse" aria-hidden="true" />
+        <Blocks className="mt-0.5 size-4 shrink-0 text-primary motion-safe:animate-pulse" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <p className="truncate text-sm font-medium leading-snug text-foreground">{card.title || t('genUi.generatingTitle')}</p>

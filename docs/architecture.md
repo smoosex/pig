@@ -67,7 +67,7 @@ src/
 | `src/main/skills/`                  | 个人 Skills 清单、本地引用、远程副本与手动更新、启停偏好及 skills.sh 搜索 |
 | `src/main/subagents/`               | 子 agent 的排队、上限、生命周期、结果投递与落盘；执行器接口与同进程 SDK 实现 |
 | `src/main/kanban/`                   | 本地看板存储（`$PIG_DIR/kanban.json`）及 `pig-kanban` 工具的项目与权限门控 |
-| `src/main/gen-ui/`                   | 统一非阻塞 `gen-ui` 协调服务（对话内沙箱 HTML 画布及主题适配样式注入、原生交互表单与设置直达入口） |
+| `src/main/gen-ui/`                   | 统一非阻塞 `show_widget`（namespace `ui`）协调服务（对话内沙箱 HTML 画布及主题适配样式注入、原生交互表单与设置直达入口） |
 | `scripts/build-system-plugins.ts`    | 用 esbuild 将 pig-web 打成单文件到 `out/system-plugins/pig-web/`           |
 | `src/renderer/src/ipc/api.ts`        | renderer 的接口入口，复用共享类型                                       |
 | `src/renderer/src/lib/highlight.ts`  | Shiki 高亮（WASM 引擎、按可见性触发、LRU 缓存）                         |
