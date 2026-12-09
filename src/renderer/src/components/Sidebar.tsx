@@ -1,5 +1,5 @@
 import { Activity, memo, useState } from 'react'
-import { FolderPlus, Settings } from 'lucide-react'
+import { FolderPlus } from 'lucide-react'
 import { useSessionsStore } from '../stores/sessions'
 import { useDiffStore } from '../stores/diff'
 import { useSettingsStore } from '../stores/settings'
@@ -8,7 +8,6 @@ import { ShortcutKbd } from './ShortcutKbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { ScrollArea } from './ui/scroll-area'
 import { cn } from '../lib/utils'
-import { instantPress } from '../lib/instant-press'
 import { useT } from '../hooks/useT'
 import { KanbanSidebar } from './kanban/KanbanSidebar'
 import { useProjectSpacesStore } from '../stores/project-spaces'
@@ -18,6 +17,7 @@ import { ProjectSpaceSwitcher, useProjectSpacesSync } from './sidebar/ProjectSpa
 import { useSpaceWheelSwipe } from './sidebar/use-space-swipe'
 import { SidebarHoverHighlight } from './sidebar/SidebarHoverHighlight'
 import { glassOrbIconButton, glassOrbSlot } from './sidebar/sidebar-surface'
+import { SettingsMenuButton } from './sidebar/SettingsMenuButton'
 import { SurfaceStyleToggle } from './sidebar/SurfaceStyleToggle'
 import { DreamStatusButton } from './sidebar/DreamStatus'
 import { useProjectAction } from './sidebar/project-action'
@@ -101,23 +101,10 @@ export const Sidebar = memo(function Sidebar({
         )}
         <div className="flex shrink-0 items-center gap-0.5 px-1 pb-2">
           <div className={glassOrbSlot}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className={cn(glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
-                  aria-label={t('sidebar.settings')}
-                  onPointerEnter={onPreloadSettings}
-                  onFocus={onPreloadSettings}
-                  {...instantPress(onOpenSettings)}
-                >
-                  <Settings />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {t('sidebar.settings')} <ShortcutKbd action="settings.toggle" />
-              </TooltipContent>
-            </Tooltip>
+            <SettingsMenuButton
+              onOpenSettings={onOpenSettings}
+              onPreloadSettings={onPreloadSettings}
+            />
           </div>
           <div className={glassOrbSlot}>
             <Tooltip>
