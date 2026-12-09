@@ -72,7 +72,7 @@ async function fixture(): Promise<void> {
     await act(async () => changed()); await flush()
     assert.equal(popover().querySelector('[data-bookmark-preview]'), null, 'saved replies replace the empty-state illustration')
     assert.deepEqual([...popover().querySelectorAll('h3')].map(node => node.textContent), ['此聊天', 'Chat other'])
-    assert.ok(popover().querySelector('.overflow-y-auto')?.className.includes('scrollbar-width:none'))
+    assert.ok(popover().querySelector('.overflow-y-auto')?.className.includes('[scrollbar-gutter:stable]'))
     const group = (name: string) => [...popover().querySelectorAll('h3')].find(node => node.textContent === name)!.closest('[data-slot="collapsible"]')!
     assert.equal(group('此聊天').getAttribute('data-state'), 'open')
     assert.equal(group('Chat other').getAttribute('data-state'), 'closed', 'other conversations are collapsed by default')

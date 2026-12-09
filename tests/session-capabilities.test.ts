@@ -73,14 +73,13 @@ async function fixture(): Promise<void> {
       assert.ok(node.classList.contains('font-normal'))
     }
     assert.equal(activePanel().querySelector('[data-slot="badge"]'), null, 'section headers name the source')
-    assert.deepEqual([...activePanel().querySelectorAll('[data-slot="collapsible-trigger"]')].map((node) => node.textContent), ['Built-in1', 'Pig plugins1', 'Other sources1'])
+    assert.deepEqual([...activePanel().querySelectorAll('[data-slot="collapsible-trigger"]')].map((node) => node.textContent), ['Core1', 'Features1', 'Other sources1'])
     assert.deepEqual([...activePanel().querySelectorAll('[data-slot="field-label"]')].map((node) => node.textContent), ['read', 'Web', 'mystery'], 'a plugin is one row')
     assert.equal([...activePanel().querySelectorAll('[data-slot="field-description"]')][1]!.textContent, '2 tools: web_search, fetch_content')
     assert.equal(activePanel().querySelector('[role="switch"]')?.getAttribute('aria-describedby'), description().id)
     assert.equal(document.body.textContent?.includes('workflow'), false)
     assert.ok(activePanel().classList.contains('overflow-x-hidden'))
-    assert.ok(activePanel().classList.contains('[scrollbar-width:none]'))
-    assert.ok(activePanel().classList.contains('[&::-webkit-scrollbar]:hidden'))
+    assert.ok(activePanel().classList.contains('[scrollbar-gutter:stable]'))
     const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
     assert.deepEqual(tabs.map((tab) => tab.textContent), ['Tools', 'MCP', 'Skills'])
     assert.equal(activePanel().parentElement?.lastElementChild?.getAttribute('role'), 'tablist', 'tabs stay below the content')
