@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject 
 import { Folder, Globe, MessageSquare, Terminal } from 'lucide-react'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { KanbanStatusIcon } from '../kanban/kanban-icons'
-import { cn } from '../../lib/utils'
+import { cn, popoverTightScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { PopoverContent } from '../ui/popover'
 import type { FileMentions, MentionItem } from './useFileMentions'
@@ -55,7 +55,7 @@ export function MentionSuggestions({
       className="max-w-none gap-0.5 rounded-2xl p-1.5"
       style={width > 0 ? { width } : undefined}
     >
-      <div className="max-h-80 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className={cn('max-h-80 overflow-y-auto', popoverTightScroll)}>
         {items.map((item, index) => {
           const group = itemGroup(item)
           const previous = items[index - 1]

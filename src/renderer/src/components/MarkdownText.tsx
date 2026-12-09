@@ -147,7 +147,7 @@ function MermaidBlock({ code }: { code: string }) {
   if (!svg) return <CodeFence lang="plaintext" code={code} />
   return (
     <div
-      className="my-2 max-w-full overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="my-2 max-w-full overflow-auto"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
@@ -176,7 +176,7 @@ export const markdownBaseComponents: Components = {
   // outside the scroller so it stays put while wide tables scroll horizontally.
   table: ({ children }) => (
     <div className="relative mb-2 overflow-hidden rounded-lg bg-glass-composer-background/60 shadow-glass-card ring-1 ring-glass-card-border after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-glass-card-edge last:mb-0 solid:overflow-visible solid:rounded-none solid:bg-transparent solid:shadow-none solid:ring-0 solid:after:shadow-none">
-      <div className="overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="overflow-auto">
         <table className="w-full border-collapse border-hidden text-sm solid:border-none">{children}</table>
       </div>
     </div>

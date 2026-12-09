@@ -11,12 +11,14 @@
 - IPC 错误使用 `lib/ipc-error.ts` 的 failureMessage，不在组件里另写原始错误转换。
 - IME 组字时 Enter 不能发送。
 - 消息滚动复用现有 MessageScroller 和显式锚定，不建立平行滚动状态机；补丁维护见 [SDK](sdk-maintenance.md)。对话从用户消息开始时，首轮顶部留白与视口淡出区共用 `--chat-edge-fade`；实时、已结束未归档和历史投影共用同一位置，后续轮次不单独加留白。
+- 全局滚动条统一为超细 hover 形态（`styles.css` 中的 `--scrollbar-size: 6px`、视觉 4px 圆角胶囊、默认透明，由 `lib/scrollbar-hover.ts` 驱动 `data-scroll-active` 在悬停／滚动时稳定显色，`ScrollArea`、`xterm` 与 `@pierre/diffs` 共用同一套语义色 token）；不要在普通滚动区域隐藏滚动条，仅在横向标签栏、空间圆点、迷你地图、面包屑与单行小输入框等窄控件保留 `hideScroll`。
+- 带外层内边距的弹窗与弹层滚动列表复用 `lib/utils.ts` 中的 `dialogScroll`／`dialogCommandScroll`／`popoverScroll`／`popoverTightScroll`，用右负边距 + `scrollbar-gutter: stable` 把 6px 轨道嵌入外层留白槽，使滚动条贴边且列表高亮条右缘与顶栏严格对齐；大文本编辑弹窗中的 `Textarea` 使用 `field-sizing-fixed` 在输入框内部滚动。
 
 ## 对话框
 
 - 底部操作统一 DialogFooter／AlertDialogFooter：普通弹窗有顶部细分隔线，二次确认无分隔线；不加独立背景或负边距。
 - 取消／关闭用 ghost，普通默认尺寸，按钮间距 8px。主操作靠右，危险操作 destructive；辅助信息或独立删除入口靠左。
-- 只滚动正文并隐藏滚动条，标题和底栏留在滚动区外。通常由 DialogContent 的 p-4 提供留白，p-0 容器须给底栏补 p-4。
+- 只滚动正文区域，标题和底栏留在滚动区外（正文复用全局超细 hover 滚动条）。通常由 DialogContent 的 p-4 提供留白，p-0 容器须给底栏补 p-4。
 - `DialogContent`、`AlertDialogContent` 与 `PopoverContent` 在未显式指定 `autoFocus` 输入控件或自定义 `onOpenAutoFocus` 时，默认统一聚焦无轮廓的弹层容器本身，绝不按 DOM 顺序自动选中首个按钮（避免工具栏图标按钮、取消／危险操作或关闭按钮在打开瞬间出现聚焦环并触发零延迟 Tooltip），同时保留 `Esc` 关闭、`Tab` 导航和关闭后焦点恢复；二次确认用 `DialogContent confirmation` 或 `AlertDialogContent`（隐藏底栏分隔线）。需要打开即输入的表单框显式声明 `autoFocus`。
 
 ## 输入框

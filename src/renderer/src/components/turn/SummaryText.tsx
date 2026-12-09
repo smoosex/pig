@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { splitMarkdown } from '../../lib/markdown-chunks'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { MarkdownText } from '../MarkdownText'
 
 /** Parses and lays out in a frame or two. */
@@ -24,7 +24,7 @@ export function SummaryText({ text }: { text: string }) {
   // A short first piece may not fill the box, leaving no scroll to ask for the next one.
   useEffect(fillMore)
   return (
-    <div ref={scroller} onScroll={fillMore} className={cn('mt-2 flex max-h-80 flex-col gap-2 overflow-auto', hideScroll)}>
+    <div ref={scroller} onScroll={fillMore} className={cn('mt-2 flex max-h-80 flex-col gap-2 overflow-auto')}>
       {chunks.slice(0, count).map((chunk, index) => (
         <MarkdownText key={index} className="text-xs text-muted-foreground" text={chunk} />
       ))}

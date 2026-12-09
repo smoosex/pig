@@ -589,7 +589,7 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
                 ref={previewRef}
                 data-markdown-preview
                 onPointerUp={handleMarkdownPointerUp}
-                className="absolute inset-0 z-10 overflow-y-auto px-6 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="absolute inset-0 z-10 overflow-y-auto px-6 py-4"
               >
                 <FileMarkdownText
                   className="mx-auto max-w-3xl text-sm"
@@ -905,7 +905,7 @@ const FileSurface = memo(function FileSurface({
             card edge, with the glass backplate showing through above and below it. */}
         <Virtualizer
           className={cn(
-            'min-h-0 flex-1 overflow-auto [--diffs-gap-block:0px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            'min-h-0 flex-1 overflow-auto [--diffs-gap-block:0px]',
             hidden && 'invisible'
           )}
         >

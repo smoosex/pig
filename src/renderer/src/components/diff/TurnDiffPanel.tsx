@@ -65,10 +65,7 @@ export function TurnDiffPanel({ tab }: { tab: OpenTab }) {
       </div>
 
       <div
-        className={cn(
-          'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-transparent p-3 solid:bg-chat-background',
-          '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-        )}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-transparent p-3 solid:bg-chat-background"
       >
         {state.status === 'loading' ? (
           <Notice>{t('turnChanges.loading')}</Notice>

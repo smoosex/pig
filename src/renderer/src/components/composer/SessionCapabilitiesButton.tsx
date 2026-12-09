@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { Switch } from '../ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn, popoverScroll } from '../../lib/utils'
 
 export function SessionCapabilitiesButton({ sessionId, busy }: { sessionId: string | null; busy: boolean }) {
   const t = useT()
@@ -141,7 +141,7 @@ export function SessionCapabilitiesButton({ sessionId, busy }: { sessionId: stri
         {!state && !error ? <p role="status">{t('composer.capabilitiesLoading')}</p> : null}
         {state ? <Tabs value={tab} onValueChange={(value) => setTab(value as CapabilityGroup)} className="min-w-0 gap-3" aria-busy={pending}>
           {groups.map(([group]) => (
-            <TabsContent key={group} value={group} className={cn('h-80 overflow-x-hidden overflow-y-auto p-1', hideScroll)}>
+            <TabsContent key={group} value={group} className={cn('h-80 overflow-x-hidden overflow-y-auto p-1', popoverScroll, 'pr-1.5')}>
               <FieldGroup>
                 {state[group].length === 0 ? <p className="text-xs text-muted-foreground">{t('composer.capabilitiesEmpty')}</p> : null}
                 {group !== 'mcp' ? sections(group).map(([key, source]) => (

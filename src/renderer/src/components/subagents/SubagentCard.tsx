@@ -10,7 +10,7 @@ import type { SubagentInfo } from '../../ipc/api'
 import { api } from '../../ipc/api'
 import { formatElapsed } from '../../chat/turns'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { isSubagentActive, isSubagentProblem, subagentColor, useSubagentStore } from '../../stores/subagents'
 import { MarkdownText } from '../MarkdownText'
 import { StackedIcons } from '../turn/ProcessChrome'
@@ -126,7 +126,7 @@ function Body({ item }: { item: SubagentInfo }) {
       {item.error ? <p className="text-xs break-words whitespace-pre-wrap text-destructive">{item.error}</p> : null}
       {!isSubagentActive(item) ? (
         item.output?.trim() ? (
-          <div className={cn('max-h-64 overflow-y-auto rounded-lg border border-border px-3 py-2 text-sm', hideScroll)}>
+          <div className={cn('max-h-64 overflow-y-auto rounded-lg border border-border px-3 py-2 text-sm')}>
             <MarkdownText text={item.output} />
           </div>
         ) : (
@@ -187,7 +187,7 @@ export function SubagentCard({ sessionId, items, selected, history = false, onCl
               <ChevronDown aria-hidden="true" className="text-muted-foreground" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className={cn('no-drag max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-80 transition-opacity duration-150 motion-reduce:transition-none', hideScroll, clearing?.phase === 'closing' && 'opacity-0')}>
+          <DropdownMenuContent align="start" className={cn('no-drag max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-80 transition-opacity duration-150 motion-reduce:transition-none', clearing?.phase === 'closing' && 'opacity-0')}>
             <DropdownMenuGroup>
               <div className="flex items-center gap-1 pr-1.5">
                 <DropdownMenuLabel className="mr-auto text-xs text-muted-foreground">{t('subagents.title')}</DropdownMenuLabel>
@@ -301,7 +301,7 @@ export function SubagentCard({ sessionId, items, selected, history = false, onCl
           <X aria-hidden="true" />
         </Button>
       </div>
-      <div className={cn('min-h-0 overflow-y-auto', hideScroll)}>
+      <div className={cn('min-h-0 overflow-y-auto')}>
         <motion.div key={clearedAll ? 'cleared' : selected.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduced ? 0 : 0.12 }}>
           {clearedAll ? (
             <p role="status" className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">

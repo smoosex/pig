@@ -18,7 +18,7 @@ export function ReviewFeedback({ sessionId }: { sessionId: string | null }) {
     >
       <TriangleAlert aria-hidden="true" />
       <AlertTitle>{t(feedback.level === 'error' ? 'reviewUI.failed' : 'reviewUI.modelFallback')}</AlertTitle>
-      <AlertDescription className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <AlertDescription className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere">
         {feedback.message}
         {feedback.detail ? (
           <details className="mt-1">

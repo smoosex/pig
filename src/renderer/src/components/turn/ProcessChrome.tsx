@@ -12,10 +12,10 @@ import {
   Wrench,
   type LucideIcon
 } from 'lucide-react'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import type { IconKind } from './process-model'
 
-export const pre = `mt-2 max-h-60 overflow-auto font-mono text-xs leading-snug break-words whitespace-pre-wrap ${hideScroll}`
+export const pre = `mt-2 max-h-60 overflow-auto font-mono text-xs leading-snug break-words whitespace-pre-wrap`
 export const statusMarker = 'pointer-events-none h-7 min-w-0 gap-1.5 px-1 text-xs font-normal'
 export const disclosureButton =
   'h-7 w-full min-w-0 justify-start gap-1.5 rounded-md px-1 text-xs font-normal text-muted-foreground hover:bg-glass-prompt-foreground/8 aria-expanded:bg-transparent hover:aria-expanded:bg-glass-prompt-foreground/8 solid:hover:bg-muted solid:aria-expanded:bg-transparent solid:hover:aria-expanded:bg-muted solid:dark:hover:bg-muted/50 solid:dark:aria-expanded:bg-transparent solid:dark:hover:aria-expanded:bg-muted'

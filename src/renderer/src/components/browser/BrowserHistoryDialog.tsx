@@ -172,7 +172,7 @@ function BrowserHistorySession({ onOpenChange, onOpenUrl }: BrowserHistoryDialog
         </div>
         {recording === false ? <p className="text-xs text-muted-foreground">{t('browser.historyPaused')}</p> : null}
         {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
-        <div className="-mx-2 min-h-40 flex-1 overflow-y-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-busy={loading}>
+        <div className="-ml-2 -mr-3.5 min-h-40 flex-1 overflow-y-auto pl-2 pr-2 [scrollbar-gutter:stable]" aria-busy={loading}>
           {groups.map((group) => <section key={group.day} aria-label={group.label} className="pb-2">
             <h3 className="py-1 text-xs font-medium text-muted-foreground">{group.label}</h3>
             <ul>

@@ -5,6 +5,7 @@ import {
   PERSONA_OBSERVER_OUTCOMES, type PersonaObserverUsageRange, type PersonaObserverUsageSummary, type PersonaObserverUsageTotals,
 } from '../../../../shared/persona'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { api } from '../../ipc/api'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '../ui/alert-dialog'
 import { Badge } from '../ui/badge'
@@ -88,7 +89,7 @@ function UsageDialog({ onCleared }: { onCleared(): void }) {
       <Button size="icon-sm" variant="ghost" aria-label={t('persona.usageRefresh')} disabled={loading} onClick={() => load(range)}><RotateCw className={loading ? 'animate-spin' : undefined} /></Button>
     </div>
     {error && <p className="text-sm text-destructive">{t('persona.usageError', { error })}</p>}
-    {summary && <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+    {summary && <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto', dialogScroll)}>
       <Totals totals={summary.totals} />
       {summary.totals.requests > summary.totals.measured && <p className="text-xs text-muted-foreground">
         {t('persona.usageUnmeasured', { count: summary.totals.requests - summary.totals.measured })}

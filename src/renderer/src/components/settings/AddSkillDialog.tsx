@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, FolderOpen, LoaderCircle, Search } from 'lucide-react'
 import { api, type SkillInstallResult, type SkillProbe } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -104,7 +105,7 @@ export function AddSkillDialog({ initial, onClose, onInstalled }: {
           <DialogTitle>{t('skills.add')}</DialogTitle>
           <DialogDescription>{t('skills.sourceHint')}</DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto p-0.5', dialogScroll, 'pr-2.5')}>
           <form onSubmit={(event) => { event.preventDefault(); void scan(source) }}>
             <FieldGroup>
               <Field>

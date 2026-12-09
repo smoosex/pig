@@ -419,10 +419,7 @@ export function ChangesView({ cwd }: { cwd: string }) {
       {/* Same surface as the conversation, so the diff reads as part of the chat rather than a panel. */}
       <div
         ref={list}
-        className={cn(
-          'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-transparent p-3 solid:bg-chat-background',
-          '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-        )}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-transparent p-3 solid:bg-chat-background"
       >
         {renderList()}
       </div>

@@ -10,6 +10,7 @@ import {
   type DiscoveredRemoteModel
 } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { failureMessage } from '../../lib/ipc-error'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Badge } from '../ui/badge'
@@ -207,7 +208,7 @@ export function CustomProviderDialog({
           <DialogDescription>{t('providers.custom.sectionDescription')}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-1', dialogScroll, 'pr-3')}>
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -339,7 +340,7 @@ export function CustomProviderDialog({
                     </Button>
                   </div>
                   {candidates.length > 0 ? (
-                    <div className="max-h-44 overflow-auto rounded-md border border-foreground/10 divide-y divide-border/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div className="max-h-44 overflow-auto rounded-md border border-foreground/10 divide-y divide-border/50">
                       {candidates.map((item) => (
                         <label
                           key={item.id}

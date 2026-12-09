@@ -4,7 +4,7 @@ import type { DiffStyle } from '../../stores/diff'
 /**
  * Every diff and file surface in Pig renders through @pierre/diffs with the same options: the app draws
  * its own file headers, long lines soft-wrap, the shared highlighter is asked for the WASM engine, and
- * the library's inner horizontal scrollbars are hidden because the page hides its own.
+ * inner code scrollers share the app's ultra-thin hover scrollbar tokens.
  */
 
 /**
@@ -29,7 +29,7 @@ const ANNOTATION_ICON_MASK =
 const codeSurfaceCSS = [
   ':host { --diffs-bg: var(--code-surface-background, var(--code-background)) }',
   '[data-gutter] { background-color: var(--code-surface-gutter-background, var(--diffs-bg)) }',
-  'code { scrollbar-width: none } code::-webkit-scrollbar { display: none }',
+  'code::-webkit-scrollbar { width: var(--scrollbar-size, 6px); height: var(--scrollbar-size, 6px) } code::-webkit-scrollbar-track, code::-webkit-scrollbar-corner { background: transparent } code::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 9999px; border: 1px solid transparent; background-clip: content-box } code:hover::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb-hover) } code::-webkit-scrollbar-thumb:hover, code::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-active) }',
   '[data-editor-widget][data-selection-action-popover] { padding: 0 !important; border: 0 !important; border-radius: 9999px !important; background: transparent !important; box-shadow: none !important }',
   '[data-column-number][data-pig-annotated] { box-shadow: inset 3px 0 0 var(--warning); background-color: color-mix(in lab, var(--warning) 14%, var(--code-surface-gutter-background, var(--diffs-bg))) }',
   `[data-column-number][data-pig-annotation-head]::after { content: ''; position: absolute; left: 5px; top: 50%; transform: translateY(-50%); width: 10px; height: 10px; background-color: var(--warning); -webkit-mask-image: ${ANNOTATION_ICON_MASK}; mask-image: ${ANNOTATION_ICON_MASK}; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; pointer-events: auto; cursor: pointer; z-index: 2 }`,

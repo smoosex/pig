@@ -1,6 +1,7 @@
 import { failureMessage } from '../../lib/ipc-error'
 import { useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { api, type SubagentSettings as Settings } from '../../ipc/api'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { Button } from '../ui/button'
@@ -70,7 +71,7 @@ export function SubagentSettings({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-    <div className="flex min-h-0 flex-col gap-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className={cn('flex min-h-0 flex-col gap-3 overflow-y-auto', dialogScroll)}>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <SettingsCard>
         <SettingsRow title={t('plugins.subagentModel')} description={t('plugins.subagentModelHint')}>

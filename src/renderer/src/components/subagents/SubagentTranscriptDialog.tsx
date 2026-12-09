@@ -4,7 +4,7 @@ import { api } from '../../ipc/api'
 import type { PiMessage } from '../../pi/types'
 import { groupTurns } from '../../chat/turns'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { isSubagentActive, useSessionSubagents, useSubagentStore } from '../../stores/subagents'
 import { TurnView } from '../TurnView'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
@@ -51,7 +51,7 @@ export function SubagentTranscriptDialog() {
             </DialogDescription>
           </div>
         </DialogHeader>
-        <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4', hideScroll)}>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4')}>
           {failed ? (
             <p className="text-sm text-destructive">{t('subagents.transcriptFailed')}</p>
           ) : turns.length ? (

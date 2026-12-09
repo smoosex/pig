@@ -62,7 +62,7 @@ export default function EditDiffBody({
       }}
       className={cn('glass-code-surface overflow-hidden [--diffs-gap-block:0px]', glassCodeSurface)}
     >
-      <Virtualizer className="max-h-80 overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <Virtualizer className="max-h-80 overflow-auto">
         {diffs.map((fileDiff, index) => (
           <div key={index}>
             {diffs.length > 1 ? (

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { CustomModelCost, CustomModelInput, CustomModelView } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { failureMessage } from '../../lib/ipc-error'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
@@ -123,7 +124,7 @@ export function CustomModelDialog({
           <DialogDescription>{providerName}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-1', dialogScroll, 'pr-3')}>
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>

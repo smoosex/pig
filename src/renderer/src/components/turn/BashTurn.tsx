@@ -14,7 +14,7 @@ import {
 import type { Turn } from '../../chat/turns'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { codeSurface, HighlightedCode } from '../HighlightedCode'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -188,7 +188,6 @@ export function BashTurn({
             <pre
               className={cn(
                 codeSurface,
-                hideScroll,
                 'max-h-60 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs leading-snug',
               )}
             >

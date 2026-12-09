@@ -224,7 +224,7 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
         animate={{ opacity: visible ? 1 : 0, y: visible || reducedMotion ? 0 : 12 }}
         transition={{ duration: reducedMotion ? 0 : 0.22, ease: EASE }}
       >
-        <ScrollArea layoutScroll className="h-full min-h-0 [&_[data-slot=scroll-area-scrollbar]]:hidden [&_[data-slot=scroll-area-viewport]]:overscroll-contain">
+        <ScrollArea layoutScroll className="h-full min-h-0 [&_[data-slot=scroll-area-viewport]]:overscroll-contain">
           <ul ref={listRef} aria-label={t('followUp.list')} className="relative flex flex-col gap-1">
             <AnimatePresence mode="sync" custom={dismissedRows.current}>
               {rows.map((row, index) => (

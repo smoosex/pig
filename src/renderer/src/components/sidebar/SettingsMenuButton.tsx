@@ -9,7 +9,7 @@ import { BUILT_IN_THEMES, type PaletteId, type ThemePreviewColors } from '../../
 import type { Appearance, LocaleSetting } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { shortcutText, useShortcut } from '../../lib/shortcuts'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { useSettingsStore } from '../../stores/settings'
 import { ShortcutKbd } from '../ShortcutKbd'
 import {
@@ -175,7 +175,7 @@ export function SettingsMenuButton({
               <span>{t('settings.theme')}</span>
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
-              <DropdownMenuSubContent className={cn('w-48 max-h-72 overflow-y-auto', hideScroll)}>
+              <DropdownMenuSubContent className={cn('w-48 max-h-72 overflow-y-auto')}>
                 <DropdownMenuLabel>
                   {effectiveMode === 'dark' ? t('settings.themeDark') : t('settings.themeLight')}
                 </DropdownMenuLabel>

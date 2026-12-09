@@ -4,7 +4,7 @@ import { ArrowLeft, ChartNoAxesColumn, CircleAlert, FileText, Moon, Square, Stet
 import { dreamTokens, type DreamAuditScope, type DreamRecord, type DreamStatus } from '../../../../shared/dream'
 import type { Translate } from '../../../../shared/i18n'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn, dialogScroll } from '../../lib/utils'
 import { useDreamMonitor, useDreamStore } from '../../stores/dream'
 import { MarkdownText } from '../MarkdownText'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
@@ -77,7 +77,7 @@ function DreamStatistics({ status }: { status: DreamStatus | DreamRecord }) {
         <ChartNoAxesColumn />
       </Button>
     </PopoverTrigger>
-    <PopoverContent align="end" className={cn('max-h-80 w-80 overflow-y-auto', hideScroll)} aria-label={t('dream.statistics')}>
+    <PopoverContent align="end" className={cn('max-h-80 w-80 overflow-y-auto')} aria-label={t('dream.statistics')}>
       <PopoverHeader><PopoverTitle>{t('dream.statistics')}</PopoverTitle></PopoverHeader>
       <DreamUsage status={status} />
       {'usageIncomplete' in status && status.usageIncomplete ? <p className="text-xs text-muted-foreground">{t('dream.usageIncomplete')}</p> : null}
@@ -153,7 +153,7 @@ export function DreamDialog({ enabled, onClose }: { enabled: boolean; onClose: (
       </DialogHeader>
       {!composing && status && status.state !== 'idle' ? <DreamStatistics status={status} /> : null}
       {running && status?.repair ? <Button variant="ghost" size="icon-sm" className="absolute top-4 right-20" disabled={busy} aria-label={t('dream.stop')} title={t('dream.stop')} onClick={() => void stop()}><Square /></Button> : null}
-      <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto', hideScroll)} data-dream-body>
+      <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto', dialogScroll)} data-dream-body>
         {recordId && !record && !recordError ? <p className="text-sm text-muted-foreground">{t('dream.historyLoading')}</p> : null}
         {error ? <Alert variant="destructive"><CircleAlert /><AlertTitle>{t('dream.actionFailed')}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
         {isAuditCompose ? <FieldGroup>
@@ -195,7 +195,7 @@ export function DreamDialog({ enabled, onClose }: { enabled: boolean; onClose: (
           <Field>
             <FieldLabel htmlFor="dream-topic">{t('dream.topic')}</FieldLabel>
             <Textarea id="dream-topic" value={draft} maxLength={2000} disabled={busy} placeholder={t('dream.topicPlaceholder')}
-              className={cn('max-h-40 min-h-24 resize-none', hideScroll)} onChange={event => setDraft(event.target.value)} />
+              className={cn('max-h-40 min-h-24 resize-none')} onChange={event => setDraft(event.target.value)} />
             <FieldDescription>{t('dream.topicHint')}</FieldDescription>
           </Field>
           <FieldDescription>{t('dream.budgetHint')}</FieldDescription>

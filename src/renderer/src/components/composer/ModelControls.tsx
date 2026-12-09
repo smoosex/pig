@@ -5,7 +5,7 @@ import { api, type SessionModelInfo, type ThinkingLevel } from '../../ipc/api'
 import { useModelNavigation } from '../../hooks/useModelNavigation'
 import { thinkingLevelKeys } from '../../lib/thinking-levels'
 import { useT } from '../../hooks/useT'
-import { cn } from '../../lib/utils'
+import { cn, popoverTightScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { InputGroupButton } from '../ui/input-group'
@@ -199,7 +199,7 @@ export function ModelPicker({
             {refreshError ?? actionError}
           </p>
         ) : null}
-        <div className="max-h-80 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={cn('max-h-80 overflow-y-auto', popoverTightScroll)}>
           <SmoothHoverHighlight activeKey={navigation.index} highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent">
             {filtered.length === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-muted-foreground">

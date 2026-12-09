@@ -51,7 +51,7 @@ import { baseName } from '../../../../shared/paths'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
 import { isComposingKey } from '../../lib/shortcuts'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { useBotStore } from '../../stores/bot'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
@@ -644,7 +644,7 @@ export function KanbanIssueDialog({
           ) : (
             <>
               {/* Borderless document canvas */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-1">
                 <input
                   ref={titleInputRef}
                   type="text"
@@ -792,7 +792,7 @@ export function KanbanIssueDialog({
                   <DropdownMenuContent
                     align="start"
                     onWheel={(e) => e.stopPropagation()}
-                    className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain', hideScroll)}
+                    className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain')}
                   >
                     <DropdownMenuRadioGroup
                       value={status}
@@ -826,7 +826,7 @@ export function KanbanIssueDialog({
                   <DropdownMenuContent
                     align="start"
                     onWheel={(e) => e.stopPropagation()}
-                    className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain', hideScroll)}
+                    className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain')}
                   >
                     <DropdownMenuRadioGroup
                       value={priority}
@@ -858,7 +858,7 @@ export function KanbanIssueDialog({
                   <DropdownMenuContent
                     align="start"
                     onWheel={(e) => e.stopPropagation()}
-                    className={cn('max-h-52 w-52 overflow-y-auto overscroll-contain', hideScroll)}
+                    className={cn('max-h-52 w-52 overflow-y-auto overscroll-contain')}
                   >
                     <DropdownMenuRadioGroup
                       value={projectCwd ?? ''}
@@ -933,7 +933,7 @@ export function KanbanIssueDialog({
                         className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
                       />
                     </div>
-                    <div className={cn('max-h-48 overflow-y-auto overscroll-contain pt-1', hideScroll)}>
+                    <div className={cn('-mr-1 max-h-48 overflow-y-auto overscroll-contain pt-1 [scrollbar-gutter:stable]')}>
                       {filteredLabelOptions.map((option) => {
                         const checked = labels.some((l) => l.toLowerCase() === option.toLowerCase())
                         return (

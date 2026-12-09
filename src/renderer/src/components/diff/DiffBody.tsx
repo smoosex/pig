@@ -237,7 +237,7 @@ export default function DiffBody({
       onPointerUp={handlePointerUp}
     >
       {scroll ? (
-        <Virtualizer className="max-h-[70vh] overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <Virtualizer className="max-h-[70vh] overflow-auto">
           {diffNode}
         </Virtualizer>
       ) : (

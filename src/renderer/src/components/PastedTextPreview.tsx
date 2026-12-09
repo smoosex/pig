@@ -83,7 +83,7 @@ export function PastedTextPreview({
         <p className="line-clamp-3 max-h-15 whitespace-pre-wrap break-words text-xs text-muted-foreground">
           {text}
         </p>
-        <pre className="min-h-0 max-h-[max(0px,min(20rem,calc(var(--radix-popover-content-available-height,32rem)-10rem)))] overflow-auto rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-xs leading-snug whitespace-pre-wrap break-words [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <pre className="min-h-0 max-h-[max(0px,min(20rem,calc(var(--radix-popover-content-available-height,32rem)-10rem)))] overflow-auto rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-xs leading-snug whitespace-pre-wrap break-words">
           {text}
         </pre>
       </PopoverContent> : null}

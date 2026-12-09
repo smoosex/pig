@@ -1,6 +1,7 @@
 /** Global Review model and thinking effort dialog body; persists to `$PIG_DIR/plugin-settings/pig-review.json`. */
 import { useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { api, type ThinkingLevel } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { useModelCatalogStore } from '../../stores/model-catalog'
@@ -76,7 +77,7 @@ export function ReviewSettings({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className={cn('flex min-h-0 flex-col gap-3 overflow-y-auto', dialogScroll)}>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <SettingsCard>
           <SettingsRow title={t('plugins.reviewModel')} description={t('plugins.reviewModelHint')}>

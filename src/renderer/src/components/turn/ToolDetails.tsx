@@ -5,7 +5,7 @@ import type { LiveNestedCall } from '../../chat/nested-tools'
 import { resultText, toolStepLabel, type ToolStep } from '../../chat/turns'
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { langFromPath } from '../../lib/highlight'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { glassCodeSurface, glassCommandSurface, HighlightedCode } from '../HighlightedCode'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -21,7 +21,7 @@ import { useFollowScroll } from './useFollowScroll'
 const EditDiffBody = lazy(() => import('../diff/EditDiffBody'))
 
 const panelCell =
-  `max-h-60 overflow-auto px-3 py-2 font-mono text-xs leading-snug break-words whitespace-pre-wrap text-muted-foreground ${hideScroll}`
+  `max-h-60 overflow-auto px-3 py-2 font-mono text-xs leading-snug break-words whitespace-pre-wrap text-muted-foreground`
 
 function CodePanel({
   path,
@@ -79,7 +79,7 @@ function ToolPanel({ input, output, follow = false }: { input?: string; output?:
 
 function BashToolPanel({ command, output, follow = false }: { command: string; output?: string; follow?: boolean }) {
   const t = useT()
-  const surface = `${glassCommandSurface} max-h-60 overflow-auto font-mono text-xs leading-snug ${hideScroll}`
+  const surface = `${glassCommandSurface} max-h-60 overflow-auto font-mono text-xs leading-snug`
   const outputScroll = useFollowScroll<HTMLPreElement>(Boolean(follow && output), output)
   return (
     <div className="flex min-w-0 flex-col gap-2">

@@ -34,11 +34,9 @@
 /* xterm.css paints the viewport black under the canvas; the theme background is transparent so the pane surface shows. */
 .xterm .xterm-viewport {
   background-color: transparent;
-  scrollbar-width: none;
 }
 
-/* Scrolling stays on the wheel and keyboard; neither the native nor xterm's own scrollbar is drawn. */
-.xterm .xterm-viewport::-webkit-scrollbar,
+/* Use the global ultra-thin hover native scrollbar on .xterm-viewport and suppress xterm's duplicate DOM scrollbar. */
 .xterm .xterm-scrollable-element > .scrollbar {
   display: none;
 }

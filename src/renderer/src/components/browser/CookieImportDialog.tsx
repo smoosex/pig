@@ -5,7 +5,7 @@ import type { BrowserCookiePreview, BrowserCookieScope, BrowserCookieSources } f
 import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
-import { cn } from '../../lib/utils'
+import { cn, dialogScroll } from '../../lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
@@ -132,7 +132,7 @@ function CookieImportSession({ browserId, url, onOpenChange, onChanged }: Cookie
         <Button variant="ghost" onClick={() => setConfirm(null)}>{t('browser.cancel')}</Button>
         <Button variant={confirm === 'clear' ? 'destructive' : 'default'} disabled={confirm === 'all' ? !canImport : !site || !!busy} onClick={() => void mutate(confirm === 'clear' ? 'clear' : 'import')}>{t('browser.cookieConfirm')}</Button>
       </DialogFooter> : <>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto', dialogScroll)}>
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <Select value={source} disabled={!!busy || listing || !listingData?.supported} onValueChange={(value) => { setPreview(null); setResult(null); setSource(value) }}>
@@ -159,7 +159,7 @@ function CookieImportSession({ browserId, url, onOpenChange, onChanged }: Cookie
               : valid ? <p className="font-medium">{t('browser.cookieCount', { n: valid.count })}</p> : null}
             {valid && !status && skipped > 0 ? <span className="text-muted-foreground" title={t('browser.cookieSkipped', { ...valid.skipped })}>{t('browser.cookieSkippedShort', { n: skipped })}</span> : null}
           </div>
-          {valid && !status && valid.domains.length ? <ul className="max-h-44 overflow-y-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{valid.domains.map((item) => <li key={item.domain} className="flex justify-between gap-4 px-3 py-1"><span className="min-w-0 truncate" title={item.domain}>{item.domain}</span><span className="text-muted-foreground tabular-nums">{item.count}</span></li>)}</ul> : null}
+          {valid && !status && valid.domains.length ? <ul className="max-h-44 overflow-y-auto py-1">{valid.domains.map((item) => <li key={item.domain} className="flex justify-between gap-4 px-3 py-1"><span className="min-w-0 truncate" title={item.domain}>{item.domain}</span><span className="text-muted-foreground tabular-nums">{item.count}</span></li>)}</ul> : null}
         </section> : null}
         {result ? <Alert variant={result.partial ? 'destructive' : 'default'}><AlertTitle>{t(result.partial ? 'browser.cookiePartial' : 'browser.cookieDone')}</AlertTitle><AlertDescription>{result.text}</AlertDescription></Alert> : null}
         {refreshError ? <Alert variant="destructive"><AlertTitle>{t('browser.cookieRefreshFailed')}</AlertTitle><AlertDescription>{refreshError}</AlertDescription></Alert> : null}

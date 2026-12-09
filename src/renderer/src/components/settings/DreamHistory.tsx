@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Moon, Plus, RotateCw, Stethoscope, X } from 'lucide-react'
 import type { DreamRecordSummary } from '../../../../shared/dream'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn, dialogCommandScroll } from '../../lib/utils'
 import { useDreamMonitor, useDreamStore } from '../../stores/dream'
 import { useSettingsStore } from '../../stores/settings'
 import { Badge } from '../ui/badge'
@@ -86,11 +86,11 @@ export function DreamHistoryDialog({ enabled, onClose }: { enabled: boolean; onC
         <TooltipContent>{t('dream.close')}</TooltipContent>
       </Tooltip>
       {historyError ? <p role="alert" className="text-sm text-destructive">{historyError}</p> : null}
-      <Command loop defaultValue=" " className="min-h-0" data-dream-history onKeyDownCapture={event => {
+      <Command loop defaultValue=" " className="min-h-0 overflow-visible" data-dream-history onKeyDownCapture={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation()
       }}>
         <CommandInput ref={input} aria-label={t('dream.search')} placeholder={t('dream.search')} value={query} onValueChange={setQuery} />
-        <CommandList className={cn('max-h-80', hideScroll)}>
+        <CommandList className={cn('max-h-80', dialogCommandScroll)}>
           <SmoothHoverHighlight activeSelector="[data-selected='true']" activeAttribute="data-selected"
             highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent" data-dream-history-list>
             {!historyBusy && !historyError && (!query.trim() || nextOffset === undefined) ? <CommandEmpty>{t(query.trim() ? 'dream.noMatch' : 'dream.historyEmpty')}</CommandEmpty> : null}

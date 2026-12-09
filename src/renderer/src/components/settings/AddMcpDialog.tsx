@@ -11,6 +11,7 @@ import { ExternalLink, Globe, SquareTerminal } from 'lucide-react'
 import { api, type McpImportEntry, type McpMarketServer, type McpServerView } from '../../ipc/api'
 import { fillMarketConfig, marketInvocation } from '../../../../shared/mcp-market'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { listingText } from '../../lib/i18n'
 import { mcpFormFromConfig, mcpConfigFromForm, parseMcpPaste } from '../../lib/mcp-form'
 import { useToolSettingsStore } from '../../stores/tool-settings'
@@ -231,7 +232,7 @@ export function AddMcpDialog({
             </ToggleGroup>
           </DialogHeader>
         )}
-        <div className="flex min-h-0 flex-col gap-4 overflow-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={cn('flex min-h-0 flex-col gap-4 overflow-auto p-1', dialogScroll, 'pr-3')}>
           {recipe ? (
             <>
               {recipe.description ? (

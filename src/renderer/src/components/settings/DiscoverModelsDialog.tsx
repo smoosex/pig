@@ -222,7 +222,7 @@ export function DiscoverModelsDialog({
                   </Button>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-foreground/10 divide-y divide-border/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-foreground/10 divide-y divide-border/50">
                 {filtered.map((item) => {
                   const alreadyAdded = existingIds.has(item.id)
                   const checked = alreadyAdded || selected.has(item.id)

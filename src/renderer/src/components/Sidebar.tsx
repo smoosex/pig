@@ -79,9 +79,9 @@ export const Sidebar = memo(function Sidebar({
       <div className={cn('flex w-62 shrink-0 flex-col', floating ? 'px-2' : 'pl-2')}>
         <ScrollArea
           onWheel={tab === 'projects' ? handleSpaceSwipe : undefined}
-          className="min-h-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:hidden"
+          className={cn('min-h-0 flex-1', floating && '-mr-2')}
         >
-          <SidebarHoverHighlight className="pt-2">
+          <SidebarHoverHighlight className={cn('pt-2', floating ? 'pr-2' : 'pr-1')}>
             {mountedTabs.projects ? (
               <Activity mode={tab === 'projects' ? 'visible' : 'hidden'}>
                 <ProjectList />

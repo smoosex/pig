@@ -8,7 +8,7 @@ import { spaceDisplayName, useProjectSpacesStore } from '../../stores/project-sp
 import { useSessionsStore, selectActiveSessionCwd, type ProjectGroup, type WorktreeGroup } from '../../stores/sessions'
 import { failureMessage } from '../../lib/ipc-error'
 import { isComposingKey } from '../../lib/shortcuts'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
@@ -238,7 +238,7 @@ export function ProjectRow({
                           {t('project.moveToSpace')}
                         </DropdownMenuSubTrigger>
                         <DropdownMenuPortal>
-                          <DropdownMenuSubContent className={cn('max-h-52 overflow-y-auto', hideScroll)}>
+                          <DropdownMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
                             <DropdownMenuRadioGroup
                               value={currentSpaceId}
                               onValueChange={(spaceId) => void assignProject(project.cwd, spaceId)}
@@ -317,7 +317,7 @@ export function ProjectRow({
                     {t('project.moveToSpace')}
                   </ContextMenuSubTrigger>
                   <ContextMenuPortal>
-                    <ContextMenuSubContent className={cn('max-h-52 overflow-y-auto', hideScroll)}>
+                    <ContextMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
                       <ContextMenuRadioGroup
                         value={currentSpaceId}
                         onValueChange={(spaceId) => void assignProject(project.cwd, spaceId)}

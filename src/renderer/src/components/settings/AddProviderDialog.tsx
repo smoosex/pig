@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
+import { cn, dialogCommandScroll } from '../../lib/utils'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { ProviderAuthType, SettingsProvider } from '../../ipc/api'
 import { Button } from '../ui/button'
@@ -87,6 +88,7 @@ export function AddProviderDialog({
         ) : (
           <Command
             loop
+            className="overflow-visible"
             // cmdk selects its first row on mount unless the value it starts with matches nothing;
             // a chooser has to open without a hover, so the list waits for real input.
             defaultValue=" "
@@ -101,7 +103,7 @@ export function AddProviderDialog({
               value={query}
               onValueChange={setQuery}
             />
-            <CommandList className="max-h-80">
+            <CommandList className={cn('max-h-80', dialogCommandScroll)}>
               <SmoothHoverHighlight
                 activeSelector="[data-selected='true']"
                 activeAttribute="data-selected"

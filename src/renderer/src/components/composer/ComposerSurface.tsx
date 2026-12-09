@@ -25,7 +25,7 @@ export function ComposerSurface({
             dragOver && 'border-primary/45 ring-2 ring-primary/15 solid:border-primary/45'
           )}
         >
-          <div className="min-h-0 w-full flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="min-h-0 w-full flex-1 overflow-y-auto">
             {children}
           </div>
           {toolbar}

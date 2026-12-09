@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { ArrowUp, ChevronRight, File, Folder, GitBranch, Home, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react'
 import { api, type ProjectDirectoryListing, type ProjectDirectorySearch } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn, dialogScroll, hideScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Input } from '../ui/input'
@@ -249,7 +249,7 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
           </div>
         </div>
         {browseError ?? searchError ?? error ? <p role="alert" className="break-words text-xs text-destructive">{browseError ?? searchError ?? error}</p> : null}
-        <div ref={listRef} id={`${id}-folders`} role="listbox" aria-label={t('projectPicker.folders')} aria-busy={loading || searching} aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${active}` : undefined} tabIndex={0} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) navigateKeys(event) }} className={cn('h-64 min-h-0 overflow-auto outline-none', hideScroll)}>
+        <div ref={listRef} id={`${id}-folders`} role="listbox" aria-label={t('projectPicker.folders')} aria-busy={loading || searching} aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${active}` : undefined} tabIndex={0} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) navigateKeys(event) }} className={cn('h-64 min-h-0 overflow-auto outline-none', dialogScroll)}>
           {loading || searching ? <p role="status" className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t(loading ? 'projectPicker.loading' : 'projectPicker.searching')}</p> : !folders.length ? <p className="py-12 text-center text-xs text-muted-foreground">{t(query ? 'projectPicker.noMatch' : 'projectPicker.empty')}</p> : <SmoothHoverHighlight activeKey={active} highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent">
             {folders.map((folder, index) => <Button
               key={folder.path}

@@ -6,6 +6,7 @@ import { History, Info } from 'lucide-react'
 import { PERSONA_FILES, type PersonaDocument, type PersonaMoodValues, type PersonaFileName, type PersonaSnapshot } from '../../../../shared/persona'
 import { useT } from '../../hooks/useT'
 import { api } from '../../ipc/api'
+import { cn, popoverScroll } from '../../lib/utils'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
 import { ObserverUsageRow } from './ObserverUsage'
@@ -183,7 +184,7 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
                 </PopoverTrigger></TooltipTrigger><TooltipContent>{t('persona.history')}</TooltipContent></Tooltip>
                 <PopoverContent align="end" className="w-80">
                   <span className="text-xs text-muted-foreground">{t('persona.history')}</span>
-                  {snapshot.mood.history.length === 0 ? <p className="text-xs text-muted-foreground">{t('persona.noHistory')}</p> : <ul className="flex max-h-60 flex-col gap-2 overflow-y-auto text-xs">
+                  {snapshot.mood.history.length === 0 ? <p className="text-xs text-muted-foreground">{t('persona.noHistory')}</p> : <ul className={cn('flex max-h-60 flex-col gap-2 overflow-y-auto text-xs', popoverScroll)}>
                     {snapshot.mood.history.slice(-20).reverse().map((item, index) => <li key={`${item.timestamp}-${index}`}>
                       <time dateTime={new Date(item.timestamp).toISOString()}>{new Date(item.timestamp).toLocaleString()}</time>{' · '}{item.feeling}{item.trigger && ` · ${item.trigger}`}
                     </li>)}
@@ -233,10 +234,10 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
               <DialogDescription>{t(FILE_HINTS[file])}</DialogDescription>
             </DialogHeader>
             {failure}
-            <FieldGroup className="min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <Field data-disabled={busy}>
+            <FieldGroup className="flex min-h-0 flex-1 flex-col">
+              <Field data-disabled={busy} className="flex min-h-0 flex-1 flex-col">
                 <FieldLabel htmlFor={`persona-${file}`}>{file}</FieldLabel>
-                <Textarea id={`persona-${file}`} className="min-h-72" value={drafts[file]?.content ?? ''} disabled={busy} spellCheck={false}
+                <Textarea id={`persona-${file}`} className="field-sizing-fixed min-h-72 flex-1 resize-none overflow-y-auto" value={drafts[file]?.content ?? ''} disabled={busy} spellCheck={false}
                   onChange={event => {
                     const content = event.target.value
                     setDrafts(previous => {

@@ -414,6 +414,39 @@ body,
   height: 100%;
 }
 
+/* Global ultra-thin hover scrollbars shared across native scrollers and Radix ScrollArea. */
+:root {
+  --scrollbar-size: 6px;
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --scrollbar-thumb-active: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+
+*[data-scroll-active='true']::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
 /* Solid owns the circle, glass its inverse: expand for solid, contract for glass. The complementary
    mask removes the old opaque pixels instead of letting them show through translucent glass. */
 @property --surface-reveal-radius {

@@ -16,7 +16,7 @@ import { ChevronRight, ChevronsDownUp, Crosshair, Eye, EyeOff, Folder, FolderOpe
 import { watchWorktreeFiles, useFilesStore } from '../../stores/files'
 import { useSessionsStore } from '../../stores/sessions'
 import { useT } from '../../hooks/useT'
-import { cn } from '../../lib/utils'
+import { cn, popoverScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { sidebarRowSurface, sidebarSurfaceToggle } from '../sidebar/sidebar-surface'
 import { SidebarHoverHighlight } from '../sidebar/SidebarHoverHighlight'
@@ -121,7 +121,7 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
         <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" disabled={!!draft} aria-label={t('file.collapseAll')} title={t('file.collapseAll')}
           onClick={() => { setQuery(''); setLocate(null); collapseDirectories(cwd) }}><ChevronsDownUp /></Button>
       </WorkspaceFilter>
-      <div ref={scrollArea} className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={scrollArea} className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto pb-1', popoverScroll)}>
         <FileTreeMenu target={menuTarget} drafts={drafts}>
           <div
             className="flex min-h-full flex-col"

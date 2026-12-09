@@ -7,7 +7,7 @@ import { useT } from '../../hooks/useT'
 import { thinkingLevelKeys } from '../../lib/thinking-levels'
 import { modelKey } from '../../stores/settings'
 import { useModelNavigation } from '../../hooks/useModelNavigation'
-import { cn } from '../../lib/utils'
+import { cn, popoverTightScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
@@ -126,7 +126,8 @@ export function ModelThinkingPicker({
         <div
           aria-disabled={locked || undefined}
           className={cn(
-            'min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            'min-h-0 flex-1 overflow-y-auto',
+            popoverTightScroll,
             locked && 'pointer-events-none opacity-50'
           )}
         >

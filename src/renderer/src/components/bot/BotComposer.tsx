@@ -20,7 +20,7 @@ import { useT } from '../../hooks/useT'
 import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { matchesShortcut } from '../../lib/shortcuts'
-import { cn } from '../../lib/utils'
+import { cn, popoverTightScroll } from '../../lib/utils'
 import { useBotStore } from '../../stores/bot'
 import { useKanbanStore } from '../../stores/kanban'
 import { useModelCatalogStore } from '../../stores/model-catalog'
@@ -889,7 +889,7 @@ export const BotComposer = memo(function BotComposer({
             }}
             className="w-(--radix-popover-trigger-width) max-w-none gap-0.5 rounded-2xl p-1.5"
           >
-            <div id={listId} role="listbox" aria-label={t('bot.composer.mentionProject')} className="max-h-80 overflow-y-auto [scrollbar-width:none]">
+            <div id={listId} role="listbox" aria-label={t('bot.composer.mentionProject')} className={cn('max-h-80 overflow-y-auto', popoverTightScroll)}>
               {choices.map((choice, index) => {
                 const previous = choices[index - 1]
                 const startsGroup = !previous || previous.kind !== choice.kind

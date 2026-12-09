@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { WandSparkles } from 'lucide-react'
-import { cn } from '../../lib/utils'
+import { cn, popoverTightScroll } from '../../lib/utils'
 import { useT } from '../../hooks/useT'
 import { Button } from '../ui/button'
 import { PopoverContent } from '../ui/popover'
@@ -36,7 +36,7 @@ export function SlashSuggestions({
       className="max-w-none gap-0.5 rounded-2xl p-1.5"
       style={width > 0 ? { width } : undefined}
     >
-      <div className="max-h-80 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className={cn('max-h-80 overflow-y-auto', popoverTightScroll)}>
         {filtered.map((command, index) => {
           const description = command.description
           return (

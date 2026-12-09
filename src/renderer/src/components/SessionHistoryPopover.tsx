@@ -3,7 +3,7 @@ import { useMemo, useState, type ComponentProps } from 'react'
 import { History } from 'lucide-react'
 import { useT } from '../hooks/useT'
 import { relativeTime } from '../lib/relative-time'
-import { cn } from '../lib/utils'
+import { cn, popoverTightScroll } from '../lib/utils'
 import { withSessionForks, type SessionFork } from '../../../shared/session-lineage'
 import { useSessionsStore, selectActiveSessionId, type SessionMeta } from '../stores/sessions'
 import { sessionTitle } from '../stores/sessions/session-title'
@@ -80,7 +80,7 @@ export function SessionHistoryPopover({
         collisionPadding={8}
         className="max-h-[min(28rem,var(--radix-popover-content-available-height,28rem))] w-96 overflow-hidden p-1.5"
       >
-        <div className="min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className={cn('min-h-0 overflow-y-auto', popoverTightScroll)}>
           <SmoothHoverHighlight activeKey={activeId} className="flex flex-col gap-0.5">
             {rows.length === 0 ? (
               <p className="px-2 py-4 text-center text-xs text-muted-foreground">{t('sessions.historyEmpty')}</p>

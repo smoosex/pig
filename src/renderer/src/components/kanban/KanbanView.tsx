@@ -38,7 +38,7 @@ import {
 import { baseName } from '../../../../shared/paths'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
 import { Button } from '../ui/button'
@@ -142,7 +142,7 @@ function KanbanColumn({
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 px-2 pb-2 [&>[data-slot=scroll-area-scrollbar]]:hidden">
+      <ScrollArea className="min-h-0 flex-1 px-2 pb-2">
         <SortableContext
           items={issues.map((item) => `issue:${item.number}`)}
           strategy={verticalListSortingStrategy}
@@ -443,7 +443,7 @@ export function KanbanView({ callbacks }: { callbacks: KanbanCardCallbacks }) {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="start"
-                      className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain', hideScroll)}
+                      className={cn('max-h-52 min-w-40 overflow-y-auto overscroll-contain')}
                     >
                       <DropdownMenuRadioGroup
                         value={issue.status}
@@ -566,7 +566,7 @@ export function KanbanView({ callbacks }: { callbacks: KanbanCardCallbacks }) {
     )
 
     return (
-      <ScrollArea className="min-h-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:hidden">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4">
           {visibleStatuses.map((status) => {
             const list = groupedByStatus.get(status) ?? []
@@ -645,7 +645,7 @@ export function KanbanView({ callbacks }: { callbacks: KanbanCardCallbacks }) {
       onDragEnd={handleDragEnd}
       onDragCancel={() => setActiveDragNumber(null)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3 [scrollbar-width:thin]">
+      <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
         {visibleStatuses.map((status) => (
           <KanbanColumn
             key={status}

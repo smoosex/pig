@@ -1,7 +1,7 @@
 /** Renders shared Shiki code surfaces, with plain-text fallback until highlighting is visible and ready. */
 import { useRef } from 'react'
 import { useHighlightHtml } from '../lib/highlight'
-import { cn, hideScroll } from '../lib/utils'
+import { cn } from '../lib/utils'
 import { useFollowScroll } from './turn/useFollowScroll'
 
 export const codeSurface = 'rounded-lg border border-code-border bg-code-background text-code-foreground'
@@ -73,7 +73,7 @@ export function HighlightedCode({
     <div
       ref={ref}
       onScroll={onScroll}
-      className={cn('overflow-auto font-mono text-xs', hideScroll, variants[variant].viewport)}
+      className={cn('overflow-auto font-mono text-xs', variants[variant].viewport)}
     >
       {html ? (
         <div

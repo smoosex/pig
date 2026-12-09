@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDownIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { api, type WebSearchSettingsState, type WebSearchSettingsPatch, type WebSearchProviderState } from '../../ipc/api'
 import { Button } from '../ui/button'
 import { DialogFooter } from '../ui/dialog'
@@ -79,7 +80,7 @@ export function WebSearchSettings({ onClose }: { onClose: () => void }) {
     <Button variant="outline" size="sm" className="absolute top-4 right-14" disabled={busy || !available.length} onClick={() => setDialog({ editing: null })}>
       <PlusIcon data-icon="inline-start" />{t('webSearch.addProvider')}
     </Button>
-    <div className="flex min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto', dialogScroll)}>
       {state.error ? <Alert variant="destructive"><AlertDescription>{state.error}</AlertDescription></Alert> : null}
       <SettingsCard>
         <SettingsRow title={t('webSearch.defaultProvider')} description={t('webSearch.defaultProviderHint')}>

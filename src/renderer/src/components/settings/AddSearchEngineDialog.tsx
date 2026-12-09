@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { WebSearchProviderState } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
+import { cn, dialogScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -28,7 +29,7 @@ export function AddSearchEngineDialog({ providers, editing, values, sources, onS
         <DialogDescription>{t('webSearch.providerDialogHint')}</DialogDescription>
       </DialogHeader>
       <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); if (provider) onSave(id, apiKey, source) }}>
-        <FieldGroup className="min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <FieldGroup className={cn('min-h-0 overflow-y-auto', dialogScroll)}>
           <Field>
             <FieldLabel htmlFor="web-provider-select">{t('webSearch.providerLabel')}</FieldLabel>
             <Select value={id} onValueChange={id => { setId(id); setApiKey(values[id] ?? ''); setSource(sources[id] ?? 'config') }} disabled={!!editing}>

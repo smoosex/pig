@@ -247,8 +247,8 @@ export function ChangesPanel({ cwd }: { cwd: string }) {
           {groupHeader(pinnedGroup, true)}
         </SidebarHoverHighlight>
       ) : null}
-      <div data-change-viewport className="flex min-h-0 flex-1 overflow-hidden">
-        <div ref={scrollAreaRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-none pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div data-change-viewport className="-mr-2 flex min-h-0 flex-1 overflow-hidden">
+        <div ref={scrollAreaRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-none pr-0.5 pb-1 [scrollbar-gutter:stable]">
           <SidebarHoverHighlight className="flex min-h-full flex-col gap-0.5">{list()}</SidebarHoverHighlight>
         </div>
       </div>

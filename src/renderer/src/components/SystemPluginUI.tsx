@@ -4,6 +4,7 @@ import { Toaster, toast } from 'sonner'
 import { api, type SystemUIEvent, type ReviewOption } from '../ipc/api'
 import type { MessageKey } from '../../../shared/i18n'
 import { useT } from '../hooks/useT'
+import { cn, dialogCommandScroll, dialogScroll } from '../lib/utils'
 import { useSettingsStore } from '../stores/settings'
 import { useSystemUIStore } from '../stores/system-ui'
 import { Button } from './ui/button'
@@ -59,15 +60,15 @@ function ReviewPanel({ prompt, reply }: { prompt: Prompt; reply: (value: string 
         </DialogHeader>
         {prompt.error ? (
           <Alert variant="destructive" data-review-panel-error>
-            <AlertDescription className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{prompt.error}</AlertDescription>
+            <AlertDescription className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{prompt.error}</AlertDescription>
           </Alert>
         ) : null}
         {prompt.method === 'choose' ? (
-          <Command value={selected} onValueChange={setSelected} onKeyDownCapture={(event) => {
+          <Command className="overflow-visible" value={selected} onValueChange={setSelected} onKeyDownCapture={(event) => {
             if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.stopPropagation()
           }}>
             <CommandInput autoFocus placeholder={t('reviewUI.search')} />
-            <CommandList>
+            <CommandList className={dialogCommandScroll}>
               <CommandEmpty>{t('reviewUI.noMatches')}</CommandEmpty>
               <CommandGroup>
                 {options.map((option) => {
@@ -203,7 +204,7 @@ export function SystemPluginUI({ activeSessionId }: { activeSessionId: string | 
       <Dialog open={!!activeDetail} onOpenChange={(open) => { if (!open) setDetail(null) }}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader><DialogTitle>{t('systemUI.details')}</DialogTitle><DialogDescription>{activeDetail ? t(`systemUI.${activeDetail.plugin}`) : ''}</DialogDescription></DialogHeader>
-          <div className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words text-sm">{activeDetail?.message}</div>
+          <div className={cn('max-h-[60vh] overflow-auto whitespace-pre-wrap break-words text-sm', dialogScroll)}>{activeDetail?.message}</div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { if (activeDetail) void navigator.clipboard.writeText(activeDetail.message) }}>{t('common.copyAll')}</Button>
             <Button onClick={() => setDetail(null)}>{t('common.continue')}</Button>

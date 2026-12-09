@@ -153,20 +153,20 @@ export function LongTermInspector({ open, onOpenChange, onBusyChange, onDirtyCha
       {issues.length ? <Alert><CircleAlert /><AlertTitle>{t('longTerm.problems')}</AlertTitle><AlertDescription>
         <div className="flex flex-col gap-2">
           <p>{t('longTerm.problemsHint')}</p>
-          <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
             {issues.map(item => <li key={item.path} className="break-all text-xs">{item.path} · {issueNames[item.issue!] ?? item.issue} [{item.issue}]</li>)}
           </ul>
           {issues.some(item => item.repairable) ? <Button variant="outline" className="self-start" disabled={busy || dirty || repairBusy || repairStatus?.state === 'running' || issues.some(item => /LIMIT$/.test(item.issue ?? ''))} onClick={() => void repair()}><Wrench data-icon="inline-start" />{t('longTerm.repair')}</Button> : null}
         </div>
       </AlertDescription></Alert> : null}
-      <div className="flex min-h-0 flex-1 gap-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex max-h-96 w-1/3 shrink-0 flex-col gap-1 overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex min-h-0 flex-1 gap-3 overflow-hidden">
+        <div className="flex min-h-0 w-1/3 shrink-0 flex-col gap-1 overflow-auto">
           {!normalFiles.length ? (!error && !busy ? <p className="text-sm text-muted-foreground">{t('longTerm.empty')}</p> : null) : <MemoryFileTree files={normalFiles} selected={file?.path} disabled={busy} onSelect={select} />}
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           {file ? <>
             <p className="break-all text-sm">{file.path}</p>
-            <Textarea aria-label={t('longTerm.editor')} disabled={busy} value={draft} onChange={event => setDraft(event.target.value)} className="min-h-64 flex-1 font-mono [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" />
+            <Textarea aria-label={t('longTerm.editor')} disabled={busy} value={draft} onChange={event => setDraft(event.target.value)} className="field-sizing-fixed min-h-64 flex-1 resize-none overflow-y-auto font-mono" />
           </> : <p className="text-sm text-muted-foreground">{t('longTerm.select')}</p>}
           {confirm ? <p className="text-sm">{t(confirm === 'delete' ? 'longTerm.deleteConfirm' : 'longTerm.discardConfirm')}</p> : null}
         </div>

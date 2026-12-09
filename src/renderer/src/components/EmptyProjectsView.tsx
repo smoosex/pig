@@ -3,7 +3,7 @@ import { ArrowRight, Folder, FolderInput, Sparkles, Terminal } from 'lucide-reac
 import { resolveProjectSpaceId, type ProjectSpace } from '../../../shared/project-spaces'
 import { useT } from '../hooks/useT'
 import { loadWenkaiFont } from '../lib/lazy-assets'
-import { cn, hideScroll } from '../lib/utils'
+import { cn } from '../lib/utils'
 import { spaceDisplayName, useProjectSpacesStore } from '../stores/project-spaces'
 import { useSessionsStore } from '../stores/sessions'
 import {
@@ -124,7 +124,7 @@ export function EmptyProjectsView({
                 icon={<FolderInput aria-hidden="true" />}
               />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" sideOffset={6} className={cn('max-h-72 w-60 overflow-y-auto', hideScroll)}>
+            <DropdownMenuContent align="start" sideOffset={6} className={cn('max-h-72 w-60 overflow-y-auto')}>
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">
                   {t('spaces.emptyMoveMenuLabel')}

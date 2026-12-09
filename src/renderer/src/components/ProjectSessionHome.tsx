@@ -48,7 +48,7 @@ export function ProjectSessionHome({ cwd }: { cwd: string }) {
   if (sessions.length === 0 && !draftError) return <div className="min-h-0 flex-1" />
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <div className={`${chatColumn} flex flex-col gap-2 pt-4 pb-8`}>
         {sessions.length > 0 ? (
           <div className="flex items-center gap-3">

@@ -7,7 +7,7 @@ import { useT } from '../hooks/useT'
 import { useBookmarksStore } from '../stores/bookmarks'
 import { selectActiveSessionId, useSessionsStore } from '../stores/sessions'
 import { failureMessage } from '../lib/ipc-error'
-import { cn, hideScroll } from '../lib/utils'
+import { cn, popoverScroll } from '../lib/utils'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
@@ -126,7 +126,7 @@ export function ReplyBookmarks({ onNavigate }: {
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className={cn('min-h-0 overflow-y-auto', hideScroll)}>
+          <div className={cn('min-h-0 overflow-y-auto', popoverScroll)}>
             <SidebarHoverHighlight>
               {ordered.map(([id, rows]) => (
                 <Collapsible key={`${id}:${id === sessionId}`} defaultOpen={id === sessionId}

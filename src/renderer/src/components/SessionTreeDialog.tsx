@@ -5,7 +5,7 @@ import type { MessageKey } from '../../../shared/i18n'
 import { api, type SessionTreeRow, type SessionTreeView } from '../ipc/api'
 import { useSessionsStore, selectActiveSessionId } from '../stores/sessions'
 import { useT } from '../hooks/useT'
-import { cn } from '../lib/utils'
+import { cn, dialogScroll } from '../lib/utils'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import {
@@ -388,7 +388,7 @@ export function SessionTreeButton({ disabled }: { disabled?: boolean }) {
         <div
           ref={attachList}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="h-[52vh] overflow-auto font-mono text-xs [overflow-anchor:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn('h-[52vh] overflow-auto font-mono text-xs [overflow-anchor:none]', dialogScroll)}
         >
           {error ? (
             <div className="py-8 text-center text-destructive">{error}</div>

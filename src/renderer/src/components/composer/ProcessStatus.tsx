@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { useT } from '../../hooks/useT'
 import { api, type BackgroundProcessInfo, type BackgroundProcessStatus } from '../../ipc/api'
 import { formatElapsed } from '../../chat/turns'
-import { cn } from '../../lib/utils'
+import { cn, popoverScroll } from '../../lib/utils'
 import { useProcessStore, useSessionProcesses } from '../../stores/processes'
 import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
@@ -151,7 +151,7 @@ export function ProcessStatus({ sessionId }: { sessionId: string | null }) {
       </Tooltip>
       <PopoverContent side="top" align="end" sideOffset={10} className="w-96 gap-1 rounded-2xl p-2">
         <div className="px-2 pt-1 text-xs font-medium text-muted-foreground">{t('processes.title')}</div>
-        <ul className="flex max-h-80 flex-col gap-0.5 overflow-y-auto">
+        <ul className={cn('flex max-h-80 flex-col gap-0.5 overflow-y-auto', popoverScroll)}>
           {items.map((item) => <ProcessRow key={item.id} sessionId={sessionId} item={item} now={now} />)}
         </ul>
       </PopoverContent>

@@ -8,7 +8,7 @@ import { useScopedModels } from '../../hooks/useScopedModels'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { api, type SessionModelInfo } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
-import { cn, hideScroll } from '../../lib/utils'
+import { cn, popoverScroll } from '../../lib/utils'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
@@ -106,7 +106,7 @@ export function ScopedModelsSetting() {
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-96 max-w-[var(--radix-popover-content-available-width)]">
-              <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
+              <div className={cn('flex max-h-80 flex-col gap-2 overflow-y-auto', popoverScroll)}>
                 <p className="text-sm font-medium">{t('model.scopeWarnings')}</p>
                 {error ?? scope.error ? <Alert variant="destructive"><AlertDescription>{error ?? scope.error}</AlertDescription></Alert> : null}
                 {scope.warnings.map((warning, index) => <p key={index} className="break-words text-xs text-muted-foreground">{warning}</p>)}
@@ -132,7 +132,7 @@ export function ScopedModelsSetting() {
           <PopoverContent align="end" className="w-96 max-w-[var(--radix-popover-content-available-width)] gap-2 p-2">
             <Input autoFocus value={query} aria-label={t('model.search')} placeholder={t('model.search')}
               onChange={(event) => setQuery(event.target.value)} />
-            <div className={cn('max-h-80 overflow-auto', hideScroll)}>
+            <div className={cn('max-h-80 overflow-auto', popoverScroll)}>
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
                 if (!over || active.id === over.id) return
                 const from = patterns.indexOf(String(active.id))
