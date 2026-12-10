@@ -2,7 +2,7 @@
 export type CapabilityGroup = 'tools' | 'mcp' | 'skills'
 export type SessionCapabilityOverrides = Record<CapabilityGroup, Record<string, boolean>>
 export interface SessionSkillSource {
-  kind: 'pi' | 'agents' | 'project' | 'claude' | 'codex' | 'imported'
+  kind: 'pig' | 'agents' | 'project' | 'claude' | 'codex' | 'pi' | 'imported'
   name?: string
 }
 /** Who provides a tool: Pi itself (built-ins and its bundled extensions), a Pig built-in plugin or another plugin. */

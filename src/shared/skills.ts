@@ -1,5 +1,5 @@
 /** Skills remain files owned by main; only inventory and installation previews cross IPC. */
-export type ExternalSkillAgent = 'claude' | 'codex'
+export type ExternalSkillAgent = 'claude' | 'codex' | 'pi'
 
 export interface SkillInfo {
   id: string

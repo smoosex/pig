@@ -50,8 +50,9 @@ export function secretPaths(env: PolicyEnvironment): string[] {
     home('.git-credentials'), home('.config', 'git', 'credentials'),
     home('Library', 'Keychains'), home('Library', 'Application Support', 'Google', 'Chrome'),
     home('.local', 'share', 'keyrings'), home('.config', 'google-chrome'), home('.config', 'chromium'),
-    home('.pi', 'agent', 'auth.json'), join(env.agentDir ?? home('.pi', 'agent'), 'auth.json'),
-    join(env.agentDir ?? home('.pi', 'agent'), 'models.json'), ...(env.credentials ?? []), env.pigDir
+    home('.pi', 'agent', 'auth.json'), home('.pi', 'agent', 'models.json'),
+    join(env.agentDir ?? join(env.pigDir, 'agent'), 'auth.json'),
+    join(env.agentDir ?? join(env.pigDir, 'agent'), 'models.json'), ...(env.credentials ?? []), env.pigDir
   ]
   return [...new Set(paths.flatMap((path) => env.canonical?.[path] ? [path, env.canonical[path]] : [path]))]
 }

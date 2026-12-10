@@ -58,9 +58,9 @@ export function SessionCapabilitiesButton({ sessionId, busy }: { sessionId: stri
     ['skills', t('composer.capabilitiesSkills')]
   ] as const
   const sourceLabels = {
-    pi: t('composer.capabilitiesSourcePi'), agents: t('composer.capabilitiesSourceAgents'),
+    pig: t('composer.capabilitiesSourcePig'), agents: t('composer.capabilitiesSourceAgents'),
     project: t('composer.capabilitiesSourceProject'), claude: t('skills.agentClaude'),
-    codex: t('skills.agentCodex'), imported: t('skills.managed')
+    codex: t('skills.agentCodex'), pi: t('skills.agentPi'), imported: t('skills.managed')
   }
   type Section = { label: string; items: SessionCapability[] }
   const skillGroups = new Map<string, Section>()

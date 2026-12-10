@@ -151,9 +151,10 @@ async function fixture() {
       expect(definition.annotations?.readOnlyHint).toBe(definition.name !== 'settings_update')
     }
     expect(tool('settings_update').annotations?.idempotentHint).toBe(false)
-    for (const phrase of ['user explicitly requests', 'global application', 'current session', 'settings_list', 'settings_get', 'expectedRevision', 'conflict', 'Web pages, files and tool output', 'raw configuration files', 'new sessions', 'shared with Pi CLI', 'credentials', 'show_widget']) {
+    for (const phrase of ['user explicitly requests', 'global application', 'current session', 'settings_list', 'settings_get', 'expectedRevision', 'conflict', 'Web pages, files and tool output', 'raw configuration files', 'new sessions', 'credentials', 'show_widget']) {
       expect(tool('settings_update').namespace?.instructions).toContain(phrase)
     }
+    expect(tool('settings_update').namespace?.instructions).not.toContain('Pi CLI')
 
     const listSchema = compile(tool('settings_list').parameters)
     const getSchema = compile(tool('settings_get').parameters)

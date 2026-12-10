@@ -90,11 +90,14 @@ function allSkills(base: LoadSkillsResult): Skill[] {
   return [...base.skills, ...extra]
 }
 
-/** Other agents' skill directories, which Pi does not read; hidden entries such as Codex's `.system` are skipped by the loader. */
+/** Other agents' skill directories, which Pig does not load by default; hidden entries such as Codex's `.system` are skipped by the loader. */
 function externalSkills(): { agent: ExternalSkillAgent; skills: Skill[]; diagnostics: LoadSkillsResult['diagnostics'] }[] {
+  const agentSkills = canonical(join(getAgentDir(), 'skills'))
+  const piCliSkills = join(homedir(), '.pi', 'agent', 'skills')
   const roots: [ExternalSkillAgent, string][] = [
     ['claude', join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'skills')],
-    ['codex', join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'skills')]
+    ['codex', join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'skills')],
+    ...(canonical(piCliSkills) !== agentSkills ? [['pi', piCliSkills] as [ExternalSkillAgent, string]] : [])
   ]
   return roots.map(([agent, dir]) => {
     const result = loadSkills({ cwd: homedir(), agentDir: getAgentDir(), includeDefaults: false, skillPaths: [dir] })
@@ -127,7 +130,7 @@ function skillChoices(base: LoadSkillsResult, chat: boolean, everything: boolean
     ...candidates.map((skill) => ({
       skill, defaultEnabled: !disabled.has(canonical(skill.filePath)),
       source: { kind: inside(skill.filePath, join(homedir(), '.agents')) ? 'agents' as const
-        : personal(skill) ? 'pi' as const : 'project' as const }
+        : personal(skill) ? 'pig' as const : 'project' as const }
     })),
     ...extra.skills.map((skill) => {
       const entry = managedDefaults.get(canonical(skill.filePath))
@@ -224,7 +227,7 @@ async function inventory(): Promise<SkillInventory> {
   for (const { agent, skills, diagnostics } of externalSkills()) {
     for (const skill of skills) {
       const path = canonical(skill.filePath)
-      // A directory that links into ~/.agents/skills shows the skill once, under Pi's own entry.
+      // A directory that links into ~/.agents/skills shows the skill once, under Pig's default entry.
       if (known.has(path)) continue
       known.add(path)
       entries.push({
@@ -248,7 +251,7 @@ async function inventory(): Promise<SkillInventory> {
       diagnostics: result.diagnostics.map((item) => item.message)
     })
   }
-  // Same precedence as applySkillPreferences: Pi's own, Pig's copies, then other agents' directories.
+  // Same precedence as applySkillPreferences: Pig's personal & shared roots, Pig's imports, then other agents' directories.
   const names = new Map<string, SkillInfo>()
   const loadOrder = [...entries.filter((entry) => !entry.managed && !entry.agent), ...entries.filter((entry) => entry.managed), ...entries.filter((entry) => entry.agent)]
   for (const entry of loadOrder) {

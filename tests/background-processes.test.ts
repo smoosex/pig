@@ -178,15 +178,25 @@ test('a partial line keeps the version it was first shown at once it completes',
 
 test('the environment drops Electron and Pig variables', async () => {
   const { controller } = await setup()
+  const prevPig = process.env.PIG_DIR
+  const prevAgent = process.env.PI_CODING_AGENT_DIR
   process.env.ELECTRON_TEST_FLAG = '1'
+  process.env.PIG_DIR = '/tmp/pig-internal'
+  process.env.PI_CODING_AGENT_DIR = '/tmp/pig-internal/agent'
   try {
     await controller.start('one', 'env', {})
     await controller.wait('one', 'proc-1', {})
     const output = (await controller.read('one', 'proc-1', 500)).text
     expect(output).not.toContain('ELECTRON_TEST_FLAG')
+    expect(output).not.toContain('PIG_DIR=')
+    expect(output).not.toContain('PI_CODING_AGENT_DIR=')
     expect(output).toContain('NO_COLOR=1')
   } finally {
     delete process.env.ELECTRON_TEST_FLAG
+    if (prevPig === undefined) delete process.env.PIG_DIR
+    else process.env.PIG_DIR = prevPig
+    if (prevAgent === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = prevAgent
   }
 })
 

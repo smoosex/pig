@@ -86,7 +86,7 @@ async function fixture(): Promise<void> {
     // The full list is computed on demand from the SDK base the last reload saw.
     const choices = (): SessionCapability[] => sessionSkillChoices(base, false, {})
     assert.deepEqual(choices().find((skill) => skill.name === 'project-workflow')?.source, { kind: 'project' })
-    assert.deepEqual(choices().find((skill) => skill.name === 'user-workflow')?.source, { kind: 'pi' })
+    assert.deepEqual(choices().find((skill) => skill.name === 'user-workflow')?.source, { kind: 'pig' })
     assert.deepEqual(choices().find((skill) => skill.name === 'shared-workflow')?.source, { kind: 'agents' })
     assert.deepEqual(choices().find((skill) => skill.name === 'imported-workflow')?.source, { kind: 'imported', name: imported.source })
     assert.equal(choices().find((skill) => skill.name === 'imported-workflow')?.description, 'Work with imported-workflow')
@@ -102,7 +102,7 @@ async function fixture(): Promise<void> {
     await manager.setSkillEnabled(imported.id, false)
     scans.length = 0
     await loader.reload()
-    assert.ok(scans.every((paths) => paths.every((path) => path !== join(source, 'imported-workflow') && !path.includes('.claude') && !path.includes('.codex'))), 'ordinary reload does not scan disabled copies or external roots')
+    assert.ok(scans.every((paths) => paths.every((path) => path !== join(source, 'imported-workflow') && !path.includes('.claude') && !path.includes('.codex') && !path.includes('.pi/agent/skills'))), 'ordinary reload does not scan disabled copies or external roots')
     scans.length = 0
     assert.ok(choices().some((item) => item.id === imported.filePath), 'opening the capabilities list includes disabled copies')
     assert.ok(scans.some((paths) => paths.some((path) => path === join(source, 'imported-workflow'))), 'disabled copies are scanned on demand')
@@ -190,33 +190,43 @@ async function fixture(): Promise<void> {
     await loader.reload()
     assert.ok(loader.getSkills().skills.find((skill) => skill.name === 'duplicate-name')?.filePath.includes('dupe-third'), 'excluding earlier collisions reveals the next enabled candidate')
 
-    // Claude Code and Codex directories are discovered but stay off until the user opts in.
+    // Claude Code, Codex, and standalone Pi CLI directories are discovered but stay off until the user opts in.
     await skill(join(root, 'home', '.claude', 'skills', 'claude-workflow'), 'claude-workflow')
     await skill(join(root, 'home', '.codex', 'skills', 'codex-workflow'), 'codex-workflow')
     await skill(join(root, 'home', '.codex', 'skills', '.system', 'system-workflow'), 'system-workflow')
+    await skill(join(root, 'home', '.pi', 'agent', 'skills', 'pi-cli-workflow'), 'pi-cli-workflow')
     await symlink(join(root, 'home', '.agents', 'skills', 'shared-workflow'), join(root, 'home', '.claude', 'skills', 'shared-link'))
+    await symlink(join(root, 'home', '.agents', 'skills', 'shared-workflow'), join(root, 'home', '.pi', 'agent', 'skills', 'shared-pi-link'))
     const foreign = (await manager.listSkills()).skills.filter((skill) => skill.agent)
-    assert.deepEqual(foreign.map((skill) => [skill.name, skill.agent, skill.enabled]).sort(), [['claude-workflow', 'claude', false], ['codex-workflow', 'codex', false]], 'hidden system skills and links to already listed skills are not repeated')
+    assert.deepEqual(foreign.map((skill) => [skill.name, skill.agent, skill.enabled]).sort(), [['claude-workflow', 'claude', false], ['codex-workflow', 'codex', false], ['pi-cli-workflow', 'pi', false]], 'hidden system skills and links to already listed skills are not repeated')
     await loader.reload()
-    assert.equal(loader.getSkills().skills.some((skill) => skill.name.endsWith('-workflow') && skill.name.startsWith('c')), false, 'off by default')
+    assert.equal(loader.getSkills().skills.some((skill) => ['claude-workflow', 'codex-workflow', 'pi-cli-workflow'].includes(skill.name)), false, 'off by default')
     assert.deepEqual(choices().find((skill) => skill.name === 'claude-workflow')?.source, { kind: 'claude' })
     assert.deepEqual(choices().find((skill) => skill.name === 'codex-workflow')?.source, { kind: 'codex' })
+    assert.deepEqual(choices().find((skill) => skill.name === 'pi-cli-workflow')?.source, { kind: 'pi' })
     const claude = foreign.find((skill) => skill.agent === 'claude')!
+    const piCli = foreign.find((skill) => skill.agent === 'pi')!
     const clash = join(root, 'clash')
     await skill(join(clash, 'claude-workflow'), 'claude-workflow')
     const clashProbe = await manager.probeSkills(clash)
     assert.equal(clashProbe.candidates[0].installed, false, 'a disabled foreign skill does not block installing that name')
     await manager.discardSkillProbe(clashProbe.token)
     await manager.setSkillEnabled(claude.id, true)
+    await manager.setSkillEnabled(piCli.id, true)
     await loader.reload()
     assert.ok(loader.getSkills().skills.some((skill) => skill.name === 'claude-workflow'))
+    assert.ok(loader.getSkills().skills.some((skill) => skill.name === 'pi-cli-workflow'))
     assert.equal(loader.getSkills().skills.some((skill) => skill.name === 'codex-workflow'), false)
     const chatAfter = await createChatResourceLoader(workspace)
     assert.ok(chatAfter.getSkills().skills.some((skill) => skill.name === 'claude-workflow'), 'an explicit opt-in also applies to Chat')
+    assert.ok(chatAfter.getSkills().skills.some((skill) => skill.name === 'pi-cli-workflow'), 'an explicit Pi CLI opt-in also applies to Chat')
     assert.equal((await manager.listSkills()).skills.find((skill) => skill.id === claude.id)?.enabled, true)
+    assert.equal((await manager.listSkills()).skills.find((skill) => skill.id === piCli.id)?.enabled, true)
     await manager.setSkillEnabled(claude.id, false)
+    await manager.setSkillEnabled(piCli.id, false)
     await loader.reload()
     assert.equal(loader.getSkills().skills.some((skill) => skill.name === 'claude-workflow'), false)
+    assert.equal(loader.getSkills().skills.some((skill) => skill.name === 'pi-cli-workflow'), false)
 
     // Importing a foreign directory references the same path, but its managed preference owns that path.
     const referenceProbe = await manager.probeSkills(join(root, 'home', '.claude', 'skills', 'claude-workflow'))

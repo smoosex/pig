@@ -38,7 +38,15 @@ export function guardedShellOperations(
       guard.check()
       const transport = config.commandTransport ?? 'argv'
       const stdin = transport === 'stdin'
-      const shellEnv = env ?? shell.getShellEnv()
+      let shellEnv = env
+      if (!shellEnv) {
+        // Strip Pig's own data/SDK overrides so unsandboxed commands (e.g. standalone `pi` CLI or
+        // `bun run dev`) do not accidentally read or write this Pig instance's directory.
+        const inherited = { ...shell.getShellEnv() }
+        delete inherited.PIG_DIR
+        delete inherited.PI_CODING_AGENT_DIR
+        shellEnv = inherited
+      }
       const child = spawn(config.shell, transport === 'argv' ? [...config.args, command] : config.args, {
         cwd, detached: process.platform !== 'win32',
         env: transport === 'env' ? { ...shellEnv, [SHELL_COMMAND_ENV_VAR]: command } : shellEnv,

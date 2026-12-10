@@ -307,3 +307,18 @@ test('a rename during the scan wins over the name the scan was reading', async (
     await rm(root, { recursive: true, force: true })
   }
 }, 20000)
+
+test('sessionDirForCwd defaults to $PIG_DIR/agent/sessions when PI_CODING_AGENT_DIR is unset', () => {
+  const prevPig = process.env.PIG_DIR
+  const prevAgent = process.env.PI_CODING_AGENT_DIR
+  process.env.PIG_DIR = '/tmp/pig-isolated-data'
+  delete process.env.PI_CODING_AGENT_DIR
+  try {
+    expect(sessionDirForCwd('/tmp/demo-project')).toBe(join('/tmp/pig-isolated-data', 'agent', 'sessions', '--tmp-demo-project--'))
+  } finally {
+    if (prevPig === undefined) delete process.env.PIG_DIR
+    else process.env.PIG_DIR = prevPig
+    if (prevAgent === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = prevAgent
+  }
+})

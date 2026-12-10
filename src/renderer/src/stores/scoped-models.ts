@@ -1,4 +1,4 @@
-/** Scope data is re-read on picker open, including changes made by the standalone Pi CLI. */
+/** Scope data is re-read on picker open to reflect manual edits to Pig's agent settings.json. */
 import { create } from 'zustand'
 import { api } from '../ipc/api'
 import type { ScopedModelSettings } from '../../../shared/api'

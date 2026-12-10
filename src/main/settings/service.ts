@@ -84,7 +84,7 @@ const fields: SettingsCatalog['groups'] = [
     { key: 'sendShortcut', type: 'enum', values: ['enter', 'shift-enter'], description: 'Composer send key; IME composition stays protected.' },
     { key: 'bindings', type: 'shortcut-map', description: 'Patch action IDs to canonical bindings, null to disable, or "default" to restore. Mod means Command on macOS and Control elsewhere.' }
   ] },
-  { id: 'defaults', description: 'Default model and thinking for new sessions. Shared with Pi CLI; does not switch an existing session. An explicit thinking choice also updates the chosen model\'s remembered level, like the settings page.', scope: 'pi-shared', applies: 'new-sessions', fields: [
+  { id: 'defaults', description: 'Default model and thinking for new sessions; does not switch an existing session. An explicit thinking choice also updates the chosen model\'s remembered level, like the settings page.', scope: 'application', applies: 'new-sessions', fields: [
     { key: 'model', type: 'model', description: 'An available model, identified by provider and id. Use settings_list with group defaults to find candidates.' },
     { key: 'thinkingLevel', type: 'enum', values: THINKING_VALUES, description: 'Must be supported by the selected/default model.' }
   ] },
@@ -185,7 +185,7 @@ function defaultsSnapshot(state: DefaultSettingsSnapshot): SettingsGroupSnapshot
   return {
     group: 'defaults', revision: state.revision, values: state.stored,
     effective: { model: model ? { provider: model.provider, id: model.id } : null, thinkingLevel: state.effective.thinkingLevel },
-    scope: 'pi-shared', applies: 'new-sessions'
+    scope: 'application', applies: 'new-sessions'
   }
 }
 
@@ -375,7 +375,7 @@ export class SettingsService {
       const [pig, custom, defaults] = await Promise.all([
         loadPigSettings(),
         loadCustomThemes(false),
-        // Read-only boundary: a broken Pi settings.json is shared with the CLI and must not hide Pig's own
+        // Read-only boundary: a broken agent settings.json must not hide Pig's other
         // preferences. The error is shown beside the default model; writes still fail strictly.
         readDefaultSettings().then(
           (state) => ({ ...state.effective, error: null }),

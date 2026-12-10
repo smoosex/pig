@@ -182,10 +182,11 @@ export function SkillsPane() {
           </section> : null}
           {external.length ? <section className="flex flex-col gap-3" aria-labelledby="skills-external">
             <div><h2 id="skills-external" className="text-xs font-medium">{t('skills.external')}</h2><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('skills.externalHint')}</p></div>
-            {(['claude', 'codex'] as const).map((agent) => {
+            {(['claude', 'codex', 'pi'] as const).map((agent) => {
               const list = external.filter((skill) => skill.agent === agent)
+              const label = agent === 'claude' ? t('skills.agentClaude') : agent === 'codex' ? t('skills.agentCodex') : t('skills.agentPi')
               return list.length ? <Collapsible key={`${agent}-${q ? 'search' : 'idle'}`} defaultOpen={!!q} className="flex flex-col gap-2">
-                <CollapsibleTrigger asChild><Button variant="ghost" className="group h-auto justify-start gap-2 px-1 py-1.5 text-left text-xs"><ChevronRight className="transition-transform group-data-[state=open]:rotate-90" /><span className="min-w-0 flex-1 truncate">{t(agent === 'claude' ? 'skills.agentClaude' : 'skills.agentCodex')}</span><span className="shrink-0 text-muted-foreground">{t('skills.groupCount', { n: list.length })}</span></Button></CollapsibleTrigger>
+                <CollapsibleTrigger asChild><Button variant="ghost" className="group h-auto justify-start gap-2 px-1 py-1.5 text-left text-xs"><ChevronRight className="transition-transform group-data-[state=open]:rotate-90" /><span className="min-w-0 flex-1 truncate">{label}</span><span className="shrink-0 text-muted-foreground">{t('skills.groupCount', { n: list.length })}</span></Button></CollapsibleTrigger>
                 <CollapsibleContent><SettingsCard>{list.map(row)}</SettingsCard></CollapsibleContent>
               </Collapsible> : null
             })}

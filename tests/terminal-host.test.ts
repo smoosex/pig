@@ -30,7 +30,7 @@ function fakeWindow() {
 test('terminal environment drops the launching terminal and Pig internals, and declares Pig as the terminal', () => {
   const env = terminalEnvironment({
     PATH: '/usr/bin', HOME: '/home/me', TERM: 'xterm-ghostty', TERM_PROGRAM: 'ghostty', GHOSTTY_RESOURCES_DIR: '/x',
-    COLORTERM: 'truecolor', NO_COLOR: '1', PIG_DIR: '/Users/me/.pig', ELECTRON_RUN_AS_NODE: '1', TERMINFO: '/x', EMPTY: undefined
+    COLORTERM: 'truecolor', NO_COLOR: '1', PIG_DIR: '/Users/me/.pig', PI_CODING_AGENT_DIR: '/Users/me/.pig/agent', ELECTRON_RUN_AS_NODE: '1', TERMINFO: '/x', EMPTY: undefined
   }, '1.2.3')
   assert.deepEqual(env, {
     PATH: '/usr/bin', HOME: '/home/me', TERM: 'xterm-256color', COLORTERM: 'truecolor',

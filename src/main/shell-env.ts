@@ -22,7 +22,7 @@ const FALLBACK_SHELLS = ['/bin/zsh', '/bin/bash', '/bin/sh']
 // Last resort for a probe that never answered: the directories tools are normally installed into.
 const FALLBACK_BIN_DIRS = ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/local/sbin']
 
-// Shell-internal state that would otherwise leak into every child process of the app.
+// Shell-internal state and Pi CLI's agentDir override that must not replace Pig's own configuration.
 const IGNORED_KEYS = new Set([
   '_',
   'PWD',
@@ -35,7 +35,8 @@ const IGNORED_KEYS = new Set([
   'PS3',
   'PS4',
   'COLUMNS',
-  'LINES'
+  'LINES',
+  'PI_CODING_AGENT_DIR'
 ])
 
 // Set by the probe itself, so they say nothing about the user's environment and must not be

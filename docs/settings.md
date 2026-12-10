@@ -10,7 +10,7 @@
   - `general`（界面语言，不等于回复语言）
   - `notifications`（`completionNotifications` 完成通知、`approvalNotifications` 审批通知）
   - `shortcuts`（发送键与 `bindings` patch，校验仍由 `applyShortcutPatch` 负责，冲突报错、不自动停用占用者）
-  - `defaults`（新会话默认模型与思考强度，与 Pi CLI 共用，按模型支持情况提供 off/minimal）
+  - `defaults`（新会话默认模型与思考强度，存于 `$PIG_DIR/agent/settings.json`，按模型支持情况提供 off/minimal）
   - `mcp`（已配置服务器的全局启停，不含增删改；目录只给名称、描述、传输类型与启停，命令、URL、headers、env 可能带凭据，绝不外露）
   - `persona`（心情三维与自动变化开关，从下一轮任务生效）
   - `review`（`pig-review` 全局默认审查模型与思考强度，`model: null` 清空并继承当前会话，下一轮任务生效）
@@ -52,7 +52,7 @@
 
 ## 模型思考强度偏好
 
-- 模型思考强度偏好复用 Pi `settings.json` 的 `modelThinkingLevels`（按 `provider/modelId`），不另存 Pig 配置。
+- 模型思考强度偏好复用 `$PIG_DIR/agent/settings.json` 的 `modelThinkingLevels`（按 `provider/modelId`），不另存 Pig 配置。
 - 观测记忆设置直接以 `draft.model`／`draft.fallbackModel` 保存完整模型配置，显示、dirty 和保存共用该对象，不另存 provider／ID／强度字符串；成功保存后以 main 返回值替换草稿。
 - 输入框强度菜单的「记住此模型的强度」开启时保存当前值，关闭时删除该偏好但不改变当前会话；仅已有偏好的模型会跟随后续手动选档更新。
 - 用户切换模型时，live / pending 统一按模型偏好 → 全局默认 → 当前会话强度选择，再用 SDK `clampThinkingLevel` 适配支持档位（如不支持 `xhigh` 时降为 `high`，不能直接降到最低档）；打开历史与 materialization 保留历史/显式会话选择。
@@ -73,7 +73,7 @@
 
 ## 相关入口
 
-- 自定义供应商与自定义模型由 `src/main/pi/custom-models.ts` 读写 `~/.pi/agent/models.json`（与 Pi CLI 共用），不在 Agent `SettingsService` 白名单内。GUI 仅管理独立的自定义供应商（拒绝与内置供应商 ID 重名），但保存时原样保留手写的内置供应商覆盖、`$schema`、`compat`、`samplingParams` 等字段；损坏的 `models.json` 只报错不覆盖。在 GUI 新填入的字面量 API Key 写入 `auth.json`，已存在于 `models.json` 的字面量密钥与请求头值向 renderer 脱敏，修改其他字段时可原样保留；每次变更刷新 `ModelRuntime` 并同步模型目录。
+- 自定义供应商与自定义模型由 `src/main/pi/custom-models.ts` 读写 `$PIG_DIR/agent/models.json`（与 Pi CLI 隔离），不在 Agent `SettingsService` 白名单内。GUI 仅管理独立的自定义供应商（拒绝与内置供应商 ID 重名），但保存时原样保留手写的内置供应商覆盖、`$schema`、`compat`、`samplingParams` 等字段；损坏的 `models.json` 只报错不覆盖。在 GUI 新填入的字面量 API Key 写入 `$PIG_DIR/agent/auth.json`，已存在于 `models.json` 的字面量密钥与请求头值向 renderer 脱敏，修改其他字段时可原样保留；每次变更刷新 `ModelRuntime` 并同步模型目录。
 - 快捷键契约与窗口动作见 [工作区](workspace.md)。
 - 默认权限、审批和委派见 [权限](permissions.md)。
 - Web 凭据与供应商配置见 [Web](pig-web.md)，人格与记忆不走通用插件设置。

@@ -29,6 +29,9 @@ import { importShellEnvironment } from './shell-env'
 // Pig-dir resolution needs Electron, but bundled extensions load through a module loader that
 // cannot resolve 'electron'. Publish the resolved directory so extensions stay dependency-free.
 process.env.PIG_DIR ??= pigDir()
+// Keep Pig's Pi SDK state (auth, models, settings, sessions, skills, AGENTS.md) inside PIG_DIR
+// rather than sharing `~/.pi/agent` with the standalone Pi CLI.
+process.env.PI_CODING_AGENT_DIR = join(process.env.PIG_DIR, 'agent')
 
 // A GUI launch inherits launchd's minimal environment, so the user's shell PATH and API keys are
 // imported before anything reads process.env. Started here to overlap Electron's own boot.

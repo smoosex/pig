@@ -29,7 +29,7 @@ src/
 
 ## 会话事实与生命周期
 
-- 会话真相在 `~/.pi/agent/sessions/` 的 JSONL。
+- 会话真相在 `$PIG_DIR/agent/sessions/` 的 JSONL。
 - UI 状态跟 Pi messages/turns，不要另做一套扁平 ChatMessage。
 - 普通会话通过 `createSessionRuntime` 构造，注册与释放由 `src/main/pi/session-registry.ts` 及会话生命周期模块协调；内置功能的状态归属和清理见对应专题。
 - 打开已有会话时，renderer 在无同会话关闭冲突的前提下先乐观切入加载态标签，主进程前台历史 worker 增量回扫尾部 JSONL 并跳过首屏不展示的 `toolResult` 正文解析，后台 worker 随后扫描 JSONL 建立分支索引和每轮摘要。两个 worker 分开排队，尾页与图片可以在索引或文件变更统计期间读取。会话关闭或转为 live 时取消待处理的会话读取，旧文件和索引无法判定的行交给 SDK。
@@ -40,9 +40,9 @@ src/
 
 - Pig 自己的数据：开发时 `cwd/.pig`，打包后 `$HOME/.pig`，`PIG_DIR` 作为最高优先级覆盖（启动方式见根 [AGENTS.md](../AGENTS.md)，开发时不要带上它）。
 - Worktree 在该目录下 `worktrees/<项目名>/<uuid>`，同名项目撞目录时才加路径哈希；重命名只改 Git 分支，不改目录。
-- pi 登录态读 `~/.pi/agent/auth.json`。
-- 所有会话（含 Chat 与子 agent）经 `createSessionRuntime` 加载 `src/main/pi/pig-docs.ts`（辅助 loader 不带），用同名自定义章节原位替换 SDK 的 `docs`：先说明本实例实际的 Pig 数据目录、与 pi CLI 共用的文件（auth、sessions、skills、settings.json 的默认模型／思考强度／`modelThinkingLevels`／`enabledModels`）及被忽略的 pi packages/extensions，安装版再提示 asar 内文档只能用 read 工具读，后面接 SDK 原文；路径不变时文本不变，不产生补丁。
-- SDK 的默认 docs 文本从 `event.systemPrompt` 截取，缺失（且未设 customPrompt）时直接报错；新增 Pig 自有数据文件或共用文件时同步更新该说明。
+- Pig 的 Pi SDK 状态全部独立在 `$PIG_DIR/agent/`（主进程启动时将 `PI_CODING_AGENT_DIR` 固定为 `$PIG_DIR/agent`，`shell-env` 忽略宿主 shell 的 `PI_CODING_AGENT_DIR`，终端／后台进程／非沙箱 Shell 子进程均剥离 `PIG_DIR` 与 `PI_CODING_AGENT_DIR` 防止劫持独立 `pi` CLI）：含 `auth.json`（登录态）、`models.json`（自定义供应商与模型）、`settings.json`（默认模型／思考强度／`modelThinkingLevels`／`enabledModels`）、`sessions/`、`skills/` 与可选 `AGENTS.md`，与 `~/.pi/agent/` 完全隔离。
+- 所有会话（含 Chat 与子 agent）经 `createSessionRuntime` 加载 `src/main/pi/pig-docs.ts`（辅助 loader 不带），用同名自定义章节原位替换 SDK 的 `docs`：先说明本实例实际的 Pig 数据目录与隔离的 `$PIG_DIR/agent`（auth、models、sessions、skills、settings.json 等）、外部 Agent Skills 目录及被忽略的 pi packages/extensions，安装版再提示 asar 内文档只能用 read 工具读，后面接 SDK 原文；路径不变时文本不变，不产生补丁。
+- SDK 的默认 docs 文本从 `event.systemPrompt` 截取，缺失（且未设 customPrompt）时直接报错；新增 Pig 自有数据文件时同步更新该说明。
 
 ## 进程与接口
 
@@ -120,11 +120,11 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 ## Skills 的来源、导入与更新
 
 - Skills 设置页分「已安装 / 发现」；全局清单不依赖项目目录，也不解析或加载用户配置的 packages。
-- 个人 Pi 配置与 `~/.agents/skills` 自动发现的文件只读，启停仅写 `$PIG_DIR/skills.json`，不修改共享目录；另扫描 `~/.claude/skills` 与 `~/.codex/skills`（遵循 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，跳过 `.system` 等隐藏目录），默认关闭、启用记入 `skills.json` 的 `enabledPaths` 按原路径直接加载（不复制，不占安装同名检查）。
+- `$PIG_DIR/agent/skills` 与 `~/.agents/skills` 自动发现的文件只读，启停仅写 `$PIG_DIR/skills.json`，不修改源文件；另扫描 `~/.claude/skills`、`~/.codex/skills`（遵循 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，跳过 `.system` 等隐藏目录）与 `~/.pi/agent/skills`（仅当与当前 `agentDir/skills` 不同时），默认关闭、启用记入 `skills.json` 的 `enabledPaths` 按原路径直接加载（不复制，不占安装同名检查）。
 - 本地导入仅在 `skills.json` 登记原 Skill 目录（`localPath`），直接加载，不复制也不建软链接，移除仅取消登记、绝不删除源目录。
 - GitHub 导入先按不可变 commit 探测 `SKILL.md` 再多选复制到 `$PIG_DIR/skills/<uuid>/<name>/`，记录 `remote` 的 commit、ref、manifest 路径与整目录 SHA-256 fingerprint，不执行仓库代码，不走 Pi package 安装；没有 `localPath`/`remote` 的旧快照保持不变，不自动迁移。
 - 远程仅支持手动检查／更新：下载完整新版本并校验后，替换前检查本地修改（含文件、可执行位及链接），有冲突直接拒绝；下载与注册表临时文件就绪后，在同步守卫内再次确认会话空闲并完成目录 swap 与注册表 rename（提交失败同步恢复旧目录并重抛 IO 错误），旧版本与移除副本留在 `skill-backups/`。
-- `chat-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pi／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；Chat 排除项目 Skills，空闲会话自动重载、运行中延后至任务结束。
+- `chat-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pig 个人／`~/.agents`／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；Chat 排除项目 Skills，空闲会话自动重载、运行中延后至任务结束。
 
 ## 相关入口
 

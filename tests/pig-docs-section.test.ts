@@ -1,6 +1,6 @@
 /**
  * Every Pig session replaces the SDK's docs section in place with a note on Pig's own data
- * directory and the files it shares with the pi CLI, followed by the original pi docs.
+ * directory and isolated Pi SDK agent directory, followed by the original pi docs.
  */
 import { mock, test } from 'bun:test'
 import assert from 'node:assert/strict'
@@ -29,7 +29,8 @@ async function fixture(): Promise<void> {
     const docs = sections.docs!
     assert.match(docs, /^<docs>\nYou are running inside Pig/)
     assert.ok(docs.includes(`Pig's data directory for this install is ${join(root, 'pig')}`))
-    assert.ok(docs.includes(join(root, 'agent', 'auth.json')), 'shared pi files use the resolved agent directory')
+    assert.ok(docs.includes(join(root, 'agent', 'auth.json')), 'isolated agent files use the resolved agent directory')
+    assert.ok(docs.includes('isolated from the standalone pi CLI (~/.pi/agent)'))
     assert.match(docs, /\n\nPi documentation \(read only when the user asks about the harness itself/, 'the original pi docs follow')
     assert.equal(docs.match(/<docs>/g)?.length, 1)
     const order = Object.keys(sections)
@@ -43,7 +44,7 @@ async function fixture(): Promise<void> {
 }
 
 if (process.argv.includes('--pig-docs-fixture')) await fixture()
-else test('Pig sessions explain Pig data and shared pi files inside the docs section', async () => {
+else test('Pig sessions explain Pig data and isolated agent files inside the docs section', async () => {
   const { exitCode: code, stdout: out, stderr: err } = await runSelf(import.meta.path, ['--pig-docs-fixture'], { timeoutMs: 25_000 })
   assert.equal(code, 0, err || out)
 }, 30_000)

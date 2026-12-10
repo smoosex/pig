@@ -1,6 +1,5 @@
 import { constants } from 'node:fs'
 import { access, open, readdir, rm, rmdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import type { ProjectGroup, SessionMeta, SessionNameUpdate } from '../../shared/api'
 import { stripImageHintsFromContent } from '../../shared/image-hints'
@@ -12,6 +11,7 @@ import {
 } from '../../shared/pasted-text'
 import { t } from '../i18n'
 import * as openedProjects from '../opened-projects'
+import { pigPath } from '../pig-dir'
 import { normalizeSessionPrompt } from './prompt-input'
 import { readSessionHeader, UnsupportedSessionFile } from './session-jsonl'
 import { contentText, hasImage, previewText } from './session-preview'
@@ -27,7 +27,7 @@ const NAME_FLUSH_MS = 50
 const SCAN_CONCURRENCY = 32
 
 function sessionsRoot(): string {
-  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent')
+  const agentDir = process.env.PI_CODING_AGENT_DIR || pigPath('agent')
   return resolve(agentDir, 'sessions')
 }
 

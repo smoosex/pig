@@ -22,7 +22,7 @@
 - 默认可写当前目录、仓库 Git common dir、独立临时目录和包管理缓存；`TMPDIR`/`TMP`/`TEMP` 指向沙箱自己的 scratch，退出清理，不开放整个系统临时目录。
 - 缓存的逻辑或真实路径若是 Pig 数据目录的祖先，不授予该缓存写权限；srt 隐式写目录若覆盖 Pig，则额外禁止写入（宁可拒绝该特殊布局的工作区写入）。
 - 凭据目录与 Pig 数据禁读，只重新开放本会话的 worktree/Chat scratch，不开放所有 worktrees；逻辑和真实保护路径一起覆盖，传给 srt 的路径一律标为 literal。
-- Pi 凭据使用 SDK `getAgentDir()` 的实际目录，另保护 npm/pip、Docker/Kubernetes、云 CLI 的常用凭据路径与支持的环境变量指定路径；这不是对任意应用凭据的完整扫描。
+- Pig 自身与 Pi CLI 凭据同时受保护（覆盖 `$PIG_DIR/agent`、`getAgentDir()` 及 `~/.pi/agent`），另保护 npm/pip、Docker/Kubernetes、云 CLI 的常用凭据路径与支持的环境变量指定路径；这不是对任意应用凭据的完整扫描。
 - Git 工作区发现只读文件系统，不在宿主执行 PATH 中的 git；只接受标准 `.git` 仓库和双向指针匹配的 linked worktree，submodule、separate-git-dir、路径含符号链接等其他布局不授予 Git 写权限（`gitCommonDir: null`），该 `.git` 条目及其指向目录的 hooks/config 禁写，工作区照常可用；只有布局不认识（含 ENOENT/ENOTDIR）才这样降级，权限等其他 IO 错误仍然抛出。
 - 各会话 Git common dir 的 hooks/config 和 worktree 的 `.git` 指针显式禁写，不能依赖 srt 按宿主 cwd 生成的规则。
 - 只读额外禁止工作区、Git metadata 及 srt 自带的 npm/Claude 日志写目录。

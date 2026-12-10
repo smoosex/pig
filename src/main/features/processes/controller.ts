@@ -37,8 +37,8 @@ const SNAPSHOT_LINES = 20
 const SNAPSHOT_LINE_CHARS = 500
 
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
-// Published by main for its own use; a dev instance started from here must not share its data.
-const DROPPED_KEYS = ['PIG_DIR', 'FORCE_COLOR']
+// Published by main for its own use; a dev instance or standalone `pi` CLI started from here must not share Pig's data.
+const DROPPED_KEYS = ['PIG_DIR', 'PI_CODING_AGENT_DIR', 'FORCE_COLOR']
 
 type Stream = 'stdout' | 'stderr'
 /** `version` is the output version at which the line first appeared, kept when a partial line completes. */

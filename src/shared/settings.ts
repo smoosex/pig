@@ -65,7 +65,7 @@ export interface SettingsGroupSnapshot {
   values: SettingsValuesByGroup[SettingsGroup]
   effective: SettingsValuesByGroup[SettingsGroup] | { sendShortcut: SendShortcut; bindings: ShortcutBindings } |
     (SettingsValuesByGroup['persona'] & { feeling: string })
-  scope: 'application' | 'pi-shared'
+  scope: 'application'
   applies: SettingsApplication
 }
 
@@ -106,7 +106,7 @@ export interface SettingsField {
 export interface SettingsCatalog {
   platform: string
   supportsGlass: boolean
-  groups: Array<{ id: SettingsGroup; description: string; scope: 'application' | 'pi-shared'; applies: SettingsApplication; fields: SettingsField[] }>
+  groups: Array<{ id: SettingsGroup; description: string; scope: 'application'; applies: SettingsApplication; fields: SettingsField[] }>
   /** Imported user custom themes (metadata only, no file paths). */
   customThemes?: Array<{ id: CustomPaletteId; name: string; light: boolean; dark: boolean }>
   models?: { items: SessionModelInfo[]; total: number; offset: number; hasMore: boolean }

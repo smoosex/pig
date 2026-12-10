@@ -11,9 +11,10 @@ const TERMINAL_IDENTITY = /^(TERM|TERMINFO|TERM_PROGRAM|TERM_SESSION_ID|COLORTER
 const DROPPED_KEYS = new Set([
   'NO_COLOR',
   'FORCE_COLOR',
-  // Published by main for its extensions. Inherited by a shell, it would make a Pig dev instance
-  // launched from this pane share the installed app's data directory.
+  // Published by main for Pig and its SDK. Inherited by a shell, they would hijack a Pig dev
+  // instance or standalone `pi` CLI launched from this pane into Pig's own data directory.
   'PIG_DIR',
+  'PI_CODING_AGENT_DIR',
   'ELECTRON_RUN_AS_NODE',
   'ELECTRON_NO_ATTACH_CONSOLE'
 ])

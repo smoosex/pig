@@ -1,5 +1,5 @@
 /**
- * Custom providers and models share `~/.pi/agent/models.json` and `auth.json` with the Pi CLI.
+ * Custom providers and models use Pig's isolated `$PIG_DIR/agent/models.json` and `auth.json`.
  *
  * Exercises the real `ModelRuntime` in an isolated agent directory so credential resolution,
  * catalog availability, round-trip preservation of hand-authored fields, secret masking, corrupt

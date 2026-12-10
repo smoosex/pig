@@ -1,5 +1,5 @@
 /**
- * Custom providers and models backed by `~/.pi/agent/models.json` and `auth.json`.
+ * Custom providers and models backed by `$PIG_DIR/agent/models.json` and `auth.json`.
  *
  * Reads and writes preserve user-authored fields (`$schema`, built-in provider overrides, `compat`,
  * `samplingParams`, `modelOverrides`) and refuse to overwrite unreadable or malformed JSON. Literal

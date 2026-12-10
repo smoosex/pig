@@ -24,6 +24,7 @@ test('parses the variables printed after an rc banner', () => {
       'PWD=/Users/me',
       '_=/usr/bin/env',
       'SHLVL=2',
+      'PI_CODING_AGENT_DIR=/Users/me/.pi/agent',
       'EMPTY=',
       'MULTI=line one\nline two'
     )
