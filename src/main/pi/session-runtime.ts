@@ -3,7 +3,7 @@ import { createAgentSession, getAgentDir, type AgentSession, type ExtensionFacto
 import { isChatCwd } from '../chats'
 import { createChatResourceLoader, createNoExtensionsResourceLoader, sessionResourceSettings } from './chat-resources'
 import { startModelRuntime } from './model-settings'
-import { pigDocsExtension } from './pig-docs'
+import { createPigDocsExtension, type PigDocsSurface } from './pig-docs'
 import { pigIdentityExtension } from './pig-identity'
 import { buildFeatureExtensions, inlineFeaturePath, isBuiltInFeaturePath, type FeatureId } from '../features/registry'
 import { conversationFeatureFactories } from '../features/runtime'
@@ -60,6 +60,8 @@ export async function createSessionRuntime(
   const candidates = options.candidateFeatures
     ? [...new Set([...options.candidateFeatures, ...featureIds])]
     : [...featureIds]
+  const docsSurface: PigDocsSurface =
+    options.identity === false ? 'subagent' : featureIds.includes('settings') ? 'bot' : 'workspace'
   const resources = {
     onSkillBase: options.onSkillBase,
     settingsManager,
@@ -72,7 +74,7 @@ export async function createSessionRuntime(
       }
     },
     extensionFactories: [
-      pigDocsExtension,
+      createPigDocsExtension(docsSurface),
       permissions,
       ...buildFeatureExtensions(() => featureIds, candidates),
       ...(options.identity === false ? [] : [

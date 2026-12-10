@@ -2,12 +2,12 @@
 
 Reference for answering questions about Pig itself—its workspace features, Bot surface, themes, permissions, persona & memory, Skills/MCP, shortcuts, and data storage.
 
-## 1. Workspaces, Chats, Bot & Kanban
+## 1. Workspaces, Bot & Kanban
 
-- **Project Workspaces**: Add local project directories (`Settings` or `+` / `Mod+Shift+A`) and organize them into sidebar **Project Spaces**. Each Git repository supports parallel **Git Worktrees** so multiple branches and agent sessions can run side by side without stepping on each other.
+- **Project Workspaces**: Add local project directories (sidebar Add Project button / `Mod+Shift+A`) and organize them into sidebar **Project Spaces**. Each Git repository supports parallel **Git Worktrees** so multiple branches and agent sessions can run side by side without stepping on each other.
 - **Tabs & Split Panes**: Inside a project workspace you can open multiple chat sessions, code files, a **Changes** diff view, integrated **Terminals**, and an embedded **Browser**, arranged into tabs or split panes. Sessions support branching via the session tree and saving **Reply Bookmarks**.
-- **Standalone Chats**: Lightweight sessions under the sidebar **Chats** tab that are not tied to a project folder.
-- **Bot**: Pig's persistent, cross-project single-timeline surface (top-bar orb button / `Mod+Shift+B`). You can `@mention` opened projects, delegate background tasks (which default to isolated `bot/<slug>-<id>` worktrees for Git writes unless explicitly run in place), receive completion notices even while working in a project tab, and adjust supported app preferences (`Settings → Bot` configures avatar style and default task model).
+- **Bot**: Pig's persistent, cross-project single-timeline surface (top-bar orb button / `Mod+Shift+B`). You can `@mention` opened projects, delegate background tasks (which default to isolated `bot/<slug>-<id>` worktrees for Git writes unless explicitly run in place), receive completion notices even while working in a project tab, and directly adjust supported app preferences (`Settings → Bot` configures avatar style and default task model).
+- **Surface Capability Boundary**: Direct app-settings changes (`settings` tools: theme, language, notifications, shortcuts, defaults, MCP/Skills toggles, etc.) and cross-project background task delegation are **Bot-only**. Workspace sessions do not have `settings` or `bot_*` tools; when a user in a workspace asks to change app settings, direct them to the relevant Settings page (optionally with a `show_widget` `open_settings` card) or to the top-bar Bot surface instead of searching for `settings` tools or editing `~/.pig`.
 - **Kanban Board**: Cross-project task board (`⌘⇧K` on macOS, `Ctrl+Alt+K` elsewhere) with status columns, search (`Mod+F`), pasted images, and links to sessions or Bot tasks.
 
 ## 2. Built-in Workbench Features

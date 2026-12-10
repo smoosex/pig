@@ -33,27 +33,45 @@ async function fixture(): Promise<void> {
     assert.equal(pigGuidePath(), expectedGuide)
     assert.ok(existsSync(expectedGuide), 'bundled pig-guide.md must exist on disk')
 
-    const session = await createSessionRuntime(root, SessionManager.inMemory(root), [])
-    await session.bindExtensions({ mode: 'rpc', onError: (error) => { throw new Error(error.error) } })
-    const prepare = async () => {
-      const run = session as unknown as { _prepareRun(trigger: unknown): Promise<{ role: string; sections?: Record<string, string | null> }[]> }
-      const messages = await run._prepareRun({ messageType: 'user', prompt: 'hi', images: [] })
-      return messages.find((message) => message.role === 'system')?.sections
+    const inspectDocs = async (featureIds: Parameters<typeof createSessionRuntime>[2], opts?: Parameters<typeof createSessionRuntime>[4]) => {
+      const session = await createSessionRuntime(root, SessionManager.inMemory(root), featureIds, undefined, opts)
+      await session.bindExtensions({ mode: 'rpc', onError: (error) => { throw new Error(error.error) } })
+      const prepare = async () => {
+        const run = session as unknown as { _prepareRun(trigger: unknown): Promise<{ role: string; sections?: Record<string, string | null> }[]> }
+        const messages = await run._prepareRun({ messageType: 'user', prompt: 'hi', images: [] })
+        return messages.find((message) => message.role === 'system')?.sections
+      }
+      const sections = (await prepare())!
+      return { session, sections, prepare }
     }
-    const sections = (await prepare())!
-    const docs = sections.docs!
+
+    const ws = await inspectDocs([])
+    const docs = ws.sections.docs!
     assert.match(docs, /^<docs>\nYou are running inside Pig, a desktop workspace\./)
+    assert.ok(docs.includes('only available in the top-bar Bot surface'), 'workspace docs directs settings/cross-project edits to Settings or Bot')
     assert.ok(docs.includes(`- Pig guide: ${expectedGuide}`), 'docs points to Pig user guide')
     assert.ok(!docs.includes(pigRoot), 'docs must not expose internal PIG_DIR path')
     assert.ok(!docs.includes(agentRoot), 'docs must not expose internal agent path')
     assert.ok(!docs.includes('Pi documentation'), 'Pi CLI docs must be completely replaced')
     assert.ok(!docs.includes('~/.pi/agent'), 'standalone Pi CLI paths must not appear in docs')
     assert.equal(docs.match(/<docs>/g)?.length, 1)
-    const order = Object.keys(sections)
+    const order = Object.keys(ws.sections)
     assert.ok(order.indexOf('rules') < order.indexOf('docs') && order.indexOf('docs') < order.indexOf('cwd'), 'docs keeps its position')
-    session.agent.state.messages.push({ role: 'system', content: '', sections: sections as Record<string, string>, timestamp: 1 } as never)
-    assert.equal(await prepare(), undefined, 'unchanged path renders identical text, so no patch is sent')
-    session.dispose()
+    ws.session.agent.state.messages.push({ role: 'system', content: '', sections: ws.sections as Record<string, string>, timestamp: 1 } as never)
+    assert.equal(await ws.prepare(), undefined, 'unchanged path renders identical text, so no patch is sent')
+    ws.session.dispose()
+
+    const bot = await inspectDocs(['settings'])
+    const botDocs = bot.sections.docs!
+    assert.ok(botDocs.includes("Use Pig's built-in tools or Pig's Settings UI"), 'Bot docs allows direct built-in settings tools')
+    assert.ok(!botDocs.includes('only available in the top-bar Bot surface'))
+    bot.session.dispose()
+
+    const sub = await inspectDocs([], { identity: false })
+    const subDocs = sub.sections.docs!
+    assert.ok(!subDocs.includes('show_widget'), 'subagent docs does not mention widgets it cannot call')
+    assert.ok(subDocs.includes(`- Pig guide: ${expectedGuide}`))
+    sub.session.dispose()
 
     packaged = true
     const originalResourcesPath = process.resourcesPath
