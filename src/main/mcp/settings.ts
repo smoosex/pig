@@ -1,5 +1,5 @@
 /** Atomic Pig-only global configuration; repository MCP files are never loaded automatically. */
-import { pigDir, pigPath } from '../pig-dir'
+import { pigPath } from '../pig-dir'
 import type { McpConfig, McpImportEntry } from '../../shared/tool-settings'
 import { mcpCredentials, mcpSdk, privateJson, readJson } from './sdk'
 import { withMcpAuthMutation } from './connections'
@@ -35,14 +35,18 @@ export async function flushToolMutations(signal?: AbortSignal): Promise<void> {
   }
 }
 
+const mcpDir = () => pigPath('mcp')
+const mcpConfigPath = () => pigPath('mcp', 'mcp.json')
+const mcpIconsPath = () => pigPath('mcp', 'mcp-icons.json')
+
 function document(): Record<string, unknown> {
-  const raw = object(readJson(pigPath('mcp.json'), { mcpServers: {} }))
+  const raw = object(readJson(mcpConfigPath(), { mcpServers: {} }))
   object(raw.mcpServers ?? {})
   return raw
 }
 /** Catalog icons by server name; Pig's own map, so a non-standard key never enters `mcp.json`. */
 function iconDocument(): Record<string, string> {
-  const raw = object(readJson(pigPath('mcp-icons.json'), {}))
+  const raw = object(readJson(mcpIconsPath(), {}))
   const icons: Record<string, string> = {}
   for (const [name, source] of Object.entries(object(raw.servers ?? {}))) {
     if (typeof source !== 'string') throw new Error(`Invalid MCP icon entry: ${name}`)
@@ -56,7 +60,8 @@ export function mcpIcons(): Record<string, string> {
 
 export async function configuredServers() {
   const { config } = await mcpSdk()
-  const loaded = config.loadMcpConfig({ agentDir: pigDir(), cwd: pigDir(), projectTrusted: false })
+  const dir = mcpDir()
+  const loaded = config.loadMcpConfig({ agentDir: dir, cwd: dir, projectTrusted: false })
   if (loaded.errors.length) throw new Error(loaded.errors.join('\n'))
   return loaded.servers
 }
@@ -154,8 +159,8 @@ export function importMcpServers(
     await withMcpAuthMutation(
       obsolete.map((entry) => entry.name),
       async () => {
-        privateJson(pigPath('mcp.json'), { ...raw, mcpServers: servers, autoEnableCodemode: false })
-        if (icon && entries.length === 1) privateJson(pigPath('mcp-icons.json'), { servers: icons })
+        privateJson(mcpConfigPath(), { ...raw, mcpServers: servers, autoEnableCodemode: false })
+        if (icon && entries.length === 1) privateJson(mcpIconsPath(), { servers: icons })
         if (obsolete.length) {
           const credentials = await mcpCredentials()
           for (const entry of obsolete) credentials.remove(entry.name, entry.url)
@@ -186,11 +191,11 @@ export function removeMcpServer(name: string): Promise<void> {
       const raw = document()
       const entries = object(raw.mcpServers ?? {})
       delete entries[name]
-      privateJson(pigPath('mcp.json'), { ...raw, mcpServers: entries })
+      privateJson(mcpConfigPath(), { ...raw, mcpServers: entries })
       const icons = iconDocument()
       if (Object.hasOwn(icons, name)) {
         delete icons[name]
-        privateJson(pigPath('mcp-icons.json'), { servers: icons })
+        privateJson(mcpIconsPath(), { servers: icons })
       }
     })
     // A server added later under the same name must not inherit this one's approval.
@@ -246,7 +251,7 @@ export function updateMcpEnabled(
     const raw = document()
     const entries = object(raw.mcpServers ?? {})
     for (const [name, enabled] of Object.entries(patch)) entries[name] = { ...object(entries[name]), enabled }
-    privateJson(pigPath('mcp.json'), { ...raw, mcpServers: entries })
+    privateJson(mcpConfigPath(), { ...raw, mcpServers: entries })
     return { ...current, ...patch }
   })
 }

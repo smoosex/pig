@@ -16,12 +16,12 @@ Pig owns these files under `PIG_DIR` (development: `cwd/.pig`; packaged: `$HOME/
 
 | File | Contents |
 | --- | --- |
-| `mcp.json` | Standard `mcpServers` configuration and global enable flags |
-| `mcp-icons.json` | Catalog icon sources by server name, kept out of `mcp.json` |
-| `mcp-icons/` | Fetched icon bytes, keyed by source |
+| `mcp/mcp.json` | Standard `mcpServers` configuration and global enable flags |
+| `mcp/mcp-icons.json` | Catalog icon sources by server name, kept out of `mcp.json` |
+| `mcp/icons/` | Fetched icon bytes, keyed by source |
 | `session-capabilities/<sessionId>.json` | Per-session tool, MCP and Skill overrides, including `tools.codemode` |
-| `mcp-auth.json` | Pi-managed OAuth credentials and client registration |
-| `mcp.log` | Pi MCP diagnostic log |
+| `mcp/mcp-auth.json` | Pi-managed OAuth credentials and client registration |
+| `mcp/mcp.log` | Pi MCP diagnostic log |
 
 Configuration and credential files are written with owner-only permissions on Unix. Session capability overrides are read and written by `src/main/pi/session-capabilities.ts`; MCP defaults are combined with those overrides by `src/main/mcp/settings.ts`. Pig does not read/write terminal Pi's MCP configuration or automatically load repository `.pi/mcp.json`. Repository configuration must be explicitly imported. MCP processes run with the user's permissions, not inside the Codemode sandbox.
 

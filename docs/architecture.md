@@ -66,7 +66,7 @@ src/
 | `src/main/pi/web-search-settings.ts` | 内置 `web` 搜索配置读写（`$PIG_DIR/web-search.json`，权限 0600） |
 | `src/main/skills/`                  | 个人 Skills 清单、本地引用、远程副本与手动更新、启停偏好及 skills.sh 搜索 |
 | `src/main/features/subagents/`       | 子 agent 的排队、上限、生命周期、结果投递、落盘与内联 `subagents` 工具扩展 |
-| `src/main/features/kanban/`          | 本地看板存储（`$PIG_DIR/kanban.json`）及内联 `kanban` 工具的项目与权限门控 |
+| `src/main/features/kanban/`          | 本地看板存储（`$PIG_DIR/kanban/kanban.json` 与 `images/`）及内联 `kanban` 工具的项目与权限门控 |
 | `src/main/features/widgets/`         | 统一非阻塞 `show_widget`（namespace `ui`）协调服务与内联扩展（沙箱 HTML 画布、主题适配样式注入、原生交互表单与设置直达入口） |
 | `src/renderer/src/ipc/api.ts`        | renderer 的接口入口，复用共享类型                                       |
 | `src/renderer/src/lib/highlight.ts`  | Shiki 高亮（WASM 引擎、按可见性触发、LRU 缓存）                         |
@@ -120,10 +120,10 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 ## Skills 的来源、导入与更新
 
 - Skills 设置页分「已安装 / 发现」；全局清单不依赖项目目录，也不解析或加载用户配置的 packages。
-- `$PIG_DIR/agent/skills` 与 `~/.agents/skills` 自动发现的文件只读，启停仅写 `$PIG_DIR/skills.json`，不修改源文件；另扫描 `~/.claude/skills`、`~/.codex/skills`（遵循 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，跳过 `.system` 等隐藏目录）与 `~/.pi/agent/skills`（仅当与当前 `agentDir/skills` 不同时），默认关闭、启用记入 `skills.json` 的 `enabledPaths` 按原路径直接加载（不复制，不占安装同名检查）。
-- 本地导入仅在 `skills.json` 登记原 Skill 目录（`localPath`），直接加载，不复制也不建软链接，移除仅取消登记、绝不删除源目录。
-- GitHub 导入先按不可变 commit 探测 `SKILL.md` 再多选复制到 `$PIG_DIR/skills/<uuid>/<name>/`，记录 `remote` 的 commit、ref、manifest 路径与整目录 SHA-256 fingerprint，不执行仓库代码，不走 Pi package 安装；没有 `localPath`/`remote` 的旧快照保持不变，不自动迁移。
-- 远程仅支持手动检查／更新：下载完整新版本并校验后，替换前检查本地修改（含文件、可执行位及链接），有冲突直接拒绝；下载与注册表临时文件就绪后，在同步守卫内再次确认会话空闲并完成目录 swap 与注册表 rename（提交失败同步恢复旧目录并重抛 IO 错误），旧版本与移除副本留在 `skill-backups/`。
+- `$PIG_DIR/agent/skills` 与 `~/.agents/skills` 自动发现的文件只读，启停仅写 `$PIG_DIR/skills/registry.json`，不修改源文件；另扫描 `~/.claude/skills`、`~/.codex/skills`（遵循 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，跳过 `.system` 等隐藏目录）与 `~/.pi/agent/skills`（仅当与当前 `agentDir/skills` 不同时），默认关闭、启用记入 `skills/registry.json` 的 `enabledPaths` 按原路径直接加载（不复制，不占安装同名检查）。
+- 本地导入仅在 `skills/registry.json` 登记原 Skill 目录（`localPath`），直接加载，不复制也不建软链接，移除仅取消登记、绝不删除源目录。
+- GitHub 导入先按不可变 commit 探测 `SKILL.md` 再多选复制到 `$PIG_DIR/skills/installed/<uuid>/<name>/`，记录 `remote` 的 commit、ref、manifest 路径与整目录 SHA-256 fingerprint，不执行仓库代码，不走 Pi package 安装；没有 `localPath`/`remote` 的旧快照保持不变，不自动迁移。
+- 远程仅支持手动检查／更新：下载完整新版本并校验后，替换前检查本地修改（含文件、可执行位及链接），有冲突直接拒绝；下载与注册表临时文件就绪后，在同步守卫内再次确认会话空闲并完成目录 swap 与注册表 rename（提交失败同步恢复旧目录并重抛 IO 错误），旧版本与移除副本留在 `skills/backups/`。
 - `chat-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pig 个人／`~/.agents`／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；Chat 排除项目 Skills，空闲会话自动重载、运行中延后至任务结束。
 
 ## 相关入口

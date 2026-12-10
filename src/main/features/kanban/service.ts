@@ -1,5 +1,5 @@
 /**
- * Persistent Kanban store backed by `$PIG_DIR/kanban.json` (mode 0600) and `$PIG_DIR/kanban-images/`.
+ * Persistent Kanban store backed by `$PIG_DIR/kanban/kanban.json` (mode 0600) and `$PIG_DIR/kanban/images/`.
  * Enforces strict read validation (never overwrites corrupted JSON with empty defaults),
  * serializes mutations through a single queue with atomic writes, and maps Git worktree cwds
  * back to their canonical opened project root.
@@ -299,9 +299,9 @@ export class KanbanStore {
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(
-    private readonly file: () => string = () => pigPath('kanban.json'),
+    private readonly file: () => string = () => pigPath('kanban', 'kanban.json'),
     private readonly onChanged: (snapshot: KanbanSnapshot) => void = broadcastKanbanChanged,
-    private readonly imagesDir: () => string = () => join(dirname(this.file()), 'kanban-images')
+    private readonly imagesDir: () => string = () => join(dirname(this.file()), 'images')
   ) {}
 
   async getSnapshot(): Promise<KanbanSnapshot> {

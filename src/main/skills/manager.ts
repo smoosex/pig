@@ -24,9 +24,9 @@ interface ManagedSkill {
   remote?: { commit: string; ref: string; path: string; fingerprint: string }
 }
 interface SkillRegistry { skills: ManagedSkill[]; disabledPaths: string[]; enabledPaths: string[] }
-const registryPath = () => pigPath('skills.json')
+const registryPath = () => pigPath('skills', 'registry.json')
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
-const skillDirectory = (skill: ManagedSkill) => skill.localPath ?? pigPath('skills', skill.id, skill.name)
+const skillDirectory = (skill: ManagedSkill) => skill.localPath ?? pigPath('skills', 'installed', skill.id, skill.name)
 const probes = new Map<string, { prepared: PreparedSkills; at: number }>()
 let writes: Promise<unknown> = Promise.resolve()
 let inventoryVersion = 0
@@ -359,8 +359,8 @@ export function removeSkill(id: string): Promise<void> {
     const state = registry()
     const skill = state.skills.find((skill) => skill.id === id)
     if (!skill) throw new Error('Only skills imported by Pig can be removed here')
-    const directory = pigPath('skills', skill.id)
-    const backup = pigPath('skill-backups', `${Date.now()}-${skill.id}`)
+    const directory = pigPath('skills', 'installed', skill.id)
+    const backup = pigPath('skills', 'backups', `${Date.now()}-${skill.id}`)
     if (!skill.localPath && existsSync(directory)) { await mkdir(dirname(backup), { recursive: true }); await rename(directory, backup) }
     try { await save({ ...state, skills: state.skills.filter((item) => item.id !== id) }) }
     catch (error) { if (existsSync(backup)) await rename(backup, directory); throw error }
@@ -395,10 +395,10 @@ export function updateSkill(id: string, fetcher?: SkillFetcher, assertIdle: () =
   return change(async () => {
     const state = registry()
     const entry = trackedSkill(state, id)
-    const directory = pigPath('skills', entry.id)
-    const stage = pigPath('skills', `${entry.id}.stage-${randomUUID()}`)
+    const directory = pigPath('skills', 'installed', entry.id)
+    const stage = pigPath('skills', 'installed', `${entry.id}.stage-${randomUUID()}`)
     const registryStage = `${registryPath()}.${randomUUID()}.tmp`
-    const backup = pigPath('skill-backups', `${Date.now()}-${entry.id}-${randomUUID()}`)
+    const backup = pigPath('skills', 'backups', `${Date.now()}-${entry.id}-${randomUUID()}`)
     const assertUnmodified = async () => {
       if (await skillFingerprint(skillDirectory(entry)) !== entry.remote.fingerprint) throw new Error('Local changes detected; update refused to avoid overwriting your edits')
     }
@@ -491,7 +491,7 @@ export function installSkills(token: string, paths: string[], fetcher?: SkillFet
           names.add(skill.name)
           result.installed.push(skill.name)
         } catch (error) {
-          await rm(pigPath('skills', entry.id), { recursive: true, force: true })
+          await rm(pigPath('skills', 'installed', entry.id), { recursive: true, force: true })
           result.skipped.push({ name: skill.name, error: error instanceof Error ? error.message : String(error) })
         }
       }

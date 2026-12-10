@@ -2,7 +2,7 @@
  * MCP catalog icons, fetched once and cached on disk.
  *
  * Catalog listings name an HTTPS source; the renderer never contacts it. Main downloads the bytes
- * under the shared address policy, stores them in `PIG_DIR/mcp-icons/`, and serves them through the
+ * under the shared address policy, stores them in `PIG_DIR/mcp/icons/`, and serves them through the
  * `pig-mcp-icon` scheme. An address the policy blocks is refused even when the source is well-known,
  * so an icon can never become a way to reach an internal service.
  */
@@ -33,7 +33,7 @@ export interface McpIcon {
   mimeType: string
 }
 export interface McpIconDeps {
-  /** Directory the cache lives in; defaults to `PIG_DIR/mcp-icons`. */
+  /** Directory the cache lives in; defaults to `PIG_DIR/mcp/icons`. */
   directory?: string
   /** DNS answers for a hostname; the connection itself is not pinned to this answer. */
   resolve?: (hostname: string) => Promise<string[]>
@@ -69,7 +69,7 @@ export function createMcpIconCache(deps: McpIconDeps = {}) {
       (await lookup(hostname, { all: true, verbatim: true })).map((entry) => entry.address))
   const request = deps.request ?? ((input: URL, init: RequestInit) => fetch(input, init))
   const ranges = deps.allowedRanges ?? declaredRanges
-  const directory = deps.directory ?? pigPath('mcp-icons')
+  const directory = deps.directory ?? pigPath('mcp', 'icons')
   // A successful icon is stable; a failure may be a policy or DNS answer the user is about to change.
   // Kept bounded in RAM by LRU entry/byte limits; evicted icons fall back to the on-disk cache.
   const cached = new Map<string, { icon: McpIcon | null; expires?: number }>()

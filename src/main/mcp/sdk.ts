@@ -6,7 +6,7 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from 'node:fs'
-import { pigDir, pigPath } from '../pig-dir'
+import { pigPath } from '../pig-dir'
 import { assertMcpAuthCurrent, mcpAuthGeneration } from './connections'
 
 type Runtime =
@@ -59,7 +59,7 @@ export function readJson(path: string, fallback: unknown): unknown {
 let credentialStore: InstanceType<Runtime['McpOAuthCredentialStore']> | undefined
 let credentialDirectory: string | undefined
 export async function mcpCredentials() {
-  const directory = pigDir()
+  const directory = pigPath('mcp')
   if (!credentialStore || credentialDirectory !== directory) {
     const { runtime, auth } = await mcpSdk()
     credentialDirectory = directory
@@ -81,7 +81,7 @@ export async function mcpCredentials() {
       }
     }
     credentialStore = new PigCredentialStore(
-      new auth.FileAuthStorageBackend(pigPath('mcp-auth.json')),
+      new auth.FileAuthStorageBackend(pigPath('mcp', 'mcp-auth.json')),
       directory
     )
   }

@@ -133,7 +133,7 @@ async function agentFixture(): Promise<void> {
     assert.equal(imgResponse.headers.get('access-control-allow-origin'), '*')
     assert.equal((await imgResponse.arrayBuffer()).byteLength, Buffer.from(onePixelPng, 'base64').length)
 
-    const imgDiskPath = resolve(join(root, 'pig', 'kanban-images', imgId))
+    const imgDiskPath = resolve(join(root, 'pig', 'kanban', 'images', imgId))
     const formattedClip = await kanban.formatIssueForClipboard(repoAIssue.number, '图片')
     assert.equal(formattedClip.includes(`# ${repoAIssue.title}`), true)
     assert.equal(formattedClip.includes(`## 图片\n\n- ${imgDiskPath}`), true)

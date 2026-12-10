@@ -375,10 +375,10 @@ async function fixture(name: string) {
       assert.deepEqual((await service.list({ group: 'theme' })).customThemes, [{ id: 'custom:my-mint', name: 'My Mint', light: true, dark: false }])
 
       const skillId = '11111111-1111-4111-8111-111111111111'
-      const skillDir = join(process.env.PIG_DIR!, 'skills', skillId)
+      const skillDir = join(process.env.PIG_DIR!, 'skills', 'installed', skillId, 'sample-skill')
       await mkdir(skillDir, { recursive: true })
       await writeFile(join(skillDir, 'SKILL.md'), '---\nname: sample-skill\ndescription: A safe sample skill\n---\nBody\n')
-      await writeFile(join(process.env.PIG_DIR!, 'skills.json'), JSON.stringify({
+      await writeFile(join(process.env.PIG_DIR!, 'skills', 'registry.json'), JSON.stringify({
         version: 1, skills: [{ id: skillId, name: 'sample-skill', source: 'local', kind: 'local', enabled: true, addedAt: 1 }],
         disabledPaths: [], enabledPaths: []
       }))

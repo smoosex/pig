@@ -31,7 +31,7 @@ async function fixture(): Promise<void> {
     const preview = await settings.previewMcpImport(imported)
     assert.equal(preview.length, 2)
     assert.ok(preview.every((entry) => !entry.config.enabled && !entry.conflict))
-    assert.equal(await stat(join(process.env.PIG_DIR, 'mcp.json')).catch(() => null), null)
+    assert.equal(await stat(join(process.env.PIG_DIR, 'mcp', 'mcp.json')).catch(() => null), null)
     await settings.importMcpServers(imported, [])
     assert.equal((await settings.configuredServers()).length, 2)
     let snapshot = await settings.sessionMcpConfig(project)
@@ -41,7 +41,7 @@ async function fixture(): Promise<void> {
       )
     )
     if (process.platform !== 'win32')
-      assert.equal((await stat(join(process.env.PIG_DIR, 'mcp.json'))).mode & 0o777, 0o600)
+      assert.equal((await stat(join(process.env.PIG_DIR, 'mcp', 'mcp.json'))).mode & 0o777, 0o600)
 
     await settings.setMcpEnabled('docs', true)
     const cwds = [project, other, join(root, 'worktree'), join(root, 'chat')]
@@ -64,9 +64,9 @@ async function fixture(): Promise<void> {
     assert.deepEqual(await settings.mcpEnabled(), toggled)
     await settings.updateMcpEnabled({ docs: true, files: false })
 
-    const before = await readFile(join(process.env.PIG_DIR, 'mcp.json'), 'utf8')
+    const before = await readFile(join(process.env.PIG_DIR, 'mcp', 'mcp.json'), 'utf8')
     await assert.rejects(settings.importMcpServers(imported, []), /Confirm replacement/)
-    assert.equal(await readFile(join(process.env.PIG_DIR, 'mcp.json'), 'utf8'), before)
+    assert.equal(await readFile(join(process.env.PIG_DIR, 'mcp', 'mcp.json'), 'utf8'), before)
     await settings.importMcpServers(imported, ['docs', 'files'])
     assert.equal(
       (await settings.configuredServers()).find((entry) => entry.name === 'docs')?.config.enabled,
@@ -81,7 +81,7 @@ async function fixture(): Promise<void> {
       'https://example.invalid/icon.png'
     )
     assert.equal(settings.mcpIcons().docs, 'https://example.invalid/icon.png')
-    const stored = JSON.parse(await readFile(join(process.env.PIG_DIR, 'mcp.json'), 'utf8'))
+    const stored = JSON.parse(await readFile(join(process.env.PIG_DIR, 'mcp', 'mcp.json'), 'utf8'))
     assert.equal(JSON.stringify(stored).includes('example.invalid/icon.png'), false)
     // An icon only ever belongs to the single entry it was added as.
     await settings.importMcpServers(
@@ -126,7 +126,7 @@ async function fixture(): Promise<void> {
       .save({ serverUrl: url, tokens: { access_token: 'private-token', token_type: 'Bearer' } })
     assert.equal(credentials.tokens('docs', url)?.access_token, 'private-token')
     if (process.platform !== 'win32')
-      assert.equal((await stat(join(process.env.PIG_DIR, 'mcp-auth.json'))).mode & 0o777, 0o600)
+      assert.equal((await stat(join(process.env.PIG_DIR, 'mcp', 'mcp-auth.json'))).mode & 0o777, 0o600)
     // Replacing a server keeps its approval only while it still runs the same command or URL.
     const store = await import('../src/main/permissions/store')
     await store.updatePermissionSettings((current) => ({ ...current, mcp: { docs: 'approve', files: 'prompt' } }))

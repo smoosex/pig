@@ -82,7 +82,7 @@ export function sessionToolFactory(
       createTransport: connections.createTransport,
       fetch: connections.fetch,
       credentials: await mcpCredentials(),
-      logPath: pigPath('mcp.log'),
+      logPath: pigPath('mcp', 'mcp.log'),
       openUrl: openMcpUrl,
       updateConfig: () => {
         throw new Error('Manage MCP configuration in Pig settings')

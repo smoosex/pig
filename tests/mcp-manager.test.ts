@@ -12,9 +12,9 @@ async function fixture(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'pig-mcp-manager-'))
   process.env.PIG_DIR = root
   mock.module('electron', () => ({ app: { isPackaged: false } }))
-  await mkdir(root, { recursive: true })
+  await mkdir(join(root, 'mcp'), { recursive: true })
   await writeFile(
-    join(root, 'mcp.json'),
+    join(root, 'mcp', 'mcp.json'),
     JSON.stringify({
       mcpServers: { fixture: { url: 'https://example.invalid/mcp', enabled: false } }
     })

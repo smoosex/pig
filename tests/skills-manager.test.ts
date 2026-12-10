@@ -129,7 +129,7 @@ async function fixture(): Promise<void> {
     await manager.removeSkill(imported.id)
     assert.equal(existsSync(imported.filePath), true, 'removing a reference never deletes source files')
     assert.equal(existsSync(join(source, 'imported-workflow', 'SKILL.md')), true)
-    assert.equal(existsSync(join(root, 'pig', 'skill-backups')), false, 'references create no copies or backups')
+    assert.equal(existsSync(join(root, 'pig', 'skills', 'backups')), false, 'references create no copies or backups')
     await loader.reload()
     assert.equal(loader.getSkills().skills.some((skill) => skill.name === 'imported-workflow'), false)
 
@@ -153,7 +153,7 @@ async function fixture(): Promise<void> {
     const linkedEntries = (await manager.listSkills()).skills
     await manager.setSkillEnabled(linkedEntries.find((entry) => entry.name === 'linked-default')!.id, false)
     await manager.setSkillEnabled(linkedEntries.find((entry) => entry.name === 'linked-external')!.id, true)
-    const preferences = JSON.parse(await readFile(join(root, 'pig', 'skills.json'), 'utf8'))
+    const preferences = JSON.parse(await readFile(join(root, 'pig', 'skills', 'registry.json'), 'utf8'))
     assert.ok(preferences.disabledPaths.includes(join(defaultLink, 'SKILL.md')))
     assert.ok(preferences.enabledPaths.includes(join(externalLink, 'SKILL.md')))
     for (const [link, name] of [[defaultLink, 'linked-default'], [externalLink, 'linked-external']]) {
@@ -291,7 +291,7 @@ async function fixture(): Promise<void> {
     assert.equal(idleChecks, 1, 'idleness is checked after downloads, immediately before replacement')
     assert.equal(await manager.readSkill(remote.id), oldText)
     assert.equal((await manager.skillById(remote.id)).update?.commit, 'a'.repeat(40))
-    assert.equal(existsSync(join(root, 'pig', 'skill-backups')) && (await readdir(join(root, 'pig', 'skill-backups'))).length > 0, false)
+    assert.equal(existsSync(join(root, 'pig', 'skills', 'backups')) && (await readdir(join(root, 'pig', 'skills', 'backups'))).length > 0, false)
     duringDownload = undefined
     sessionBusy = false
     let releaseCheck!: () => void
@@ -323,7 +323,7 @@ async function fixture(): Promise<void> {
         sessionBusy = true
         observedAfterGuard = {
           content: readFileSync(remote.filePath, 'utf8'),
-          commit: JSON.parse(readFileSync(join(root, 'pig', 'skills.json'), 'utf8')).skills.find((item: { id: string }) => item.id === remote.id).remote.commit
+          commit: JSON.parse(readFileSync(join(root, 'pig', 'skills', 'registry.json'), 'utf8')).skills.find((item: { id: string }) => item.id === remote.id).remote.commit
         }
       })
     })
@@ -332,7 +332,7 @@ async function fixture(): Promise<void> {
     assert.equal((await manager.skillById(remote.id)).enabled, false)
     assert.equal((await manager.skillById(remote.id)).filePath, remote.filePath)
     assert.match(await manager.readSkill(remote.id), new RegExp(remoteCommit))
-    assert.equal((await readdir(join(root, 'pig', 'skill-backups'))).length, 1)
+    assert.equal((await readdir(join(root, 'pig', 'skills', 'backups'))).length, 1)
     assert.equal((await manager.skillById(remote.id)).update?.commit, remoteCommit)
     remoteCommit = 'c'.repeat(40)
     const versionB = await manager.readSkill(remote.id)
@@ -340,7 +340,7 @@ async function fixture(): Promise<void> {
     await assert.rejects(manager.updateSkill(remote.id, fetcher), /Local changes/)
     assert.match(await manager.readSkill(remote.id), /Concurrent edits/)
     await writeFile(remote.filePath, versionB)
-    const storedRegistry = join(root, 'pig', 'skills.json')
+    const storedRegistry = join(root, 'pig', 'skills', 'registry.json')
     duringDownload = async () => {
       await rename(storedRegistry, storedRegistry + '.held')
       await mkdir(storedRegistry)
@@ -358,10 +358,10 @@ async function fixture(): Promise<void> {
     await assert.rejects(manager.checkSkillUpdate(remote.id, fetcher), /removed or renamed/)
     assert.equal(await manager.readSkill(remote.id), versionB)
     // Older copies retain their contents and are not silently inferred to be references or updateable.
-    const registryPath = join(root, 'pig', 'skills.json')
+    const registryPath = join(root, 'pig', 'skills', 'registry.json')
     const legacyState = JSON.parse(await readFile(registryPath, 'utf8'))
     const legacyId = '00000000-0000-4000-8000-000000000001'
-    await skill(join(root, 'pig', 'skills', legacyId, 'legacy-workflow'), 'legacy-workflow')
+    await skill(join(root, 'pig', 'skills', 'installed', legacyId, 'legacy-workflow'), 'legacy-workflow')
     legacyState.skills.push({ id: legacyId, name: 'legacy-workflow', source, kind: 'local', enabled: true })
     await writeFile(registryPath, JSON.stringify(legacyState))
     const legacy = await manager.skillById(legacyId)
