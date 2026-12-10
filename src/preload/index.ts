@@ -550,6 +550,7 @@ const api: SessionApi = {
     ipcRenderer.invoke('settings:set-approval-notifications', enabled),
   setLocaleSetting: (locale: string) => ipcRenderer.invoke('settings:set-locale', locale),
   setTheme: (patch: unknown) => ipcRenderer.invoke('settings:set-theme', patch),
+  setOnboarding: (patch: unknown) => ipcRenderer.invoke('settings:set-onboarding', patch),
   importCustomTheme: (json, options) => ipcRenderer.invoke('settings:import-theme', json, options),
   deleteCustomTheme: (id) => ipcRenderer.invoke('settings:delete-theme', id),
   pickThemeFile: () => ipcRenderer.invoke('settings:pick-theme-file'),

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Translate } from '../../../../shared/i18n'
 import { t } from '../../lib/i18n'
 import {
   api,
@@ -156,6 +157,14 @@ export function useProviderAuth() {
     logout,
     submit
   }
+}
+
+export function providerSourceLabel(tr: Translate, provider: SettingsProvider): string {
+  if (!provider.configured) return tr('providers.notConfigured')
+  if (provider.using === 'oauth') return tr('providers.signedIn')
+  if (provider.source === 'environment') return tr('providers.environment')
+  if (provider.source === 'stored') return tr('providers.storedKey')
+  return tr('providers.configured')
 }
 
 function notifyText(event: SettingsAuthNotify): string | null {

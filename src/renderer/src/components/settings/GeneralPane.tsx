@@ -1,7 +1,7 @@
 /** Core application behavior: interface language, notifications, default models, and built-in feature settings. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WidgetSettingsSubtarget } from '../../../../shared/widgets'
-import { LOCALES, type Locale, type MessageKey } from '../../../../shared/i18n'
+import { LOCALES } from '../../../../shared/i18n'
 import { useWidgetStore } from '../../stores/widgets'
 import { useT } from '../../hooks/useT'
 import {
@@ -13,6 +13,7 @@ import {
   type WebSearchSettingsState
 } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
+import { LANGUAGE_LABELS } from '../../lib/theme'
 import { thinkingLevelKeys } from '../../lib/thinking-levels'
 import { useSettingsStore } from '../../stores/settings'
 import { useModelCatalogStore } from '../../stores/model-catalog'
@@ -32,12 +33,6 @@ import { ReviewSettings } from './ReviewSettings'
 import { SubagentSettings } from './SubagentSettings'
 import { WebSearchSettings } from './WebSearchSettings'
 import { SettingsCard, SettingsRow } from './SettingsFields'
-
-/** Language names are endonyms, so each locale maps to its own key rather than to a translation. */
-const languageLabels: Record<Locale, MessageKey> = {
-  'zh-CN': 'settings.languageZh',
-  en: 'settings.languageEn'
-}
 
 const FEATURE_NAMES: Record<WidgetSettingsSubtarget, string> = {
   review: 'Review',
@@ -81,6 +76,8 @@ export function GeneralPane() {
   const setApprovalNotifications = useSettingsStore((s) => s.setApprovalNotifications)
   const setDefaultModel = useSettingsStore((s) => s.setDefaultModel)
   const setDefaultThinking = useSettingsStore((s) => s.setDefaultThinking)
+  const onboarding = useSettingsStore((s) => s.onboarding)
+  const setOnboarding = useSettingsStore((s) => s.setOnboarding)
 
   const [activeFeature, setActiveFeature] = useState<WidgetSettingsSubtarget | null>(null)
   const settingsNav = useWidgetStore((s) => s.settingsNav)
@@ -183,11 +180,11 @@ export function GeneralPane() {
               <SelectContent position="popper" align="end">
                 <SelectGroup>
                   <SelectItem value="system">
-                    {t('settings.languageSystemWith', { language: t(languageLabels[systemLocale]) })}
+                    {t('settings.languageSystemWith', { language: t(LANGUAGE_LABELS[systemLocale]) })}
                   </SelectItem>
                   {LOCALES.map((locale) => (
                     <SelectItem key={locale} value={locale}>
-                      {t(languageLabels[locale])}
+                      {t(LANGUAGE_LABELS[locale])}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -304,6 +301,41 @@ export function GeneralPane() {
               {t('plugins.configure')}
             </Button>
           </SettingsRow>
+        </SettingsCard>
+      </div>
+      <div>
+        <p className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          {t('onboarding.settingsSection')}
+        </p>
+        <SettingsCard>
+          <SettingsRow
+            title={t('onboarding.settingsGuideTitle')}
+            description={t('onboarding.settingsGuideDescription')}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => useSettingsStore.getState().requestOpenOnboarding(0)}
+            >
+              {t('onboarding.settingsReopen')}
+            </Button>
+          </SettingsRow>
+          {onboarding.checklistDismissed ? (
+            <SettingsRow
+              title={t('onboarding.checklistTitle')}
+              description={t('onboarding.settingsChecklistRestoreDesc')}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => void setOnboarding({ checklistDismissed: false })}
+              >
+                {t('onboarding.settingsChecklistRestore')}
+              </Button>
+            </SettingsRow>
+          ) : null}
         </SettingsCard>
       </div>
 

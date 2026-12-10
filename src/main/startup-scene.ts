@@ -23,6 +23,8 @@ export interface StartupSceneConfig {
   lightColors?: StartupThemeColors
   darkColors?: StartupThemeColors
   blueprint?: StartupBlueprint | null
+  /** True on a brand-new install so the cold-boot skeleton aligns 1:1 with the centered onboarding stage. */
+  onboarding?: boolean
 }
 
 export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfig = {}): void {
@@ -92,8 +94,25 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
       { region: 2, kind: 'orb', anchor: 'cc', a: 361, b: 0.558, w: 24, h: 24, r: 12 }
     ]
   }
+  const onboardingMode = Boolean(initialConfig.onboarding)
+  const makeOnboardingItems = (): StartupBlueprintItem[] => [
+    { region: 0, kind: 'pill', anchor: 'tc', a: -118, b: 8, w: 72, h: 24, r: 12 },
+    { region: 0, kind: 'bar', anchor: 'tc', a: -38, b: 14, w: 58, h: 12, r: 6 },
+    { region: 0, kind: 'bar', anchor: 'tc', a: 36, b: 14, w: 58, h: 12, r: 6 },
+    { region: 0, kind: 'bar', anchor: 'tc', a: 112, b: 14, w: 64, h: 12, r: 6 },
+    { region: 2, kind: 'pill', anchor: 'cc', a: 0, b: 0.13, w: 56, h: 56, r: 16 },
+    { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.26, w: 210, h: 16, r: 8 },
+    { region: 2, kind: 'bar', anchor: 'cc', a: 0, b: 0.32, w: 340, h: 10, r: 5 },
+    { region: 2, kind: 'capsule', anchor: 'box', a: 0.05, b: 0.42, w: 0.43, h: 0.28, r: 14 },
+    { region: 2, kind: 'capsule', anchor: 'box', a: 0.52, b: 0.42, w: 0.43, h: 0.28, r: 14 },
+    { region: 2, kind: 'capsule', anchor: 'box', a: 0.05, b: 0.74, w: 0.90, h: 0.13, r: 14 }
+  ]
   const hasPersistedItems = Boolean(bp?.items?.length)
-  let items = hasPersistedItems ? bp!.items : makeFallbackItems(glass)
+  let items = onboardingMode
+    ? makeOnboardingItems()
+    : hasPersistedItems
+      ? bp!.items
+      : makeFallbackItems(glass)
 
   const clamp = (v: number) => Math.min(1, Math.max(0, v))
   const easeOutCubic = (x: number) => 1 - (1 - clamp(x)) ** 3
@@ -235,13 +254,17 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
 
     const colors = dark ? darkColors : lightColors
     const headerH = 40
-    const leftW = leftPref && w >= 648 ? 248 : 0
-    const rightW = rightPref && w >= (leftW > 0 ? 896 : 648) ? 248 : 0
-    const cardX = leftW + 8
-    const cardY = headerH + 8
-    const cardW = Math.max(200, w - leftW - rightW - 16)
-    const cardH = Math.max(120, h - headerH - 16)
-    const cardR = 11.2
+    const leftW = onboardingMode ? 0 : (leftPref && w >= 648 ? 248 : 0)
+    const rightW = onboardingMode ? 0 : (rightPref && w >= (leftW > 0 ? 896 : 648) ? 248 : 0)
+    const cardW = onboardingMode
+      ? Math.min(896, Math.max(300, w - 64))
+      : Math.max(200, w - leftW - rightW - 16)
+    const cardH = onboardingMode
+      ? Math.min(548, Math.max(320, h - headerH - 48))
+      : Math.max(120, h - headerH - 16)
+    const cardX = onboardingMode ? Math.round((w - cardW) * 0.5) : leftW + 8
+    const cardY = onboardingMode ? headerH + Math.round(Math.max(16, (h - headerH - cardH) * 0.5)) : headerH + 8
+    const cardR = onboardingMode ? 16 : 11.2
     const cardPath = roundRect(cardX, cardY, cardW, cardH, cardR)
 
     const primaryRgb = colors.primaryRgb
@@ -464,7 +487,7 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
   }
   win.__pigStartupSurface = (style: string) => {
     glass = style === 'glass'
-    if (!hasPersistedItems) items = makeFallbackItems(glass)
+    if (!onboardingMode && !hasPersistedItems) items = makeFallbackItems(glass)
   }
   addEventListener('resize', layout)
   layout()

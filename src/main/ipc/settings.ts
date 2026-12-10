@@ -5,7 +5,7 @@ import { windowForEvent } from './window'
 import { assertBrowserSender } from '../features/browser/validation'
 import { createSettingsRuntime, type SettingsSessions } from '../settings'
 import { writeFileAtomic } from '../atomic-write'
-import type { CustomPaletteId, LocaleSetting, SendShortcut, SettingsLoginResult, ThemePrefs } from '../../shared/api'
+import type { CustomPaletteId, LocaleSetting, OnboardingPatch, SendShortcut, SettingsLoginResult, ThemePrefs } from '../../shared/api'
 import { MAX_THEME_JSON_BYTES } from '../../shared/themes'
 import {
   cancelProviderLogin,
@@ -54,6 +54,11 @@ export function registerSettingsIpc(sessions?: SettingsSessions): void {
     service.updateUi('notifications', { approvalNotifications: enabled }))
   ipcMain.handle('settings:set-locale', (_event, locale: LocaleSetting) => service.updateUi('general', { locale }))
   ipcMain.handle('settings:set-theme', (_event, patch: Partial<ThemePrefs>) => service.updateUi('theme', patch))
+  ipcMain.handle('settings:set-onboarding', (event, patch: unknown) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    return service.updateOnboarding(patch as OnboardingPatch)
+  })
 
   ipcMain.handle('settings:import-theme', (event, json: unknown, options?: { replace?: boolean }) => {
     const win = windowForEvent(event)

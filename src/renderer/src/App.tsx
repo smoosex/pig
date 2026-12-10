@@ -41,6 +41,7 @@ import { BotOrbButton } from './components/bot/BotOrbButton'
 import { BotPage, type BotWorkspaceJumpOptions } from './components/bot/BotPage'
 import { BotPeekBubble } from './components/bot/BotPeekBubble'
 import { EmptyProjectsView } from './components/EmptyProjectsView'
+import { resolveAutoOpenOnboarding } from './lib/onboarding'
 import { KanbanHeader } from './components/kanban/KanbanHeader'
 import { KanbanToggleButton } from './components/kanban/KanbanToggleButton'
 import type { KanbanCardCallbacks } from './components/kanban/KanbanCard'
@@ -79,30 +80,40 @@ const TerminalPanel = lazy(() => import('./components/terminal/TerminalPanel'))
 const BrowserPanel = lazy(() => import('./components/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
 const ChangesView = lazy(() => import('./components/diff/ChangesView').then((m) => ({ default: m.ChangesView })))
 const TurnDiffPanel = lazy(() => import('./components/diff/TurnDiffPanel').then((m) => ({ default: m.TurnDiffPanel })))
-type SettingsPageComponent = typeof import('./components/settings/SettingsPage').SettingsPage
-let resolvedSettingsPage: SettingsPageComponent | null = null
-let settingsPageLoad: Promise<SettingsPageComponent> | null = null
-
-// Resolve the SettingsPage chunk outside React.lazy so opening Settings never commits a blank
-// Suspense fallback frame while the workspace and sidebar are already hidden.
-function loadSettingsPage(): Promise<SettingsPageComponent> {
-  if (resolvedSettingsPage) return Promise.resolve(resolvedSettingsPage)
-  if (!settingsPageLoad) {
-    settingsPageLoad = import('./components/settings/SettingsPage')
-      .then((m) => {
-        resolvedSettingsPage = m.SettingsPage
-        return m.SettingsPage
-      })
-      .catch((error) => {
-        settingsPageLoad = null
-        throw error
-      })
+// Resolve full-page chunks outside React.lazy so opening or cold-start reveal never commits a blank Suspense frame.
+function createModuleLoader<T>(load: () => Promise<T>) {
+  let resolved: T | null = null
+  let inflight: Promise<T> | null = null
+  return {
+    current: () => resolved,
+    load: (): Promise<T> => {
+      if (resolved) return Promise.resolve(resolved)
+      if (!inflight) {
+        inflight = load()
+          .then((mod) => {
+            resolved = mod
+            return mod
+          })
+          .catch((error) => {
+            inflight = null
+            throw error
+          })
+      }
+      return inflight
+    }
   }
-  return settingsPageLoad
 }
 
-function preloadSettingsPage(): void {
-  void loadSettingsPage().catch(() => {})
+type SettingsPageComponent = typeof import('./components/settings/SettingsPage').SettingsPage
+type OnboardingPageComponent = typeof import('./components/onboarding/OnboardingPage').OnboardingPage
+const settingsPageLoader = createModuleLoader<SettingsPageComponent>(() =>
+  import('./components/settings/SettingsPage').then((m) => m.SettingsPage)
+)
+const onboardingPageLoader = createModuleLoader<OnboardingPageComponent>(() =>
+  import('./components/onboarding/OnboardingPage').then((m) => m.OnboardingPage)
+)
+const preloadSettingsPage = () => {
+  void settingsPageLoader.load().catch(() => {})
 }
 const KanbanView = lazy(() => import('./components/kanban/KanbanView').then((m) => ({ default: m.KanbanView })))
 const KanbanIssueDialog = lazy(() => import('./components/kanban/KanbanIssueDialog').then((m) => ({ default: m.KanbanIssueDialog })))
@@ -489,7 +500,22 @@ export default function App() {
     s.openTabs.find((tab) => tab.id === s.activeTabId)
   )
   const loadSettings = useSettingsStore((s) => s.load)
+  const settingsLoaded = useSettingsStore((s) => s.loaded)
+  const onboarding = useSettingsStore((s) => s.onboarding)
+  const onboardingReopenRequest = useSettingsStore((s) => s.onboardingReopenRequest)
+  const providers = useSettingsStore((s) => s.providers)
   const settingsSettled = useSettingsStore((s) => s.loaded || s.error !== null)
+  const modelCatalogLoaded = useModelCatalogStore((s) => s.loaded)
+  const catalogModels = useModelCatalogStore((s) => s.models)
+  const [onboardingView, setOnboardingView] = useState<{
+    Page: OnboardingPageComponent
+    reopened: boolean
+    initialStep: number
+  } | null>(null)
+  const onboardingOpen = onboardingView !== null
+  const [onboardingReady, setOnboardingReady] = useState(false)
+  const onboardingAutoCheckedRef = useRef(false)
+  const triedBotMarkedRef = useRef(false)
   const loadReviewPrefs = useDiffStore((s) => s.loadReviewPrefs)
   const reviewSettled = useDiffStore((s) => s.reviewReady || s.prefsError !== null)
   const splitGroups = useSplitLayoutStore((s) => s.groups)
@@ -533,7 +559,7 @@ export default function App() {
   }, [syncAutoCollapsed])
   const { tab: sidebarTab, setTab: setSidebarTab, ready: sidebarReady, error: sidebarPrefsError } = useSidebarPreferences()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsPage, setSettingsPage] = useState<SettingsPageComponent | null>(() => resolvedSettingsPage)
+  const [settingsPage, setSettingsPage] = useState<SettingsPageComponent | null>(() => settingsPageLoader.current())
   const appMountedRef = useRef(true)
   const settingsTransitionSeqRef = useRef(0)
   const settingsOpeningRef = useRef(false)
@@ -551,18 +577,18 @@ export default function App() {
     setSettingsOpen(false)
   }, [])
   const openSettings = useCallback(() => {
-    if (resolvedSettingsPage) {
-      const Page = resolvedSettingsPage
+    const cached = settingsPageLoader.current()
+    if (cached) {
       settingsTransitionSeqRef.current++
       settingsOpeningRef.current = false
-      setSettingsPage(() => Page)
+      setSettingsPage(() => cached)
       setSettingsOpen(true)
       return
     }
     if (settingsOpeningRef.current) return
     const seq = ++settingsTransitionSeqRef.current
     settingsOpeningRef.current = true
-    void loadSettingsPage().then(
+    void settingsPageLoader.load().then(
       (Page) => {
         if (!appMountedRef.current || settingsTransitionSeqRef.current !== seq) return
         settingsOpeningRef.current = false
@@ -578,8 +604,82 @@ export default function App() {
   }, [])
   const settingsNavToken = useWidgetStore((s) => s.settingsNav?.token ?? 0)
   useEffect(() => {
-    if (settingsNavToken) openSettings()
+    if (settingsNavToken) {
+      setOnboardingView(null)
+      openSettings()
+    }
   }, [settingsNavToken, openSettings])
+
+  // Decide once per cold launch whether to show first-run onboarding, holding the startup screen
+  // until the onboarding module is resolved and painted so cold start never flashes a blank frame.
+  useEffect(() => {
+    if (onboardingAutoCheckedRef.current) return
+    const decision = resolveAutoOpenOnboarding({
+      settingsSettled,
+      settingsLoaded,
+      workspaceSettled: workspaceRestoreReady || Boolean(workspaceRestoreError),
+      workspaceRestoreReady,
+      modelCatalogLoaded,
+      onboarding,
+      providers,
+      models: catalogModels,
+      projects
+    })
+    if (decision === 'wait') return
+    onboardingAutoCheckedRef.current = true
+    if (decision === 'skip') {
+      setOnboardingReady(true)
+      return
+    }
+    void onboardingPageLoader.load().then(
+      (Page) => {
+        if (!appMountedRef.current) return
+        setOnboardingView({ Page, reopened: false, initialStep: 0 })
+        setOnboardingReady(true)
+      },
+      () => {
+        if (appMountedRef.current) setOnboardingReady(true)
+      }
+    )
+  }, [
+    settingsSettled,
+    settingsLoaded,
+    workspaceRestoreReady,
+    workspaceRestoreError,
+    modelCatalogLoaded,
+    onboarding,
+    providers,
+    catalogModels,
+    projects
+  ])
+
+  useEffect(() => {
+    if (!onboardingReopenRequest) return
+    let cancelled = false
+    void onboardingPageLoader.load().then(
+      (Page) => {
+        if (cancelled || !appMountedRef.current) return
+        closeSettings()
+        setOnboardingView({ Page, reopened: true, initialStep: onboardingReopenRequest.step })
+      },
+      (error: unknown) => {
+        if (!cancelled && appMountedRef.current) toast.error(failureMessage(error))
+      }
+    )
+    return () => { cancelled = true }
+  }, [onboardingReopenRequest, closeSettings])
+
+  const finishOnboarding = useCallback(() => {
+    setOnboardingView(null)
+    if (!useSettingsStore.getState().onboarding.completed) {
+      void useSettingsStore.getState().setOnboarding({ completed: true })
+    }
+    const sess = useSessionsStore.getState()
+    if (!sess.currentProjectCwd && sess.projects.length > 0) {
+      void sess.selectProjectCwd(sess.projects[0]!.cwd)
+    }
+  }, [])
+
   const toggleSettings = useCallback(() => {
     if (settingsOpen || settingsOpeningRef.current) closeSettings()
     else openSettings()
@@ -587,9 +687,21 @@ export default function App() {
   const botOpen = useBotStore((s) => s.open)
   const botLoaded = useBotStore((s) => s.loaded)
   const initBot = useBotStore((s) => s.init)
-  const botVisible = botOpen && !settingsOpen
+  useEffect(() => {
+    if (
+      !botOpen ||
+      !settingsLoaded ||
+      !onboardingReady ||
+      onboarding.triedBot ||
+      onboarding.checklistDismissed ||
+      triedBotMarkedRef.current
+    ) return
+    triedBotMarkedRef.current = true
+    void useSettingsStore.getState().setOnboarding({ triedBot: true })
+  }, [botOpen, settingsLoaded, onboardingReady, onboarding.triedBot, onboarding.checklistDismissed])
+  const botVisible = botOpen && !settingsOpen && !onboardingOpen
   const botReveal = useBotRevealState()
-  const botRevealing = botReveal.active && !settingsOpen
+  const botRevealing = botReveal.active && !settingsOpen && !onboardingOpen
   const [botMounted, setBotMounted] = useState(botVisible)
   if ((botVisible || botRevealing) && !botMounted) setBotMounted(true)
   const appSurfaceRef = useRef<HTMLDivElement>(null)
@@ -723,6 +835,7 @@ export default function App() {
       if (pane) layout.setActivePane(pane.id)
     }
     const runShortcut = (action: HostShortcutAction) => {
+      if (onboardingOpen) return
       // The picker handles close requests itself, including its in-flight save lock.
       const sessState = useSessionsStore.getState()
       if (sessState.projectPickerOpen || sessState.relocateProjectTarget || sessState.moveProjectTarget) return
@@ -766,7 +879,7 @@ export default function App() {
     }
     const offBrowserShortcut = api.browser.onShortcutRequested(runShortcut)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isShortcutRecording() || isComposingKey(event) || isTerminalShellChord(event)) return
+      if (onboardingOpen || isShortcutRecording() || isComposingKey(event) || isTerminalShellChord(event)) return
       // The directory dialog owns its shortcuts, including Cmd+W; never close a background tab.
       const sessState = useSessionsStore.getState()
       if (sessState.projectPickerOpen || sessState.relocateProjectTarget || sessState.moveProjectTarget) return
@@ -780,7 +893,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown, true)
       offBrowserShortcut()
     }
-  }, [activeTabId, activeWorkspaceCwd, closeSettings, closeTab, currentProjectCwd, openProject, settingsOpen, sidebarTab, toggleSettings, autoCollapsed.left, autoCollapsed.right])
+  }, [activeTabId, activeWorkspaceCwd, closeSettings, closeTab, currentProjectCwd, onboardingOpen, openProject, settingsOpen, sidebarTab, toggleSettings, autoCollapsed.left, autoCollapsed.right])
 
   useEffect(() => {
     if (!sidebarReady || requestedWorkspaceRestore.current) return
@@ -882,6 +995,7 @@ export default function App() {
       sidebarReady &&
       reviewSettled &&
       settingsSettled &&
+      onboardingReady &&
       activeTabSettled &&
       kanbanSettled
   )
@@ -1194,7 +1308,7 @@ export default function App() {
         sidebarTab={sidebarTab}
         leftCollapsed={leftCollapsed}
         rightSurfaceOpen={rightSurfaceOpen}
-        settingsOpen={settingsOpen}
+        settingsOpen={settingsOpen || onboardingOpen}
         botOpen={botOpen}
         activeSpaceId={activeSpace?.id}
         spaceProjectsCount={spaceProjects.length}
@@ -1222,7 +1336,7 @@ export default function App() {
           void openExistingWorkspaceSession(sessionId, cwd)
         }}
       />
-      <BotPeekBubble hidden={settingsOpen} />
+      <BotPeekBubble hidden={settingsOpen || onboardingOpen} />
       <div
         ref={appSurfaceRef}
         data-app-surface
@@ -1232,12 +1346,12 @@ export default function App() {
         <div
           ref={workspaceShellRef}
           data-workspace-shell
-          inert={botVisible && !botRevealing}
-          aria-hidden={botVisible}
+          inert={(botVisible && !botRevealing) || onboardingOpen}
+          aria-hidden={botVisible || onboardingOpen}
           className={cn(
             'min-h-0 flex-1 flex-col',
-            !botVisible || botRevealing ? 'flex' : 'hidden',
-            botRevealing && 'absolute inset-0'
+            (!botVisible || botRevealing) && !onboardingOpen ? 'flex' : 'hidden',
+            botRevealing && !onboardingOpen && 'absolute inset-0'
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
@@ -1318,7 +1432,7 @@ export default function App() {
           ) : null}
           <WorkspaceLayout
             settingsOpen={settingsOpen}
-            workspaceVisible={!(botVisible && !botRevealing)}
+            workspaceVisible={!(botVisible && !botRevealing) && !onboardingOpen}
             leftCollapsed={leftCollapsed}
             rightCollapsed={!activeWorkspaceCwd || rightCollapsed}
             leftFloating={leftCollapsed && hoverSidebar === 'left'}
@@ -1344,6 +1458,7 @@ export default function App() {
                       tab={sidebarTab}
                       onSwitchTab={switchSidebarTab}
                       preferencesError={sidebarPrefsError}
+                      workspaceRestoreReady={workspaceRestoreReady}
                     />
                   </div>
                 </div>
@@ -1412,15 +1527,19 @@ export default function App() {
                         centered
                         workspace={composerWorkspace}
                       />
-                      <ProjectSessionHome cwd={currentProjectCwd!} />
+                      <ProjectSessionHome cwd={currentProjectCwd!} draftSessionId={draftSessionId} />
                     </>
                   ) : workspaceRestoreReady && !restoreError ? (
-                    <EmptyProjectsView
-                      activeSpace={activeSpace}
-                      onOpenProject={() => void openProject()}
-                      onOpenTerminal={() => useSessionsStore.getState().openTerminalTab(null)}
-                      onOpenBot={() => useBotStore.getState().openBot()}
-                    />
+                    onboardingReady || projects.length > 0 ? (
+                      <EmptyProjectsView
+                        activeSpace={activeSpace}
+                        onOpenProject={() => void openProject()}
+                        onOpenTerminal={() => useSessionsStore.getState().openTerminalTab(null)}
+                        onOpenBot={() => useBotStore.getState().openBot()}
+                      />
+                    ) : (
+                      <div className="min-h-0 flex-1" />
+                    )
                   ) : (
                     <Empty className="gap-4">
                       <EmptyDescription>
@@ -1446,6 +1565,14 @@ export default function App() {
           </WorkspaceLayout>
         </div>
         </div>
+        {onboardingView
+          ? createElement(onboardingView.Page, {
+              initialStep: onboardingView.initialStep,
+              reopened: onboardingView.reopened,
+              onOpenProject: () => void openProject(),
+              onFinish: finishOnboarding
+            })
+          : null}
         {botMounted ? (
           <Activity mode={botVisible || botRevealing ? 'visible' : 'hidden'}>
             <BotPage

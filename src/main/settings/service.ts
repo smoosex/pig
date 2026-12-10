@@ -5,8 +5,8 @@
  */
 import { createHash } from 'node:crypto'
 import type {
-  AppSettings, CustomPaletteId, CustomThemeRecord, LocaleSetting, PaletteId,
-  SubagentSettings, SubagentSettingsPatch, SurfaceStyle, ThemePrefs, ThinkingLevel
+  AppSettings, CustomPaletteId, CustomThemeRecord, LocaleSetting, OnboardingPatch, OnboardingState,
+  PaletteId, SubagentSettings, SubagentSettingsPatch, SurfaceStyle, ThemePrefs, ThinkingLevel
 } from '../../shared/api'
 import { BOT_AVATAR_TYPES, DEFAULT_BOT_AVATAR, type BotPreferencesPatch } from '../../shared/bot'
 import { BUILT_IN_PALETTES, resolvePaletteForMode } from '../../shared/themes'
@@ -20,6 +20,7 @@ import {
 } from '../../shared/settings'
 import { applyShortcutPatch, defaultShortcut, resolveShortcuts, SHORTCUT_ACTIONS } from '../../shared/shortcuts'
 import { loadPigSettings, updatePigSettings, type PigSettings } from '../pig-settings'
+import { loadOnboardingState, updateOnboardingState } from '../onboarding'
 import { supportsGlass } from '../surface-support'
 import { systemLocale } from '../i18n'
 import {
@@ -372,9 +373,10 @@ export class SettingsService {
 
   getUi(): Promise<SettingsReply<Omit<AppSettings, 'providers'>>> {
     return this.serial(async () => {
-      const [pig, custom, defaults] = await Promise.all([
+      const [pig, custom, onboarding, defaults] = await Promise.all([
         loadPigSettings(),
         loadCustomThemes(false),
+        loadOnboardingState(false),
         // Read-only boundary: a broken agent settings.json must not hide Pig's other
         // preferences. The error is shown beside the default model; writes still fail strictly.
         readDefaultSettings().then(
@@ -393,6 +395,7 @@ export class SettingsService {
         localeSetting: pig.locale, systemLocale: systemLocale(), defaultModel: defaults.model,
         defaultThinkingLevel: defaults.thinkingLevel, thinkingLevels: defaults.thinkingLevels,
         defaultSettingsError: defaults.error, customThemes: custom.themes, customThemesError: custom.error,
+        onboarding,
         settingsRevision: this.uiRevision
       }
     })
@@ -679,6 +682,14 @@ export class SettingsService {
       const nextTheme = theme(fallback.lightTheme || fallback.darkTheme ? await updatePigSettings(() => fallback) : current)
       const event = this.publish({ customThemes: saved.customThemes, customThemesError: null, lightTheme: nextTheme.lightTheme, darkTheme: nextTheme.darkTheme })
       return { ...saved, lightTheme: nextTheme.lightTheme, darkTheme: nextTheme.darkTheme, settingsRevision: event.revision }
+    })
+  }
+
+  updateOnboarding(patch: OnboardingPatch): Promise<SettingsReply<{ onboarding: OnboardingState }>> {
+    return this.serial(async () => {
+      const onboarding = await updateOnboardingState(patch)
+      const event = this.publish({ onboarding })
+      return { onboarding, settingsRevision: event.revision }
     })
   }
 

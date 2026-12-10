@@ -13,6 +13,7 @@ import { failureMessage } from '../lib/ipc-error'
 interface CatalogStore extends ModelCatalog {
   error: string | null
   loading: boolean
+  loaded: boolean
   /** Concurrent readers share a request; failures are exposed to the app's retryable error UI. */
   load: () => Promise<void>
   apply: (catalog: ModelCatalog) => void
@@ -27,6 +28,7 @@ export const useModelCatalogStore = create<CatalogStore>((set, get) => ({
   refreshing: false,
   error: null,
   loading: false,
+  loaded: false,
 
   load: () => {
     if (reading) return reading
@@ -44,7 +46,7 @@ export const useModelCatalogStore = create<CatalogStore>((set, get) => ({
       }
     ).finally(() => {
       reading = null
-      set({ loading: false })
+      set({ loading: false, loaded: true })
     })
     return reading
   },
@@ -52,6 +54,6 @@ export const useModelCatalogStore = create<CatalogStore>((set, get) => ({
   apply: (catalog) => {
     if (catalog.revision < get().revision) return
     pushes += 1
-    set(catalog)
+    set({ ...catalog, loaded: true })
   }
 }))

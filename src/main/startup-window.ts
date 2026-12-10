@@ -85,7 +85,20 @@ function readInitialSceneConfig(): StartupSceneConfig {
   const rightOpen = blueprint ? blueprint.rightOpen : Boolean(sidebar?.reviewOpen && hasWorkspace)
   const leftOpen = blueprint ? blueprint.leftOpen : true
 
-  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, lightColors, darkColors, blueprint }
+  const onboardingCompleted =
+    (settings?.onboarding as Record<string, unknown> | undefined)?.completed === true
+  const openedProjectsHint = readJsonHint(dir, 'opened-projects.json')
+  const hasOpenedProjects =
+    Array.isArray(openedProjectsHint?.projects) && openedProjectsHint.projects.length > 0
+  const authHint = readJsonHint(join(dir, 'agent'), 'auth.json')
+  const hasStoredAuth = authHint !== null && Object.keys(authHint).length > 0
+  const modelsHint = readJsonHint(join(dir, 'agent'), 'models.json')
+  const customProviders = modelsHint?.providers
+  const hasCustomModels =
+    Boolean(customProviders && typeof customProviders === 'object' && !Array.isArray(customProviders) && Object.keys(customProviders).length > 0)
+  const onboarding = !onboardingCompleted && !hasOpenedProjects && !hasStoredAuth && !hasCustomModels && !blueprint
+
+  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, lightColors, darkColors, blueprint, onboarding }
 }
 
 export function attachStartupScreen(window: BrowserWindow): StartupScreen {

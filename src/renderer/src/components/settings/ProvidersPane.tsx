@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import type { Translate } from '../../../../shared/i18n'
 import { useT } from '../../hooks/useT'
 import { ChevronDown, Plus } from 'lucide-react'
 import type { ProviderAuthType, SettingsProvider } from '../../ipc/api'
@@ -15,35 +14,16 @@ import {
 } from '../ui/dropdown-menu'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 import { AddProviderDialog } from './AddProviderDialog'
-import { AuthDialog } from './AuthDialog'
+import { ProviderAuthDialog } from './AuthDialog'
 import { CustomProvidersSection } from './CustomProvidersSection'
-import { useProviderAuth } from './use-provider-auth'
-
-function sourceLabel(t: Translate, provider: SettingsProvider): string {
-  if (!provider.configured) return t('providers.notConfigured')
-  if (provider.using === 'oauth') return t('providers.signedIn')
-  if (provider.source === 'environment') return t('providers.environment')
-  if (provider.source === 'stored') return t('providers.storedKey')
-  return t('providers.configured')
-}
+import { providerSourceLabel, useProviderAuth } from './use-provider-auth'
 
 export function ProvidersPane() {
   const t = useT()
   const providers = useSettingsStore((s) => s.providers)
   const [adding, setAdding] = useState(false)
-  const {
-    login,
-    lines,
-    prompt,
-    error,
-    busy,
-    removing,
-    actionError,
-    startLogin: loginProvider,
-    cancel,
-    logout,
-    submit
-  } = useProviderAuth()
+  const auth = useProviderAuth()
+  const { busy, removing, actionError, startLogin: loginProvider, logout } = auth
   const openAdd = () => setAdding(true)
   const startLogin = (provider: SettingsProvider, method: ProviderAuthType) => {
     setAdding(false)
@@ -82,7 +62,7 @@ export function ProvidersPane() {
               }
             >
               <div className="flex items-center gap-3">
-                <span className="text-xs text-muted-foreground">{sourceLabel(t, provider)}</span>
+                <span className="text-xs text-muted-foreground">{providerSourceLabel(t, provider)}</span>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" size="sm" disabled={locked}>
@@ -137,22 +117,7 @@ export function ProvidersPane() {
         providers={providers}
         onConnect={startLogin}
       />
-      <AuthDialog
-        open={login != null}
-        title={
-          login
-            ? login.method === 'oauth'
-              ? t('providers.authLogin', { name: login.provider.name })
-              : t('providers.authConfigure', { name: login.provider.name })
-            : t('providers.authFallback')
-        }
-        lines={lines}
-        prompt={prompt}
-        busy={busy}
-        error={error}
-        onSubmit={submit}
-        onCancel={cancel}
-      />
+      <ProviderAuthDialog auth={auth} />
     </div>
   )
 }

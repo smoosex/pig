@@ -44,6 +44,7 @@ async function fixture(): Promise<void> {
     load: async () => {}
   })
   const { SettingsPage } = await import('../src/renderer/src/components/settings/SettingsPage')
+  const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
   const { createRoot } = await import('react-dom/client')
   const host = document.createElement('div')
   document.body.append(host)
@@ -51,7 +52,7 @@ async function fixture(): Promise<void> {
   let closes = 0
   try {
     await act(async () => {
-      root.render(h(SettingsPage, { onClose: () => { closes++ } }))
+      root.render(h(TooltipProvider, null, h(SettingsPage, { onClose: () => { closes++ } })))
     })
     const surface = host.querySelector<HTMLElement>('[data-settings-surface]')!
     assert.ok(surface.hasAttribute('data-app-surface'), 'settings participate in the surface transition handoff')
@@ -136,9 +137,9 @@ async function fixture(): Promise<void> {
     assert.equal(closes, 1)
     const navigationTarget = document.createElement('div')
     host.append(navigationTarget)
-    await act(async () => root.render(h(SettingsPage, {
+    await act(async () => root.render(h(TooltipProvider, null, h(SettingsPage, {
       onClose: () => { closes++ }, navigationTarget, active: false
-    })))
+    }))))
     assert.ok(navigationTarget.querySelector('nav'), 'navigation can share the workspace rail through a portal')
     assert.equal(host.querySelector('[data-settings-surface] nav'), null)
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })

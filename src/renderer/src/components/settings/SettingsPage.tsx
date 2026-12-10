@@ -18,6 +18,7 @@ import { ThemePane } from './ThemePane'
 import { ShortcutsPane, ShortcutsResetAll } from './ShortcutsPane'
 import { ProvidersPane } from './ProvidersPane'
 import { PersonaMemoryPane } from './PersonaMemoryPane'
+import { PersonaMemoryGuideButton } from './PersonaMemoryGuideDialog'
 import { McpPane } from './McpPane'
 import { SkillsPane } from './SkillsPane'
 import { PermissionsPane } from './PermissionsPane'
@@ -42,7 +43,8 @@ const sections = [
     title: 'features.title',
     description: 'features.description',
     icon: Brain,
-    component: PersonaMemoryPane
+    component: PersonaMemoryPane,
+    titleAddon: PersonaMemoryGuideButton
   },
   {
     id: 'shortcuts',
@@ -219,7 +221,10 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
           <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-8">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <h1 className="text-base font-medium">{t(currentSection.title)}</h1>
+                <div className="flex items-center gap-1.5">
+                  <h1 className="text-base font-medium">{t(currentSection.title)}</h1>
+                  {'titleAddon' in currentSection ? <currentSection.titleAddon /> : null}
+                </div>
                 <p className="text-xs text-muted-foreground">{t(currentSection.description)}</p>
               </div>
               {'action' in currentSection ? <currentSection.action /> : null}

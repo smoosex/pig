@@ -6,6 +6,8 @@ import {
   type AppSettings,
   type CustomPaletteId,
   type CustomThemeRecord,
+  type OnboardingPatch,
+  type OnboardingState,
   type SendShortcut,
   type SessionModelInfo,
   type SettingsProvider,
@@ -24,6 +26,7 @@ import { failureMessage } from '../lib/ipc-error'
 interface SettingsStore extends AppSettings {
   /** The setting resolved against the system language: what the UI actually speaks. */
   locale: Locale
+  onboarding: OnboardingState
   loaded: boolean
   supportsGlass: boolean
   error: string | null
@@ -34,6 +37,9 @@ interface SettingsStore extends AppSettings {
   setApprovalNotifications: (enabled: boolean) => Promise<void>
   setLocale: (locale: LocaleSetting) => Promise<void>
   setTheme: (patch: Partial<ThemePrefs>) => Promise<void>
+  setOnboarding: (patch: OnboardingPatch) => Promise<void>
+  onboardingReopenRequest: { token: number; step: number } | null
+  requestOpenOnboarding: (step?: number) => void
   importCustomTheme: (json: string, options?: { replace?: boolean }) => Promise<{ theme: CustomThemeRecord; replaced: boolean }>
   deleteCustomTheme: (id: CustomPaletteId) => Promise<void>
   setDefaultModel: (provider: string, id: string) => Promise<void>
@@ -41,7 +47,9 @@ interface SettingsStore extends AppSettings {
   setProviders: (providers: SettingsProvider[]) => void
 }
 
-const empty: AppSettings = {
+const DEFAULT_ONBOARDING: OnboardingState = { completed: false, checklistDismissed: false }
+
+const empty: AppSettings & { onboarding: OnboardingState } = {
   sendShortcut: 'enter',
   shortcuts: {},
   completionNotifications: true,
@@ -55,7 +63,8 @@ const empty: AppSettings = {
   thinkingLevels: [],
   customThemes: [],
   customThemesError: null,
-  providers: []
+  providers: [],
+  onboarding: DEFAULT_ONBOARDING
 }
 
 function applyDefaults(next: {
@@ -92,6 +101,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
   const pending: Partial<AppSettings>[] = []
   let requestedSurfaceStyle: SurfaceStyle = empty.surfaceStyle
   let surfacePaint = new AbortController()
+  let onboardingReopenSeq = 0
 
   const publish = () => {
     const merged = Object.assign({}, confirmed, ...pending) as AppSettings
@@ -316,6 +326,18 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
       writes = run.catch(() => undefined)
       return run
     },
+
+    setOnboarding: (patch) => {
+      const merged: OnboardingState = { ...get().onboarding, ...patch }
+      return save({ onboarding: merged }, async () => {
+        const next = await api.setOnboarding(patch)
+        return { onboarding: next.onboarding, settingsRevision: next.settingsRevision }
+      })
+    },
+
+    onboardingReopenRequest: null,
+
+    requestOpenOnboarding: (step = 0) => set({ onboardingReopenRequest: { token: ++onboardingReopenSeq, step } }),
 
     setDefaultModel: (provider, id) =>
       save({}, async () => applyDefaults(await api.setDefaultModelSetting(provider, id))),

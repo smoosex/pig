@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
 import type { SettingsAuthPrompt } from '../../ipc/api'
+import type { useProviderAuth } from './use-provider-auth'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import {
@@ -117,5 +118,28 @@ export function AuthDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+export function ProviderAuthDialog({ auth }: { auth: ReturnType<typeof useProviderAuth> }) {
+  const t = useT()
+  const { login, lines, prompt, busy, error, submit, cancel } = auth
+  return (
+    <AuthDialog
+      open={login != null}
+      title={
+        login
+          ? login.method === 'oauth'
+            ? t('providers.authLogin', { name: login.provider.name })
+            : t('providers.authConfigure', { name: login.provider.name })
+          : t('providers.authFallback')
+      }
+      lines={lines}
+      prompt={prompt}
+      busy={busy}
+      error={error}
+      onSubmit={submit}
+      onCancel={cancel}
+    />
   )
 }

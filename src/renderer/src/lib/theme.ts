@@ -1,4 +1,5 @@
 import type { Appearance, BuiltInPaletteId, CustomThemeRecord, PaletteId, PigThemeDocument, ThemePrefs } from '../../../shared/api'
+import type { Locale, MessageKey } from '../../../shared/i18n'
 import { parseSurfaceStyle } from '../../../shared/surface-style'
 import {
   BUILT_IN_THEME_BY_ID,
@@ -12,6 +13,12 @@ import {
 import { applySurfaceStyle } from './surface-transition'
 
 export type { Appearance, PaletteId, ThemePrefs } from '../../../shared/api'
+
+/** Language names are endonyms, so each locale maps to its own key rather than to a translation. */
+export const LANGUAGE_LABELS: Record<Locale, MessageKey> = {
+  'zh-CN': 'settings.languageZh',
+  en: 'settings.languageEn'
+}
 
 const STORAGE_KEY = 'pig.theme'
 const CUSTOM_CSS_KEY = 'pig.customThemesCss'

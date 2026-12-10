@@ -759,6 +759,18 @@ export interface ThemePrefs {
   darkTheme: PaletteId
 }
 
+export interface OnboardingState {
+  /** Whether the first-run full-screen setup wizard was finished or skipped. */
+  completed: boolean
+  /** Whether the in-app quick-start checklist was manually dismissed. */
+  checklistDismissed: boolean
+  triedBot?: boolean
+  triedStarterPrompt?: boolean
+  exploredExtras?: boolean
+}
+
+export type OnboardingPatch = Partial<OnboardingState>
+
 export interface AppSettings extends ThemePrefs {
   sendShortcut: SendShortcut
   /** Only the user's changes; see `resolveShortcuts`. */
@@ -779,6 +791,8 @@ export interface AppSettings extends ThemePrefs {
   /** Set when `$PIG_DIR/themes.json` is malformed or unreadable; cleared on next clean read or save. */
   customThemesError?: string | null
   providers: SettingsProvider[]
+  /** First-run wizard and progressive quick-start checklist state. */
+  onboarding?: OnboardingState
 }
 
 export type ReviewStep = 'preset' | 'branch' | 'commit' | 'instructions' | 'folders' | 'pr' | 'start' | 'finish'
@@ -1194,6 +1208,7 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
     locale: LocaleSetting
   ) => Promise<SettingsReply<{ localeSetting: LocaleSetting; systemLocale: Locale }>>
   setTheme: (patch: Partial<ThemePrefs>) => Promise<SettingsReply<ThemePrefs>>
+  setOnboarding: (patch: OnboardingPatch) => Promise<SettingsReply<{ onboarding: OnboardingState }>>
   importCustomTheme: (
     json: string,
     options?: { replace?: boolean }

@@ -108,6 +108,7 @@ export function MemorySettings({
         : actionsContainer && createPortal(projectAction, actionsContainer)}
       {error ? <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{error}</p> : null}
       {!config && error ? <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => setReloadKey(key => key + 1)}>{t('longTerm.reload')}</Button> : null}
+      <p className="text-xs text-muted-foreground">{t('onboarding.sessionMemoryDefaultsHint')}</p>
       <SettingsCard>
         {modelKeys.map(key => {
           const selected = config?.[key]

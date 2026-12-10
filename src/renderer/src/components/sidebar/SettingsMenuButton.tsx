@@ -2,13 +2,15 @@
  * Sidebar settings quick-action menu: direct System/Light/Dark appearance items, Theme and
  * Language submenus, and the full Settings page entry at the bottom.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Globe, Languages, Monitor, Moon, Palette, Settings, Sun } from 'lucide-react'
-import { LOCALES, type Locale, type MessageKey } from '../../../../shared/i18n'
+import { LOCALES, type MessageKey } from '../../../../shared/i18n'
 import { BUILT_IN_THEMES, type PaletteId, type ThemePreviewColors } from '../../../../shared/themes'
 import type { Appearance, LocaleSetting } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { shortcutText, useShortcut } from '../../lib/shortcuts'
+import { LANGUAGE_LABELS } from '../../lib/theme'
+import { useEffectiveScheme } from '../../lib/useDarkMode'
 import { cn } from '../../lib/utils'
 import { useSettingsStore } from '../../stores/settings'
 import { ShortcutKbd } from '../ShortcutKbd'
@@ -31,38 +33,11 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { glassOrbIconButton } from './sidebar-surface'
 
-const APPEARANCE_ITEMS = [
+export const APPEARANCE_ITEMS = [
   { value: 'system', labelKey: 'settings.appearanceSystem', Icon: Monitor },
   { value: 'light', labelKey: 'settings.appearanceLight', Icon: Sun },
   { value: 'dark', labelKey: 'settings.appearanceDark', Icon: Moon }
 ] as const satisfies ReadonlyArray<{ value: Appearance; labelKey: MessageKey; Icon: typeof Sun }>
-
-const LANGUAGE_LABELS: Record<Locale, MessageKey> = {
-  'zh-CN': 'settings.languageZh',
-  en: 'settings.languageEn'
-}
-
-function readSystemDark(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-color-scheme: dark)').matches
-    : false
-}
-
-function useEffectiveScheme(appearance: Appearance): 'light' | 'dark' {
-  const [systemDark, setSystemDark] = useState(readSystemDark)
-
-  useEffect(() => {
-    if (appearance !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    setSystemDark(media.matches)
-    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [appearance])
-
-  if (appearance === 'light' || appearance === 'dark') return appearance
-  return systemDark ? 'dark' : 'light'
-}
 
 function ThemeSwatchIcon({ preview }: { preview: ThemePreviewColors }) {
   return (

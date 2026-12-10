@@ -12,8 +12,9 @@ import { Separator } from './ui/separator'
 import { SmoothHoverHighlight } from './ui/smooth-hover-highlight'
 import { SessionSizeDots } from './SessionSizeDots'
 import { SessionForkIcon } from './SessionForkIcon'
+import { StarterPrompts } from './onboarding/StarterPrompts'
 
-export function ProjectSessionHome({ cwd }: { cwd: string }) {
+export function ProjectSessionHome({ cwd, draftSessionId }: { cwd: string; draftSessionId?: string | null }) {
   const t = useT()
   const projects = useSessionsStore((state) => state.projects)
   const openExisting = useSessionsStore((state) => state.openExisting)
@@ -45,7 +46,15 @@ export function ProjectSessionHome({ cwd }: { cwd: string }) {
     }
   }
 
-  if (sessions.length === 0 && !draftError) return <div className="min-h-0 flex-1" />
+  if (sessions.length === 0 && !draftError) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`${chatColumn} pb-8`}>
+          <StarterPrompts sessionId={draftSessionId} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">

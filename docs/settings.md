@@ -18,7 +18,7 @@
   - `bot`（Bot 头像、委派执行默认模型与思考强度，不含会话/任务正文或凭据，即时生效并广播）
   - `skills`（已安装技能的全局启停，不含安装/更新/删除与本地路径/远程 URL，重载逻辑同 `mcp`）
   - `memory`（文件记忆开关 `fileMemoryEnabled`，不含记忆正文、Dream 运行与观察员模型；关闭时停止运行中 Dream）
-- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单）、观察员模型、会话级工具开关、Web 搜索引擎凭据、权限模式/白名单、凭据、provider 与任意路径/JSON。
+- `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单）、引导与快速上手状态（`onboarding` 命名空间，仅由 UI 读写）、观察员模型、会话级工具开关、Web 搜索引擎凭据、权限模式/白名单、凭据、provider 与任意路径/JSON。
 - `review`、`subagents`、`memory` 与应用基础偏好（`theme`/`general`/`notifications`/`shortcuts`）及 OM 会话记忆配置共享 `$PIG_DIR/settings.json` 与 `src/main/settings/json-file.ts` 的唯一原子串行队列（各改自己的命名空间字段、互不覆盖）；其余外部存储分组（`mcp`/`persona`/`bot`/`skills`）各有自己的存储与队列，revision 在对应写入锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
 - 人格的任何写入（含 Agent）经 `onPersonaControlsChanged` 由 main 广播 `persona:changed`，打开的人格设置页重读状态，保留未保存的文件草稿。
 - `mcp` 与 `skills` 写入后与设置页走同样的广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。

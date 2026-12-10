@@ -136,14 +136,23 @@ export function PersonaSettings({ actionsContainer, onDirtyChange, onBusyChange 
   }
   // Keep editor state here while placing its triggers beside the parent tabs.
   const actions = <div className="flex items-center gap-2">
-    {PERSONA_FILES.map(name => <Button key={name} size="sm" variant="outline" disabled={busy}
-      aria-label={t('persona.configureFile', { file: t(FILE_TITLES[name]) })}
-      onClick={event => {
-        configureButton.current = event.currentTarget
-        setFile(name)
-        setError(null)
-        setEditing(true)
-      }}>{t(FILE_TITLES[name])}</Button>)}
+    {PERSONA_FILES.map(name => (
+      <Tooltip key={name}>
+        <TooltipTrigger asChild>
+          <Button size="sm" variant="outline" disabled={busy}
+            aria-label={t('persona.configureFile', { file: t(FILE_TITLES[name]) })}
+            onClick={event => {
+              configureButton.current = event.currentTarget
+              setFile(name)
+              setError(null)
+              setEditing(true)
+            }}>{t(FILE_TITLES[name])}</Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="end" className="max-w-xs">
+          {t(FILE_HINTS[name])}
+        </TooltipContent>
+      </Tooltip>
+    ))}
   </div>
   const failure = error && <Alert variant="destructive"><AlertTitle>{t('persona.error')}</AlertTitle><AlertDescription><p>{error}</p><p>{t('persona.errorHint')}</p></AlertDescription></Alert>
 
