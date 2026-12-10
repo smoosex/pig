@@ -22,7 +22,9 @@ async function fixture(scenario: string): Promise<void> {
   const aborting = deferred()
   const aborted = deferred()
   const sessionId = 'draft-session'
-  const sessionFile = join(cwd, 'session.jsonl')
+  const sessionFile = scenario === 'missing-session-dir'
+    ? join(cwd, 'agent', 'sessions', '--new-project--', 'session.jsonl')
+    : join(cwd, 'session.jsonl')
   const header = { type: 'session', version: 3, id: sessionId, cwd }
   const stamp = '2026-01-01T00:00:00.000Z'
   const entries: unknown[] = []
@@ -106,6 +108,15 @@ async function fixture(scenario: string): Promise<void> {
       draft: scenario !== 'persistent'
     })
     assert.equal(await stat(sessionFile).catch(() => null), null)
+
+    if (scenario === 'missing-session-dir') {
+      configured.resolve()
+      const activated = await sessions.activateSession(sessionId)
+      assert.equal(activated.created, true)
+      assert.equal(setSessionFileCalls, 1)
+      assert.equal(await readFile(sessionFile, 'utf8'), `${JSON.stringify(header)}\n`)
+      return
+    }
 
     if (scenario === 'rename-live' || scenario === 'rename-pending') {
       configured.resolve()
@@ -286,6 +297,7 @@ if (process.argv[2] === '--lifecycle-fixture') {
     delete: 'directory deletion waits for pending controls and prevents publication',
     'existing-file': 'a session file this session does not own stops the send',
     'read-then-send': 'reading a draft through the slash-command path leaves no file until the send',
+    'missing-session-dir': 'publishing the first session creates a missing project session directory',
     'discard-pending': 'discarding an unused draft creates no session file',
     'discard-foreign': 'discarding a draft leaves a session file it does not own alone',
     'discard-materialized': 'discarding a draft that was sent removes its empty session file',

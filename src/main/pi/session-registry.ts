@@ -6,7 +6,8 @@
  */
 import { assertSessionControlAvailable, withSessionControl } from './session-control-lock'
 import { existsSync, statSync } from 'node:fs'
-import { writeFile, rm } from 'node:fs/promises'
+import { mkdir, writeFile, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { SessionManager, type AgentSession, type SessionEntry } from '@earendil-works/pi-coding-agent'
 import { t } from '../i18n'
@@ -475,6 +476,8 @@ async function publishSessionFile(sessionId: string): Promise<{ created: boolean
   }
 
   const rows = [header, ...manager.getEntries()]
+  // Pi's SessionManager creates the session directory lazily on its first write; publish creates it first.
+  await mkdir(dirname(path), { recursive: true })
   await writeFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''), { flag: 'wx' })
   try {
     manager.setSessionFile(path)
