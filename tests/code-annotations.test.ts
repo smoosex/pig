@@ -52,7 +52,6 @@ async function runUiFixture(): Promise<void> {
       sessionState.activeTabId = id
       return id
     },
-    newChat: async () => 'new-chat-1',
     openFileTab: async (cwd: string, path: string, options?: { preview?: boolean }) => {
       openedFiles.push({ cwd, path, preview: options?.preview })
     },

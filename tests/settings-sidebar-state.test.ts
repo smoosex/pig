@@ -404,27 +404,24 @@ async function runFixture(name: string): Promise<void> {
     const { openNotifiedSession } = await import('../src/renderer/src/chat/notification-navigation')
     const selected: string[] = []
     const switched: string[] = []
-    const restoreModes: boolean[] = []
     let closes = 0
     const setTab = (tab: import('../src/shared/api').SidebarTab) => { switched.push(tab) }
-    const setRestoreMode = (chat: boolean) => restoreModes.push(chat)
     const closeSettings = () => { closes++ }
     useSessionsStore.setState({
       openTabs: [
         { id: 'project', kind: 'project', cwd: '/project', title: 'Project', loadState: 'ready' },
-        { id: 'chat', kind: 'chat', cwd: '/chat', title: 'Chat', loadState: 'ready' },
+        { id: 'other', kind: 'project', cwd: '/other', title: 'Other', loadState: 'ready' },
         { id: 'diff', kind: 'diff', cwd: '/project', title: 'Diff', loadState: 'ready' }
       ],
       setActive: (id) => { selected.push(id) }
     })
-    openNotifiedSession('project', 'kanban', setTab, setRestoreMode, closeSettings)
-    openNotifiedSession('chat', 'projects', setTab, setRestoreMode, closeSettings)
-    openNotifiedSession('project', 'projects', setTab, setRestoreMode, closeSettings)
-    openNotifiedSession('diff', 'projects', setTab, setRestoreMode, closeSettings)
-    openNotifiedSession('closed', 'projects', setTab, setRestoreMode, closeSettings)
-    assert.deepEqual(selected, ['project', 'chat', 'project'])
+    openNotifiedSession('project', 'kanban', setTab, closeSettings)
+    openNotifiedSession('other', 'projects', setTab, closeSettings)
+    openNotifiedSession('project', 'projects', setTab, closeSettings)
+    openNotifiedSession('diff', 'projects', setTab, closeSettings)
+    openNotifiedSession('closed', 'projects', setTab, closeSettings)
+    assert.deepEqual(selected, ['project', 'other', 'project'])
     assert.deepEqual(switched, ['projects'])
-    assert.deepEqual(restoreModes, [false])
     assert.equal(closes, 3)
 
     let botOpens = 0
@@ -434,16 +431,16 @@ async function runFixture(name: string): Promise<void> {
       openBot: () => { botOpens++ },
       closeBot: () => { botCloses++ }
     }
-    assert.equal(openNotifiedSession('bot-main', 'projects', setTab, setRestoreMode, closeSettings, botNav), true)
+    assert.equal(openNotifiedSession('bot-main', 'projects', setTab, closeSettings, botNav), true)
     assert.equal(botOpens, 1)
     assert.equal(botCloses, 0)
     assert.equal(closes, 4)
     assert.equal(selected.length, 3)
 
-    assert.equal(openNotifiedSession('closed', 'projects', setTab, setRestoreMode, closeSettings, botNav), false)
+    assert.equal(openNotifiedSession('closed', 'projects', setTab, closeSettings, botNav), false)
     assert.equal(botCloses, 0)
 
-    assert.equal(openNotifiedSession('project', 'kanban', setTab, setRestoreMode, closeSettings, botNav), true)
+    assert.equal(openNotifiedSession('project', 'kanban', setTab, closeSettings, botNav), true)
     assert.equal(botCloses, 1)
     assert.equal(closes, 5)
     assert.equal(selected.at(-1), 'project')
@@ -1033,7 +1030,6 @@ async function runFixture(name: string): Promise<void> {
       const selectedWorktrees: string[] = []
       useSessionsStore.setState({
         projects: [project],
-        chats: [],
         openTabs: name === 'reveal-active-session' ? [] : tabs,
         activeTabId: null,
         currentProjectCwd: null,

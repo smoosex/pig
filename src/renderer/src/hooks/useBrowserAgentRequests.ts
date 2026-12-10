@@ -8,7 +8,7 @@ import { useSessionsStore } from '../stores/sessions'
 export async function answerBrowserAgentOpen(request: BrowserAgentOpenRequest): Promise<void> {
   const { requestId, sessionId } = request
   const store = useSessionsStore.getState()
-  const session = store.openTabs.find((tab) => tab.id === sessionId && (tab.kind === 'project' || tab.kind === 'chat'))
+  const session = store.openTabs.find((tab) => tab.id === sessionId && tab.kind === 'project')
   let result: { browserId: string } | { error: string }
   try {
     if (!session && request.action !== 'close') throw new Error('The session is not open in this window')
@@ -22,7 +22,7 @@ export async function answerBrowserAgentOpen(request: BrowserAgentOpenRequest): 
       }
       result = { browserId: request.browserId }
     } else {
-      result = { browserId: await store.openBrowserTab(session!.kind === 'chat' ? null : session!.cwd, { background: true, targetSessionId: sessionId }) }
+      result = { browserId: await store.openBrowserTab(session!.cwd, { background: true, targetSessionId: sessionId }) }
     }
   } catch (error) {
     // The agent's tool call is the one waiting: the failure goes back to it as the answer.

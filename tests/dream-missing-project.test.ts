@@ -14,16 +14,16 @@ if (process.argv.includes('--dream-missing-project-fixture')) {
   process.env.PIG_DIR = root
   try {
     const source = { id: 's', title: 'Old project', path: '/unused', cwd: join(root, 'removed-project') }
-    const chat = { ...source, id: 'chat', cwd: join(root, 'chats', 'removed-chat') }
+    const bot = { ...source, id: 'bot', cwd: join(root, 'bot', 'workspace') }
     const active = { ...source, id: 'active', cwd: join(root, 'active-project') }
     fs.mkdirSync(active.cwd)
-    const history = new DreamHistory([source, chat, active])
+    const history = new DreamHistory([source, bot, active])
     const context = await history.context(source)
     assert.equal(context.project, 'removed-project')
     assert.equal(context.originalCwd, source.cwd)
     assert.equal(context.projectIdentity, 'unresolved')
     assert.equal(context.projectId, undefined)
-    assert.equal((await history.context(chat)).projectIdentity, 'chat')
+    assert.equal((await history.context(bot)).projectIdentity, 'bot')
     assert.deepEqual([...history.writableScopes()], ['global'])
     assert.throws(() => history.projectKey('a'.repeat(64)), /DREAM_SCOPE/)
     const resolved = await history.context(active)

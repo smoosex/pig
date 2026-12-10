@@ -31,7 +31,7 @@ async function runPackagedPluginFixture(): Promise<void> {
   try {
     const { registerWidgetAgentHost } = await import('../src/main/features/widgets/service')
     const { buildFeatureExtensions } = await import('../src/main/features/registry')
-    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
     const sdk = await import('@earendil-works/pi-coding-agent')
     const { win } = mockWindow()
     let activeSessionId = '', activeManager: object | undefined

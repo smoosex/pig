@@ -193,7 +193,7 @@ export interface OpenProjectWorkspace {
 export interface OpenToolTab {
   id: string
   kind: 'browser' | 'terminal'
-  /** The worktree whose strip it sits in, or '' for the chats half. */
+  /** The worktree whose strip it sits in, or '' for standalone (no-project) tool tabs. */
   cwd: string
   /** Browser only, written by main as pages commit; absent until the first navigation. */
   url?: string
@@ -207,15 +207,11 @@ export type OpenToolTabMembership = Omit<OpenToolTab, 'url'>
 export interface OpenProjectSessionsState {
   currentCwd: string | null
   workspaces: OpenProjectWorkspace[]
-  /**
-   * The chats half's open tabs, in strip order: its chats and its browser and terminal tabs. For chats
-   * this list is also membership: nothing else persists which chats were open, and an id whose
-   * directory is gone is dropped at restore rather than reported.
-   */
-  chatOrder: string[]
-  /** The tab the chats half was left on, or null when it was showing its home. */
-  activeChatTabId: string | null
-  /** Every open browser and terminal tab, in both halves. */
+  /** Open standalone (no-project) browser and terminal tab IDs, in strip order. */
+  standaloneOrder: string[]
+  /** Active standalone tool tab ID, or null when showing empty home. */
+  activeStandaloneTabId: string | null
+  /** Every open browser and terminal tab, across worktrees and standalone tabs. */
   tools: OpenToolTab[]
   /** Every split group at the last write, each a merged tab; absent when there were none. */
   splits?: SavedSplitLayout[]
@@ -1025,8 +1021,6 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   discoverOpenedWorktrees: () => Promise<ProjectWorktreeDiscovery[]>
   listWorktreeSessions: (projectCwd: string, cwd: string) => Promise<SessionMeta[]>
   listProject: (cwd: string) => Promise<ProjectGroup | null>
-  listChats: () => Promise<ProjectGroup[]>
-  isChatCwd: (cwd: string) => Promise<boolean>
   browseProjectDirectories: (path?: string, showHidden?: boolean, includeFiles?: boolean) => Promise<ProjectDirectoryListing>
   searchProjectDirectories: (path: string, query: string, showHidden: boolean) => Promise<ProjectDirectorySearch>
   /** Stops this window's in-flight folder search; a new search also supersedes the previous one. */
@@ -1042,8 +1036,6 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   createSession: (cwd: string, sessionId?: string) => Promise<SessionRef>
   promoteSession: (sessionId: string) => Promise<void>
   discardDraftSession: (sessionId: string) => Promise<void>
-  createChat: () => Promise<SessionRef>
-  deleteChat: (cwd: string) => Promise<void>
   getDefaultProjectsLocation: () => Promise<DefaultProjectsLocation>
   openSession: (path: string) => Promise<OpenSessionRef>
   closeSession: (sessionId: string) => Promise<void>
@@ -1164,8 +1156,8 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   saveOpenProjectChangesTab: (cwd: string, open: boolean, activeTabId: string | null) => Promise<void>
   /** Records a worktree's strip order: its sessions and changes tab, never its file tabs. */
   saveOpenProjectTabOrder: (cwd: string, tabIds: string[]) => Promise<void>
-  /** Records the chats half's open tabs and which of them was showing. */
-  saveOpenChatTabs: (tabIds: string[], activeTabId: string | null) => Promise<void>
+  /** Records standalone (no-project) tool tabs and which one was active. */
+  saveOpenStandaloneTabs: (tabIds: string[], activeTabId: string | null) => Promise<void>
   /** Records which browser and terminal tabs are open; a new one joins the end of its strip. */
   saveOpenToolTabs: (tabs: OpenToolTabMembership[]) => Promise<void>
   /** Every split group; an empty list once nothing is split. */

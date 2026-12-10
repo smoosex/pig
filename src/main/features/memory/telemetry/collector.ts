@@ -233,7 +233,7 @@ export function createMemoryTelemetryCollector(pi: ExtensionAPI, options: Teleme
     const capturedEpoch = turn.epoch
     turn.projectPromise = memoryAccess(ctx).then(access => {
       if (disposed || turn.settled || turn.epoch !== capturedEpoch) return
-      turn.projectId = access.project.startsWith('chat:') ? undefined : projectMemoryKey(access.project)
+      turn.projectId = access.project.startsWith('bot:') ? undefined : projectMemoryKey(access.project)
       turn.projectResolved = true
     }).catch(() => {
       if (disposed || turn.settled || turn.epoch !== capturedEpoch) return

@@ -1,14 +1,13 @@
 /**
  * Main-process authorization and project-scope enforcement for Kanban agent tools.
  * - Project sessions (including Git worktrees and Bot-managed project runs) are strictly confined to their root project.
- * - Standalone Chats and the Bot main session have global scope across opened projects and unassigned issues.
+ * - The Bot main session has global scope across opened projects and unassigned issues.
  * - `read-only` permission mode blocks all mutations.
  */
 import { resolve } from 'node:path'
 import type { KanbanAgentCaller, KanbanAgentHost } from '../../../shared/kanban'
 import type { PermissionMode } from '../../../shared/permissions'
 import { currentBotSessionId } from '../../bot/lifecycle'
-import { isChatCwd } from '../../chats'
 import { listOpenedCwds } from '../../opened-projects'
 import { approvalDelegation } from '../../permissions/delegation'
 import { restrictPermissionMode } from '../../permissions/mode'
@@ -29,7 +28,7 @@ export function kanbanAgentHost(): KanbanAgentHost | undefined {
 interface ResolvedCallerScope {
   sessionId: string
   mode: PermissionMode
-  /** Non-null when caller is confined to a single project; null when caller has global scope (Bot main or standalone Chat). */
+  /** Non-null when caller is confined to a single project; null when caller has global scope (Bot main). */
   lockedProjectCwd: string | null
   sessionLink: { sessionId: string; cwd: string } | null
 }
@@ -55,15 +54,6 @@ async function resolveCallerScope(caller: KanbanAgentCaller): Promise<ResolvedCa
   const delegated = approvalDelegation(caller.sessionId)
   if (delegated) {
     mode = restrictPermissionMode(mode, sessionPermission(delegated.controllerId).mode)
-  }
-
-  if (isChatCwd(live.cwd)) {
-    return {
-      sessionId: caller.sessionId,
-      mode,
-      lockedProjectCwd: null,
-      sessionLink: { sessionId: caller.sessionId, cwd: live.cwd }
-    }
   }
 
   const projectRoot = await resolveSessionProjectRoot(live.cwd)

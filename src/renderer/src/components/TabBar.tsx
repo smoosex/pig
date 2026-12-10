@@ -19,14 +19,13 @@ import { useT } from '../hooks/useT'
 import { CloseButton } from './CloseButton'
 import { TabKindIcon } from './TabKindIcon'
 import type { SidebarTab } from '../../../shared/api'
-import { stripShowsChats, stripSlots, visibleTabsFor } from './tab-strip'
+import { stripShowsStandalone, stripSlots, visibleTabsFor } from './tab-strip'
 import { useTabStripDnd } from './use-tab-strip-dnd'
 import { collapseLeavingTab, interleave, useTabStripMotion, type LeavingTab } from './use-tab-strip-motion'
 import { useSplitLayoutStore, allPanes, paneOfTab } from '../stores/split-layout'
 import { failureMessage } from '../lib/ipc-error'
 
-/** The strip follows the sidebar switcher, not the workspace: the projects half lists the open
- * worktree's tabs, the chats half the chats, and outside a project it falls back to chats. */
+/** The strip lists the active worktree's tabs, or standalone tool tabs when outside a project. */
 export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
   const t = useT()
   const openTabs = useSessionsStore((state) => state.openTabs)
@@ -268,8 +267,8 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
     try {
       // The button makes whatever the strip is listing, so the projects half only creates a session
       // once there is a worktree for it to belong to.
-      if (kind === 'browser') await openBrowserTab(stripShowsChats(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
-      else if (kind === 'terminal') openTerminalTab(stripShowsChats(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
+      if (kind === 'browser') await openBrowserTab(stripShowsStandalone(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
+      else if (kind === 'terminal') openTerminalTab(stripShowsStandalone(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
       else await newStripSession(sidebarTab)
     } catch (error) {
       setCreateError(failureMessage(error))

@@ -1,7 +1,6 @@
-/** Builds the SDK runtime of a Pig session: inline built-in features, Pig tools, and Chat's restricted resources. */
+/** Builds the SDK runtime of a Pig session: inline built-in features, Pig tools, and optional isolated resources (e.g. Bot). */
 import { createAgentSession, getAgentDir, type AgentSession, type ExtensionFactory, type ExtensionUIContext, type InlineExtension, type ResourceLoader, type SessionManager } from '@earendil-works/pi-coding-agent'
-import { isChatCwd } from '../chats'
-import { createChatResourceLoader, createNoExtensionsResourceLoader, sessionResourceSettings } from './chat-resources'
+import { createIsolatedResourceLoader, createNoExtensionsResourceLoader, sessionResourceSettings } from './session-resources'
 import { startModelRuntime } from './model-settings'
 import { createPigDocsExtension, type PigDocsSurface } from './pig-docs'
 import { pigIdentityExtension } from './pig-identity'
@@ -26,7 +25,7 @@ export async function createSessionRuntime(
   sessionManager: SessionManager,
   featureIds: readonly FeatureId[],
   appendSystemPrompt?: string[],
-  options: Pick<NonNullable<Parameters<typeof createChatResourceLoader>[1]>, 'onSkillBase'> & {
+  options: Pick<NonNullable<Parameters<typeof createIsolatedResourceLoader>[1]>, 'onSkillBase'> & {
     /** Superset of built-in features that may become active on reload (e.g. after Bot takeover). */
     candidateFeatures?: readonly FeatureId[]
     toolPreferences?: Parameters<typeof sessionToolFactory>[2]
@@ -91,11 +90,9 @@ export async function createSessionRuntime(
     ],
     appendSystemPrompt
   }
-  const resourceLoader = isChatCwd(cwd)
-    ? await createChatResourceLoader(cwd, resources)
-    : options.isolatedWorkspace
-      ? await createChatResourceLoader(cwd, { ...resources, includeChatPrompt: false })
-      : await createNoExtensionsResourceLoader(cwd, resources)
+  const resourceLoader = options.isolatedWorkspace
+    ? await createIsolatedResourceLoader(cwd, resources)
+    : await createNoExtensionsResourceLoader(cwd, resources)
   assertExtensionResources(resourceLoader)
   const result = await createAgentSession({
     cwd,

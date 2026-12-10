@@ -51,10 +51,6 @@ async function runFixture(): Promise<void> {
     isGitProject: async () => true,
     resolveGitHead: async () => undefined
   }))
-  mock.module(modulePath('../src/main/chats.ts'), () => ({
-    isChatCwd: () => false,
-    isChatsRoot: () => false
-  }))
   mock.module(modulePath('../src/main/open-project-sessions.ts'), () => ({
     removeOpenProjectWorkspaces: async () => {}
   }))

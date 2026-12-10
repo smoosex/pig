@@ -33,7 +33,7 @@ async function fixture(scenario: string): Promise<void> {
       selectOpenProjectWorkspace: async () => {},
       getSessionFileChanges: async () => ({ leafId: null, files: [], turns: {} }),
       saveOpenProjectChangesTab: async () => {},
-      saveOpenChatTabs: async () => {},
+      saveOpenStandaloneTabs: async () => {},
       saveOpenToolTabs: async () => {},
       saveOpenSplitLayouts: async () => {},
       suggestFiles: async (cwd: string) => {
@@ -728,7 +728,7 @@ async function fixture(scenario: string): Promise<void> {
       } else if (scenario === 'close-cross-scope') {
         sessions.setState({
           openTabs: tabs.map((tab) =>
-            tab.id === 'B' ? { ...tab, kind: 'chat', cwd: '/chats/B' } : tab
+            tab.id === 'B' ? { ...tab, kind: 'browser', cwd: '' } : tab
           ),
           activeTabId: 'A',
           activeSessionByCwd: { '/p': 'A' }
@@ -1068,7 +1068,7 @@ async function fixture(scenario: string): Promise<void> {
 
       const mixedTabs: OpenTab[] = [
         { id: 'proj-1', cwd: '/p', kind: 'project', title: 'P1', loadState: 'ready' },
-        { id: 'chat-1', cwd: '/c', kind: 'chat', title: 'C1', loadState: 'ready' },
+        { id: 'chat-1', cwd: '/c', kind: 'project', title: 'C1', loadState: 'ready' },
         { id: 'file-1', cwd: '/p', kind: 'file', path: 'a.ts', title: 'a.ts', loadState: 'ready' }
       ]
       sessions.setState({ openTabs: mixedTabs, activeTabId: 'proj-1', currentProjectCwd: '/p' })

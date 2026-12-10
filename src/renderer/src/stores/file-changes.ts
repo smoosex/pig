@@ -75,7 +75,7 @@ useSessionsStore.subscribe?.((state, previous) => {
   if (state.openTabs === previous.openTabs) return
   const remaining = new Set(state.openTabs.map((tab) => tab.id))
   for (const tab of previous.openTabs) {
-    if ((tab.kind === 'project' || tab.kind === 'chat') && !remaining.has(tab.id)) {
+    if (tab.kind === 'project' && !remaining.has(tab.id)) {
       useFileChangesStore.getState().clearSession(tab.id)
     }
   }

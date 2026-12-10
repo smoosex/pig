@@ -48,8 +48,8 @@ describe('open project sessions', () => {
         activeTabId: 'two',
         tabOrder: ['one', 'two']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -70,8 +70,8 @@ describe('open project sessions', () => {
         activeTabId: 'one',
         tabOrder: ['one']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -93,8 +93,8 @@ describe('open project sessions', () => {
         activeTabId: 'two',
         tabOrder: ['two']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -115,8 +115,8 @@ describe('open project sessions', () => {
         activeTabId: `diff:${resolve(cwd)}`,
         tabOrder: ['one']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -140,8 +140,8 @@ describe('open project sessions', () => {
         activeTabId: 'one',
         tabOrder: ['one']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -163,8 +163,8 @@ describe('open project sessions', () => {
         activeTabId: 'one',
         tabOrder: ['one']
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -203,8 +203,8 @@ describe('open project sessions', () => {
         diffTabs: [{ path: 'src/a.ts', scope: 'unstaged' }],
         activeTabId: 'diff:unstaged:src/a.ts'
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     }))
 
     expect(await state.loadOpenProjectSessions()).toEqual({
@@ -217,8 +217,8 @@ describe('open project sessions', () => {
         activeTabId: 'diff:unstaged:src/a.ts',
         tabOrder: [`diff:${resolve(cwd)}`]
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -279,8 +279,8 @@ describe('open project sessions', () => {
         // sessions in arrival order, then the changes tab: exactly what the restore built before dragging.
         tabOrder: ['one', 'two', `diff:${resolve(cwd)}`]
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
   })
 
@@ -294,24 +294,28 @@ describe('open project sessions', () => {
     expect((await state.loadOpenProjectSessions()).workspaces[0].tabOrder).toEqual(['one'])
   })
 
-  test('the chats half keeps its order, its membership and the chat it was showing', async () => {
-    await state.saveOpenChatTabs(['b', 'a', 'b'], 'a')
+  test('standalone tool tabs keep their order, membership and active selection', async () => {
+    await state.saveOpenToolTabs([
+      { id: 'browser:a', kind: 'browser', cwd: '' },
+      { id: 'terminal:b', kind: 'terminal', cwd: '' }
+    ])
+    await state.saveOpenStandaloneTabs(['terminal:b', 'browser:a', 'terminal:b'], 'browser:a')
     expect(await state.loadOpenProjectSessions()).toMatchObject({
-      chatOrder: ['b', 'a'],
-      activeChatTabId: 'a', tools: []
+      standaloneOrder: ['terminal:b', 'browser:a'],
+      activeStandaloneTabId: 'browser:a'
     })
 
-    // An active tab that is not among the open ones is no active tab: the half falls to its home instead
-    // of restoring a pane for a chat that has no place on the strip.
-    await state.saveOpenChatTabs(['b'], 'gone')
+    // An active tab that is not among the open ones is cleared; unknown IDs are ignored.
+    await state.saveOpenStandaloneTabs(['terminal:b', 'non-tool'], 'gone')
     expect(await state.loadOpenProjectSessions()).toMatchObject({
-      chatOrder: ['b'],
-      activeChatTabId: null, tools: []
+      standaloneOrder: ['terminal:b'],
+      activeStandaloneTabId: null
     })
 
-    // An empty list is a strip with nothing open, which is what lets the last chat be closed for good.
-    await state.saveOpenChatTabs([], null)
-    expect(await state.loadOpenProjectSessions()).toMatchObject({ chatOrder: [], activeChatTabId: null })
+    // Clearing the tool tabs clears standalone order and active selection.
+    await state.saveOpenToolTabs([])
+    await state.saveOpenStandaloneTabs([], null)
+    expect(await state.loadOpenProjectSessions()).toMatchObject({ standaloneOrder: [], activeStandaloneTabId: null })
   })
 
   test('a corrupt file is reported and set aside rather than silently overwritten', async () => {
@@ -335,7 +339,6 @@ describe('open project sessions', () => {
   test('browser and terminal tabs join the end of their strip and keep the page main last saw', async () => {
     const cwd = resolve(join(root, 'project'))
     await state.rememberOpenProjectSession(cwd, 'one')
-    await state.saveOpenChatTabs(['chat'], 'chat')
     await state.saveOpenToolTabs([
       { id: 'browser:b', kind: 'browser', cwd, targetSessionId: 'one' },
       { id: 'terminal:t', kind: 'terminal', cwd: '' }
@@ -355,13 +358,13 @@ describe('open project sessions', () => {
       { id: 'terminal:t', kind: 'terminal', cwd: '' }
     ])
     expect(loaded.workspaces[0]).toMatchObject({ tabOrder: ['one', 'browser:b', 'two'], activeTabId: 'browser:b' })
-    expect(loaded.chatOrder).toEqual(['chat', 'terminal:t'])
+    expect(loaded.standaloneOrder).toEqual(['terminal:t'])
 
     // The renderer never states a URL, so restating membership keeps it; closing drops the tab everywhere.
     await state.saveOpenToolTabs([{ id: 'browser:b', kind: 'browser', cwd, targetSessionId: null }])
     loaded = await state.loadOpenProjectSessions()
     expect(loaded.tools).toEqual([{ id: 'browser:b', kind: 'browser', cwd, url: 'https://a.test/2', targetSessionId: null }])
-    expect(loaded.chatOrder).toEqual(['chat'])
+    expect(loaded.standaloneOrder).toEqual([])
 
     await state.forgetOpenProjectSession('one')
     await state.forgetOpenProjectSession('two')
@@ -528,8 +531,8 @@ describe('open project sessions', () => {
 
   test('a saved tool tab that navigation would refuse does not come back as one', async () => {
     await writeFile(join(root, 'open-project-sessions.json'), JSON.stringify({
-      version: 5, currentCwd: null, workspaces: [], activeChatTabId: null,
-      chatOrder: ['browser:gone', 'browser:ok'],
+      version: 5, currentCwd: null, workspaces: [], activeStandaloneTabId: null,
+      standaloneOrder: ['browser:gone', 'browser:ok'],
       tools: [
         { id: 'browser:ok', kind: 'browser', cwd: '', url: 'file:///etc/passwd' },
         { id: 'browser:gone', kind: 'terminal', cwd: '' },
@@ -537,7 +540,7 @@ describe('open project sessions', () => {
       ]
     }))
     expect(await state.loadOpenProjectSessions()).toMatchObject({
-      chatOrder: ['browser:ok'],
+      standaloneOrder: ['browser:ok'],
       tools: [{ id: 'browser:ok', kind: 'browser', cwd: '', targetSessionId: null }]
     })
     expect((await state.loadOpenProjectSessions()).tools[0]).not.toHaveProperty('url')

@@ -28,8 +28,11 @@ async function fixture() {
     }]
   }
   Object.defineProperty(window, 'api', { configurable: true, value: {
-    createChat: () => { creations++; return new Promise<SessionRef>((done, fail) => { resolve = done; reject = fail }) },
-    saveOpenChatTabs: async () => {},
+    createSession: (_cwd: string) => { creations++; return new Promise<SessionRef>((done, fail) => { resolve = done; reject = fail }) },
+    promoteSession: async () => {},
+    discardDraftSession: async () => {},
+    selectOpenProjectWorkspace: async () => {},
+    saveOpenStandaloneTabs: async () => {},
     saveOpenToolTabs: async () => {},
     saveOpenSplitLayouts: async () => {},
     browser: {
@@ -54,14 +57,16 @@ async function fixture() {
     workspaceRestoreReady: true,
     loadControls: async () => {},
     openTabs: [
-      { id: 'browser:preview', kind: 'browser', cwd: '', title: 'Preview', loadState: 'ready' },
-      { id: 'other', kind: 'chat', cwd: '/chats/other', title: 'Other', loadState: 'ready' }
-    ], activeTabId: 'browser:preview'
+      { id: 'browser:preview', kind: 'browser', cwd: '/project', title: 'Preview', loadState: 'ready' },
+      { id: 'other', kind: 'project', cwd: '/project', title: 'Other', loadState: 'ready' }
+    ],
+    activeTabId: 'browser:preview',
+    currentProjectCwd: '/project'
   })
-  const pending = store.getState().newChat()
+  const pending = store.getState().newSession('/project')
   await store.getState().activateTab('other')
-  resolve({ sessionId: 'direct-new', cwd: '/chats/direct-new' })
-  assert.equal(await pending, 'direct-new', 'the result identifies the created chat, not the selected tab')
+  resolve({ sessionId: 'direct-new', cwd: '/project' })
+  assert.equal(await pending, null, 'creation returns null when a newer selection took over')
   assert.equal(store.getState().activeTabId, 'other', 'creation preserves a newer selection')
 
   const { act, createElement } = await import('react')
@@ -84,8 +89,7 @@ async function fixture() {
   await act(async () => { await store.getState().activateTab('browser:preview') })
   await startNewChat()
   assert.equal(creations, 2)
-  await act(async () => { await store.getState().activateTab('other') })
-  await act(async () => { resolve({ sessionId: 'panel-new', cwd: '/chats/panel-new' }) })
+  await act(async () => { resolve({ sessionId: 'panel-new', cwd: '/project' }) })
   assert.deepEqual(drafts.getState().drafts.other, otherDraft)
   assert.equal(drafts.getState().drafts['browser:preview'], undefined)
   const saved = serializeComposerDocument(drafts.getState().drafts['panel-new']!.content!)
@@ -96,16 +100,16 @@ async function fixture() {
   assert.deepEqual(removed, [['mark']])
 
   await startNewChat()
-  await act(async () => { reject(new Error('chat creation failed')) })
-  assert.ok(container.textContent?.includes('chat creation failed'), 'creation errors surface through the panel catch')
+  await act(async () => { reject(new Error('session creation failed')) })
+  assert.ok(container.textContent?.includes('session creation failed'), 'creation errors surface through the panel catch')
   assert.deepEqual(removed, [['mark']], 'failed creation does not consume annotations')
   assert.deepEqual(drafts.getState().drafts.other, otherDraft)
 
-  // The screenshot is taken before the new chat takes the active tab away from this pane.
+  // The screenshot is taken before the new session takes the active tab away from this pane.
   await act(async () => { await store.getState().activateTab('browser:preview') })
   await startNewChat('screenshot')
-  assert.deepEqual(captureCreations, [creations - 1], 'capture precedes chat creation')
-  await act(async () => { resolve({ sessionId: 'shot-new', cwd: '/chats/shot-new' }) })
+  assert.deepEqual(captureCreations, [creations - 1], 'capture precedes session creation')
+  await act(async () => { resolve({ sessionId: 'shot-new', cwd: '/project' }) })
   assert.equal(drafts.getState().drafts['shot-new']?.images?.length, 1)
   const shotContent = drafts.getState().drafts['shot-new']?.content
   assert.equal(shotContent ? serializeComposerDocument(shotContent).attachments.length : 0, 0, 'a screenshot does not deliver the pending annotations')
@@ -119,7 +123,7 @@ async function fixture() {
 if (process.argv.includes('--browser-new-chat-fixture')) {
   await fixture()
 } else {
-  test('newChat returns its own ID across tab switches and browser marks use that draft only', async () => {
+  test('newSession and browser marks deliver to the created project session draft', async () => {
     const { exitCode: code, stdout, stderr } = await runSelf(import.meta.path, ['--browser-new-chat-fixture'], { timeoutMs: 12_000 })
     assert.equal(code, 0, stderr || stdout)
   }, 15_000)

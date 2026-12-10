@@ -87,8 +87,8 @@ function IndependentBrowserPanel({
   }, [browserId])
   const tabs = useSessionsStore((store) => store.openTabs)
   const browserCwd = tabs.find((tab) => tab.id === browserId)?.cwd || null
-  // Inside a project only the browser's own worktree is a sensible target; chat-home browsers keep every session.
-  const destinations = tabs.filter((tab) => browserCwd ? tab.kind === 'project' && tab.cwd === browserCwd : tab.kind === 'project' || tab.kind === 'chat')
+  // Inside a project only the browser's own worktree is a sensible target; standalone browsers list any open project session.
+  const destinations = tabs.filter((tab) => browserCwd ? tab.kind === 'project' && tab.cwd === browserCwd : tab.kind === 'project')
   const [frozen, setFrozen] = useState<BrowserFrame | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -300,8 +300,8 @@ function IndependentBrowserPanel({
     setMenuOpen(true)
   }
   const createDestination = async (cwd: string | null) => {
-    const store = useSessionsStore.getState()
-    const created = cwd ? await store.newSession(cwd) : await store.newChat()
+    if (!cwd) throw new Error(t('browser.noSessions'))
+    const created = await useSessionsStore.getState().newSession(cwd)
     if (!created) throw new Error(t('browser.noSessions'))
     useSessionsStore.getState().setBrowserTarget(browserId, created)
     return created
@@ -419,8 +419,12 @@ function IndependentBrowserPanel({
                 </DropdownMenuSubContent>
               </DropdownMenuPortal>
             </DropdownMenuSub>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={newChatFromMenu}>{t('browser.newChat')}</DropdownMenuItem>
+            {browserCwd ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={newChatFromMenu}>{t('browser.newChat')}</DropdownMenuItem>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
         {state?.annotations.length ? <>

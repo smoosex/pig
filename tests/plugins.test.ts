@@ -68,20 +68,16 @@ async function fixture(): Promise<void> {
     await reviewSettings.setReviewSettings({ thinking: null })
     assert.deepEqual(await reviewSettings.getReviewSettings(), {})
 
-    const projectIds = registry.enabledFeatureIds('project')
-    const chatIds = registry.enabledFeatureIds('chat')
-    const anyIds = registry.enabledFeatureIds('any')
-    assert.deepEqual(anyIds, projectIds)
-    assert.deepEqual(projectIds, ['review', 'web', 'subagents', 'browser', 'terminal', 'processes', 'kanban', 'widgets'])
-    assert.deepEqual(chatIds, ['web', 'subagents', 'browser', 'terminal', 'processes', 'kanban', 'widgets'], 'chat excludes project-only review and Bot-only settings')
-    assert.equal(projectIds.includes('settings'), false, 'settings is Bot-only')
+    const workspaceIds = registry.enabledFeatureIds()
+    assert.deepEqual(workspaceIds, ['review', 'web', 'subagents', 'browser', 'terminal', 'processes', 'kanban', 'widgets'])
+    assert.equal(workspaceIds.includes('settings'), false, 'settings is Bot-only')
     const providers = registry.featureToolProviders()
     assert.deepEqual(providers.get('<inline:terminal>'), { kind: 'pig', id: 'terminal', name: 'Terminal' })
     assert.deepEqual(providers.get('<inline:processes>'), { kind: 'pig', id: 'processes', name: 'Background Processes' })
     assert.deepEqual(providers.get('<inline:settings>'), { kind: 'pig', id: 'settings', name: 'Settings' })
     assert.deepEqual(providers.get('<inline:widgets>'), { kind: 'pig', id: 'widgets', name: 'Widgets' })
     assert.deepEqual(
-      registry.subagentFeatureIds(projectIds),
+      registry.subagentFeatureIds(workspaceIds),
       ['review', 'web'],
       'children cannot alter global settings, spawn, control window tools, pop widgets or own processes'
     )
@@ -93,7 +89,7 @@ async function fixture(): Promise<void> {
     assert.deepEqual(registry.botManagedFeatureIds({ mode: 'read', browser: true }), ['web', 'subagents', 'kanban'])
     assert.deepEqual(registry.botManagedFeatureIds({ mode: 'write', browser: true }), ['web', 'subagents', 'kanban', 'processes', 'browser'])
 
-    const { createChatResourceLoader, createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+    const { createIsolatedResourceLoader, createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
     await mkdir(join(root, '.pi', 'skills', 'project-only'), { recursive: true })
     await mkdir(join(root, 'agent', 'skills', 'user-visible'), { recursive: true })
     await writeFile(join(root, 'AGENTS.md'), 'PROJECT_ONLY_INSTRUCTIONS')
@@ -102,17 +98,13 @@ async function fixture(): Promise<void> {
     await writeFile(join(root, 'agent', 'skills', 'user-visible', 'SKILL.md'), '---\nname: user-visible\ndescription: user skill\n---\n')
     await writeFile(join(root, '.pi', 'settings.json'), JSON.stringify({ packages: [fixturePlugin] }))
     const approvedExtension = [join(fixturePlugin, 'extensions', 'entry.ts')]
-    const chatLoader = await createChatResourceLoader(root, { additionalExtensionPaths: approvedExtension })
-    assert.deepEqual(chatLoader.getExtensions().errors, [])
-    assert.deepEqual(chatLoader.getExtensions().extensions.map((extension) => extension.path), approvedExtension, 'Chat loads its approved extensions')
-    assert.deepEqual(chatLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
-    assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'user-visible'), true)
-    assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'project-only' || skill.name === 'plugin-invisible'), false)
-    assert.match(chatLoader.getAppendSystemPrompt().join('\n'), /This session is a conversation, not a software project/)
-    const botLoader = await createChatResourceLoader(root, { includeChatPrompt: false })
-    assert.deepEqual(botLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
-    assert.equal(botLoader.getSkills().skills.some((skill) => skill.name === 'project-only'), false)
-    assert.deepEqual(botLoader.getAppendSystemPrompt(), [])
+    const isolatedLoader = await createIsolatedResourceLoader(root, { additionalExtensionPaths: approvedExtension })
+    assert.deepEqual(isolatedLoader.getExtensions().errors, [])
+    assert.deepEqual(isolatedLoader.getExtensions().extensions.map((extension) => extension.path), approvedExtension, 'isolated workspace loads its approved extensions')
+    assert.deepEqual(isolatedLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
+    assert.equal(isolatedLoader.getSkills().skills.some((skill) => skill.name === 'user-visible'), true)
+    assert.equal(isolatedLoader.getSkills().skills.some((skill) => skill.name === 'project-only' || skill.name === 'plugin-invisible'), false)
+    assert.deepEqual(isolatedLoader.getAppendSystemPrompt(), [])
     const privateLoader = await createNoExtensionsResourceLoader(root)
     assert.equal(privateLoader.getSkills().skills.some((skill) => skill.name === 'plugin-invisible'), false)
 
@@ -260,7 +252,7 @@ async function fixture(): Promise<void> {
       session.dispose()
     }
 
-    const { sessionResourceSettings } = await import('../src/main/pi/chat-resources')
+    const { sessionResourceSettings } = await import('../src/main/pi/session-resources')
     const readOnly = sessionResourceSettings(root, join(root, 'agent'))
     readOnly.setDefaultModelAndProvider('some-provider', 'some-model')
     await readOnly.flush()

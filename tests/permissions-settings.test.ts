@@ -83,7 +83,7 @@ function pendingApproval(upstream?: AbortSignal) {
 const update = (group: string, patch: object) => ({ group, patch, expectedRevision: revision })
 
 test('the SDK-loaded built-in path and schema pass the identity and display checks', async () => {
-  const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+  const { createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
   const { buildFeatureExtensions } = await import('../src/main/features/registry')
   const { isSettingsToolPath, settingsApproval } = await import('../src/main/permissions/settings')
   const loader = await createNoExtensionsResourceLoader(process.cwd(), { extensionFactories: buildFeatureExtensions(() => ['settings']) })

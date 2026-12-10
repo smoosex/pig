@@ -5,7 +5,7 @@ import { isNotificationSessionVisible, setVisibleNotificationSessions } from '..
 import { visibleNotificationSessions } from '../src/renderer/src/chat/notification-visibility'
 
 const tabs = [
-  { id: 'chat', kind: 'chat', loadState: 'ready' },
+  { id: 'other', kind: 'project', loadState: 'ready' },
   { id: 'project', kind: 'project', loadState: 'ready' },
   { id: 'browser', kind: 'browser', loadState: 'ready' },
   { id: 'cold', kind: 'project', loadState: 'cold' }
@@ -18,18 +18,18 @@ const visible = (
 ) => visibleNotificationSessions([...tabs], active, panes, settings, bot)
 
 test('notification visibility follows the displayed single tab, split panes, and Bot surface', () => {
-  expect(visible('chat')).toEqual(['chat'])
+  expect(visible('other')).toEqual(['other'])
   expect(visible('project')).toEqual(['project'])
-  expect(visible('chat', ['chat', 'project', 'browser'])).toEqual(['chat', 'project'])
-  expect(visible('project', ['chat', 'browser'])).toEqual(['project'])
-  expect(visible('chat', ['chat', 'project'], true)).toEqual([])
+  expect(visible('other', ['other', 'project', 'browser'])).toEqual(['other', 'project'])
+  expect(visible('project', ['other', 'browser'])).toEqual(['project'])
+  expect(visible('other', ['other', 'project'], true)).toEqual([])
   expect(visible('browser')).toEqual([])
   expect(visible('cold')).toEqual([])
   expect(visible(null)).toEqual([])
 
   expect(visible('project', [], false, { open: false, sessionId: 'bot-1' })).toEqual(['project', 'bot-1'])
   expect(visible(null, [], false, { open: false, sessionId: 'bot-1' })).toEqual(['bot-1'])
-  expect(visible('project', ['chat', 'project'], false, { open: true, sessionId: 'bot-1' })).toEqual(['bot-1'])
+  expect(visible('project', ['other', 'project'], false, { open: true, sessionId: 'bot-1' })).toEqual(['bot-1'])
   expect(visible('project', [], false, { open: true, sessionId: null })).toEqual([])
   expect(visible('project', [], true, { open: true, sessionId: 'bot-1' })).toEqual([])
   expect(visible('project', [], true, { open: false, sessionId: 'bot-1' })).toEqual([])

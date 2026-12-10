@@ -43,7 +43,6 @@ async function fixture(): Promise<void> {
   mock.module('../src/main/pi/session-display', () => ({ getDisplayTurns: noop, getSessionFileChanges: noop, getTurnFileChanges: noop, getTurnMessages: noop, getTurnWindow: noop }))
   mock.module('../src/main/pi/session-removal', () => ({ removeSession: noop }))
   mock.module('../src/main/pi/session-prompt', () => ({ promptSession: noop }))
-  mock.module('../src/main/chats', () => ({ isChatCwd: () => false, isChatsRoot: () => false }))
   mock.module('../src/main/ipc/window', () => ({ windowForEvent: noop }))
   mock.module('../src/main/open-project-sessions', () => ({
     forgetOpenProjectSession: noop,
@@ -61,7 +60,6 @@ async function fixture(): Promise<void> {
   const api = {
     forkSession: async (id: string, entry: string, position: string) => handler({}, id, entry, position),
     getControls: async () => controls,
-    isChatCwd: async () => false,
     listProject: async () => null,
     selectOpenProjectWorkspace: async () => {}
   } as unknown as SessionApi

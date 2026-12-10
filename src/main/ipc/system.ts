@@ -5,7 +5,7 @@ import { loadSidebarPrefs, saveSidebarPrefs, type SidebarPrefs } from '../sideba
 import { windowForEvent } from './window'
 import {
   loadOpenProjectSessions,
-  saveOpenChatTabs,
+  saveOpenStandaloneTabs,
   saveOpenToolTabs,
   saveOpenSplitLayouts,
   saveOpenProjectChangesTab,
@@ -34,9 +34,9 @@ export function registerSystemIpc(): void {
     async (_event, cwd: string, tabIds: string[]) => saveOpenProjectTabOrder(cwd, tabIds)
   )
   ipcMain.handle(
-    'system:save-open-chat-tabs',
+    'system:save-open-standalone-tabs',
     async (_event, tabIds: string[], activeTabId: string | null) =>
-      saveOpenChatTabs(tabIds, activeTabId)
+      saveOpenStandaloneTabs(tabIds, activeTabId)
   )
   ipcMain.handle('system:save-open-tool-tabs', async (_event, tabs: unknown) =>
     saveOpenToolTabs(tabs as Parameters<typeof saveOpenToolTabs>[0])

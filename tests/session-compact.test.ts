@@ -51,11 +51,6 @@ async function fixture(): Promise<void> {
   }))
   mock.module(modulePath('../src/main/pi/session-removal.ts'), () => ({ removeSession: () => {} }))
   mock.module(modulePath('../src/main/pi/session-prompt.ts'), () => ({ promptSession: () => {} }))
-  mock.module(modulePath('../src/main/chats.ts'), () => ({
-    createChatDir: async () => '/chat',
-    isChatCwd: () => false,
-    isChatsRoot: () => false
-  }))
   mock.module(modulePath('../src/main/open-project-sessions.ts'), () => ({
     forgetOpenProjectSession: () => {}, rememberOpenProjectSession: () => {}
   }))

@@ -33,7 +33,6 @@ import type {
 import { isBotTaskActive } from '../shared/bot'
 import { bookmarks } from './bookmarks'
 import { BotStore } from './bot/store'
-import { isChatCwd, isChatsRoot } from './chats'
 import { MemoryFiles, memoryRoot, projectMemoryKey } from './features/memory/long-term/files'
 import { closeWorktreeWatch } from './git/watch'
 import { t } from './i18n'
@@ -149,9 +148,7 @@ function assertSafeProjectTarget(targetDir: string): void {
     dirname(resolved) === resolved ||
     resolved === home ||
     within(dataRoot, resolved) ||
-    within(resolved, dataRoot) ||
-    isChatCwd(resolved) ||
-    isChatsRoot(resolved)
+    within(resolved, dataRoot)
   ) {
     throw new Error(t('project.relocateUnsafeTarget'))
   }

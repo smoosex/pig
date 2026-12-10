@@ -6,7 +6,6 @@ export function openNotifiedSession(
   sessionId: string,
   sidebarTab: SidebarTab,
   setSidebarTab: (tab: SidebarTab) => void,
-  setWorkspaceRestoreMode: (startInChatHome: boolean) => void,
   closeSettings: () => void,
   bot?: { sessionId: string | null; openBot: () => void; closeBot: () => void }
 ): boolean {
@@ -17,10 +16,9 @@ export function openNotifiedSession(
   }
   const state = useSessionsStore.getState()
   const tab = state.openTabs.find((item) => item.id === sessionId)
-  if (!tab || (tab.kind !== 'chat' && tab.kind !== 'project')) return false
+  if (!tab || tab.kind !== 'project') return false
   bot?.closeBot()
   if (sidebarTab !== 'projects') {
-    setWorkspaceRestoreMode(false)
     setSidebarTab('projects')
   }
   closeSettings()

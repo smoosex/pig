@@ -107,7 +107,7 @@ if (process.argv.includes('--session-agent-preload-fixture')) {
   await answer(create('draft'))
   assert.ok('error' in answers.at(-1)!)
   assert.ok(store.getState().runtime.draft, 'draft survives ID collision')
-  await assert.rejects(store.getState().attachAgentSession({ sessionId: 'chat', cwd: '' }, 'Chat'), /Chat/)
+  await assert.rejects(store.getState().attachAgentSession({ sessionId: 'no-cwd', cwd: '' }, 'No project'), /project directory/)
 
   rejectAnswer = true
   await assert.rejects(answer(create('late')), /cancelled/)

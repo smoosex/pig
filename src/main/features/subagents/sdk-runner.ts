@@ -6,7 +6,6 @@
  * starting with `/` stays plain text.
  */
 import { SessionManager, type AgentSession, type ExtensionUIContext } from '@earendil-works/pi-coding-agent'
-import { isChatCwd } from '../../chats'
 import { botManagedFeatureIds, enabledFeatureIds, subagentFeatureIds } from '../registry'
 import { synchronizeModelCatalog } from '../../pi/model-catalog'
 import { startModelRuntime } from '../../pi/model-settings'
@@ -60,7 +59,7 @@ export function createSdkRunner(approvalUI?: (spec: RunSpec) => Pick<ExtensionUI
       const overlay = managedOverlays.get(spec.parentSessionId)
       const featureIds = subagentFeatureIds(overlay
         ? botManagedFeatureIds(overlay)
-        : enabledFeatureIds(isChatCwd(spec.cwd) ? 'chat' : 'project'))
+        : enabledFeatureIds())
       spec.signal?.throwIfAborted()
       // Snapshot at launch: later parent edits must not mutate a running child's capabilities.
       const parentPreferences = runtimeSessionCapabilities(spec.parentSessionId)

@@ -22,7 +22,7 @@ async function fixture(): Promise<void> {
   }))
   const sessions = new Map([
     ['project', { win, cwd: join(root, 'project') }],
-    ['chat', { win, cwd: join(process.env.PIG_DIR!, 'chats', 'chat') }],
+    ['bot', { win, cwd: join(process.env.PIG_DIR!, 'bot', 'workspace') }],
     ['other-window', { win: { ...win }, cwd: root }]
   ])
   mock.module(fileURLToPath(new URL('../src/main/pi/session-registry.ts', import.meta.url)), () => ({
@@ -52,7 +52,7 @@ async function fixture(): Promise<void> {
     for (const channel of handlers.keys()) {
       await assert.rejects(Promise.resolve().then(() => handlers.get(channel)!({ sender: webContents, senderFrame: {} })), /owning UI main frame/)
     }
-    for (const sessionId of ['project', 'chat']) {
+    for (const sessionId of ['project', 'bot']) {
       assert.equal(await invoke('memory:enabled', sessionId), true)
       assert.match(await invoke('memory:detail', sessionId, 'view') as string, /No visible observations/)
     }
@@ -61,8 +61,8 @@ async function fixture(): Promise<void> {
     await invoke('memory:observational:set', memorySettings)
     assert.deepEqual(await invoke('memory:observational:get'), memorySettings)
     assert.equal(await invoke('memory:enabled', 'project'), false)
-    assert.equal(await invoke('memory:enabled', 'chat'), true)
-    assert.match(await invoke('memory:detail', 'chat', 'status') as string, /140,000/)
+    assert.equal(await invoke('memory:enabled', 'bot'), true)
+    assert.match(await invoke('memory:detail', 'bot', 'status') as string, /140,000/)
     assert.equal(refreshes, 1, 'memory settings still reload idle sessions')
     await invoke('memory:set', { fileMemory: { enabled: true } })
     assert.equal(refreshes, 2)
@@ -116,7 +116,7 @@ async function fixture(): Promise<void> {
 }
 
 if (process.argv.includes('--fixture')) await fixture()
-else test('built-in memory IPC is enabled in project and chat sessions and only accepts the owning UI', async () => {
+else test('built-in memory IPC is enabled in project and Bot sessions and only accepts the owning UI', async () => {
   const { exitCode: code, stdout, stderr } = await runSelf(import.meta.path, ['--fixture'], { timeoutMs: 10_000 })
   assert.equal(code, 0, stderr || stdout)
 }, 12_000)

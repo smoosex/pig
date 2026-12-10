@@ -7,7 +7,7 @@
 ## OM 会话接入
 
 - OM 是内置会话压缩功能，源于 pi-observational-memory，保留上游 MIT LICENSE；不恢复上游 slash／终端专用渲染。
-- 状态与历史从上下文用量弹层进入，仅会话所属窗口的 UI 主 frame 可查看可见／完整历史。人格统一接入项目、Chat 与 Bot，子 agent 排除；OM 默认在项目、独立 Chat 与单时间线 Bot 中全部启用，并在「人格与记忆 → 会话记忆」Tab 栏右侧提供项目对话开关（`enableInProjects`，默认开启）；文件记忆开关只控制长期文件记忆。
+- 状态与历史从上下文用量弹层进入，仅会话所属窗口的 UI 主 frame 可查看可见／完整历史。人格统一接入项目与 Bot，子 agent 排除；OM 默认在项目与单时间线 Bot 中全部启用，并在「人格与记忆 → 会话记忆」Tab 栏右侧提供项目对话开关（`enableInProjects`，默认开启）；文件记忆开关只控制长期文件记忆。
 - 记忆设置只属于 Pig，保存在 `$PIG_DIR/settings.json` 的 `observational-memory` 命名空间，不读取 CLI 记忆设置或 `PI_OBSERVATIONAL_MEMORY_PASSIVE`（仅当启用 `debugLog` 时才在 `$PIG_DIR/observational-memory/` 下写调试日志）。
 - 会话记忆设置允许调整项目会话启用开关、阈值、预算、补观察次数、被动模式和调试日志，沿用已保存的值。数字输入失焦或按 Enter 时保存，清空恢复默认。主动压缩默认采用按上下文比例模式（`ratio`，默认 `0.7` 即 `70%`），按会话模型窗口计算门槛，并在已知真实上下文用量（`getContextUsage().tokens`，与 UI 百分比环同口径）且可切分消息历史超出 `keepRecentTokens` 时触发，同时上下文用量弹层的自动压缩刻度线同步取 OM 比例门槛与 Pi 原生门槛中的更早值；窗口或真实用量尚未知时回退到账本估算。后台巩固运行期间主动压缩会等待巩固收尾并在空闲时自动衔接复查，避免竞争或漏用刚写回的观测覆盖。压缩前同步补观察默认关闭（`compactionCatchUpMaxChunks = 0`，未观察尾部在保留预算内原样保留，避免同步阻塞会话）。空闲主动压缩期间状态条显示「正在整理会话记忆」，用户发送新消息时自动中止本次空闲压缩为新消息让路；显式手动压缩期间发送新消息则自动排队等待压缩结束或取消后发出，不拒收报错。被动模式关闭 OM 的后台任务、主动触发和同步补观察，不关闭 Pi 原生自动压缩或已有记忆的召回。
 - 记忆任务通知和主动压缩通知默认关闭；已有的显式偏好不变。
@@ -32,7 +32,7 @@ $PIG_DIR/memory/
 
 各 scope 内可以按需创建主题文件夹和嵌套子目录；`MEMORY.md` 固定在 scope 根目录，通过标准 Markdown 相对链接关联笔记。
 
-开发默认 `cwd/.pig`，安装版默认 `~/.pig`；`PIG_DIR` 优先。项目身份沿用可靠 Git common dir，否则使用真实 cwd，因此同仓库 worktree 共用目录。Chat scratch 不继承外层开发仓库，只提供 global。Agent 不能传任意项目身份或本机绝对路径；UI 可检查全部项目文件。
+开发默认 `cwd/.pig`，安装版默认 `~/.pig`；`PIG_DIR` 优先。项目身份沿用可靠 Git common dir，否则使用真实 cwd，因此同仓库 worktree 共用目录。Bot workspace（`$PIG_DIR/bot/workspace`）不继承外层开发仓库，只提供 global。Agent 不能传任意项目身份或本机绝对路径；UI 可检查全部项目文件。
 
 global 是跨项目共用内容，不是绕过项目范围的副本库。项目实现细节应写在 project；记忆不构成上传、联网、命令执行等权限授权。
 
@@ -97,7 +97,7 @@ Agent 按需维护记忆，没有强制补记忆轮次或后台定时器。
 - `dream_turn_tools(sessionId, turnId, cursor?)`：按需读取已定位轮次的调用及结果，JSON 文本分片每页 12K 字符；思考不返回，附件／省略内容明确标记。
 - 四个 `memory_*` 工具继续复用普通会话的实现及说明，仅 Dream schema 增加可选 projectId。global 禁止携带 projectId；project 必须使用历史工具提供的可靠 ID，宿主校验映射，不能猜目录、hash 或借此拓宽普通会话能力。
 
-原目录删除的项目仍保留原名称与路径，身份未确认时不创建项目记忆、不归为 Chat；真正跨项目内容才能写 global，项目细节不能因此变成全局规则。已知 Chat 目录删除后仍为 Chat。目录缺失之外的权限和 IO 错误照常报告。
+原目录删除的项目仍保留原名称与路径，身份未确认时不创建项目记忆、不归为 Bot；真正跨项目内容才能写 global，项目细节不能因此变成全局规则。Bot workspace 始终归为 Bot（仅 global）。目录缺失之外的权限和 IO 错误照常报告。
 
 ### 有界读取与执行
 

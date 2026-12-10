@@ -22,7 +22,6 @@ import { flushOpenProjectSessions, loadOpenProjectSessions, removeOpenProjectWor
 import { flushStartupBlueprint } from './startup-blueprint'
 import { flushBrowserHistory } from './features/browser/history'
 import { pruneTerminalHistories } from './features/terminal/history'
-import { pruneEmptyChatDirs } from './chats'
 import { pigDir } from './pig-dir'
 import { importShellEnvironment } from './shell-env'
 
@@ -155,12 +154,9 @@ app.whenReady().then(async () => {
     await duringStartup(removeOpenProjectWorkspaces(pendingDeletions.map((job) => job.cwd)))
   }
   await duringStartup(
-    Promise.all([
-      pruneEmptyChatDirs().catch(() => {}),
-      loadOpenProjectSessions().then(({ tools }) =>
-        pruneTerminalHistories(tools.filter((tool) => tool.kind === 'terminal').map((tool) => tool.id))
-      )
-    ])
+    loadOpenProjectSessions().then(({ tools }) =>
+      pruneTerminalHistories(tools.filter((tool) => tool.kind === 'terminal').map((tool) => tool.id))
+    )
   )
   // Reads the catalog from disk and refreshes it in the background: the first paint must not wait
   // on the network, but whatever the refresh finds is pushed to the window when it lands.

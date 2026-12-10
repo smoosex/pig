@@ -7,7 +7,7 @@ if (process.argv.includes('--dream-history-fixture')) {
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'pig-topic-history-')))
-  mock.module('../src/main/features/memory/long-term/access', () => ({ isChatMemoryCwd: () => false, memoryAccess: async () => ({ project: '/project', cwd: '/project', session: 's' }) }))
+  mock.module('../src/main/features/memory/long-term/access', () => ({ isBotMemoryCwd: () => false, memoryAccess: async () => ({ project: '/project', cwd: '/project', session: 's' }) }))
   const { DreamHistory, indexDreamSource } = await import('../src/main/features/memory/dream/history')
   const path = join(root, 'history.jsonl')
   const source = { id: 's', title: 'History', cwd: '/project', path }

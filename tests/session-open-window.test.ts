@@ -110,9 +110,9 @@ async function runFixture(): Promise<void> {
     mock.module(fileURLToPath(new URL('../src/main/project-worktrees.ts', import.meta.url)), () => ({
       worktrees: { assertAvailable() {} }
     }))
-    mock.module(fileURLToPath(new URL('../src/main/pi/chat-resources.ts', import.meta.url)), () => ({
+    mock.module(fileURLToPath(new URL('../src/main/pi/session-resources.ts', import.meta.url)), () => ({
       sessionResourceSettings: () => resourceSettings,
-      createChatResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
+      createIsolatedResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
       createNoExtensionsResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
       sessionSkillChoices: () => []
     }))

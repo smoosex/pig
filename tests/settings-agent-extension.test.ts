@@ -20,7 +20,7 @@ async function fixture() {
   const { registerSettingsAgentHost, settingsAgentHost } = await import('../src/main/settings/host')
   const previous = settingsAgentHost()
   try {
-    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
     const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
     const path = inlineFeaturePath('settings')
     const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['settings']) })

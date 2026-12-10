@@ -28,7 +28,7 @@ async function openStore(ctx: ExtensionContext, scope: 'global' | 'project'): Pr
   if ((await getMemorySettings()).fileMemory?.enabled === false) throw new MemoryFileError('MEMORY_DISABLED', MEMORY_DISABLED_GUIDANCE)
   if (scope === 'global') return { store: new MemoryFiles(join(memoryRoot(), 'global'), memoryRoot()) }
   const access = await memoryAccess(ctx)
-  if (access.project.startsWith('chat:')) throw new MemoryFileError('NO_PROJECT_SCOPE', 'Chat has only global memory; no project scope')
+  if (access.project.startsWith('bot:')) throw new MemoryFileError('NO_PROJECT_SCOPE', 'Bot has only global memory; no project scope')
   const projectId = projectMemoryKey(access.project)
   return { store: new MemoryFiles(join(memoryRoot(), 'projects', projectId), memoryRoot()), projectId }
 }

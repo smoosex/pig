@@ -12,7 +12,7 @@ test('the jiti-loaded browser tools forward the session to the host registered b
   process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
-    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
     const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
     const { registerBrowserAgentHost } = await import('../src/main/features/browser/agent-host')
     const path = inlineFeaturePath('browser')

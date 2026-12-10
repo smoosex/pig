@@ -27,7 +27,6 @@ import {
   type KanbanUpdateInput
 } from '../../../shared/kanban'
 import { base64Body, imageMimeType } from '../../../shared/session-images'
-import { isChatCwd } from '../../chats'
 import { listOpenedCwds } from '../../opened-projects'
 import { pigPath } from '../../pig-dir'
 import { worktrees } from '../../project-worktrees'
@@ -813,10 +812,10 @@ export async function kanbanImageResponse(url: string): Promise<Response> {
 
 /**
  * Resolves a session's working directory to its canonical opened project root cwd,
- * or null when the session is a standalone Chat or outside registered projects.
+ * or null when the session is outside registered projects.
  */
 export async function resolveSessionProjectRoot(cwd: string | undefined): Promise<string | null> {
-  if (!cwd || isChatCwd(cwd)) return null
+  if (!cwd) return null
   const normalized = resolve(cwd)
   const opened = await listOpenedCwds()
   if (opened.includes(normalized)) return normalized

@@ -17,7 +17,6 @@ async function runFixture(): Promise<void> {
   let removeWorkspaceCalls = 0
   let removeProjectCalls = 0
   let dialogCalls = 0
-  let chatPath = ''
   const openCalls: string[] = []
 
   mock.module('electron', () => ({
@@ -29,8 +28,7 @@ async function runFixture(): Promise<void> {
     }
   }))
   mock.module(modulePath('../src/main/pi/session-registry.ts'), () => ({
-    closeSessionsForCwd: async () => { closeCalls++ },
-    createPendingSession: () => ({ sessionId: 'session', cwd: '/chat' })
+    closeSessionsForCwd: async () => { closeCalls++ }
   }))
   mock.module(modulePath('../src/main/pi/session-removal.ts'), () => ({
     removeProjectSessions: async () => {}
@@ -63,14 +61,6 @@ async function runFixture(): Promise<void> {
       exclusive: async (_cwd: string, fn: () => Promise<unknown>) => fn(),
       withBlockedCwds: async (_cwds: string[], fn: () => Promise<unknown>) => fn()
     }
-  }))
-  mock.module(modulePath('../src/main/chats.ts'), () => ({
-    chatsDir: () => join(chatPath, 'root'),
-    createChatDir: async () => '/chat',
-    isChatCwd: (cwd: string) => cwd === chatPath,
-    isChatsRoot: (cwd: string) => cwd === join(chatPath, 'root'),
-    listChats: async () => [],
-    removeChatWorkDir: async () => {}
   }))
   mock.module(modulePath('../src/main/open-project-sessions.ts'), () => ({
     removeOpenProjectWorkspaces: async () => { removeWorkspaceCalls++ }
@@ -135,11 +125,6 @@ async function runFixture(): Promise<void> {
     await writeFile(join(path, 'file'), '')
     for (const invalid of [undefined, '', 'relative', join(path, 'missing'), join(path, 'file')]) {
       await assert.rejects(Promise.resolve().then(() => open({}, invalid)))
-    }
-    chatPath = project
-    await mkdir(join(project, 'root'))
-    for (const invalid of [project, join(path, 'alias'), join(project, 'root')]) {
-      await assert.rejects(Promise.resolve().then(() => open({}, invalid)), /Chat directories/)
     }
     assert.deepEqual(openCalls, [])
     assert.equal(dialogCalls, 0)

@@ -63,7 +63,7 @@ export function TurnFileChanges({ sessionId, turnId }: { sessionId: string; turn
   const details = useTurnFileChanges(sessionId, turnId, expanded.size > 0 || (single !== null && open))
   const projectCwd = useSessionsStore((state) => {
     const tab = state.openTabs.find((item) => item.id === sessionId)
-    return tab?.kind === 'project' || tab?.kind === 'chat' ? tab.cwd : null
+    return tab?.kind === 'project' ? tab.cwd : null
   })
   if (!files?.length) return null
   const singleShown = single ? single.relativePath ?? single.path : null
@@ -135,7 +135,7 @@ export function TurnFileChanges({ sessionId, turnId }: { sessionId: string; turn
 
 function TurnFileRow({ file, cwd, expanded, details, onToggle }: {
   file: FileChangeSummary
-  /** The project worktree the file can be opened from; null in chats or for paths outside it. */
+  /** The project worktree the file can be opened from; null for paths outside it. */
   cwd: string | null
   expanded: boolean
   details: TurnFileChangesState

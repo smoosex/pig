@@ -16,7 +16,7 @@ import { emptyRuntime } from './runtime'
 import { captureSessionOpenEvents, discardSessionOpenEvents } from '../../chat/session-open-events'
 import { fallbackTitle, isPlaceholderSessionTitle, sessionTitle } from './session-title'
 import { restorePromptDraft } from './restore-prompt'
-import { applyVisibleOrder, neighbourAmong, neighbourTab, persistableIds, sameScopeTabs, isChatScope } from './tab-order'
+import { applyVisibleOrder, neighbourAmong, neighbourTab, persistableIds, sameScopeTabs, isStandaloneTab } from './tab-order'
 import type { OpenTab, SessionsStore, SessionSlice } from './types'
 import { failureMessage } from '../../lib/ipc-error'
 
@@ -60,13 +60,10 @@ export const createTabsSlice: SessionSlice<
   | 'activeTabByCwd'
   | 'draftSessionByCwd'
   | 'draftSessionErrorByCwd'
-  | 'chatDraft'
-  | 'chatDraftError'
   | 'workspaceRestoreReady'
   | 'workspaceRestoreError'
   | 'workspaceError'
   | 'initializeProjectWorkspaces'
-  | 'setWorkspaceRestoreMode'
   | 'selectProjectCwd'
   | 'activateTab'
   | 'openExisting'
@@ -84,18 +81,13 @@ export const createTabsSlice: SessionSlice<
   | 'acquireProjectDraft'
   | 'releaseProjectDraft'
   | 'promoteDraft'
-  | 'acquireChatDraft'
-  | 'releaseChatDraft'
-  | 'retryChatDraft'
-  | 'focusChatHome'
+  | 'clearActiveProject'
   | 'invalidateSelection'
   | 'cancelPendingOpens'
   | 'newSession'
   | 'forkSession'
-  | 'newChat'
   | 'closeTab'
   | 'reorderTabs'
-  | 'persistOpenChatTabs'
   | 'setActive'
   | 'renameTab'
   | 'relabelTabs'
@@ -109,16 +101,10 @@ export const createTabsSlice: SessionSlice<
   const draftRetry = new Set<string>()
   /** A promote waiting on the create on its way holds the slot for that moment. */
   const draftPromotions = new Set<string>()
-  /** Holders of the chat home's draft, and the create on its way: the slot waits for main's answer. */
-  let chatLeases = 0
-  let chatCreating: Promise<void> | null = null
   let initializeRequest: Promise<void> | null = null
-  let restoreInChatHome = false
-  let restoreProjectAfterSwitch = false
   let selectionVersion = 0
   let persistenceVersion = 0
-  const closedChatIdsBeforeRestore = new Set<string>()
-  let lastActiveChatTabId: string | null = null
+  let lastActiveStandaloneTabId: string | null = null
 
   /**
    * Creates the session a draft slot already owns. The slot is written before this runs, so the home
@@ -191,32 +177,16 @@ export const createTabsSlice: SessionSlice<
     persist(api.selectOpenProjectWorkspace(cwd, sessionId, activeTabId))
   }
 
-  /**
-   * The chats half's open tabs, with their order and which of them the pane was showing. Unlike a
-   * worktree's, this list is both membership and arrangement: no other record says a chat was open at
-   * all. Nothing here waits for the write — a chat whose id outlives its directory is dropped by the
-   * restore rather than reported, so a delete that lands before this does can only leave a stale id.
-   */
-  function persistChatTabs(closedIds: string[] = []): void {
+  /** Standalone (no-project) tool tabs in strip order and which one was active. */
+  function persistStandaloneTabs(): void {
     const state = get()
     const active = state.openTabs.find((tab) => tab.id === state.activeTabId)
-    if (
-      active &&
-      isChatScope(active) &&
-      active.kind !== 'file' &&
-      active.kind !== 'turn-diff' &&
-      !(active.kind === 'diff' && active.chatScope)
-    ) {
-      lastActiveChatTabId = active.id
+    if (active && isStandaloneTab(active)) {
+      lastActiveStandaloneTabId = active.id
     }
-    // Until a successful scan merges saved membership, record intent without replacing the saved list.
-    // These tombstones survive failed scans so a retry cannot reopen a tab the reader already closed.
-    if (!state.workspaceRestoreReady) {
-      for (const id of closedIds) closedChatIdsBeforeRestore.add(id)
-      return
-    }
-    const ids = persistableIds(state.openTabs.filter(isChatScope))
-    persist(api.saveOpenChatTabs(ids, ids.includes(lastActiveChatTabId ?? '') ? lastActiveChatTabId : null))
+    if (!state.workspaceRestoreReady) return
+    const ids = persistableIds(state.openTabs.filter(isStandaloneTab))
+    persist(api.saveOpenStandaloneTabs(ids, ids.includes(lastActiveStandaloneTabId ?? '') ? lastActiveStandaloneTabId : null))
   }
 
   /**
@@ -238,7 +208,7 @@ export const createTabsSlice: SessionSlice<
 
   /** A browser or terminal comes back after a restart, so the strip selecting one is saved too. */
   function persistToolSelection(tab: OpenTab): void {
-    if (isChatScope(tab)) persistChatTabs()
+    if (isStandaloneTab(tab)) persistStandaloneTabs()
     else persistSelection(tab.cwd, get().activeSessionByCwd[tab.cwd] ?? null, tab.id)
   }
 
@@ -253,14 +223,13 @@ export const createTabsSlice: SessionSlice<
     set((state) => {
       const existing = state.openTabs.some((item) => item.id === tab.id)
       added = !existing
-      const project = tab.kind === 'project'
       return {
         openTabs: existing ? state.openTabs : [...state.openTabs, tab],
-        ...(selection === selectionVersion ? activeTabPatch(state, tab.id, project ? tab.cwd : null) : {}),
+        ...(selection === selectionVersion ? activeTabPatch(state, tab.id, tab.cwd) : {}),
         currentProjectCwd: selection === selectionVersion
-          ? (project ? tab.cwd : null)
+          ? tab.cwd
           : state.currentProjectCwd,
-        activeSessionByCwd: project && selection === selectionVersion
+        activeSessionByCwd: selection === selectionVersion
           ? { ...state.activeSessionByCwd, [tab.cwd]: tab.id }
           : state.activeSessionByCwd,
         runtime: existing || state.runtime[tab.id]
@@ -268,10 +237,6 @@ export const createTabsSlice: SessionSlice<
           : { ...state.runtime, [tab.id]: emptyRuntime() }
       }
     })
-    if (tab.kind === 'chat') {
-      closedChatIdsBeforeRestore.delete(tab.id)
-      persistChatTabs()
-    }
     return added
   }
 
@@ -305,39 +270,6 @@ export const createTabsSlice: SessionSlice<
     await get().loadControls(ref.sessionId)
   }
 
-  /**
-   * The chat home's session. Main mints both the id and the directory, so the slot waits for the
-   * round trip; a lease that has gone by then takes the chat with it rather than leaving it behind.
-   */
-  const createChatDraft = (): Promise<void> => {
-    if (get().chatDraft || chatCreating) return Promise.resolve()
-    const request = (async () => {
-      try {
-        const ref = await api.createChat()
-        if (chatLeases === 0) {
-          await api.deleteChat(ref.cwd)
-          return
-        }
-        set((state) => ({
-          chatDraft: ref,
-          chatDraftError: null,
-          runtime: { ...state.runtime, [ref.sessionId]: state.runtime[ref.sessionId] ?? emptyRuntime() }
-        }))
-        try {
-          await get().loadControls(ref.sessionId)
-        } catch (error) {
-          get().setControlsStatus(ref.sessionId, { controlsError: failureMessage(error) })
-        }
-      } catch (error) {
-        if (chatLeases > 0) set({ chatDraftError: failureMessage(error) })
-      }
-    })().finally(() => {
-      if (chatCreating === request) chatCreating = null
-    })
-    chatCreating = request
-    return request
-  }
-
   return {
     openTabs: [],
     activeTabId: null,
@@ -347,26 +279,19 @@ export const createTabsSlice: SessionSlice<
     activeTabByCwd: {},
     draftSessionByCwd: {},
     draftSessionErrorByCwd: {},
-    chatDraft: null,
-    chatDraftError: null,
     workspaceRestoreReady: false,
     workspaceRestoreError: null,
     workspaceError: null,
 
-    initializeProjectWorkspaces: (startInChatHome = false) => {
+    initializeProjectWorkspaces: () => {
       if (get().workspaceRestoreReady) return Promise.resolve()
       if (initializeRequest) return initializeRequest
-      restoreInChatHome = startInChatHome
-      restoreProjectAfterSwitch = false
       const restoreSelection = selectionVersion
       set({ workspaceRestoreError: null })
       initializeRequest = (async () => {
         const [persisted] = await Promise.all([
           api.getOpenProjectSessions(),
           get().loadProjects(),
-          // The chats half's tabs are restored here too, and a chat tab needs its listing for a title and
-          // a path to load from: one scan for both halves is what keeps the restore a single step.
-          get().loadChats(),
           useProjectSpacesStore.getState().load()
         ])
         const projects = get().projects
@@ -379,9 +304,8 @@ export const createTabsSlice: SessionSlice<
             for (const meta of worktree.sessions) metas.set(meta.id, meta)
           }
         }
-        const chatMetas = new Map(get().chats.flatMap((chat) => chat.sessions.map((meta) => [meta.id, meta] as const)))
 
-        const restorableSessionIds = new Set([...metas.keys(), ...chatMetas.keys()])
+        const restorableSessionIds = new Set(metas.keys())
         // A tool tab returns only with the strip it sat in; its annotation target only with that session.
         const toolTab = (tool: OpenToolTab): OpenTab => tool.kind === 'browser'
           ? {
@@ -444,28 +368,16 @@ export const createTabsSlice: SessionSlice<
           return [...ordered, ...[...byId.keys()].filter((id) => !ordered.includes(id))]
             .map((id) => byId.get(id)!)
         })
-        // A chat whose directory is gone has no listing to give it a title or a file to open, so the
-        // sweep at startup and a deleted chat leave this list shorter and nobody the wiser.
-        const chatTools = new Map(restoredTools.filter((tool) => tool.cwd === '').map((tool) => [tool.id, tool]))
-        const chatOrder = [...persisted.chatOrder, ...[...chatTools.keys()].filter((id) => !persisted.chatOrder.includes(id))]
-        const restoredChatTabs: OpenTab[] = chatOrder.flatMap((id) => {
-          const tool = chatTools.get(id)
-          if (tool) return [toolTab(tool)]
-          if (closedChatIdsBeforeRestore.has(id)) return []
-          const meta = chatMetas.get(id)
-          return meta ? [{
-            id,
-            cwd: meta.cwd,
-            title: sessionTitle(meta),
-            kind: 'chat' as const,
-            loadState: 'cold' as const,
-            meta
-          }] : []
+        const standaloneTools = new Map(restoredTools.filter((tool) => tool.cwd === '').map((tool) => [tool.id, tool]))
+        const standaloneOrder = [...persisted.standaloneOrder, ...[...standaloneTools.keys()].filter((id) => !persisted.standaloneOrder.includes(id))]
+        const restoredStandaloneTabs: OpenTab[] = standaloneOrder.flatMap((id) => {
+          const tool = standaloneTools.get(id)
+          return tool ? [toolTab(tool)] : []
         })
-        const restoredChatIds = new Set(restoredChatTabs.map((tab) => tab.id))
-        const restoredActiveChatTabId =
-          persisted.activeChatTabId && restoredChatIds.has(persisted.activeChatTabId)
-            ? persisted.activeChatTabId
+        const restoredStandaloneIds = new Set(restoredStandaloneTabs.map((tab) => tab.id))
+        const restoredActiveStandaloneTabId =
+          persisted.activeStandaloneTabId && restoredStandaloneIds.has(persisted.activeStandaloneTabId)
+            ? persisted.activeStandaloneTabId
             : null
         const activeSessionByCwd = Object.fromEntries(
           workspaces.map((workspace) => [workspace.cwd, workspace.activeSessionId])
@@ -501,43 +413,33 @@ export const createTabsSlice: SessionSlice<
           : null
         const restoredActiveTabId = currentProjectCwd ? restoredActiveTabs[currentProjectCwd] : undefined
         const activeProjectTabId = restoredActiveTabId ?? activeSessionId
-        // The chats half restores a tab the way a worktree does: the one it was left on, if it came back.
-        // Only with none to show does it fall to its home, so `startInChatHome` now means "the chats half
-        // was showing something", not "it was showing the greeting" — a restored chat takes the pane.
-        const restoreChats = restoreInChatHome || currentProjectCwd === null
-        const restoredTabId = restoreChats ? restoredActiveChatTabId : activeProjectTabId
+        const restoreStandalone = currentProjectCwd === null
+        const restoredTabId = restoreStandalone ? restoredActiveStandaloneTabId : activeProjectTabId
 
         // A browser pane needs main's ownership before it mounts; its saved page loads once it is shown.
         const savedUrls = new Map(restoredTools.map((tool) => [tool.id, tool.url]))
-        await Promise.all([...restoredTabs, ...restoredChatTabs]
+        await Promise.all([...restoredTabs, ...restoredStandaloneTabs]
           .filter((tab) => tab.kind === 'browser')
           .map((tab) => api.browser.create(tab.id, tab.cwd, savedUrls.get(tab.id))))
 
         const selectionUnchanged = restoreSelection === selectionVersion
-        const restoreSelectedProject = selectionUnchanged || (
-          !restoreInChatHome && restoreProjectAfterSwitch && !get().currentProjectCwd && !get().activeTabId
-        )
         // Before restore is marked ready, so the first split write after it is this layout, not an empty one.
         // A split the reader made while the scan ran wins over the saved one.
         if (persisted.splits && !useSplitLayoutStore.getState().groups.length) {
-          const openIds = new Set([...restoredTabs, ...restoredChatTabs, ...get().openTabs].map((tab) => tab.id))
-          useSplitLayoutStore.getState().restore(persisted.splits, openIds, restoreSelectedProject ? restoredTabId : get().activeTabId)
+          const openIds = new Set([...restoredTabs, ...restoredStandaloneTabs, ...get().openTabs].map((tab) => tab.id))
+          useSplitLayoutStore.getState().restore(persisted.splits, openIds, selectionUnchanged ? restoredTabId : get().activeTabId)
         }
         set((state) => {
           const liveTabs = new Map(state.openTabs.map((tab) => [tab.id, tab]))
           const restoredIds = new Set(restoredTabs.map((tab) => tab.id))
           const projectTabs = [
             ...restoredTabs.map((tab) => liveTabs.get(tab.id) ?? tab),
-            ...state.openTabs.filter(
-              (tab) =>
-                (tab.kind === 'project' || tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal') &&
-                !restoredIds.has(tab.id) && !restoredChatIds.has(tab.id)
-            )
+            ...state.openTabs.filter((tab) => !isStandaloneTab(tab) && !restoredIds.has(tab.id))
           ]
           return {
             openTabs: [
-              ...restoredChatTabs.map((tab) => liveTabs.get(tab.id) ?? tab),
-              ...state.openTabs.filter((tab) => tab.kind === 'chat' && !restoredChatIds.has(tab.id)),
+              ...restoredStandaloneTabs.map((tab) => liveTabs.get(tab.id) ?? tab),
+              ...state.openTabs.filter((tab) => isStandaloneTab(tab) && !restoredStandaloneIds.has(tab.id)),
               ...projectTabs
             ],
             activeSessionByCwd: selectionUnchanged
@@ -547,28 +449,25 @@ export const createTabsSlice: SessionSlice<
               ? restoredActiveTabs
               : { ...restoredActiveTabs, ...state.activeTabByCwd },
             restoredProjectCwd: currentProjectCwd,
-            currentProjectCwd: restoreSelectedProject
-              ? (restoreChats ? null : currentProjectCwd)
+            currentProjectCwd: selectionUnchanged
+              ? (restoreStandalone ? null : currentProjectCwd)
               : state.currentProjectCwd,
-            activeTabId: restoreSelectedProject ? restoredTabId : state.activeTabId,
+            activeTabId: selectionUnchanged ? restoredTabId : state.activeTabId,
             workspaceRestoreReady: true,
             workspaceRestoreError: null
           }
         })
 
-        closedChatIdsBeforeRestore.clear()
-        lastActiveChatTabId ??= restoredActiveChatTabId
-        const activeChat = get().openTabs.find((tab) => tab.id === get().activeTabId && isChatScope(tab))
-        if (activeChat) lastActiveChatTabId = activeChat.id
-        // Membership, order and selection can all change while writes are gated by the scan.
-        // Write the merged state before hydration, which is not a prerequisite for remembering a tab.
-        const mergedChats = get().openTabs.filter(isChatScope).map((tab) => tab.id)
-        const mergedActiveChatId = mergedChats.includes(lastActiveChatTabId ?? '') ? lastActiveChatTabId : null
-        const changedWhileScanning = mergedChats.length !== persisted.chatOrder.length ||
-          mergedChats.some((id, index) => persisted.chatOrder[index] !== id) ||
-          mergedActiveChatId !== persisted.activeChatTabId
-        if (changedWhileScanning) persistChatTabs()
-        if (restoreSelectedProject && restoredTabId) {
+        lastActiveStandaloneTabId ??= restoredActiveStandaloneTabId
+        const activeStandalone = get().openTabs.find((tab) => tab.id === get().activeTabId && isStandaloneTab(tab))
+        if (activeStandalone) lastActiveStandaloneTabId = activeStandalone.id
+        const mergedStandalone = get().openTabs.filter(isStandaloneTab).map((tab) => tab.id)
+        const mergedActiveStandaloneId = mergedStandalone.includes(lastActiveStandaloneTabId ?? '') ? lastActiveStandaloneTabId : null
+        const changedWhileScanning = mergedStandalone.length !== persisted.standaloneOrder.length ||
+          mergedStandalone.some((id, index) => persisted.standaloneOrder[index] !== id) ||
+          mergedActiveStandaloneId !== persisted.activeStandaloneTabId
+        if (changedWhileScanning) persistStandaloneTabs()
+        if (selectionUnchanged && restoredTabId) {
           await get().activateTab(restoredTabId)
         }
       })().catch((error: unknown) => {
@@ -578,14 +477,6 @@ export const createTabsSlice: SessionSlice<
         initializeRequest = null
       })
       return initializeRequest
-    },
-
-    setWorkspaceRestoreMode: (startInChatHome) => {
-      if (!initializeRequest) return
-      // A switch back to Projects can undo the chat-home selection made during this scan, but not a
-      // real tab or worktree selection the reader made afterward.
-      restoreInChatHome = startInChatHome
-      restoreProjectAfterSwitch = !startInChatHome && !get().currentProjectCwd && !get().activeTabId
     },
 
     selectProjectCwd: async (cwd) => {
@@ -616,20 +507,19 @@ export const createTabsSlice: SessionSlice<
         // Nothing to load: the patch is the panel's data, and the worktree watch is already running.
         // The version bump keeps a session opening behind this click from stealing the strip back.
         ++selectionVersion
-        const projectCwd = isChatScope(tab) ? null : tab.cwd
         set((state) => ({
-          ...activeTabPatch(state, tab.id, projectCwd),
-          currentProjectCwd: projectCwd,
+          ...activeTabPatch(state, tab.id, tab.cwd),
+          currentProjectCwd: tab.cwd,
           openTabs: state.openTabs
         }))
-        if (!isChatScope(tab)) persistChangesTab(tab.cwd)
+        persistChangesTab(tab.cwd)
         return
       }
       if (tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal') {
         // These views load their own data, never Pi controls or history. A file or history diff tab's
         // selection lasts only this run; a browser or terminal comes back after a restart, so its selection is saved.
         ++selectionVersion
-        const projectCwd = isChatScope(tab) ? null : (tab.cwd || null)
+        const projectCwd = isStandaloneTab(tab) ? null : (tab.cwd || null)
         set((state) => ({
           ...activeTabPatch(state, tab.id, projectCwd),
           currentProjectCwd: projectCwd,
@@ -645,20 +535,16 @@ export const createTabsSlice: SessionSlice<
       const selection = ++selectionVersion
       if (get().activeTabId === tab.id && tab.loadState === 'ready') return
       set((state) => ({
-        ...activeTabPatch(state, tab.id, tab.kind === 'project' ? tab.cwd : null),
-        currentProjectCwd: tab.kind === 'project' ? tab.cwd : null,
-        activeSessionByCwd: tab.kind === 'project'
-          ? { ...state.activeSessionByCwd, [tab.cwd]: tab.id }
-          : state.activeSessionByCwd,
+        ...activeTabPatch(state, tab.id, tab.cwd),
+        currentProjectCwd: tab.cwd,
+        activeSessionByCwd: { ...state.activeSessionByCwd, [tab.cwd]: tab.id },
         openTabs: state.openTabs.map((item) =>
           item.id === tab.id && (item.loadState === 'cold' || item.loadState === 'error')
             ? { ...item, loadState: 'opening', loadError: undefined }
             : item
         )
       }))
-      if (tab.kind === 'project') persistSelection(tab.cwd, tab.id, tab.id)
-      // A chat half has no per-worktree memory to mirror, so the strip's own choice is written whole.
-      else if (tab.kind === 'chat') persistChatTabs()
+      persistSelection(tab.cwd, tab.id, tab.id)
       if (tab.loadState === 'ready' || tab.loadState === 'opening') return
       if (!tab.meta) {
         set((state) => ({
@@ -720,7 +606,6 @@ export const createTabsSlice: SessionSlice<
       // The panel points at a file through the tab's own focus, which the tab clears by scrolling.
       if (path) useDiffStore.getState().focusPath(cwd, path)
       ++selectionVersion
-      let chatScoped = false
       set((state) => {
         const existing = state.openTabs.find((tab) => tab.id === id)
         const tab: OpenTab = existing
@@ -733,17 +618,15 @@ export const createTabsSlice: SessionSlice<
               loadState: 'ready' as const,
               diffScope: next
             }
-        chatScoped = isChatScope(tab)
-        const projectCwd = chatScoped ? null : tab.cwd
         return {
           openTabs: existing
             ? (tab === existing ? state.openTabs : state.openTabs.map((item) => item.id === id ? tab : item))
             : [...state.openTabs, tab],
-          ...activeTabPatch(state, id, projectCwd),
-          currentProjectCwd: projectCwd
+          ...activeTabPatch(state, id, tab.cwd),
+          currentProjectCwd: tab.cwd
         }
       })
-      if (!chatScoped) persistChangesTab(cwd)
+      persistChangesTab(cwd)
     },
 
     setChangesScope: (cwd, scope) => {
@@ -769,7 +652,7 @@ export const createTabsSlice: SessionSlice<
         const existing = state.openTabs.find((tab) => tab.id === id)
         if (existing) {
           const nextTab = !preview && existing.preview ? { ...existing, preview: false } : existing
-          const projectCwd = isChatScope(nextTab) ? null : (nextTab.cwd || null)
+          const projectCwd = nextTab.cwd || null
           return {
             openTabs: nextTab === existing
               ? state.openTabs
@@ -788,7 +671,7 @@ export const createTabsSlice: SessionSlice<
           loadState: 'ready' as const,
           preview
         }
-        const projectCwd = isChatScope(nextTab) ? null : (nextTab.cwd || null)
+        const projectCwd = nextTab.cwd || null
         if (!preview) {
           return {
             openTabs: [...state.openTabs, nextTab],
@@ -819,7 +702,7 @@ export const createTabsSlice: SessionSlice<
           replaced = { id: target.id, cwd: target.cwd, path: target.path }
           openTabs = state.openTabs.map((item, index) => {
             if (index === reusableIndex) {
-              return { ...nextTab, ...(target.chatScope ? { chatScope: target.chatScope } : {}) }
+              return nextTab
             }
             if (pinnedDirty && scopeIds.has(item.id) && item.kind === 'file' && item.preview) {
               return { ...item, preview: false }
@@ -870,7 +753,7 @@ export const createTabsSlice: SessionSlice<
      */
     openTurnDiffTab: async (sessionId, turnId) => {
       const source = get().openTabs.find((tab) => tab.id === sessionId)
-      if (!source || (source.kind !== 'project' && source.kind !== 'chat')) return
+      if (!source || source.kind !== 'project') return
       const id = turnDiffTabId(sessionId)
       const turnDiff = { sessionId, turnId }
       const title = t('turnChanges.tabTitle')
@@ -879,7 +762,7 @@ export const createTabsSlice: SessionSlice<
           ? state.openTabs.map((tab) => tab.id === id ? { ...tab, title, turnDiff } : tab)
           : [...state.openTabs, {
               id,
-              cwd: source.kind === 'chat' ? '' : source.cwd,
+              cwd: source.cwd,
               title,
               kind: 'turn-diff' as const,
               loadState: 'ready' as const,
@@ -927,8 +810,8 @@ export const createTabsSlice: SessionSlice<
       const scopeCwd = cwd ?? ''
       const state = get()
       const active = state.openTabs.find((tab) => tab.id === state.activeTabId)
-      const target = options?.targetSessionId ?? (active && (active.kind === 'project' || active.kind === 'chat') &&
-        (scopeCwd ? active.kind === 'project' && active.cwd === scopeCwd : active.kind === 'chat')
+      const target = options?.targetSessionId ?? (active && active.kind === 'project' &&
+        (!scopeCwd || active.cwd === scopeCwd)
         ? active.id
         : state.openTabs.find((tab) => tab.kind === 'project' && tab.cwd === scopeCwd &&
           tab.id === state.activeSessionByCwd[scopeCwd])?.id)
@@ -974,13 +857,13 @@ export const createTabsSlice: SessionSlice<
     })),
 
     attachAgentSession: async (ref, title) => {
-      if (!ref.cwd) throw new Error('Agent-created Chat sessions are not supported')
+      if (!ref.cwd) throw new Error('Agent-created sessions require a project directory')
       const state = get()
       const existing = state.openTabs.find((tab) => tab.id === ref.sessionId)
       if (existing && (existing.kind !== 'project' || existing.cwd !== ref.cwd)) {
         throw new Error('Session tab identity does not match')
       }
-      if (Object.values(state.draftSessionByCwd).includes(ref.sessionId) || state.chatDraft?.sessionId === ref.sessionId) {
+      if (Object.values(state.draftSessionByCwd).includes(ref.sessionId)) {
         throw new Error('Cannot attach a draft session')
       }
       // Membership is already persisted by main. Do not use addReadyTab: it also selects tabs.
@@ -995,13 +878,13 @@ export const createTabsSlice: SessionSlice<
       await get().loadControls(ref.sessionId)
     },
 
-    openExisting: async (meta, kind: 'project' | 'chat' = 'project') => {
+    openExisting: async (meta) => {
       const existing = get().openTabs.find((tab) => tab.meta?.path === meta.path || tab.id === meta.id)
       if (existing) {
         await get().activateTab(existing.id)
         return
       }
-      if (kind === 'project' && get().draftSessionByCwd[meta.cwd] === meta.id) {
+      if (get().draftSessionByCwd[meta.cwd] === meta.id) {
         await get().promoteDraft(meta.cwd, meta.id)
         set((state) => ({
           openTabs: state.openTabs.map((tab) => tab.id === meta.id
@@ -1022,21 +905,18 @@ export const createTabsSlice: SessionSlice<
         activeSessionByCwd: get().activeSessionByCwd
       } : null
       if (optimistic) {
-        const project = kind === 'project'
         set((state) => ({
           openTabs: [...state.openTabs, {
             id: meta.id,
             cwd: meta.cwd,
             title: sessionTitle(meta),
-            kind,
+            kind: 'project',
             loadState: 'opening',
             meta
           }],
-          ...activeTabPatch(state, meta.id, project ? meta.cwd : null),
-          currentProjectCwd: project ? meta.cwd : null,
-          activeSessionByCwd: project
-            ? { ...state.activeSessionByCwd, [meta.cwd]: meta.id }
-            : state.activeSessionByCwd
+          ...activeTabPatch(state, meta.id, meta.cwd),
+          currentProjectCwd: meta.cwd,
+          activeSessionByCwd: { ...state.activeSessionByCwd, [meta.cwd]: meta.id }
         }))
       }
       let optimisticId = meta.id
@@ -1079,7 +959,6 @@ export const createTabsSlice: SessionSlice<
             return
           }
           optimisticId = ref.sessionId
-          const project = kind === 'project'
           // Seed runtime before flipping `loadState` to `ready` so ChatView never mounts empty.
           set((state) => {
             const openTabs = ref.sessionId !== meta.id || ref.cwd !== meta.cwd
@@ -1102,21 +981,17 @@ export const createTabsSlice: SessionSlice<
             return {
               openTabs,
               ...(selection === selectionVersion
-                ? activeTabPatch({ ...state, openTabs }, ref.sessionId, project ? ref.cwd : null)
+                ? activeTabPatch({ ...state, openTabs }, ref.sessionId, ref.cwd)
                 : {}),
               currentProjectCwd: selection === selectionVersion
-                ? (project ? ref.cwd : null)
+                ? ref.cwd
                 : state.currentProjectCwd,
-              activeSessionByCwd: project && selection === selectionVersion
+              activeSessionByCwd: selection === selectionVersion
                 ? { ...state.activeSessionByCwd, [ref.cwd]: ref.sessionId }
                 : state.activeSessionByCwd
             }
           })
-          if (kind === 'chat') {
-            closedChatIdsBeforeRestore.delete(ref.sessionId)
-            persistChatTabs()
-          }
-          if (kind === 'project' && selection === selectionVersion) {
+          if (selection === selectionVersion) {
             persistSelection(ref.cwd, ref.sessionId, ref.sessionId)
           }
           await get().loadControls(ref.sessionId)
@@ -1126,11 +1001,11 @@ export const createTabsSlice: SessionSlice<
           id: ref.sessionId,
           cwd: ref.cwd,
           title: sessionTitle(meta),
-          kind,
+          kind: 'project',
           loadState: 'ready',
           meta
         }, selection)
-        if (kind === 'project' && selection === selectionVersion) {
+        if (selection === selectionVersion) {
           persistSelection(ref.cwd, ref.sessionId, ref.sessionId)
         }
         if (added) {
@@ -1185,37 +1060,8 @@ export const createTabsSlice: SessionSlice<
       })
     },
 
-    acquireChatDraft: () => {
-      chatLeases += 1
-      void createChatDraft()
-    },
-
-    retryChatDraft: () => {
-      if (chatLeases > 0) void createChatDraft()
-    },
-
-    releaseChatDraft: () => {
-      chatLeases = Math.max(0, chatLeases - 1)
-      if (chatLeases > 0) return
-      const draft = get().chatDraft
-      set({ chatDraftError: null })
-      // A chat that was sent to is a tab by then, and the slot is what says a draft is still to take
-      // back: nothing here can reach a chat the reader has kept.
-      if (!draft) return
-      useComposerDraftsStore.getState().discard(draft.sessionId)
-      set((state) => {
-        const runtime = { ...state.runtime }
-        delete runtime[draft.sessionId]
-        return { chatDraft: null, runtime }
-      })
-      void api.deleteChat(draft.cwd).catch((error: unknown) => {
-        set({ workspaceError: failureMessage(error) })
-      })
-    },
-
-    focusChatHome: () => {
-      // Leaving the worktree is a selection of its own: work started for the old one must not land,
-      // and its leftovers are not the chat home's news.
+    clearActiveProject: () => {
+      // Leaving the worktree is a selection of its own: work started for the old one must not land.
       ++selectionVersion
       set((state) => ({
         currentProjectCwd: null,
@@ -1250,21 +1096,6 @@ export const createTabsSlice: SessionSlice<
     },
 
     promoteDraft: async (cwd, sessionId) => {
-      // The chat home's draft has no worktree behind it: main already holds the session, so promoting
-      // it only means giving it the tab the chats half was missing.
-      const chat = get().chatDraft
-      if (chat?.sessionId === sessionId) {
-        const selection = ++selectionVersion
-        set({ chatDraft: null })
-        addReadyTab({
-          id: chat.sessionId,
-          cwd: chat.cwd,
-          title: t('sessions.newTitle'),
-          kind: 'chat',
-          loadState: 'ready'
-        }, selection)
-        return selection === selectionVersion
-      }
       if (get().draftSessionByCwd[cwd] !== sessionId) return false
       // The session may not exist in main yet: wait for the create on its way, and try once more if
       // the last one failed, which the slot survived so the composer keeps its text.
@@ -1320,7 +1151,7 @@ export const createTabsSlice: SessionSlice<
 
     forkSession: async (sessionId, entryId, position) => {
       const sourceTab = get().openTabs.find((tab) => tab.id === sessionId)
-      if (!sourceTab || (sourceTab.kind !== 'project' && sourceTab.kind !== 'chat')) {
+      if (!sourceTab || sourceTab.kind !== 'project') {
         throw new Error(`Open session tab not found: ${sessionId}`)
       }
       const selection = ++selectionVersion
@@ -1331,10 +1162,10 @@ export const createTabsSlice: SessionSlice<
         id: ref.sessionId,
         cwd: ref.cwd,
         title: sourceTab.title,
-        kind: sourceTab.kind,
+        kind: 'project',
         loadState: 'ready'
       }, selection)
-      if (sourceTab.kind === 'project' && selection === selectionVersion) {
+      if (selection === selectionVersion) {
         persistSelection(ref.cwd, ref.sessionId, ref.sessionId)
       }
       if (added) await hydrateReady(ref)
@@ -1372,25 +1203,10 @@ export const createTabsSlice: SessionSlice<
       return selection === selectionVersion ? ref.sessionId : null
     },
 
-    newChat: async () => {
-      const selection = ++selectionVersion
-      const ref = await api.createChat()
-      if (addReadyTab({
-        id: ref.sessionId,
-        cwd: ref.cwd,
-        title: t('sessions.newTitle'),
-        kind: 'chat',
-        loadState: 'ready'
-      }, selection)) {
-        await get().loadControls(ref.sessionId)
-      }
-      return ref.sessionId
-    },
-
     closeTab: (tabId, options) => {
       const tab = get().openTabs.find((item) => item.id === tabId)
       if (!tab || closing.has(tabId)) return
-      if (!options?.confirmed && (tab.kind === 'project' || tab.kind === 'chat')) {
+      if (!options?.confirmed && tab.kind === 'project') {
         // Closing a session interrupts its background subagents, so that loss is confirmed first.
         const subagents = useSubagentStore.getState()
         const running = (subagents.bySession[tabId] ?? []).filter((item) => item.background && isSubagentActive(item)).length
@@ -1400,7 +1216,7 @@ export const createTabsSlice: SessionSlice<
         }
       }
       // A session's history pane reads through it, so it goes first and cannot become the fallback.
-      if (tab.kind === 'project' || tab.kind === 'chat') {
+      if (tab.kind === 'project') {
         if (get().openTabs.some((item) => item.id === turnDiffTabId(tabId))) get().closeTab(turnDiffTabId(tabId))
       }
       useComposerDraftsStore.getState().discard(tabId)
@@ -1418,8 +1234,8 @@ export const createTabsSlice: SessionSlice<
         splitFallback?.id ?? neighbourTab(state.openTabs, tab)?.id ??
         (tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' ? state.activeSessionByCwd[tab.cwd] ?? null : null)
       const fallbackCwd = splitFallback
-        ? (isChatScope(splitFallback) ? null : splitFallback.cwd)
-        : (isChatScope(tab) ? null : tab.cwd)
+        ? (isStandaloneTab(splitFallback) ? null : splitFallback.cwd)
+        : (isStandaloneTab(tab) ? null : tab.cwd)
       const fallbackSelection = (current: SessionsStore): Partial<SessionsStore> => ({
         ...activeTabPatch(current, fallback, fallbackCwd),
         currentProjectCwd: fallbackCwd,
@@ -1433,6 +1249,7 @@ export const createTabsSlice: SessionSlice<
           openTabs: current.openTabs.filter((item) => item.id !== tabId),
           ...(wasActive ? fallbackSelection(current) : {})
         }))
+        if (isStandaloneTab(tab)) persistStandaloneTabs()
         if (wasActive && fallback) void get().activateTab(fallback)
         return
       }
@@ -1443,7 +1260,7 @@ export const createTabsSlice: SessionSlice<
           openTabs: state.openTabs.filter((item) => item.id !== tabId),
           ...(wasActive ? fallbackSelection(state) : {})
         }))
-        if (!isChatScope(tab)) persistChangesTab(tab.cwd)
+        persistChangesTab(tab.cwd)
         if (wasActive && fallback) void get().activateTab(fallback)
         return
       }
@@ -1463,9 +1280,9 @@ export const createTabsSlice: SessionSlice<
       // among the sessions — a changes tab cannot stand in for one when `selectProjectCwd` reads it back
       // or main records it as this worktree's active session.
       const fallbackSession =
-        splitFallback?.kind === tab.kind && (tab.kind === 'chat' || splitFallback.cwd === tab.cwd)
+        splitFallback?.kind === 'project' && splitFallback.cwd === tab.cwd
           ? splitFallback.id
-          : neighbourAmong(state.openTabs, tab, (item) => item.kind === tab.kind)?.id ?? null
+          : neighbourAmong(state.openTabs, tab, (item) => item.kind === 'project')?.id ?? null
       if (state.activeTabId === tabId) selectionVersion++
       get().cancelPendingOpens({ sessionId: tabId, path: tab.meta?.path })
       const sessionId = tabId
@@ -1475,7 +1292,7 @@ export const createTabsSlice: SessionSlice<
         const openTabs = current.openTabs.filter((item) => item.id !== tabId)
         const runtime = { ...current.runtime }
         delete runtime[tabId]
-        const activeSessionByCwd = tab.kind === 'project' && current.activeSessionByCwd[tab.cwd] === tabId
+        const activeSessionByCwd = current.activeSessionByCwd[tab.cwd] === tabId
           ? { ...current.activeSessionByCwd, [tab.cwd]: fallbackSession }
           : current.activeSessionByCwd
         return {
@@ -1488,7 +1305,7 @@ export const createTabsSlice: SessionSlice<
         }
       })
       void request.then(() => {
-        if (tab.kind === 'project' && get().currentProjectCwd === tab.cwd) {
+        if (get().currentProjectCwd === tab.cwd) {
           // The memory is already on whatever closeTab handed the strip to, which is what gets mirrored.
           persistSelection(
             tab.cwd,
@@ -1501,33 +1318,25 @@ export const createTabsSlice: SessionSlice<
       }).finally(() => {
         if (closing.get(sessionId) === request) closing.delete(sessionId)
       })
-      if (tab.kind === 'chat') persistChatTabs([tab.id])
       if (fallback && state.activeTabId === tabId) void get().activateTab(fallback)
     },
 
     /**
-     * The chats half's list is written whole by whoever holds it, so a membership change made elsewhere —
-     * a deleted session, a removed chat — has to hand the strip's new shape over here.
-     */
-    persistOpenChatTabs: (closedIds) => persistChatTabs(closedIds),
-
-    /**
-     * Writes back a dragged half-strip. The ids are the visible sequence in its new arrangement, which
-     * lands in the flat list by slot so the other half keeps the positions it has always had; only the
-     * persistable ones are handed to main, because a file tab has no record to be ordered in.
+     * Writes back a dragged scope strip. The ids are the visible sequence in its new arrangement, which
+     * lands in the flat list by slot so other scopes keep their positions; only persistable tabs are
+     * handed to main, because a file tab has no record to be ordered in.
      */
     reorderTabs: (visibleIds) => {
       const state = get()
       const openTabs = applyVisibleOrder(state.openTabs, visibleIds)
       if (openTabs === state.openTabs) return
       set({ openTabs })
-      // The whole sequence is one half of the strip, so any tab still in it says which one to write.
       const scope = visibleIds
         .map((id) => openTabs.find((tab) => tab.id === id))
         .find((tab) => tab !== undefined)
       if (!scope) return
-      if (isChatScope(scope)) {
-        persistChatTabs()
+      if (isStandaloneTab(scope)) {
+        persistStandaloneTabs()
         return
       }
       persist(api.saveOpenProjectTabOrder(
@@ -1626,8 +1435,7 @@ export const createTabsSlice: SessionSlice<
           ? { ...tab, title, previewFallback: fallback, meta: tab.meta ? { ...tab.meta, previewFallback: fallback } : tab.meta }
           : tab
       ),
-      projects: fillEmptySessionTitle(state.projects, sessionId, title, fallback),
-      chats: fillEmptySessionTitle(state.chats, sessionId, title, fallback)
+      projects: fillEmptySessionTitle(state.projects, sessionId, title, fallback)
     }))
   }
 }

@@ -1,4 +1,4 @@
-/** Load only Pig-approved extensions, preserving Chat's restricted instructions and skills. */
+/** Load only Pig-approved extensions, with optional workspace isolation (e.g. Bot) for instructions and skills. */
 import { readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { applySkillPreferences, listSkillChoices } from '../skills/manager'
@@ -11,11 +11,6 @@ import {
   type ResourceLoader,
   type InlineExtension
 } from '@earendil-works/pi-coding-agent'
-
-const CHAT_APPEND_PROMPT = `This session is a conversation, not a software project.
-The current working directory is an empty scratch folder for this chat. It is not the user's project.
-Do not list, read, search, or otherwise inspect the working directory or parent directories unless the user explicitly asks you to use files or commands.
-Answer from the conversation. Enabled external services and Codemode may help with the user's request, but they do not authorize inspecting this scratch folder or parent directories.`
 
 function isInside(file: string, root: string): boolean {
   const base = resolve(root)
@@ -37,7 +32,7 @@ export function sessionResourceSettings(cwd: string, agentDir: string): Settings
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
-      // Read-only by design: Pig owns plugin allowlisting and its own settings files, and the
+      // Read-only by design: Pig owns extension allowlisting and its own settings files, and the
       // Pi extension API exposes no settings writer, so any write here indicates misuse.
       const next = fn(text)
       if (next !== undefined) throw new Error('Pi settings are read-only in Pig sessions')
@@ -45,27 +40,26 @@ export function sessionResourceSettings(cwd: string, agentDir: string): Settings
   })
 }
 
-interface SessionResourceOptions {
+export interface SessionResourceOptions {
   settingsManager?: SettingsManager
   extensionFactories?: InlineExtension[]
   additionalExtensionPaths?: string[]
   extensionsOverride?: NonNullable<ConstructorParameters<typeof DefaultResourceLoader>[0]['extensionsOverride']>
   appendSystemPrompt?: string[]
-  includeChatPrompt?: boolean
   sessionId?: string
   /** Receives the SDK's skills before Pig's preferences, so the full list can be built on demand. */
   onSkillBase?: (base: SkillBase) => void
 }
 type SkillBase = Parameters<typeof applySkillPreferences>[0]
 
-function sessionSkills(base: SkillBase, chat: boolean, options: SessionResourceOptions) {
+function sessionSkills(base: SkillBase, isolated: boolean, options: SessionResourceOptions) {
   options.onSkillBase?.(base)
   const overrides = options.sessionId ? readSessionCapabilities(options.sessionId).skills : {}
-  return applySkillPreferences(base, chat, overrides)
+  return applySkillPreferences(base, isolated, overrides)
 }
 
-export function sessionSkillChoices(base: SkillBase, chat: boolean, overrides: Record<string, boolean>): SessionCapability[] {
-  return listSkillChoices(base, chat).map(({ skill, defaultEnabled, source }) =>
+export function sessionSkillChoices(base: SkillBase, isolated: boolean, overrides: Record<string, boolean>): SessionCapability[] {
+  return listSkillChoices(base, isolated).map(({ skill, defaultEnabled, source }) =>
     ({ ...capability(skill.filePath, skill.name, defaultEnabled, overrides, skill.description), source }))
 }
 
@@ -86,12 +80,8 @@ export async function createNoExtensionsResourceLoader(cwd: string, options: Ses
   return loader
 }
 
-export async function createChatResourceLoader(cwd: string, options: SessionResourceOptions = {}): Promise<ResourceLoader> {
+export async function createIsolatedResourceLoader(cwd: string, options: SessionResourceOptions = {}): Promise<ResourceLoader> {
   const agentDir = getAgentDir()
-  const append = [
-    ...(options.includeChatPrompt !== false ? [CHAT_APPEND_PROMPT] : []),
-    ...(options.appendSystemPrompt ?? [])
-  ]
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir,
@@ -104,7 +94,7 @@ export async function createChatResourceLoader(cwd: string, options: SessionReso
       agentsFiles: agentsFiles.filter((file) => isInside(file.path, agentDir))
     }),
     skillsOverride: (base) => sessionSkills(base, true, options),
-    ...(append.length ? { appendSystemPrompt: append } : {})
+    ...(options.appendSystemPrompt?.length ? { appendSystemPrompt: options.appendSystemPrompt } : {})
   })
   await loader.reload()
   return loader

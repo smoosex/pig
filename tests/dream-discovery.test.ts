@@ -11,7 +11,7 @@ if (process.argv.includes('--discovery-fixture')) {
   const previous = process.env.PI_CODING_AGENT_DIR
   process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
   mock.module('../src/main/features/memory/long-term/access', () => ({
-    isChatMemoryCwd: () => false,
+    isBotMemoryCwd: () => false,
     memoryAccess: async () => { throw new Error('Discovery must not resolve project identity') }
   }))
   const { SessionManager } = await import('@earendil-works/pi-coding-agent')

@@ -1,9 +1,9 @@
 import type { OpenTab } from '../stores/sessions/types'
-import { isChatScope } from '../stores/sessions/tab-order'
+import { isStandaloneTab } from '../stores/sessions/tab-order'
 import type { SidebarTab } from '../../../shared/api'
 import { collectPaneNodes, findPaneNode, type SplitGroup } from '../stores/split-layout'
 
-export function stripShowsChats(_tab: SidebarTab, currentProjectCwd: string | null): boolean {
+export function stripShowsStandalone(_tab: SidebarTab, currentProjectCwd: string | null): boolean {
   return currentProjectCwd === null
 }
 
@@ -13,9 +13,9 @@ export function visibleTabsFor(
   tab: SidebarTab,
   currentProjectCwd: string | null
 ): OpenTab[] {
-  return stripShowsChats(tab, currentProjectCwd)
-    ? tabs.filter(isChatScope)
-    : tabs.filter((item) => !isChatScope(item) && item.cwd === currentProjectCwd)
+  return stripShowsStandalone(tab, currentProjectCwd)
+    ? tabs.filter(isStandaloneTab)
+    : tabs.filter((item) => !isStandaloneTab(item) && item.cwd === currentProjectCwd)
 }
 
 export interface StripSlot {
@@ -53,7 +53,6 @@ export function halfSwitch(
   next: SidebarTab,
   activeTabId: string | null,
   currentProjectCwd: string | null,
-  _lastChatTabId: string | null,
   lastProjectCwd: string | null,
   knownProjectCwds: ReadonlySet<string>
 ): HalfSwitch {
@@ -61,14 +60,14 @@ export function halfSwitch(
     return { kind: 'none' }
   }
   const active = tabs.find((item) => item.id === activeTabId)
-  if (active && !isChatScope(active)) return { kind: 'none' }
+  if (active && !isStandaloneTab(active)) return { kind: 'none' }
   const held = (cwd: string | null): string | null =>
-    cwd && (knownProjectCwds.has(cwd) || tabs.some((tab) => !isChatScope(tab) && tab.cwd === cwd))
+    cwd && (knownProjectCwds.has(cwd) || tabs.some((tab) => !isStandaloneTab(tab) && tab.cwd === cwd))
       ? cwd
       : null
   const cwd = held(lastProjectCwd) ?? held(currentProjectCwd)
   if (cwd) return { kind: 'project', cwd }
   if (currentProjectCwd === null) return { kind: 'none' }
-  const newest = tabs.findLast((item) => !isChatScope(item))
+  const newest = tabs.findLast((item) => !isStandaloneTab(item))
   return newest ? { kind: 'project', cwd: newest.cwd } : { kind: 'none' }
 }

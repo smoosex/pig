@@ -34,14 +34,14 @@ async function fixture(scenario: string): Promise<void> {
   const { useSessionsStore: sessions } = await import('../src/renderer/src/stores/sessions')
   const { emptyRuntime } = await import('../src/renderer/src/stores/sessions/runtime')
   const tabs: OpenTab[] = [
-    { id: 'chat', kind: 'chat', cwd: '/chats/a', title: 'Chat', loadState: 'ready' },
+    { id: 'chat', kind: 'project', cwd: '/a', title: 'Chat', loadState: 'ready' },
     { id: 'project', kind: 'project', cwd: '/p', title: 'Project', loadState: 'ready' },
     { id: 'file', kind: 'file', cwd: '/p', path: 'a.ts', title: 'a.ts', loadState: 'ready' },
     { id: 'diff', kind: 'diff', cwd: '/p', title: 'Changes', loadState: 'ready' }
   ]
   sessions.setState({
-    openTabs: tabs, activeTabId: 'chat', currentProjectCwd: null,
-    runtime: { chat: emptyRuntime(), project: emptyRuntime() }, loadChats: async () => {}
+    openTabs: tabs, activeTabId: 'chat', currentProjectCwd: '/a',
+    runtime: { chat: emptyRuntime(), project: emptyRuntime() }
   })
   settings.setState({ locale: 'en', localeSetting: 'en', loaded: true, load: async () => {} })
   const { applyDocumentTheme } = await import('../src/renderer/src/lib/theme')
@@ -56,7 +56,7 @@ async function fixture(scenario: string): Promise<void> {
   try {
     if (scenario === 'canvas' || scenario === 'tab-layout' || scenario === 'tab-sizing' || scenario === 'settings-layout') {
       const closedTabs: string[] = []
-      sessions.setState({ openTabs: [...tabs, { id: 'chat-two', kind: 'chat', cwd: '/chats/b', title: 'Another chat with a much longer title', loadState: 'ready' }] })
+      sessions.setState({ openTabs: [...tabs, { id: 'chat-two', kind: 'project', cwd: '/a', title: 'Another chat with a much longer title', loadState: 'ready' }] })
       for (const name of ['useEventBridge', 'useSessionNames', 'useSessionWindows', 'useWorktreeDeletions', 'useBrowserAgentRequests', 'useTerminalAgentRequests', 'useSessionAgentRequests', 'useModelCatalog']) {
         mock.module(`../src/renderer/src/hooks/${name}`, () => ({ [name]: noop }))
       }
@@ -68,7 +68,7 @@ async function fixture(scenario: string): Promise<void> {
         ['ChatView', 'ChatView'], ['diff/ChangesView', 'ChangesView'], ['settings/SettingsPage', 'SettingsPage'],
         ['panel/WorkspacePanel', 'WorkspacePanel'], ['ProjectSessionHome', 'ProjectSessionHome'],
         ['SystemPluginUI', 'SystemPluginUI'], ['ExtensionUI', 'ExtensionUI'], ['ui/googly-eyes-button', 'GooglyEyesButton'],
-        ['projects/ProjectPickerDialog', 'ProjectPickerDialog'],
+        ['projects/ProjectPickerDialog', 'ProjectPickerDialog'], ['browser/BrowserPanel', 'BrowserPanel'],
         ['subagents/SubagentTranscriptDialog', 'SubagentTranscriptDialog'], ['subagents/SubagentCloseConfirm', 'SubagentCloseConfirm']
       ]) {
         mock.module(`../src/renderer/src/components/${path}`, () => ({ [name]: () => h('div', { 'data-view': name }) }))
@@ -85,10 +85,10 @@ async function fixture(scenario: string): Promise<void> {
       useDiffStore.setState({ loadReviewPrefs: async () => {} })
       if (scenario === 'tab-sizing') {
         const manyTabs: OpenTab[] = Array.from({ length: 16 }, (_, index) => ({
-          id: `chat-${index}`, kind: 'chat', cwd: `/chats/${index}`, title: `Chat ${index}`, loadState: 'ready'
+          id: `chat-${index}`, kind: 'project', cwd: '/a', title: `Chat ${index}`, loadState: 'ready'
         }))
         sessions.setState({
-          openTabs: manyTabs, activeTabId: manyTabs[0].id,
+          openTabs: manyTabs, activeTabId: manyTabs[0].id, currentProjectCwd: '/a',
           runtime: Object.fromEntries(manyTabs.map((tab) => [tab.id, emptyRuntime()])),
           setActive: (id) => sessions.setState({ activeTabId: id }),
           closeTab: (id) => { closedTabs.push(id) }
@@ -259,8 +259,7 @@ async function fixture(scenario: string): Promise<void> {
             await new Promise<void>((resolve) => { finishCreate = resolve })
             return 'created-project'
           },
-          newChat: async () => { created.push('chat'); return 'created-chat' },
-          openBrowserTab: async (cwd) => { created.push(`browser:${cwd ?? 'chat'}`); return 'browser:created' }
+          openBrowserTab: async (cwd) => { created.push(`browser:${cwd ?? 'standalone'}`); return 'browser:created' }
         }) })
         await chooseSession()
         assert.equal(newButton.disabled, true)
@@ -271,7 +270,13 @@ async function fixture(scenario: string): Promise<void> {
         await chooseSession()
         assert.equal(newButton.title, 'cannot create session')
         assert.ok(newButton.querySelector('.lucide-circle-alert'))
-        await act(async () => { sessions.setState({ activeTabId: 'chat', currentProjectCwd: null }) })
+        await act(async () => {
+          sessions.setState((state) => ({
+            openTabs: [...state.openTabs, { id: 'browser-standalone', kind: 'browser', cwd: '', title: 'Browser', loadState: 'ready' }],
+            activeTabId: 'browser-standalone',
+            currentProjectCwd: null
+          }))
+        })
         assert.equal(toolbar.querySelectorAll('button').length, 2, 'without an open project, the right sidebar toggle hides while creation and bookmarks stay')
         const botOpened = { count: 0 }
         const { useBotStore } = await import('../src/renderer/src/stores/bot')
@@ -282,7 +287,7 @@ async function fixture(scenario: string): Promise<void> {
         assert.equal(botOpened.count, 1, 'creating a session without an open project routes to Bot')
         assert.ok(newButton.querySelector('.lucide-plus'), 'a successful retry clears the creation error')
         await chooseSession('Browser')
-        assert.deepEqual(created, ['/p', 'browser:chat'], 'the browser item creates a browser pane, not another Pi session')
+        assert.deepEqual(created, ['/p', 'browser:standalone'], 'the browser item creates a browser pane, not another Pi session')
         checkBounds()
         return
       }

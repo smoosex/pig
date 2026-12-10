@@ -1,11 +1,10 @@
 /**
- * Project/chat discovery, membership changes and sidebar expansion.
- * Expansion belongs to the catalog rather than its mounted rows, so switching halves preserves it.
+ * Project discovery, membership changes and sidebar expansion.
+ * Expansion belongs to the catalog rather than its mounted rows, so view switches preserve it.
  * Versions prevent a delayed directory scan from undoing a local reorder.
  */
 import { api } from '../../ipc/api'
 import { DEFAULT_SPACE_ID } from '../../../../shared/project-spaces'
-import { compareGroupsByLatestSession } from '../../../../shared/session-order'
 import { t } from '../../lib/i18n'
 import { useDiffStore } from '../diff'
 import { useFilesStore } from '../files'
@@ -24,7 +23,6 @@ import type { SessionSlice } from './types'
 
 export const createCatalogSlice: SessionSlice<
   | 'projects'
-  | 'chats'
   | 'isReorderingProjects'
   | 'expandedProjects'
   | 'expandedWorktrees'
@@ -34,7 +32,6 @@ export const createCatalogSlice: SessionSlice<
   | 'loadProjects'
   | 'syncProjectWorktrees'
   | 'loadWorktreeSessions'
-  | 'loadChats'
   | 'openProject'
   | 'renameProject'
   | 'relocateProject'
@@ -56,7 +53,6 @@ export const createCatalogSlice: SessionSlice<
   | 'createWorktree'
   | 'deleteWorktree'
   | 'applyWorktreeDeletions'
-  | 'deleteChat'
   | 'deleteSession'
   | 'renameSession'
   | 'applySessionNames'
@@ -67,14 +63,6 @@ export const createCatalogSlice: SessionSlice<
   let latestProjectLoad: Promise<void> | null = null
   let worktreeDiscovery: Promise<void> | null = null
   const worktreeSessionLoads = new Map<string, Promise<void>>()
-  let chatMembershipVersion = 0
-  let chatLoadVersion = 0
-  /**
-   * The chats scan in flight. The restore and the sidebar both ask at launch, and a chat tab needs the
-   * listing for its title and the file to open, so one scan has to serve both — but only while it is the
-   * same question: a membership change takes the next caller to a fresh scan.
-   */
-  let chatLoad: { membership: number; request: Promise<void> } | null = null
   const refreshRequests = new Map<string, object>()
   const revealedWorktreeByProject = new Map<string, string>()
 
@@ -103,7 +91,6 @@ export const createCatalogSlice: SessionSlice<
     moveProjectTarget: null,
     openMoveProjectDialog: (target) => set({ moveProjectTarget: target }),
     closeMoveProjectDialog: () => set({ moveProjectTarget: null }),
-    chats: [],
     isReorderingProjects: false,
     expandedProjects: {},
     expandedWorktrees: {},
@@ -203,24 +190,6 @@ export const createCatalogSlice: SessionSlice<
       })
       worktreeSessionLoads.set(cwd, tracked)
       return tracked
-    },
-
-    loadChats: () => {
-      if (chatLoad && chatLoad.membership === chatMembershipVersion) return chatLoad.request
-      const request = ++chatLoadVersion
-      const membership = chatMembershipVersion
-      const operation = (async () => {
-        const chats = await api.listChats()
-        if (request !== chatLoadVersion || membership !== chatMembershipVersion) return
-        set((s) => ({
-          chats,
-          openTabs: patchTabsFromGroups(s.openTabs, chats)
-        }))
-      })().finally(() => {
-        if (chatLoad?.request === operation) chatLoad = null
-      })
-      chatLoad = { membership, request: operation }
-      return operation
     },
 
     mergeAgentProject: (project) => {
@@ -473,23 +442,6 @@ export const createCatalogSlice: SessionSlice<
     },
 
     refreshCwd: async (cwd) => {
-      const membership = chatMembershipVersion
-      if (await api.isChatCwd(cwd)) {
-        const request = {}
-        refreshRequests.set(cwd, request)
-        try {
-          const chat = await api.listProject(cwd)
-          if (refreshRequests.get(cwd) !== request || membership !== chatMembershipVersion) return
-          chatLoadVersion++
-          set((s) => ({
-            chats: upsertGroup(s.chats, cwd, chat, false).sort(compareGroupsByLatestSession),
-            openTabs: patchTabsFromGroups(s.openTabs, chat ? [chat] : [])
-          }))
-        } finally {
-          if (refreshRequests.get(cwd) === request) refreshRequests.delete(cwd)
-        }
-        return
-      }
       await get().refreshProject(cwd)
     },
 
@@ -546,31 +498,10 @@ export const createCatalogSlice: SessionSlice<
       })
     },
 
-    deleteChat: async (cwd) => {
-      await api.deleteChat(cwd)
-      useFilesStore.getState().forgetWorktree(cwd)
-      chatMembershipVersion++
-      get().cancelPendingOpens({ cwds: [cwd] })
-      const closedIds = new Set([
-        ...get().openTabs.filter((tab) => tab.kind === 'chat' && tab.cwd === cwd).map((tab) => tab.id),
-        ...get().chats.filter((chat) => chat.cwd === cwd).flatMap((chat) => chat.sessions.map((meta) => meta.id))
-      ])
-      set((s) => ({
-        chats: s.chats.filter((chat) => chat.cwd !== cwd),
-        ...removeCwdSessions(s, new Set([cwd]), s.chats.flatMap((chat) => chat.sessions))
-      }))
-      get().persistOpenChatTabs([...closedIds])
-      const next = get().openTabs.find((tab) => tab.id === get().activeTabId)
-      if (next?.loadState === 'cold') await get().activateTab(next.id)
-    },
-
     deleteSession: async (meta) => {
       await api.deleteSession(meta.id, meta.path, meta.cwd)
       projectMembershipVersion++
-      chatMembershipVersion++
       get().cancelPendingOpens({ sessionId: meta.id, path: meta.path })
-      const deletedChatTab = get().openTabs.some((tab) => tab.id === meta.id && tab.kind === 'chat') ||
-        get().chats.some((chat) => chat.sessions.some((session) => session.id === meta.id))
 
       set((s) => {
         const deletedTab = s.openTabs.find((tab) => tab.id === meta.id)
@@ -580,7 +511,7 @@ export const createCatalogSlice: SessionSlice<
         const activeSessionByCwd = { ...s.activeSessionByCwd }
         // A deleted session hands the strip to the neighbour it sat next to, not to whatever was opened
         // last: the order the reader arranged has no "end of the list means newest" in it any more. The
-        // neighbour has to be a session of the same half rather than any surviving tab, since a changes or
+        // neighbour has to be a session of the same worktree rather than any surviving tab, since a changes or
         // file tab cannot stand in for a worktree's remembered session.
         const neighbourSession = deletedTab
           ? neighbourAmong(s.openTabs, deletedTab, (tab) => tab.kind === deletedTab.kind)
@@ -594,9 +525,6 @@ export const createCatalogSlice: SessionSlice<
         )
         return {
           projects,
-          chats: s.chats.map((chat) =>
-            mapGroupSessions(chat, (sessions) => sessions.filter((session) => session.id !== meta.id))
-          ),
           openTabs,
           runtime,
           activeSessionByCwd,
@@ -607,7 +535,6 @@ export const createCatalogSlice: SessionSlice<
             : s.activeTabId
         }
       })
-      if (deletedChatTab) get().persistOpenChatTabs([meta.id])
       const next = get().activeTabId
       if (next && !get().runtime[next]) await get().activateTab(next)
     },
@@ -618,7 +545,6 @@ export const createCatalogSlice: SessionSlice<
       const display = clean || undefined
       set((s) => ({
         projects: renameGroupSession(s.projects, sessionId, display),
-        chats: renameGroupSession(s.chats, sessionId, display),
         openTabs: s.openTabs.map((tab) => {
           if (tab.id !== sessionId) return tab
           if (!tab.meta) return { ...tab, title: display ?? tab.title, previewFallback: undefined }
@@ -633,7 +559,6 @@ export const createCatalogSlice: SessionSlice<
       const names = new Map(updates.map((update) => [update.sessionId, update.name]))
       set((s) => ({
         projects: [...names].reduce((groups, [id, name]) => renameGroupSession(groups, id, name), s.projects),
-        chats: [...names].reduce((groups, [id, name]) => renameGroupSession(groups, id, name), s.chats),
         // A pushed name is never empty, so a tab showing only a first message takes it as its title.
         openTabs: s.openTabs.map((tab) => {
           const name = names.get(tab.id)

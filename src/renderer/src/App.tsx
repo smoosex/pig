@@ -51,7 +51,7 @@ import { glassOrbIconButton, glassOrbSlot } from './components/sidebar/sidebar-s
 import type { KanbanIssue, SidebarTab } from '../../shared/api'
 import { NewTabButton, TabBar, newStripSession } from './components/TabBar'
 import { halfSwitch, stripSlots, visibleTabsFor } from './components/tab-strip'
-import { isChatScope } from './stores/sessions/tab-order'
+import { isStandaloneTab } from './stores/sessions/tab-order'
 import type { OpenTab } from './stores/sessions'
 import { ChatView } from './components/ChatView'
 import { ReplyBookmarks } from './components/ReplyBookmarks'
@@ -348,7 +348,7 @@ function BrowserTabContent({ tab, active, surfaceVisible }: { tab: OpenTab; acti
   const present = useIsPresent()
   const targetSessionId = useSessionsStore((state) => {
     const realTarget = (id: string | null | undefined) => state.openTabs.find((item) =>
-      item.id === id && (item.kind === 'project' || item.kind === 'chat') &&
+      item.id === id && item.kind === 'project' &&
       (!tab.cwd || item.cwd === tab.cwd)
     )?.id
     // No guessing: the session the browser was opened from, or one the user picked; otherwise none.
@@ -479,7 +479,6 @@ export const PaneViewContent = memo(function PaneViewContent({
 export default function App() {
   const t = useT()
   const initializeProjectWorkspaces = useSessionsStore((s) => s.initializeProjectWorkspaces)
-  const setWorkspaceRestoreMode = useSessionsStore((s) => s.setWorkspaceRestoreMode)
   const acquireProjectDraft = useSessionsStore((s) => s.acquireProjectDraft)
   const releaseProjectDraft = useSessionsStore((s) => s.releaseProjectDraft)
   const openProject = useSessionsStore((s) => s.openProject)
@@ -769,13 +768,8 @@ export default function App() {
       diff.setReviewOpen(true)
     } else diff.setReviewOpen(!diff.reviewOpen)
   }
-  /**
-   * What each half of the switcher was left on. A chat clears `currentProjectCwd`, so the worktree
-   * the projects half sat in has to be remembered here; the chat half remembers its tab because the
-   * strip's own memory is per worktree and chats have none.
-   */
+  /** Remembers the last active project worktree across standalone tool tabs or Kanban switches. */
   const projectFocusCwd = useRef<string | null>(null)
-  const chatFocusTabId = useRef<string | null>(null)
   const requestedWorkspaceRestore = useRef(false)
   const toggleKanbanRef = useRef<() => void>(() => {})
   useEventBridge()
@@ -812,7 +806,6 @@ export default function App() {
       sessionId,
       sidebarTab,
       setSidebarTab,
-      setWorkspaceRestoreMode,
       closeSettings,
       {
         sessionId: bot.state?.sessionId ?? null,
@@ -820,7 +813,7 @@ export default function App() {
         closeBot: () => bot.closeBot()
       }
     )
-  }), [closeSettings, sidebarTab, setSidebarTab, setWorkspaceRestoreMode])
+  }), [closeSettings, sidebarTab, setSidebarTab])
 
   useEffect(() => {
     const selectStripTab = (action: (typeof TAB_SELECT_ACTIONS)[number]) => {
@@ -898,7 +891,7 @@ export default function App() {
   useEffect(() => {
     if (!sidebarReady || requestedWorkspaceRestore.current) return
     requestedWorkspaceRestore.current = true
-    void initializeProjectWorkspaces(false)
+    void initializeProjectWorkspaces()
   }, [initializeProjectWorkspaces, sidebarReady])
 
   useEffect(() => {
@@ -977,7 +970,7 @@ export default function App() {
       ) : null,
     [effectiveRightPanelCwd, rightPanelDefaultTab, rightCollapsed, rightPanelHidden]
   )
-  const hasRetainableChatTabs = openTabs.some((tab) => tab.kind === 'project' || tab.kind === 'chat')
+  const hasRetainableChatTabs = openTabs.some((tab) => tab.kind === 'project')
 
   useEffect(() => {
     if (!projectHome || !currentProjectCwd || missingProjectCwds.has(currentProjectCwd)) return
@@ -1067,21 +1060,18 @@ export default function App() {
       projectFocusCwd.current = currentProjectCwd
       return
     }
-    if (isChatScope(activeTab)) chatFocusTabId.current = activeTab.id
-    else projectFocusCwd.current = activeTab.cwd
+    if (!isStandaloneTab(activeTab)) projectFocusCwd.current = activeTab.cwd
   }, [activeTab, currentProjectCwd])
 
   const switchSidebarTab = (next: SidebarTab) => {
     if (next === sidebarTab) return
     setSidebarTab(next)
     if (next === 'kanban') return
-    setWorkspaceRestoreMode(false)
     const action = halfSwitch(
       openTabs,
       next,
       activeTabId,
       currentProjectCwd,
-      chatFocusTabId.current,
       projectFocusCwd.current ?? restoredProjectCwd,
       activeSpaceWorktreeCwds
     )
@@ -1177,7 +1167,7 @@ export default function App() {
           meta = findMeta()
         }
         if (meta) {
-          await useSessionsStore.getState().openExisting(meta, 'project')
+          await useSessionsStore.getState().openExisting(meta)
         }
       }
     })()
@@ -1212,7 +1202,6 @@ export default function App() {
     )
     if (sidebarTab !== 'projects') {
       setSidebarTab('projects')
-      setWorkspaceRestoreMode(false)
     }
     if (isOpenedProject) {
       await selectProjectCwd(cwd)
@@ -1234,9 +1223,9 @@ export default function App() {
       meta = findMeta()
     }
     if (meta && isOpenedProject) {
-      await useSessionsStore.getState().openExisting(meta, 'project')
+      await useSessionsStore.getState().openExisting(meta)
     }
-  }, [closeSettings, selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode, sidebarTab])
+  }, [closeSettings, selectProjectCwd, setSidebarTab, sidebarTab])
 
   const kanbanCallbacks = useMemo(() => ({
     onStartInSession: (issue: KanbanIssue) => {
@@ -1253,7 +1242,6 @@ export default function App() {
         }
         if (useBotStore.getState().open) useBotStore.getState().closeBot()
         setSidebarTab('projects')
-        setWorkspaceRestoreMode(false)
         await selectProjectCwd(openedProject.cwd)
         const targetSessionId = await useSessionsStore.getState().newSession(openedProject.cwd)
         if (targetSessionId) {
@@ -1290,7 +1278,7 @@ export default function App() {
       useBotStore.getState().addDraftIssueMention(issue.number)
       useBotStore.getState().openBot()
     }
-  }), [closeSettings, selectProjectCwd, setSidebarTab, setWorkspaceRestoreMode])
+  }), [closeSettings, selectProjectCwd, setSidebarTab])
 
   const leftSidebarOverlayOpen = !settingsOpen && leftCollapsed && hoverSidebar === 'left'
   const rightSidebarOverlayOpen = !settingsOpen && Boolean(activeWorkspaceCwd) && rightCollapsed && hoverSidebar === 'right'
@@ -1379,7 +1367,6 @@ export default function App() {
                 <>
                   <NewTabButton sidebarTab={sidebarTab} sidebarLayout={`${leftCollapsed}:${rightCollapsed}:${hoverSidebar}:${settingsOpen}`} />
                   <ReplyBookmarks onNavigate={() => {
-                    setWorkspaceRestoreMode(false)
                     setSidebarTab('projects')
                   }} />
                   {activeWorkspaceCwd ? (
@@ -1551,7 +1538,7 @@ export default function App() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => void initializeProjectWorkspaces(false)}
+                          onClick={() => void initializeProjectWorkspaces()}
                         >
                           <RotateCw />
                           {t('app.retryRestore')}

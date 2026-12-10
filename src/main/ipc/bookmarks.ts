@@ -5,7 +5,6 @@ import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { bookmarks } from '../bookmarks'
 import { sessionState, withSource } from '../pi/session-registry'
-import { isChatCwd } from '../chats'
 import { replyBookmarkId } from '../../shared/bookmarks'
 
 function assertUi(event: IpcMainInvokeEvent): BrowserWindow {
@@ -53,7 +52,7 @@ export function registerBookmarksIpc(): void {
     if (ownedSession(event, sessionId) !== owner) throw new Error('Session was replaced')
     const result = await bookmarks.add({
       id: replyBookmarkId(sessionId, entryId), turnId, entryId,
-      kind: isChatCwd(owner.cwd) ? 'chat' : 'project',
+      kind: 'project',
       session: { id: sessionId, path: file, cwd: owner.cwd, name: title, created: info.birthtime.toISOString(), modified: info.mtime.toISOString(), size: info.size, firstMessage: details.firstMessage },
       preview: details.preview, createdAt: Date.now()
     })

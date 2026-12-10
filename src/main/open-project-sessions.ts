@@ -76,8 +76,8 @@ function paneTabIds(node: LayoutNode): string[] {
 const emptyState = (): OpenProjectSessionsState => ({
   currentCwd: null,
   workspaces: [],
-  chatOrder: [],
-  activeChatTabId: null,
+  standaloneOrder: [],
+  activeStandaloneTabId: null,
   tools: []
 })
 
@@ -152,22 +152,18 @@ function normalizeWorkspace(value: unknown, tools: OpenToolTab[]): OpenProjectWo
   }
 }
 
-/**
- * Which chats the strip was holding open, and which one it was showing. The list is both membership and
- * order here: nothing else records that a chat was open at all. An id whose directory has since been
- * taken back is dropped by the restore, not reported.
- */
-function normalizeChatState(raw: Partial<OpenProjectSessionsFile>): Pick<
+/** Which standalone (no-project) tool tabs were open and which one was showing. */
+function normalizeStandaloneState(raw: Partial<OpenProjectSessionsFile>): Pick<
   OpenProjectSessionsState,
-  'chatOrder' | 'activeChatTabId'
+  'standaloneOrder' | 'activeStandaloneTabId'
 > {
-  const chatOrder = Array.isArray(raw.chatOrder)
-    ? [...new Set(raw.chatOrder.filter((id): id is string => typeof id === 'string' && id.length > 0))]
+  const standaloneOrder = Array.isArray(raw.standaloneOrder)
+    ? [...new Set(raw.standaloneOrder.filter((id): id is string => typeof id === 'string' && id.length > 0))]
     : []
-  const activeChatTabId = typeof raw.activeChatTabId === 'string' && chatOrder.includes(raw.activeChatTabId)
-    ? raw.activeChatTabId
+  const activeStandaloneTabId = typeof raw.activeStandaloneTabId === 'string' && standaloneOrder.includes(raw.activeStandaloneTabId)
+    ? raw.activeStandaloneTabId
     : null
-  return { chatOrder, activeChatTabId }
+  return { standaloneOrder, activeStandaloneTabId }
 }
 
 /** A file that cannot be parsed is kept aside so the next write cannot silently drop it. */
@@ -210,22 +206,25 @@ async function readState(): Promise<OpenProjectSessionsState> {
   return {
     currentCwd: current,
     workspaces: [...byCwd.values()],
-    ...chatStateFor(normalizeChatState(raw), tools),
+    ...standaloneStateFor(normalizeStandaloneState(raw), tools),
     tools,
     ...(splits.length ? { splits } : {})
   }
 }
 
-/** The chats half's order names a tool tab only while that tab is open there. */
-function chatStateFor(
-  chats: Pick<OpenProjectSessionsState, 'chatOrder' | 'activeChatTabId'>,
+/** Standalone strip order only retains open standalone (cwd === '') tool tabs. */
+function standaloneStateFor(
+  standalone: Pick<OpenProjectSessionsState, 'standaloneOrder' | 'activeStandaloneTabId'>,
   tools: OpenToolTab[]
-): Pick<OpenProjectSessionsState, 'chatOrder' | 'activeChatTabId'> {
-  const chatTools = new Set(tools.filter((tool) => tool.cwd === '').map((tool) => tool.id))
-  const chatOrder = chats.chatOrder.filter((id) => !isToolTabId(id) || chatTools.has(id))
+): Pick<OpenProjectSessionsState, 'standaloneOrder' | 'activeStandaloneTabId'> {
+  const standaloneTools = new Set(tools.filter((tool) => tool.cwd === '').map((tool) => tool.id))
+  const standaloneOrder = standalone.standaloneOrder.filter((id) => isToolTabId(id) && standaloneTools.has(id))
   return {
-    chatOrder,
-    activeChatTabId: chats.activeChatTabId && chatOrder.includes(chats.activeChatTabId) ? chats.activeChatTabId : null
+    standaloneOrder,
+    activeStandaloneTabId:
+      standalone.activeStandaloneTabId && standaloneOrder.includes(standalone.activeStandaloneTabId)
+        ? standalone.activeStandaloneTabId
+        : null
   }
 }
 
@@ -357,22 +356,14 @@ export function saveOpenProjectTabOrder(cwd: string, tabIds: string[]): Promise<
   })
 }
 
-/**
- * The chats half's open tabs and which was showing. Unlike a worktree's, this list is written whole by
- * the renderer: a chat has no worktree to accumulate its sessions under, so membership and order are the
- * same list, and an empty one is a strip with nothing open rather than a read that failed.
- *
- * A `null` active id means the reader was looking at something else — the worktree's tab, or nothing at
- * all — which is not a new choice about chats, so the chat the half was last left on keeps its place
- * while it stays open. Only a list that no longer holds it falls back to the home.
- */
-export function saveOpenChatTabs(tabIds: string[], activeTabId: string | null): Promise<void> {
+/** Standalone (no-project) tool tabs in strip order and which one was showing. */
+export function saveOpenStandaloneTabs(tabIds: string[], activeTabId: string | null): Promise<void> {
   return mutate((state) => {
-    const next = chatStateFor(normalizeChatState({ chatOrder: tabIds }), state.tools).chatOrder
+    const next = standaloneStateFor(normalizeStandaloneState({ standaloneOrder: tabIds }), state.tools).standaloneOrder
     const chosen = typeof activeTabId === 'string' && next.includes(activeTabId) ? activeTabId : null
-    state.chatOrder = next
-    state.activeChatTabId = chosen
-      ?? (state.activeChatTabId && next.includes(state.activeChatTabId) ? state.activeChatTabId : null)
+    state.standaloneOrder = next
+    state.activeStandaloneTabId = chosen
+      ?? (state.activeStandaloneTabId && next.includes(state.activeStandaloneTabId) ? state.activeStandaloneTabId : null)
   })
 }
 
@@ -450,7 +441,7 @@ export function saveOpenToolTabs(tabs: OpenToolTabMembership[]): Promise<void> {
     for (const tool of state.tools) {
       if (previous.has(tool.id)) continue
       if (!tool.cwd) {
-        if (!state.chatOrder.includes(tool.id)) state.chatOrder.push(tool.id)
+        if (!state.standaloneOrder.includes(tool.id)) state.standaloneOrder.push(tool.id)
         continue
       }
       let workspace = state.workspaces.find((item) => item.cwd === tool.cwd)
@@ -463,7 +454,7 @@ export function saveOpenToolTabs(tabs: OpenToolTabMembership[]): Promise<void> {
     for (const workspace of state.workspaces) {
       workspace.tabOrder = normalizeOrder(workspace.tabOrder, workspaceMembers(workspace, state.tools))
     }
-    Object.assign(state, chatStateFor(state, state.tools))
+    Object.assign(state, standaloneStateFor(state, state.tools))
     const committed = applyPendingBrowserUrls(state)
     return () => {
       committed()

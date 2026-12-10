@@ -77,11 +77,9 @@ function readInitialSceneConfig(): StartupSceneConfig {
     card: darkPreview.card,
     primaryRgb: hexToRgb(darkPreview.primary).join(', ')
   }
-  const sidebarTab = sidebar?.sidebarTab === 'chats' || sidebar?.sidebarTab === 'kanban'
-    ? sidebar.sidebarTab
-    : 'projects'
+  const sidebarTab = sidebar?.sidebarTab === 'kanban' ? 'kanban' : 'projects'
   const currentCwd = typeof sessions?.currentCwd === 'string' ? sessions.currentCwd : null
-  const hasWorkspace = sidebarTab === 'chats' || (sidebarTab === 'projects' && Boolean(currentCwd && existsSync(currentCwd)))
+  const hasWorkspace = sidebarTab === 'projects' && Boolean(currentCwd && existsSync(currentCwd))
   const rightOpen = blueprint ? blueprint.rightOpen : Boolean(sidebar?.reviewOpen && hasWorkspace)
   const leftOpen = blueprint ? blueprint.leftOpen : true
 

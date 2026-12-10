@@ -145,7 +145,7 @@ async function fixture(): Promise<void> {
     const cwds = [
       join(root, 'project'),
       join(root, 'other'),
-      join(process.env.PIG_DIR, 'chats', 'chat')
+      join(root, 'third')
     ]
     for (const cwd of cwds) await mkdir(cwd, { recursive: true })
     const ids: string[] = []
@@ -157,8 +157,8 @@ async function fixture(): Promise<void> {
     const hasReview = (index: number) => sessions[index].paths().includes('<inline:review>')
     assert.ok(sessions[0].paths().length > 0)
     assert.equal(hasReview(0), true, 'project sessions load Review')
-    assert.equal(hasReview(2), false, 'Chat starts without project-only Review feature')
-    assert.ok(sessions[2].paths().includes('<inline:browser>'), 'Chat loads the remaining fixed built-in features')
+    assert.equal(hasReview(2), true, 'all workspace sessions load Review')
+    assert.ok(sessions[2].paths().includes('<inline:browser>'), 'workspace sessions load built-in features')
     const { currentModelCatalog } = await import('../src/main/pi/model-catalog')
     assert.deepEqual((await currentModelCatalog()).models.map((model) => model.id), ids)
     assert.deepEqual(pushed.at(-1)!.models.map((model) => model.id), ids, 'binding extensions updates every selector')
@@ -198,7 +198,7 @@ async function fixture(): Promise<void> {
     assert.deepEqual(registry.pendingToolSessions(), [])
     assert.equal(sessions[0].reloads, 2, 'a change arriving during reload is not lost')
     assert.equal(sessions[1].reloads, 2, 'global changes also reload other projects')
-    assert.equal(sessions[2].reloads, 2, 'ordinary chats use the same global tools')
+    assert.equal(sessions[2].reloads, 2, 'all open project sessions use the same global tools')
     assert.ok((await currentModelCatalog()).models.every((model) => model.name === 'Reload 2'))
     assert.ok(pushed.at(-1)!.models.every((model) => model.name === 'Reload 2'), 'reload broadcasts replacement models')
     for (const session of sessions) session.isIdle = true
@@ -217,7 +217,7 @@ async function fixture(): Promise<void> {
     for (let n = 0; n < 100 && reloadsOf(2) === 3; n++)
       await new Promise((resolve) => setTimeout(resolve, 10))
     await registry.prepareSession(ids[2])
-    assert.equal(sessions[2].reloads, 4, 'busy Chat reloads once idle')
+    assert.equal(sessions[2].reloads, 4, 'busy session reloads once idle')
     for (const error of ['Invalid JSON in tool-settings.json', 'EACCES reading mcp.json']) {
       const starts = sessions.map((session) => session.starts)
       const reloads = sessions.map((session) => session.reloads)
@@ -299,7 +299,7 @@ async function fixture(): Promise<void> {
 }
 if (process.argv.includes('--fixture')) await fixture()
 else
-  test('tool settings reload: global scope, settlement boundary, prompt gate, queued writes and ordinary chats', async () => {
+  test('tool settings reload: global scope, settlement boundary, prompt gate, queued writes and multi-project sessions', async () => {
     const { exitCode: code, stdout: out, stderr: err } = await runSelf(
       import.meta.path,
       ['--fixture'],

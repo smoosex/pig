@@ -7,7 +7,6 @@ import type {
   OpenSessionRef,
   ProjectGroup,
   ProjectWorktreeDiscovery,
-  SessionRef,
   SessionApi,
   SessionControls,
   SessionBranchRef,
@@ -49,16 +48,15 @@ async function runFixture(name: string): Promise<void> {
   let tokenCalls = 0
   let promoteCalls = 0
   let discardCalls = 0
-  let chatDeletes = 0
   const renameCalls: Array<{ sessionId: string; name: string; path?: string }> = []
   const createdIds: string[] = []
   const tabOrders: Array<{ cwd: string; tabIds: string[] }> = []
-  const chatTabWrites: Array<{ tabIds: string[]; activeTabId: string | null }> = []
+  const standaloneTabWrites: Array<{ tabIds: string[]; activeTabId: string | null }> = []
   let persistedOpenProjectSessions: OpenProjectSessionsState = {
     currentCwd: null,
     workspaces: [],
-    chatOrder: [],
-    activeChatTabId: null, tools: []
+    standaloneOrder: [],
+    activeStandaloneTabId: null, tools: []
   }
   const api: SessionApi = {
     // Main answers with the session it made. This mock keeps one fixed id for every fixture and only
@@ -104,19 +102,15 @@ async function runFixture(name: string): Promise<void> {
     saveOpenProjectTabOrder: async (cwd: string, tabIds: string[]) => {
       tabOrders.push({ cwd, tabIds })
     },
-    saveOpenChatTabs: async (tabIds: string[], activeTabId: string | null) => {
-      chatTabWrites.push({ tabIds, activeTabId })
+    saveOpenStandaloneTabs: async (tabIds: string[], activeTabId: string | null) => {
+      standaloneTabWrites.push({ tabIds, activeTabId })
     },
     saveOpenToolTabs: async () => {},
     saveOpenSplitLayouts: async () => {},
-    listChats: async (): Promise<ProjectGroup[]> => [],
-    createChat: async (): Promise<SessionRef> => ({ sessionId: 'chat', cwd: '/chats/0' }),
     listProjects: async (): Promise<ProjectGroup[]> => [],
     discoverOpenedWorktrees: async (): Promise<ProjectWorktreeDiscovery[]> => [],
     listWorktreeSessions: async (): Promise<SessionMeta[]> => [],
     listProject: async (): Promise<ProjectGroup | null> => null,
-    isChatCwd: async () => true,
-    deleteChat: async () => { chatDeletes++ },
     renameSession: async (sessionId: string, name: string, path?: string) => {
       renameCalls.push({ sessionId, name, path })
     },
@@ -129,102 +123,6 @@ async function runFixture(name: string): Promise<void> {
   useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
   const state = () => store.getState()
   const runtime = () => state().runtime[meta.id]
-
-  if (name === 'chat-new-controls-failure') {
-    store.setState({ workspaceRestoreReady: true })
-    const failure = new Error('controls failed')
-    api.getControls = async () => {
-      assert.deepEqual(chatTabWrites, [{ tabIds: ['chat'], activeTabId: 'chat' }])
-      throw failure
-    }
-    await assert.rejects(state().newChat(), (error) => error === failure)
-    assert.equal(state().openTabs[0]?.loadState, 'ready')
-    assert.deepEqual(chatTabWrites, [{ tabIds: ['chat'], activeTabId: 'chat' }])
-    return
-  }
-
-  if (name.startsWith('chat-restore-') || name === 'chat-delete-cold-successor') {
-    const first: SessionMeta = { ...meta, id: 'c1', cwd: '/chats/c1', path: '/chats/c1/s.jsonl' }
-    const second: SessionMeta = { ...meta, id: 'c2', cwd: '/chats/c2', path: '/chats/c2/s.jsonl' }
-    const catalog: ProjectGroup[] = [first, second].map((item) => ({
-      cwd: item.cwd, name: item.id, sessions: [item]
-    }))
-    const saved: OpenProjectSessionsState = {
-      currentCwd: null, workspaces: [], chatOrder: ['c1', 'c2'], activeChatTabId: 'c1', tools: []
-    }
-    api.getOpenProjectSessions = async () => saved
-    api.listChats = async () => catalog
-    api.openSession = async (path) => {
-      openCalls++
-      const selected = [first, second].find((item) => item.path === path)!
-      return { sessionId: selected.id, cwd: selected.cwd, display: history(selected.id) }
-    }
-    if (name === 'chat-restore-scan-failure') {
-      api.listChats = async () => { throw Object.assign(new Error('cannot scan chats'), { code: 'EACCES' }) }
-      await state().initializeProjectWorkspaces(true)
-      assert.equal(state().workspaceRestoreReady, false)
-      assert.equal(state().workspaceRestoreError, 'cannot scan chats')
-      assert.deepEqual(chatTabWrites, [], 'failed scans must not prune saved membership')
-      assert.deepEqual(saved.chatOrder, ['c1', 'c2'])
-      api.listChats = async () => []
-      await state().initializeProjectWorkspaces(true)
-      assert.equal(state().workspaceRestoreReady, true)
-      assert.deepEqual(chatTabWrites.at(-1), { tabIds: [], activeTabId: null }, 'a successful empty scan can prune')
-      return
-    }
-    if (name === 'chat-restore-no-workspace' || name === 'chat-delete-cold-successor') {
-      await state().initializeProjectWorkspaces(false)
-      assert.equal(state().activeTabId, 'c1', 'Projects without a worktree shows the restored chats scope')
-      assert.equal(state().openTabs[0]?.loadState, 'ready')
-      assert.equal(state().openTabs[1]?.loadState, 'cold')
-      assert.equal(openCalls, 1)
-      if (name === 'chat-delete-cold-successor') {
-        await state().deleteChat(first.cwd)
-        assert.equal(state().activeTabId, 'c2')
-        assert.equal(state().openTabs[0]?.loadState, 'ready', 'the cold successor is hydrated after deletion')
-        assert.ok(state().runtime.c2)
-        assert.equal(openCalls, 2)
-        assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c2'], activeTabId: 'c2' })
-      }
-      return
-    }
-
-    const projectScan = deferred<ProjectGroup[]>()
-    api.listProjects = () => projectScan.promise
-    const restoring = state().initializeProjectWorkspaces(true)
-    if (name === 'chat-restore-selection') {
-      await state().openExisting(first, 'chat')
-      await state().openExisting(second, 'chat')
-      await state().activateTab('c1')
-      await state().activateTab('c2')
-      await state().selectProjectCwd('/other')
-    } else if (name === 'chat-restore-closed' || name === 'chat-restore-deleted') {
-      await state().openExisting(first, 'chat')
-      if (name === 'chat-restore-closed') state().closeTab('c1')
-      else await state().deleteChat(first.cwd)
-    } else {
-      assert.equal(name, 'chat-restore-live')
-      await state().openExisting(second, 'chat')
-    }
-    assert.deepEqual(chatTabWrites, [], 'startup mutations cannot overwrite membership before merging')
-    const live = state().openTabs.find((tab) => tab.id === 'c2')
-    const liveRuntime = state().runtime.c2
-    projectScan.resolve([])
-    await restoring
-    assert.equal(state().workspaceRestoreReady, true)
-    if (name === 'chat-restore-closed' || name === 'chat-restore-deleted') {
-      assert.deepEqual(state().openTabs.map((tab) => tab.id), ['c2'], 'a closure during scanning is not resurrected')
-      assert.equal(state().runtime.c1, undefined)
-      assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c2'], activeTabId: null })
-    } else {
-      assert.equal(state().openTabs.find((tab) => tab.id === 'c2'), live, 'restoration preserves the live tab object')
-      assert.equal(state().openTabs.find((tab) => tab.id === 'c2')?.loadState, 'ready')
-      assert.equal(state().runtime.c2, liveRuntime, 'restoration does not discard loaded history')
-      assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c1', 'c2'], activeTabId: 'c2' })
-      assert.equal(state().activeTabId, name === 'chat-restore-live' ? 'c2' : null)
-    }
-    return
-  }
 
   if (name === 'workspace-restore-lazy') {
     const first = { ...meta, id: 'first', path: '/project/first.jsonl', firstMessage: '' }
@@ -252,8 +150,8 @@ async function runFixture(name: string): Promise<void> {
         { cwd: '/other', sessionIds: ['other'], activeSessionId: 'other', changesOpen: false, activeTabId: 'other', tabOrder: [] },
         { cwd: '/temporarily-unavailable', sessionIds: ['unavailable'], activeSessionId: 'unavailable', changesOpen: false, activeTabId: 'unavailable', tabOrder: [] }
       ],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     }
     api.openSession = async (path: string) => {
       openCalls++
@@ -313,8 +211,8 @@ async function runFixture(name: string): Promise<void> {
     api.getOpenProjectSessions = async () => ({
       currentCwd: '/project',
       workspaces: [{ cwd: '/project', sessionIds: ['first'], activeSessionId: 'first', changesOpen: false, activeTabId: 'first', tabOrder: [] }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
     api.openSession = async () => ({ sessionId: 'first', cwd: '/project', display: history('first') })
 
@@ -322,9 +220,6 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(state().workspaceRestoreReady, false, 'a failed restore stays retryable')
     assert.equal(state().workspaceRestoreError, 'scan failed')
     assert.equal(state().openTabs.length, 0)
-    state().setWorkspaceRestoreMode(true)
-    assert.equal(scans, 1, 'switching sidebar halves never retries a failed scan')
-    assert.equal(state().workspaceRestoreError, 'scan failed')
 
     await state().initializeProjectWorkspaces()
     assert.equal(scans, 2, 'the retry scans again')
@@ -336,81 +231,11 @@ async function runFixture(name: string): Promise<void> {
     return
   }
 
-  if (
-    name === 'chat-home-restore' || name === 'workspace-restore-sidebar-race' ||
-    name === 'workspace-restore-switch-back'
-  ) {
-    const project: ProjectGroup = {
-      cwd: meta.cwd,
-      name: 'project',
-      sessions: [meta],
-      worktrees: [{
-        cwd: meta.cwd, branch: 'main', isPrimary: true, locked: false, missing: false,
-        managed: false, sessions: [meta]
-      }]
-    }
-    const saved: OpenProjectSessionsState = {
-      currentCwd: meta.cwd,
-      workspaces: [{
-        cwd: meta.cwd, sessionIds: [meta.id], activeSessionId: meta.id,
-        changesOpen: false, activeTabId: meta.id, tabOrder: []
-      }],
-      chatOrder: [], activeChatTabId: null, tools: []
-    }
-    if (name !== 'chat-home-restore') {
-      const persisted = deferred<OpenProjectSessionsState>()
-      const scan = deferred<ProjectGroup[]>()
-      api.getOpenProjectSessions = () => persisted.promise
-      api.listProjects = () => scan.promise
-      const restoring = state().initializeProjectWorkspaces()
-      state().setWorkspaceRestoreMode(true)
-      if (name === 'workspace-restore-switch-back') {
-        state().focusChatHome()
-        state().setWorkspaceRestoreMode(false)
-      }
-      persisted.resolve(saved)
-      scan.resolve([project])
-      await restoring
-    } else {
-      api.getOpenProjectSessions = async () => saved
-      api.listProjects = async () => [project]
-      await state().initializeProjectWorkspaces(true)
-    }
-    assert.equal(state().workspaceRestoreReady, true)
-    if (name === 'workspace-restore-switch-back') {
-      assert.equal(state().currentProjectCwd, meta.cwd, 'switching back returns to the project')
-      assert.equal(state().activeTabId, meta.id)
-      assert.equal(openCalls, 1)
-      return
-    }
-    assert.equal(state().currentProjectCwd, null, 'the chat home owns the pane')
-    assert.equal(state().activeTabId, null, 'a project tab cannot be active in Chats')
-    assert.equal(state().restoredProjectCwd, meta.cwd, 'Projects can still return to the previous worktree')
-    assert.equal(state().openTabs[0]?.loadState, 'cold', 'project tabs remain available without loading them')
-    assert.equal(openCalls, 0)
-
-    state().acquireChatDraft()
-    await Bun.sleep(0)
-    assert.equal(state().chatDraft?.sessionId, 'chat', 'the chat home creates a fresh draft')
-    assert.equal(state().openTabs.length, 1, 'an unsent chat is not an open tab')
-    state().releaseChatDraft()
-    await Bun.sleep(0)
-    assert.equal(chatDeletes, 1, 'leaving the empty chat discards only its draft')
-
-    await state().selectProjectCwd(state().restoredProjectCwd!)
-    assert.equal(state().currentProjectCwd, meta.cwd)
-    assert.equal(state().activeTabId, meta.id)
-    assert.equal(openCalls, 1, 'the project loads only when selected')
-    return
-  }
-
   if (name === 'rename-session') {
-    const chat: SessionMeta = { ...meta, id: 'chat', cwd: '/chat', path: '/chat/chat.jsonl', firstMessage: 'Chat first' }
     const project: SessionMeta = { ...meta, id: 'project-session', firstMessage: 'Another message' }
-    api.listChats = async () => [{ cwd: '/chat', name: 'chat', sessions: [chat] }]
     api.listProjects = async () => [{ cwd: '/project', name: 'project', sessions: [project] }]
     api.openSession = async () => ({ sessionId: project.id, cwd: project.cwd, display: history(project.id) })
-    await Promise.all([state().loadChats(), state().loadProjects()])
+    await state().loadProjects()
     await state().openExisting(project)
 
     await state().renameSession(project.id, '  重命名  ', project.path)
@@ -423,16 +248,11 @@ async function runFixture(name: string): Promise<void> {
     await state().renameSession(project.id, '')
     assert.equal(state().openTabs[0]?.title, 'Another message')
     assert.equal(state().projects[0]?.sessions[0]?.name, undefined)
-
-    // A chat row names the same session whether or not it is open in the strip.
-    await state().renameSession(chat.id, '聊天名字', chat.path)
-    assert.equal(state().chats[0]?.sessions[0]?.name, '聊天名字')
     return
   }
 
   if (name === 'relabel-image-tab') {
     const image: SessionMeta = { ...meta, id: 'image-session', firstMessage: '', firstMessageIsImage: true }
-    api.listChats = async () => []
     api.listProjects = async () => [{ cwd: '/project', name: 'project', sessions: [image] }]
     api.openSession = async () => ({ sessionId: image.id, cwd: image.cwd, display: history(image.id) })
     await state().loadProjects()
@@ -447,7 +267,6 @@ async function runFixture(name: string): Promise<void> {
 
   if (name === 'rename-clear-preview') {
     const bare: SessionMeta = { ...meta, id: 'bare-session', firstMessage: '' }
-    api.listChats = async () => []
     api.listProjects = async () => [{ cwd: '/project', name: 'project', sessions: [bare] }]
     api.openSession = async () => ({ sessionId: bare.id, cwd: bare.cwd, display: history(bare.id) })
     await state().loadProjects()
@@ -473,25 +292,21 @@ async function runFixture(name: string): Promise<void> {
   }
 
   if (name === 'late-session-names') {
-    const chat: SessionMeta = { ...meta, id: 'chat', cwd: '/chat', path: '/chat/chat.jsonl', firstMessage: 'Chat first' }
     const project: SessionMeta = { ...meta, id: 'project-session', firstMessage: 'Another message' }
-    api.listChats = async () => [{ cwd: '/chat', name: 'chat', sessions: [chat] }]
     api.listProjects = async () => [{ cwd: '/project', name: 'project', sessions: [project] }]
     api.openSession = async () => ({ sessionId: project.id, cwd: project.cwd, display: history(project.id) })
-    await Promise.all([state().loadChats(), state().loadProjects()])
+    await state().loadProjects()
     await state().openExisting(project)
     assert.equal(state().openTabs[0]?.title, 'Another message', 'the first message stands in until the name arrives')
 
     // A background scan names a session long after its listing showed the first message instead.
     state().applySessionNames([
       { sessionId: project.id, path: project.path, name: '深处的名字' },
-      { sessionId: chat.id, path: chat.path, name: '聊天的名字' },
       { sessionId: 'not-listed', path: '/project/gone.jsonl', name: '无人认领' }
     ])
     assert.equal(state().openTabs[0]?.title, '深处的名字')
     assert.equal(state().openTabs[0]?.meta?.name, '深处的名字')
     assert.equal(state().projects[0]?.sessions[0]?.name, '深处的名字')
-    assert.equal(state().chats[0]?.sessions[0]?.name, '聊天的名字')
     state().applySessionNames([])
     assert.equal(state().openTabs[0]?.title, '深处的名字')
     return
@@ -585,8 +400,8 @@ async function runFixture(name: string): Promise<void> {
         { cwd: '/project', sessionIds: [], activeSessionId: null, changesOpen: true, activeTabId: 'diff:/project', tabOrder: [] },
         { cwd: '/other', sessionIds: [], activeSessionId: null, changesOpen: true, activeTabId: 'diff:/other', tabOrder: [] }
       ],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     }
 
     await state().initializeProjectWorkspaces()
@@ -604,12 +419,10 @@ async function runFixture(name: string): Promise<void> {
 
   if (name === 'tool-tabs-restored') {
     const session = { ...meta, id: 'one', path: '/project/one.jsonl' }
-    const chat = { ...meta, id: 'chat', path: '/chats/chat/chat.jsonl', cwd: '/chats/chat' }
     api.listProjects = async () => [{
       cwd: '/project', name: 'project', sessions: [session],
       worktrees: [{ cwd: '/project', branch: 'main', isPrimary: true, locked: false, missing: false, managed: false, sessions: [session] }]
     }]
-    api.listChats = async () => [{ cwd: '/chats', name: 'chats', sessions: [chat] }]
     const creates: unknown[][] = []
     const toolWrites: unknown[] = []
     const splitWrites: unknown[] = []
@@ -621,8 +434,8 @@ async function runFixture(name: string): Promise<void> {
     persistedOpenProjectSessions = {
       currentCwd: '/project',
       workspaces: [{ cwd: '/project', sessionIds: ['one'], activeSessionId: 'one', changesOpen: false, activeTabId: 'terminal:t', tabOrder: ['browser:b', 'one', 'terminal:t'] }],
-      chatOrder: ['browser:c', 'chat'],
-      activeChatTabId: 'browser:c',
+      standaloneOrder: ['browser:c'],
+      activeStandaloneTabId: 'browser:c',
       tools: [
         { id: 'browser:b', kind: 'browser', cwd: '/project', url: 'https://a.test/', targetSessionId: 'one' },
         { id: 'terminal:t', kind: 'terminal', cwd: '/project' },
@@ -636,7 +449,7 @@ async function runFixture(name: string): Promise<void> {
     }
 
     await state().initializeProjectWorkspaces()
-    assert.deepEqual(state().openTabs.map((tab) => tab.id), ['browser:c', 'chat', 'browser:b', 'one', 'terminal:t'])
+    assert.deepEqual(state().openTabs.map((tab) => tab.id), ['browser:c', 'browser:b', 'one', 'terminal:t'])
     assert.equal(state().activeTabId, 'terminal:t', 'the worktree returns to the terminal it was left on')
     assert.equal(openCalls, 0, 'showing a terminal opens no session')
     assert.deepEqual(creates, [['browser:b', '/project', 'https://a.test/'], ['browser:c', '', undefined]], 'browsers are owned before they mount and reopen their page')
@@ -667,8 +480,8 @@ async function runFixture(name: string): Promise<void> {
         activeTabId: 'other',
         tabOrder: []
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     }
     store.setState({
       projects: [],
@@ -745,58 +558,24 @@ async function runFixture(name: string): Promise<void> {
     return
   }
 
-  if (name === 'chat-draft-lifecycle') {
-    api.createChat = async () => ({ sessionId: 'chat-1', cwd: '/chats/1' })
-    state().acquireChatDraft()
-    state().acquireChatDraft()
-    assert.equal(state().chatDraft, null, 'main owns the id and the directory, so the slot waits')
-    await Bun.sleep(0)
-    assert.deepEqual(state().chatDraft, { sessionId: 'chat-1', cwd: '/chats/1' })
-    assert.equal(state().openTabs.length, 0, 'the home chat is not a tab')
-    assert.equal(state().runtime['chat-1']?.controlsRevision, 1, 'the home composer has controls')
-
-    state().releaseChatDraft()
-    assert.ok(state().chatDraft, 'the second lease still holds it')
-    state().releaseChatDraft()
-    await Bun.sleep(0)
-    assert.equal(state().chatDraft, null)
-    assert.equal(state().runtime['chat-1'], undefined)
-    assert.equal(chatDeletes, 1, 'a chat nobody sent to is taken back with its directory')
-
-    api.createChat = async () => ({ sessionId: 'chat-2', cwd: '/chats/2' })
-    state().acquireChatDraft()
-    await Bun.sleep(0)
-    assert.equal(await state().promoteDraft('/chats/2', 'chat-2'), true)
-    assert.equal(state().chatDraft, null)
-    assert.equal(state().activeTabId, 'chat-2')
-    assert.equal(state().openTabs[0]?.kind, 'chat')
-    assert.equal(state().openTabs[0]?.title, '新对话')
-    assert.ok(state().runtime['chat-2'], 'the promoted chat keeps its runtime')
-    state().releaseChatDraft()
-    await Bun.sleep(0)
-    assert.equal(chatDeletes, 1, 'a promoted chat is never taken back')
-    return
-  }
-
-  if (name === 'chat-home-leaves-the-worktree') {
+  if (name === 'clear-active-project') {
     state().acquireProjectDraft(meta.cwd)
     store.setState({ currentProjectCwd: meta.cwd, activeTabId: meta.id, workspaceError: 'stale' })
-    state().focusChatHome()
+    state().clearActiveProject()
     assert.equal(state().currentProjectCwd, null)
-    assert.equal(state().activeTabId, null, 'the pane leaves the worktree, not just the sidebar half')
-    assert.equal(state().workspaceError, null, 'the worktree error is not the chat home news')
+    assert.equal(state().activeTabId, null, 'clearing active project leaves the worktree')
+    assert.equal(state().workspaceError, null)
     assert.equal(state().draftSessionByCwd[meta.cwd], createdIds[0], 'the worktree draft is kept')
     return
   }
 
-  if (name === 'chat-home-invalidates-restore') {
+  if (name === 'clear-active-project-invalidates-restore') {
     const persisted = deferred<OpenProjectSessionsState>()
     const scan = deferred<ProjectGroup[]>()
     api.getOpenProjectSessions = () => persisted.promise
     api.listProjects = () => scan.promise
     const restoring = state().initializeProjectWorkspaces()
-    // The reader leaves the worktree for the chat home before the scan is back.
-    state().focusChatHome()
+    state().clearActiveProject()
     persisted.resolve({
       currentCwd: meta.cwd,
       workspaces: [{
@@ -807,8 +586,8 @@ async function runFixture(name: string): Promise<void> {
         activeTabId: meta.id,
         tabOrder: []
       }],
-      chatOrder: [],
-      activeChatTabId: null, tools: []
+      standaloneOrder: [],
+      activeStandaloneTabId: null, tools: []
     })
     scan.resolve([{
       cwd: meta.cwd,
@@ -828,35 +607,6 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(state().workspaceRestoreReady, true)
     assert.equal(state().currentProjectCwd, null, 'the restore must not take the pane back')
     assert.equal(state().activeTabId, null)
-    return
-  }
-
-  if (name === 'chat-draft-create-failure') {
-    api.createChat = async () => {
-      throw new Error('create failed')
-    }
-    state().acquireChatDraft()
-    await Bun.sleep(0)
-    assert.equal(state().chatDraft, null)
-    assert.equal(state().chatDraftError, 'create failed')
-
-    api.createChat = async () => ({ sessionId: 'chat-3', cwd: '/chats/3' })
-    state().retryChatDraft()
-    await Bun.sleep(0)
-    assert.deepEqual(state().chatDraft, { sessionId: 'chat-3', cwd: '/chats/3' })
-    assert.equal(state().chatDraftError, null)
-    assert.equal(state().runtime['chat-3']?.controlsRevision, 1)
-
-    // Nobody is on the home any more, so a retry has no one to report to and must not make a chat.
-    state().releaseChatDraft()
-    await Bun.sleep(0)
-    api.createChat = async () => {
-      throw new Error('nope')
-    }
-    state().retryChatDraft()
-    await Bun.sleep(0)
-    assert.equal(state().chatDraft, null)
-    assert.equal(state().chatDraftError, null)
     return
   }
 
@@ -1030,7 +780,7 @@ async function runFixture(name: string): Promise<void> {
     const draftId = state().draftSessionByCwd[meta.cwd]!
     const materialized = { ...meta, id: draftId, path: `/project/${draftId}.jsonl` }
     await Bun.sleep(0)
-    await state().openExisting(materialized, 'project')
+    await state().openExisting(materialized)
     assert.equal(promoteCalls, 1)
     assert.equal(openCalls, 0)
     assert.equal(state().draftSessionByCwd[meta.cwd], undefined)
@@ -1243,7 +993,6 @@ async function runFixture(name: string): Promise<void> {
       state().appendLiveMessage(meta.id, { role: 'user', timestamp: 100, content: text })
       state().setStreaming(meta.id, false)
     }
-    api.isChatCwd = async () => false
     if (name === 'retry-user-stale') {
       const response = deferred<SessionBranchRef>()
       api.viewBranch = () => response.promise
@@ -1286,7 +1035,6 @@ async function runFixture(name: string): Promise<void> {
         restoredPrompt: prompt
       }
     }
-    api.isChatCwd = async () => false
     await state().forkSession(meta.id, 'user-node', 'before')
     assert.equal(state().activeTabId, 'forked')
     assert.equal(state().openTabs.at(-1)?.title, '新对话')
@@ -1826,20 +1574,6 @@ async function runFixture(name: string): Promise<void> {
     await opening
     assert.equal(state().activeTabId, meta.id)
     assert.equal(state().openTabs.length, 2)
-  } else if (name === 'chat-refresh-order') {
-    const older = { cwd: '/chats/older', name: 'older', sessions: [{ ...meta, id: 'older', cwd: '/chats/older', modified: '2026-01-01T00:00:00.000Z' }] }
-    const newer = { cwd: '/chats/newer', name: 'newer', sessions: [{ ...meta, id: 'newer', cwd: '/chats/newer', modified: '2026-01-02T00:00:00.000Z' }] }
-    store.setState({ chats: [newer, older] })
-    api.listProject = async (cwd) => cwd === older.cwd
-      ? { ...older, sessions: [{ ...older.sessions[0], modified: '2026-01-03T00:00:00.000Z' }] }
-      : null
-    await state().refreshCwd(older.cwd)
-    assert.deepEqual(state().chats.map((chat) => chat.cwd), [older.cwd, newer.cwd])
-    assert.equal(state().chats[0].sessions[0].modified, '2026-01-03T00:00:00.000Z')
-    const tied = { cwd: '/chats/z', name: 'tied', sessions: [{ ...meta, id: 'tied', cwd: '/chats/z', modified: newer.sessions[0].modified }] }
-    api.listProject = async () => tied
-    await state().refreshCwd(tied.cwd)
-    assert.deepEqual(state().chats.map((chat) => chat.cwd), [older.cwd, newer.cwd, tied.cwd], 'a new chat with the same timestamp follows cwd order, not a prepend hint')
   } else if (name === 'background-worktree-delete') {
     const worktreeCwd = '/worktree'
     const worktreeMeta = { ...meta, id: 'worktree-session', cwd: worktreeCwd }
@@ -1855,7 +1589,7 @@ async function runFixture(name: string): Promise<void> {
       openTabs: [
         { id: worktreeMeta.id, cwd: worktreeCwd, title: 'worktree', kind: 'project', loadState: 'ready' },
         { id: 'file-tab', cwd: worktreeCwd, title: 'file', kind: 'file', path: 'file.txt', loadState: 'ready' },
-        { id: 'kept-chat', cwd: '/chat', title: 'chat', kind: 'chat', loadState: 'ready' }
+        { id: 'kept-other', cwd: '/project', title: 'other', kind: 'project', loadState: 'ready' }
       ]
     })
     const scan = deferred<ProjectGroup[]>()
@@ -1867,9 +1601,9 @@ async function runFixture(name: string): Promise<void> {
     await state().deleteWorktree('/project', worktreeCwd)
     assert.deepEqual(state().projects[0].worktrees?.map((item) => item.cwd), ['/project'])
     assert.deepEqual(state().projects[0].sessions.map((item) => item.id), [meta.id])
-    assert.deepEqual(state().openTabs.map((tab) => tab.id), ['kept-chat'])
+    assert.deepEqual(state().openTabs.map((tab) => tab.id), ['kept-other'])
     assert.equal(state().currentProjectCwd, null)
-    assert.equal(state().activeTabId, 'kept-chat')
+    assert.equal(state().activeTabId, null)
     scan.resolve([project])
     await loading
     assert.deepEqual(state().projects[0].worktrees?.map((item) => item.cwd), ['/project'], 'a pre-enqueue scan cannot resurrect the deleted worktree')
@@ -1903,33 +1637,13 @@ async function runFixture(name: string): Promise<void> {
       assert.deepEqual(state().projects[0].worktrees?.map((item) => item.cwd), ['/project'])
     }
     assert.equal(scans, 2, 'a deletion received by an empty store invalidates and refreshes the pending scan')
-  } else if (name === 'deleted-chat') {
-    const chat = { cwd: meta.cwd, name: 'chat', sessions: [meta] }
-    store.setState({ chats: [chat] })
-    const response = deferred<ProjectGroup[]>()
-    const refresh = deferred<ProjectGroup | null>()
-    api.listChats = () => response.promise
-    api.listProject = () => refresh.promise
-    const loading = state().loadChats()
-    const refreshing = state().refreshCwd(meta.cwd)
-    await Promise.resolve()
-    await state().deleteChat(meta.cwd)
-    response.resolve([chat])
-    refresh.resolve(chat)
-    await Promise.all([loading, refreshing])
-    assert.deepEqual(state().chats, [])
-    assert.equal(runtime(), undefined)
-  } else if (name === 'chat-session-delete-keeps-diff') {
+  } else if (name === 'session-delete-keeps-diff') {
     const { useDiffStore } = await import('../src/renderer/src/stores/diff')
     const forgotten: string[] = []
     useDiffStore.setState({ forgetWorktree: (cwd) => { forgotten.push(cwd) } })
     api.deleteSession = async () => {}
-    const chatCwd = '/chat-only'
-    const chatMeta = { ...meta, cwd: chatCwd }
-    store.setState({ chats: [{ cwd: chatCwd, name: 'chat', sessions: [chatMeta] }] })
-    await state().deleteChat(chatCwd)
-    await state().deleteSession(chatMeta)
-    assert.deepEqual(forgotten, [], 'chat and session deletion never clear worktree diff state')
+    await state().deleteSession(meta)
+    assert.deepEqual(forgotten, [], 'session deletion never clears worktree diff state')
   } else if (name === 'project-load-order') {
     const first = deferred<ProjectGroup[]>()
     const second = deferred<ProjectGroup[]>()
@@ -2060,65 +1774,19 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(state().activeTabByCwd['/project'], meta.id)
     assert.equal(closes, 0, 'a file tab owns no session to close')
 
-  // The chats half's tabs are the strip's whole list, so a new chat, a read and a closed chat all have to
-  // reach the file: each writes the list as it stands, and a chat that left the strip is gone next launch.
-  } else if (name === 'chat-tabs-written') {
-    const first: SessionMeta = { ...meta, id: 'c1', cwd: '/chats/c1', path: '/chats/c1/s.jsonl', firstMessage: 'One' }
-    const second: SessionMeta = { ...meta, id: 'c2', cwd: '/chats/c2', path: '/chats/c2/s.jsonl', firstMessage: 'Two' }
-    const group = (item: SessionMeta): ProjectGroup => ({
-      cwd: item.cwd, name: item.firstMessage, sessions: [item],
-      worktrees: [{
-        cwd: item.cwd, branch: item.firstMessage, isPrimary: true, locked: false, missing: false,
-        managed: false, sessions: [item]
-      }]
-    })
-    api.listChats = async () => [group(first), group(second)]
-    api.getOpenProjectSessions = async () => ({
-      currentCwd: null, workspaces: [], chatOrder: ['c1', 'c2'], activeChatTabId: 'c2', tools: []
-    })
-    api.createChat = async () => ({ sessionId: 'c3', cwd: '/chats/c3' })
-    api.openSession = async () => ({ sessionId: 'c2', cwd: '/chats/c2', display: history('c2') })
-
-    await state().initializeProjectWorkspaces(true)
-    await Bun.sleep(0)
-    assert.deepEqual(state().openTabs.filter((t) => t.kind === 'chat').map((t) => t.id), ['c1', 'c2'])
-    // Hydrating the chat the pane came back to is the only write the restore makes, and it repeats the
-    // list it read: a merge with nothing to add cannot leave a file that disagrees with the strip.
-
-    // The + button: a chat nobody has sent to yet, on the strip and reading.
-    await state().newChat()
-    await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c1', 'c2', 'c3'], activeTabId: 'c3' })
-    assert.deepEqual(chatTabWrites[0], { tabIds: ['c1', 'c2'], activeTabId: 'c2' })
-
-    // Reading it makes it the chats half's answer for next launch.
-    await state().activateTab('c1')
-    await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c1', 'c2', 'c3'], activeTabId: 'c1' })
-
-    state().closeTab('c1')
-    await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c2', 'c3'], activeTabId: 'c2' })
-
-    // A chat taken back from the sidebar leaves the list too, since the next launch cannot open it, and
-    // the strip it was on falls to its neighbour rather than to whatever was appended last.
-    await state().deleteChat('/chats/c2')
-    await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['c3'], activeTabId: 'c3' })
-    assert.equal(state().activeTabId, 'c3')
   } else if (name === 'tab-reorder') {
-    // One flat array, two halves: a chat and another worktree's session sit among this worktree's tabs,
-    // so what the reader drags is the sequence the strip lists, never a contiguous slice of the array.
+    // One flat array, multiple scopes: standalone tool tabs and another worktree's session sit among this
+    // worktree's tabs, so what the reader drags is the sequence the strip lists, never a contiguous slice.
     const project = (id: string, cwd = '/project') => ({
       id, cwd, title: id, kind: 'project' as const, loadState: 'ready' as const
     })
-    const chatTab = (id: string) => ({
-      id, cwd: `/chats/${id}`, title: id, kind: 'chat' as const, loadState: 'ready' as const
+    const standalone = (id: string, kind: 'browser' | 'terminal') => ({
+      id, cwd: '', title: id, kind, loadState: 'ready' as const
     })
     const strip = [
-      project('one'), chatTab('c1'), project('two'),
+      project('one'), standalone('browser:s1', 'browser'), project('two'),
       { id: 'diff:/project', cwd: '/project', title: '全部变更', kind: 'diff' as const, loadState: 'ready' as const },
-      project('three'), chatTab('c2'), project('other-a', '/other'), project('other-b', '/other')
+      project('three'), standalone('terminal:s2', 'terminal'), project('other-a', '/other'), project('other-b', '/other')
     ]
     store.setState({
       openTabs: strip,
@@ -2134,9 +1802,7 @@ async function runFixture(name: string): Promise<void> {
     assert.deepEqual(tabOrders, [{ cwd: '/project', tabIds: ['three', 'one', 'two', 'diff:/project'] }])
     assert.equal(state().openTabs.length, strip.length, 'reordering opens no tab and closes none')
     assert.equal(state().activeTabId, 'three', 'the tab being read stays the tab being read')
-    assert.equal(state().openTabs[1].id, 'c1', 'the chats half keeps the slot it had')
-    // The visible sequence's slots are 0, 2, 3 and 4; the tab dragged to the front takes the first of
-    // them, which is why the chat sitting at index 1 is what proves the slots were not positions.
+    assert.equal(state().openTabs[1].id, 'browser:s1', 'standalone tabs keep the slot they had')
     assert.equal(state().openTabs.findIndex((t) => t.id === 'three'), 0, 'the visible sequence moved in its own slots')
 
     // A file tab is draggable but has no record to be ordered in, so it stays out of what main is told.
@@ -2146,7 +1812,7 @@ async function runFixture(name: string): Promise<void> {
     state().reorderTabs(['one', fileTabId, 'three', 'two', 'diff:/project'])
     assert.deepEqual(tabOrders, [{ cwd: '/project', tabIds: ['one', 'three', 'two', 'diff:/project'] }])
     assert.equal(
-      state().openTabs.filter((t) => t.cwd === '/project' && t.kind !== 'chat').findIndex((t) => t.id === fileTabId),
+      state().openTabs.filter((t) => t.cwd === '/project').findIndex((t) => t.id === fileTabId),
       1,
       'the file tab still moved where the reader put it, this run'
     )
@@ -2156,28 +1822,29 @@ async function runFixture(name: string): Promise<void> {
     store.setState({ currentProjectCwd: '/other' })
     state().reorderTabs(['other-b', 'other-a'])
     assert.deepEqual(tabOrders, [{ cwd: '/other', tabIds: ['other-b', 'other-a'] }])
-    assert.equal(chatTabWrites.length, 0, 'a worktree reorder never touches the chats list')
+    assert.equal(standaloneTabWrites.length, 0, 'a worktree reorder never touches standalone tool order')
     assert.deepEqual(
-      state().openTabs.filter((t) => t.cwd === '/project' && t.kind !== 'chat').map((t) => t.id),
+      state().openTabs.filter((t) => t.cwd === '/project').map((t) => t.id),
       ['one', 'file:/project\u0000src/a.ts', 'three', 'two', 'diff:/project'],
       'and the worktree whose tabs were not dragged keeps the order it was given'
     )
 
-    // And a reorder of the chats half is that half's whole list, membership included.
-    store.setState({ currentProjectCwd: null, activeTabId: 'c2' })
-    state().reorderTabs(['c2', 'c1'])
-    assert.deepEqual(chatTabWrites, [{ tabIds: ['c2', 'c1'], activeTabId: 'c2' }])
-    assert.deepEqual(state().openTabs.filter((t) => t.kind === 'chat').map((t) => t.id), ['c2', 'c1'])
+    // Reordering standalone tool tabs writes their order and active tab.
+    store.setState({ currentProjectCwd: null, activeTabId: 'terminal:s2' })
+    state().reorderTabs(['terminal:s2', 'browser:s1'])
+    assert.deepEqual(standaloneTabWrites, [{ tabIds: ['terminal:s2', 'browser:s1'], activeTabId: 'terminal:s2' }])
+    assert.deepEqual(state().openTabs.filter((t) => t.cwd === '').map((t) => t.id), ['terminal:s2', 'browser:s1'])
   } else if (name === 'tab-close-neighbour') {
     const project = (id: string, cwd = '/project') => ({
       id, cwd, title: id, kind: 'project' as const, loadState: 'ready' as const
     })
     let closes = 0
     api.closeSession = async () => { closes++ }
+    Object.assign(api, { browser: { close: async () => {} } })
     store.setState({
       openTabs: [
         project('one'),
-        { id: 'c1', cwd: '/chats/c1', title: 'c1', kind: 'chat' as const, loadState: 'ready' as const },
+        { id: 'browser:s1', cwd: '', title: 'browser', kind: 'browser' as const, loadState: 'ready' as const },
         project('two'),
         project('three'),
         { id: 'diff:/project', cwd: '/project', title: '全部变更', kind: 'diff' as const, loadState: 'ready' as const }
@@ -2189,27 +1856,23 @@ async function runFixture(name: string): Promise<void> {
       activeTabByCwd: { '/project': 'two' }
     })
 
-    // The order is the reader's now, so the tail of the array has no special meaning: closing the middle
-    // of the strip has to land on what sits next to it, not on whatever was appended last.
     state().closeTab('two')
     assert.equal(state().activeTabId, 'three', 'the neighbour to the right takes the strip')
     assert.equal(state().currentProjectCwd, '/project', 'the worktree is not left behind')
 
-    // Closing the last of the visible sequence falls left instead.
     state().closeTab('three')
     assert.equal(state().activeTabId, 'diff:/project', 'with nothing to the right, the left neighbour')
 
-    // A chat closed from the chats half falls to its own neighbour, never to a worktree tab.
+    // A standalone tab closed falls to its own neighbour, never to a worktree tab.
     state().closeTab('diff:/project')
     assert.equal(state().activeTabId, 'one')
-    store.setState({ currentProjectCwd: null, activeTabId: 'c1' })
-    state().closeTab('c1')
-    assert.equal(state().activeTabId, null, 'the last chat of the half leaves the strip empty')
-    assert.equal(closes, 3, 'a session tab closed is a session closed, a changes tab is not')
+    store.setState({ currentProjectCwd: null, activeTabId: 'browser:s1' })
+    state().closeTab('browser:s1')
+    assert.equal(state().activeTabId, null, 'the last standalone tab leaves the strip empty')
+    assert.equal(closes, 2, 'only session tabs call closeSession')
 
     // The two memories do not share a rule. The strip fell to the changes tab above, but a worktree's
-    // session memory holds sessions only: handing it a changes tab would have `selectProjectCwd` open the
-    // review column as the worktree's session, and main would record one as its active session.
+    // session memory holds sessions only.
     const diffTab = { id: 'diff:/p', cwd: '/p', title: '全部变更', kind: 'diff' as const, loadState: 'ready' as const }
     store.setState({
       openTabs: [project('a', '/p'), diffTab, project('b', '/p')],
@@ -2225,68 +1888,35 @@ async function runFixture(name: string): Promise<void> {
       'b',
       'while the worktree remembers the neighbour that is a session'
     )
-  } else if (name === 'chat-tabs-restored') {
-    const older: SessionMeta = {
-      ...meta, id: 'chat-old', cwd: '/chats/old', path: '/chats/old/s.jsonl', firstMessage: 'Old'
-    }
-    const newer: SessionMeta = {
-      ...meta, id: 'chat-new', cwd: '/chats/new', path: '/chats/new/s.jsonl', firstMessage: 'New'
-    }
-    const catalog: ProjectGroup[] = [{
-      cwd: '/chats/new', name: 'New', sessions: [newer],
-      worktrees: [{
-        cwd: '/chats/new', branch: 'New', isPrimary: true, locked: false, missing: false,
-        managed: false, sessions: [newer]
-      }]
-    }, {
-      cwd: '/chats/old', name: 'Old', sessions: [older],
-      worktrees: [{
-        cwd: '/chats/old', branch: 'Old', isPrimary: true, locked: false, missing: false,
-        managed: false, sessions: [older]
-      }]
-    }]
-    api.listChats = async () => catalog
+  } else if (name === 'standalone-tabs-restored') {
+    Object.assign(api, { browser: { create: async () => ({}), close: async () => {} } })
     store.setState({ openTabs: [], activeTabId: null, workspaceRestoreReady: false })
     api.getOpenProjectSessions = async () => ({
       currentCwd: null,
       workspaces: [],
-      // 'gone' is a chat whose directory the startup sweep took back; the order is also the chats half's
-      // membership, so a chat left out of it was never open and gets no tab.
-      chatOrder: ['chat-old', 'gone', 'chat-new'],
-      activeChatTabId: 'chat-new', tools: []
+      standaloneOrder: ['terminal:old', 'browser:gone', 'browser:new'],
+      activeStandaloneTabId: 'browser:new',
+      tools: [
+        { id: 'terminal:old', kind: 'terminal', cwd: '' },
+        { id: 'browser:new', kind: 'browser', cwd: '' }
+      ]
     })
     api.listProjects = async () => []
-    api.openSession = async (path: string) => {
-      openCalls++
-      const selected = [older, newer].find((item) => item.path === path)!
-      return { sessionId: selected.id, cwd: selected.cwd, display: history(selected.id) }
-    }
 
-    await state().initializeProjectWorkspaces(true)
+    await state().initializeProjectWorkspaces()
     assert.deepEqual(
       state().openTabs.map((t) => [t.id, t.kind, t.loadState]),
-      [['chat-old', 'chat', 'cold'], ['chat-new', 'chat', 'ready']],
-      'the dragged order arrives as it was left, and an id whose directory is gone leaves without a word'
+      [['terminal:old', 'terminal', 'ready'], ['browser:new', 'browser', 'ready']]
     )
-    assert.equal(state().activeTabId, 'chat-new', 'the chat the pane was showing comes back showing')
+    assert.equal(state().activeTabId, 'browser:new')
     assert.equal(state().currentProjectCwd, null)
-    assert.equal(openCalls, 1, 'only the chat the pane shows is opened; the rest stay cold')
-
-    // The merged strip is written back once the restore lands, which is what takes the dead id out of the
-    // file and keeps a chat the reader made during the scan from being lost at the next launch.
     await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: ['chat-old', 'chat-new'], activeTabId: 'chat-new' })
+    assert.deepEqual(standaloneTabWrites.at(-1), { tabIds: ['terminal:old', 'browser:new'], activeTabId: 'browser:new' })
 
-    // Nothing restored to the chats half, and its home is still what comes up.
-    store.setState({ openTabs: [], activeTabId: null, workspaceRestoreReady: false, restoredProjectCwd: null })
-    api.getOpenProjectSessions = async () => ({
-      currentCwd: null, workspaces: [], chatOrder: ['gone'], activeChatTabId: 'gone', tools: []
-    })
-    await state().initializeProjectWorkspaces(true)
-    assert.equal(state().openTabs.length, 0)
-    assert.equal(state().activeTabId, null, 'a chats half with nothing to show keeps its home')
+    state().closeTab('browser:new')
     await Bun.sleep(0)
-    assert.deepEqual(chatTabWrites.at(-1), { tabIds: [], activeTabId: null }, 'the dead id leaves the file with the tab')
+    assert.equal(state().activeTabId, 'terminal:old')
+    assert.deepEqual(standaloneTabWrites.at(-1), { tabIds: ['terminal:old'], activeTabId: 'terminal:old' })
   } else {
     throw new Error(`Unknown fixture: ${name}`)
   }
@@ -2305,32 +1935,19 @@ if (process.argv[2] === '--session-store-fixture') {
     'retry-user-success': 'retry resends the Pi entry with images and attachments without replacing the draft',
     'retry-user-stale': 'a superseded retry cannot send on another branch',
     'retry-user-failed': 'a rejected retry rolls back optimistic state and retains recoverable input',
-    'chat-restore-scan-failure': 'failed chat scans preserve saved membership until a successful retry',
-    'chat-restore-live': 'restoration preserves chat tabs opened while project scanning is pending',
-    'chat-restore-closed': 'restoration respects a chat opened and closed during scanning',
-    'chat-restore-deleted': 'restoration respects a chat deleted during scanning',
-    'chat-restore-selection': 'chat selection changes during scanning persist without membership changes',
-    'chat-restore-no-workspace': 'Projects without a workspace restores the active chat selection',
-    'chat-delete-cold-successor': 'deleting the active chat hydrates its cold successor',
-    'chat-new-controls-failure': 'new chat membership persists before control loading can fail',
     'workspace-restore-lazy': 'restored workspaces open only the selected active session',
     'workspace-restore-retry': 'a failed workspace restore stays retryable',
-    'chat-home-restore': 'restoring Chats starts a new conversation instead of opening the last project',
-    'workspace-restore-sidebar-race': 'a sidebar change during restore controls the initial pane',
-    'workspace-restore-switch-back': 'a rapid switch back to Projects restores its pane',
     'worktree-topology-sync': 'focus discovery preserves sessions without scanning their files',
-    'rename-session': 'a rename reaches the tab, the project rows and the chats, and clearing it restores the title',
+    'rename-session': 'a rename reaches the tab and project rows, and clearing it restores the title',
     'relabel-image-tab': 'a locale switch re-derives an image placeholder instead of freezing it',
     'rename-clear-preview': 'clearing a rename hands the title back to a translated marker, not a frozen word',
-    'late-session-names': 'a name found after the listing patches the tab, the project rows and the chats',
+    'late-session-names': 'a name found after the listing patches the tab and project rows',
     'worktree-tab-remembered': 'a worktree returns to the changes tab it was left on',
     'worktree-restore-tabs': 'a restored worktree opens the tab it was left on',
     'tool-tabs-restored': 'browser and terminal tabs come back in their strips without opening sessions',
     'project-draft-lifecycle': 'a leased project draft stays hidden and promotion reuses its runtime',
-    'chat-draft-lifecycle': 'the chat home holds a chat out of the strip until the first send',
-    'chat-draft-create-failure': 'a failed chat home create stays retryable in place',
-    'chat-home-invalidates-restore': 'leaving for the chat home cancels a restore on its way',
-    'chat-home-leaves-the-worktree': 'the chat home clears the worktree and keeps its draft',
+    'clear-active-project-invalidates-restore': 'clearing active project cancels a restore on its way',
+    'clear-active-project': 'clearing active project leaves the worktree and keeps its draft',
     'project-draft-id-first': 'the home owns its session id before the create resolves',
     'project-draft-promoted-while-creating': 'a promote during the create round trip keeps the session',
     'project-draft-abandoned-while-creating': 'an abandoned in-flight draft is discarded once it exists',
@@ -2369,17 +1986,14 @@ if (process.argv[2] === '--session-store-fixture') {
     'message-identity': 'tool results with the same timestamp retain separate identities',
     'consecutive-prompts': 'sending before history refresh preserves completed live messages',
     'selection-order': 'a delayed open does not override a later tab selection',
-    'deleted-chat': 'late directory scans do not restore a deleted chat',
     'background-worktree-delete': 'background deletion acknowledgement removes the worktree and its tabs and fences stale scans',
     'background-deletion-before-catalog': 'a deletion before initial loading rejects stale membership and loads the surviving projects',
     'background-deletion-fresh-scan-failure': 'a failed fresh scan after deletion propagates instead of restoring stale membership',
-    'chat-refresh-order': 'refreshing a chat moves it to its modified-time position immediately',
-    'chat-session-delete-keeps-diff': 'deleting a chat or session does not clear worktree diff state',
+    'session-delete-keeps-diff': 'deleting a session does not clear worktree diff state',
     'file-tabs': 'a file tab opens no session and is remembered per worktree',
-    'tab-reorder': 'a dragged half of the strip is written back without disturbing the other',
-    'chat-tabs-written': 'every change to the chats half reaches the list the next launch restores',
+    'tab-reorder': 'a dragged scope of the strip is written back without disturbing other scopes',
     'tab-close-neighbour': 'closing a tab lands on its neighbour, not on the end of the list',
-    'chat-tabs-restored': 'the chats half comes back with the tabs it had and the one it showed',
+    'standalone-tabs-restored': 'standalone tool tabs restore in saved order and persist closure',
     'project-load-order': 'a slow project scan cannot replace a newer list',
     'unread-after-background-run': 'a run that finishes behind another tab stays unread until shown'
   }

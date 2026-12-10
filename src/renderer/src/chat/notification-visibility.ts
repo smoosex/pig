@@ -18,7 +18,7 @@ export function visibleNotificationSessions(
   const splitVisible = paneTabIds.length > 1 && activeTabId !== null && paneTabIds.includes(activeTabId)
   const visibleIds = new Set(splitVisible ? paneTabIds : activeTabId ? [activeTabId] : [])
   const sessionIds = tabs.filter((tab) => visibleIds.has(tab.id) && tab.loadState === 'ready' &&
-    (tab.kind === 'chat' || tab.kind === 'project')).map((tab) => tab.id)
+    tab.kind === 'project').map((tab) => tab.id)
   if (bot?.sessionId && !sessionIds.includes(bot.sessionId)) sessionIds.push(bot.sessionId)
   return sessionIds
 }

@@ -27,9 +27,8 @@ import type {
   ThinkingLevel
 } from '../../shared/api'
 import { normalizeWorktreePath as resolve } from '../worktrees'
-import { createChatDir, isChatCwd } from '../chats'
 import { worktrees } from '../project-worktrees'
-import { sessionSkillChoices } from './chat-resources'
+import { sessionSkillChoices } from './session-resources'
 import {
   applySessionTools, capability, copySessionCapabilities, defaultToolNames,
   groupPluginTools, removeSessionCapabilities, saveSessionCapability, saveSessionCapabilityGroup, sessionTools
@@ -93,7 +92,7 @@ import {
   type SessionHeader
 } from './session-jsonl'
 import { CURRENT_SESSION_VERSION } from '@earendil-works/pi-coding-agent'
-import { forgetSessionName, isSessionFile, sessionDirForCwd } from './session-loader'
+import { forgetSessionName, isSessionFile } from './session-loader'
 import type {
   LiveSession,
   MemorySession,
@@ -210,9 +209,9 @@ function trackPreparation(
   return promise
 }
 
-function runtimeFeatureIds(sessionId: string, cwd: string): FeatureId[] {
+function runtimeFeatureIds(sessionId: string): FeatureId[] {
   const overlay = managedOverlays.get(sessionId)
-  return overlay ? botManagedFeatureIds(overlay) : enabledFeatureIds(isChatCwd(cwd) ? 'chat' : 'project')
+  return overlay ? botManagedFeatureIds(overlay) : enabledFeatureIds()
 }
 
 async function build(
@@ -222,10 +221,9 @@ async function build(
   configure?: (session: AgentSession) => Promise<void>
 ): Promise<LiveSession> {
   worktrees.assertAvailable(cwd)
-  const chat = isChatCwd(cwd)
   const sessionId = sessionManager.getSessionId()
-  const featureIds = runtimeFeatureIds(sessionId, cwd)
-  const candidateFeatures = enabledFeatureIds(chat ? 'chat' : 'project')
+  const featureIds = runtimeFeatureIds(sessionId)
+  const candidateFeatures = enabledFeatureIds()
   let skillBase: Parameters<typeof sessionSkillChoices>[0] = { skills: [], diagnostics: [] }
   const session = await createSessionRuntime(cwd, sessionManager, featureIds, undefined, {
     candidateFeatures,
@@ -236,7 +234,7 @@ async function build(
     sessionId: session.sessionId,
     cwd,
     agentSession: session,
-    skillChoices: (overrides: Record<string, boolean>) => sessionSkillChoices(skillBase, chat, overrides),
+    skillChoices: (overrides: Record<string, boolean>) => sessionSkillChoices(skillBase, false, overrides),
     unsubscribe: () => {},
     featureIds,
     win
@@ -962,7 +960,7 @@ async function refreshLivePlugins(session: LiveSession, force = false): Promise<
         delay = Math.min(delay * 2, 2000)
         continue
       }
-      const next = runtimeFeatureIds(session.sessionId, session.cwd)
+      const next = runtimeFeatureIds(session.sessionId)
       if (live.get(session.sessionId) !== session || closing.has(session.sessionId)) return
       if (!force && active.length === next.length && active.every((id, i) => id === next[i])) return
       // Filesystem awaits above may let a prompt start. Once published, the reload promise gates
@@ -1110,11 +1108,8 @@ export async function forkSessionFromMessage(
     if (result?.cancel === true) return null
   }
 
-  const chat = isChatCwd(source.cwd)
-  const targetCwd = chat ? await createChatDir() : source.cwd
-  const targetSessionDir = chat
-    ? sessionDirForCwd(targetCwd)
-    : agentSession.sessionManager.getSessionDir()
+  const targetCwd = source.cwd
+  const targetSessionDir = agentSession.sessionManager.getSessionDir()
   const forked = forkSessionManager(
     agentSession.sessionManager,
     entryId,
@@ -1137,8 +1132,7 @@ export async function forkSessionFromMessage(
     const path = forked.sessionManager.getSessionFile()
     const cleanup = await Promise.allSettled([
       removeSessionCapabilities(forkId),
-      ...(path ? [rm(path, { force: true })] : []),
-      ...(chat ? [rm(targetCwd, { recursive: true, force: true })] : [])
+      ...(path ? [rm(path, { force: true })] : [])
     ])
     const failures = cleanup.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
     if (failures.length) throw new AggregateError([error, ...failures], 'Fork failed and could not be fully cleaned up')

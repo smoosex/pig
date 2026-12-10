@@ -112,12 +112,12 @@ export interface SkillChoice { skill: Skill; defaultEnabled: boolean; source: Se
  * directories are read only when `everything` is set: a build needs them only when a session
  * override turns one on, while the capability list shows them all.
  */
-function skillChoices(base: LoadSkillsResult, chat: boolean, everything: boolean): { choices: SkillChoice[]; diagnostics: LoadSkillsResult['diagnostics'] } {
+function skillChoices(base: LoadSkillsResult, isolated: boolean, everything: boolean): { choices: SkillChoice[]; diagnostics: LoadSkillsResult['diagnostics'] } {
   const state = registry()
   const includeDisabled = everything
   const disabled = new Set(state.disabledPaths.map(canonical))
   const personal = (skill: Skill) => inside(skill.filePath, getAgentDir()) || inside(skill.filePath, join(homedir(), '.agents'))
-  const candidates = allSkills(base).filter((skill) => !chat || personal(skill))
+  const candidates = allSkills(base).filter((skill) => !isolated || personal(skill))
   const extra = loadSkills({
     cwd: homedir(), agentDir: getAgentDir(), includeDefaults: false,
     skillPaths: state.skills.filter((skill) => includeDisabled || skill.enabled).map(skillDirectory)
@@ -151,12 +151,12 @@ function skillChoices(base: LoadSkillsResult, chat: boolean, everything: boolean
   return { choices: unique, diagnostics: [...base.diagnostics.filter((item) => item.type !== 'collision'), ...extra.diagnostics] }
 }
 
-export function listSkillChoices(base: LoadSkillsResult, chat: boolean): SkillChoice[] {
-  return skillChoices(base, chat, true).choices
+export function listSkillChoices(base: LoadSkillsResult, isolated: boolean): SkillChoice[] {
+  return skillChoices(base, isolated, true).choices
 }
 
-export function applySkillPreferences(base: LoadSkillsResult, chat = false, overrides: Record<string, boolean> = {}): LoadSkillsResult {
-  const { choices, diagnostics } = skillChoices(base, chat, Object.values(overrides).some(Boolean))
+export function applySkillPreferences(base: LoadSkillsResult, isolated = false, overrides: Record<string, boolean> = {}): LoadSkillsResult {
+  const { choices, diagnostics } = skillChoices(base, isolated, Object.values(overrides).some(Boolean))
   const seen = new Set<string>()
   const names = new Map<string, Skill>()
   for (const { skill, defaultEnabled } of choices) {

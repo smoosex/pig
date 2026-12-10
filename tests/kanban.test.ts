@@ -28,11 +28,11 @@ async function agentFixture(): Promise<void> {
   const projectA = resolve(join(root, 'repo-a'))
   const worktreeA = resolve(join(root, 'pig', 'worktrees', 'repo-a', 'wt-1'))
   const projectB = resolve(join(root, 'repo-b'))
-  const chatDir = resolve(join(root, 'pig', 'chats', 'chat-1'))
+  const unregisteredDir = resolve(join(root, 'unregistered'))
   await mkdir(projectA, { recursive: true })
   await mkdir(worktreeA, { recursive: true })
   await mkdir(projectB, { recursive: true })
-  await mkdir(chatDir, { recursive: true })
+  await mkdir(unregisteredDir, { recursive: true })
 
   const liveSessions = new Map<string, { cwd: string }>()
   mock.module('electron', () => ({
@@ -104,10 +104,10 @@ async function agentFixture(): Promise<void> {
     await saveSessionPermission('bot-main', 'full-access')
     liveSessions.set('proj-a-wt', { cwd: worktreeA })
     liveSessions.set('proj-b', { cwd: projectB })
-    liveSessions.set('chat-1', { cwd: chatDir })
+    liveSessions.set('unregistered-1', { cwd: unregisteredDir })
     await saveSessionPermission('proj-a-wt', 'default')
     await saveSessionPermission('proj-b', 'read-only')
-    await saveSessionPermission('chat-1', 'default')
+    await saveSessionPermission('unregistered-1', 'default')
 
     // Bot creates unassigned (#1), repo-a (#2 with pasted PNG), and repo-b (#3) issues
     const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -178,12 +178,15 @@ async function agentFixture(): Promise<void> {
     await assert.rejects(host.create({ sessionId: 'proj-b' }, { title: 'Blocked write' }), /read-only/)
     await assert.rejects(host.update({ sessionId: 'proj-b' }, { number: repoBIssue.number, status: 'done' }), /read-only/)
 
-    // Standalone Chat sees unassigned + all project issues
-    const chatList = await host.list({ sessionId: 'chat-1' }, {})
+    // Bot main session sees unassigned + all project issues
+    const botList = await host.list({ sessionId: 'bot-main' }, {})
     assert.deepEqual(
-      chatList.map((i) => i.number).sort((a, b) => a - b),
+      botList.map((i) => i.number).sort((a, b) => a - b),
       [inboxIssue.number, repoAIssue.number, repoBIssue.number]
     )
+
+    // Unregistered non-project session is rejected
+    await assert.rejects(host.list({ sessionId: 'unregistered-1' }, {}), /not registered in Pig/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -239,13 +242,12 @@ if (process.argv.includes('--kanban-agent-fixture')) {
     test('resolves both primary cwd and isolated worktrees to canonical project root', () => {
       expect(resolveCanonicalProjectCwd('/repos/pig', projects)).toBe('/repos/pig')
       expect(resolveCanonicalProjectCwd('/pig-data/worktrees/pig/wt-42', projects)).toBe('/repos/pig')
-      expect(resolveCanonicalProjectCwd('/chats/abc', projects)).toBeNull()
+      expect(resolveCanonicalProjectCwd('/unregistered/dir', projects)).toBeNull()
     })
 
     test('project and worktree sessions strictly show only issues assigned to that project', () => {
       const tabs = [
-        { id: 'sess-wt', kind: 'project' as const, cwd: '/pig-data/worktrees/pig/wt-42', title: 'Branch', loadState: 'ready' as const },
-        { id: 'sess-chat', kind: 'chat' as const, cwd: '/chats/c1', title: 'Chat', loadState: 'ready' as const }
+        { id: 'sess-wt', kind: 'project' as const, cwd: '/pig-data/worktrees/pig/wt-42', title: 'Branch', loadState: 'ready' as const }
       ]
 
       // Empty @ query in worktree session shows only active issues of /repos/pig (#2), never unassigned (#1) or /repos/other (#3)
@@ -255,8 +257,7 @@ if (process.argv.includes('--kanban-agent-fixture')) {
         projects,
         currentSessionId: 'sess-wt',
         cwd: '/pig-data/worktrees/pig/wt-42',
-        query: '',
-        unassignedLabel: 'Unassigned'
+        query: ''
       })
       expect(wtDefault.map((i) => i.number)).toEqual([2])
 
@@ -267,24 +268,9 @@ if (process.argv.includes('--kanban-agent-fixture')) {
         projects,
         currentSessionId: 'sess-wt',
         cwd: '/pig-data/worktrees/pig/wt-42',
-        query: '4',
-        unassignedLabel: 'Unassigned'
+        query: '4'
       })
       expect(wtDoneLookup.map((i) => i.number)).toEqual([4])
-
-      // Standalone chat shows unassigned + all active project issues (#1, #2, #3)
-      const chatDefault = scopedIssueMentions({
-        issues: sampleIssues,
-        tabs,
-        projects,
-        currentSessionId: 'sess-chat',
-        cwd: '/chats/c1',
-        query: '',
-        unassignedLabel: 'Unassigned'
-      })
-      expect(chatDefault.map((i) => i.number)).toEqual([1, 2, 3])
-      expect(chatDefault[0].detail).toBe('Unassigned')
-      expect(chatDefault[1].detail).toBe('pig · perf')
     })
 
     test('serializes issueMention nodes to @[issue:N] and extracts issue numbers', () => {

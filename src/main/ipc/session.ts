@@ -31,7 +31,6 @@ import {
 } from '../pi/session-registry'
 import { getDisplayTurns, getSessionFileChanges, getTurnFileChanges, getTurnMessages, getTurnWindow } from '../pi/session-display'
 import { removeSession } from '../pi/session-removal'
-import { isChatCwd, isChatsRoot } from '../chats'
 import { forgetOpenProjectSession, rememberOpenProjectSession } from '../open-project-sessions'
 import { promptSession } from '../pi/session-prompt'
 import { assertSessionControlAvailable } from '../pi/session-control-lock'
@@ -56,9 +55,6 @@ export function registerSessionIpc(): void {
   ipcMain.handle('session:set-capability', (_event, sessionId, group, id, enabled) => setSessionCapability(sessionId, group, id, enabled))
   ipcMain.handle('session:create', async (event, cwd: string, sessionId?: string) => {
     const win = windowForEvent(event)
-    if (isChatCwd(cwd) || isChatsRoot(cwd)) {
-      throw new Error('Chat directories allow only one session')
-    }
     const session = createPendingSession(cwd, win, { id: sessionId })
     return { sessionId: session.sessionId, cwd: session.cwd }
   })
@@ -77,11 +73,9 @@ export function registerSessionIpc(): void {
   ipcMain.handle('session:open', async (event, path: string) => {
     const win = windowForEvent(event)
     const session = await openSession(path, win)
-    if (!isChatCwd(session.cwd)) {
-      void rememberOpenProjectSession(session.cwd, session.sessionId).catch((error) => {
-        console.error('Failed to remember open session:', error)
-      })
-    }
+    void rememberOpenProjectSession(session.cwd, session.sessionId).catch((error) => {
+      console.error('Failed to remember open session:', error)
+    })
     return session
   })
 
@@ -229,7 +223,7 @@ export function registerSessionIpc(): void {
     if (!sessionId || !entryId) throw new Error('Session id and entry id are required')
     if (position !== 'before' && position !== 'at') throw new Error('Invalid fork position')
     const forked = await forkSessionFromMessage(sessionId, entryId, position, windowForEvent(event))
-    if (forked && !isChatCwd(forked.cwd)) {
+    if (forked) {
       await rememberOpenProjectSession(forked.cwd, forked.sessionId)
     }
     return forked

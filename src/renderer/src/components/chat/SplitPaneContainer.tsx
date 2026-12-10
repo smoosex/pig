@@ -38,7 +38,7 @@ import { updateRecentIds } from './retained-ids'
 const MAX_RETAINED_CHAT_PANES = 4
 
 function isRetainableChatTab(tab: OpenTab | undefined): boolean {
-  return tab?.kind === 'project' || tab?.kind === 'chat'
+  return tab?.kind === 'project'
 }
 
 export interface SplitPaneContainerProps {

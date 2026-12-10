@@ -6,7 +6,7 @@ import {
 } from '../../../../shared/project-spaces'
 import { useProjectSpacesStore } from '../../stores/project-spaces'
 import { useSessionsStore } from '../../stores/sessions'
-import { isChatScope } from '../../stores/sessions/tab-order'
+import { isStandaloneTab } from '../../stores/sessions/tab-order'
 
 /**
  * Synchronizes the main content area with the active Project Space:
@@ -25,7 +25,7 @@ export function useSpaceWorkspaceSync() {
   const openTabs = useSessionsStore((s) => s.openTabs)
   const activeSessionByCwd = useSessionsStore((s) => s.activeSessionByCwd)
   const selectProjectCwd = useSessionsStore((s) => s.selectProjectCwd)
-  const focusChatHome = useSessionsStore((s) => s.focusChatHome)
+  const clearActiveProject = useSessionsStore((s) => s.clearActiveProject)
 
   const spacesReady = useProjectSpacesStore((s) => s.ready)
   const spaces = useProjectSpacesStore((s) => s.spaces)
@@ -62,7 +62,7 @@ export function useSpaceWorkspaceSync() {
 
     const hasOpenContent = (cwd: string): boolean =>
       Boolean(activeSessionByCwd[cwd]) ||
-      openTabs.some((tab) => !isChatScope(tab) && tab.cwd === cwd)
+      openTabs.some((tab) => !isStandaloneTab(tab) && tab.cwd === cwd)
 
     const applySpaceTarget = () => {
       const targetCwd = resolveSpaceTargetCwd({
@@ -79,7 +79,7 @@ export function useSpaceWorkspaceSync() {
         void useProjectSpacesStore.getState().rememberCwd(activeSpaceId, targetCwd)
       } else if (currentProjectCwd !== null || activeTabId !== null) {
         prevCwdRef.current = null
-        focusChatHome()
+        clearActiveProject()
       }
     }
 
@@ -137,7 +137,7 @@ export function useSpaceWorkspaceSync() {
     openTabs,
     activeSessionByCwd,
     selectProjectCwd,
-    focusChatHome
+    clearActiveProject
   ])
 
   return { activeSpace, spaceProjects }

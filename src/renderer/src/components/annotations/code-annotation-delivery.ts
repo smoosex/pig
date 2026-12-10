@@ -37,9 +37,7 @@ export function appendCodeAnnotationsDraft(
 
 /** Open conversation tabs eligible to receive annotations from `cwd`. */
 export function annotationDestinationTabs(openTabs: readonly OpenTab[], cwd: string): OpenTab[] {
-  return openTabs.filter(
-    (tab) => (tab.kind === 'project' || tab.kind === 'chat') && tab.cwd === cwd
-  )
+  return openTabs.filter((tab) => tab.kind === 'project' && tab.cwd === cwd)
 }
 
 export async function addCodeAnnotationsToSession(
@@ -49,11 +47,7 @@ export async function addCodeAnnotationsToSession(
 ): Promise<void> {
   if (!annotations.length) return
   const sessions = useSessionsStore.getState()
-  if (
-    !sessions.openTabs.some(
-      (tab) => tab.id === sessionId && (tab.kind === 'project' || tab.kind === 'chat')
-    )
-  ) {
+  if (!sessions.openTabs.some((tab) => tab.id === sessionId && tab.kind === 'project')) {
     throw new Error(t('annotations.sessionClosed'))
   }
   const drafts = useComposerDraftsStore.getState()
@@ -75,12 +69,7 @@ export async function addCodeAnnotationsToNewSession(
 ): Promise<string> {
   if (!annotations.length) throw new Error(t('annotations.emptyTitle'))
   const sessions = useSessionsStore.getState()
-  const isChatCwd =
-    !sessions.projects.some(
-      (project) =>
-        project.cwd === cwd || project.worktrees?.some((worktree) => worktree.cwd === cwd)
-    ) && sessions.openTabs.some((tab) => tab.kind === 'chat' && tab.cwd === cwd)
-  const created = isChatCwd ? await sessions.newChat() : await sessions.newSession(cwd)
+  const created = await sessions.newSession(cwd)
   if (!created) throw new Error(t('annotations.createSessionFailed'))
   await addCodeAnnotationsToSession(cwd, created, annotations)
   return created

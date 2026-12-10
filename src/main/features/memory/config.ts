@@ -109,7 +109,7 @@ export interface Config {
 	showWorkerNotifications: boolean;
 	/** Pig-specific: gate the proactive-compaction notifications separately from worker ones. */
 	showCompactionNotifications: boolean;
-	/** Pig-specific: whether project/worktree sessions also run OM (default true; Bot & standalone Chats always run OM). */
+	/** Pig-specific: whether project/worktree sessions also run OM (default true; Bot always runs OM). */
 	enableInProjects: boolean;
 	passive: boolean;
 	debugLog: boolean;

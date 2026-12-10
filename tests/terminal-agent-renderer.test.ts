@@ -6,7 +6,7 @@ import { runSelf } from './helpers/subprocess.ts'
 if (process.argv.includes('--terminal-agent-renderer-fixture')) {
   const { mock } = await import('bun:test')
   type Answer = import('../src/shared/terminal-agent').TerminalAgentOpenAnswer
-  const tabs = [{ id: 'project', kind: 'project', cwd: '/worktree' }, { id: 'chat', kind: 'chat', cwd: '' }]
+  const tabs = [{ id: 'project', kind: 'project', cwd: '/worktree' }, { id: 'other', kind: 'project', cwd: '/other' }]
   const opened: { cwd: string | null; background: boolean | undefined }[] = []
   const closed: string[] = []
   const activated: string[] = []
@@ -48,20 +48,20 @@ if (process.argv.includes('--terminal-agent-renderer-fixture')) {
   store.closeTab('terminal:new')
 
   readiness = Promise.resolve()
-  await answerTerminalAgentOpen({ requestId: 'chat-request', sessionId: 'chat' })
-  assert.deepEqual(opened.at(-1), { cwd: null, background: true }, 'Chat terminals start at home')
-  await answerTerminalAgentOpen({ requestId: 'activate', sessionId: 'chat', action: 'activate', terminalId: 'terminal:new' })
+  await answerTerminalAgentOpen({ requestId: 'other-request', sessionId: 'other' })
+  assert.deepEqual(opened.at(-1), { cwd: '/other', background: true }, 'each project session opens terminals in its own worktree')
+  await answerTerminalAgentOpen({ requestId: 'activate', sessionId: 'other', action: 'activate', terminalId: 'terminal:new' })
   assert.deepEqual(activated, ['terminal:new'])
   assert.deepEqual(answers.at(-1), { terminalId: 'terminal:new' })
   rejectAnswer = true
-  await assert.rejects(answerTerminalAgentOpen({ requestId: 'late-activation', sessionId: 'chat', action: 'activate', terminalId: 'terminal:new' }), /cancelled/)
+  await assert.rejects(answerTerminalAgentOpen({ requestId: 'late-activation', sessionId: 'other', action: 'activate', terminalId: 'terminal:new' }), /cancelled/)
   assert.ok(tabs.some(tab => tab.id === 'terminal:new'), 'late activation answers must not close existing tabs')
   rejectAnswer = false
   await answerTerminalAgentOpen({ requestId: 'close', sessionId: 'absent', action: 'close', terminalId: 'terminal:new' })
   assert.equal(closed.at(-1), 'terminal:new', 'an authorized close finishes even after the session closes')
   await answerTerminalAgentOpen({ requestId: 'close-again', sessionId: 'absent', action: 'close', terminalId: 'terminal:new' })
   assert.deepEqual(answers.at(-1), { terminalId: 'terminal:new' }, 'close is idempotent')
-  await answerTerminalAgentOpen({ requestId: 'missing-activation', sessionId: 'chat', action: 'activate', terminalId: 'terminal:new' })
+  await answerTerminalAgentOpen({ requestId: 'missing-activation', sessionId: 'other', action: 'activate', terminalId: 'terminal:new' })
   assert.ok('error' in answers.at(-1)!)
   const beforeInvalid = opened.length
   await answerTerminalAgentOpen({ requestId: 'wrong-window', sessionId: 'absent' })
@@ -77,7 +77,7 @@ if (process.argv.includes('--terminal-agent-renderer-fixture')) {
   await assert.rejects(answerTerminalAgentOpen({ requestId: 'late', sessionId: 'project' }), /request cancelled/)
   assert.ok(!tabs.some((tab) => tab.id === 'terminal:new'), 'a rejected late answer closes the orphan')
 } else {
-  test('terminal agent opens background worktree/home tabs, awaits readiness and cleans rejected requests', async () => {
+  test('terminal agent opens background worktree tabs, awaits readiness and cleans rejected requests', async () => {
     const { exitCode: code, stdout, stderr } = await runSelf(import.meta.path, ['--terminal-agent-renderer-fixture'])
     assert.equal(code, 0, stdout + stderr)
   })

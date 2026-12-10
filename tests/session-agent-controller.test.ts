@@ -66,7 +66,6 @@ mock.module('../src/main/project-worktrees', () => ({
 mock.module('../src/main/opened-projects', () => ({ listOpenedCwds: async () => ['/project'], removeOpenedProject: async () => { order.push('unpin') } }))
 mock.module('../src/main/features/processes', () => ({ hasRunningSessionProcesses: (id: string) => runningProcesses.has(id) }))
 mock.module('../src/main/open-project-sessions', () => ({ rememberOpenProjectSession: async () => { order.push('remember') }, forgetOpenProjectSession: async () => {}, removeOpenProjectWorkspaces: async () => { order.push('forgetWorkspaces') } }))
-mock.module('../src/main/chats', () => ({ isChatCwd: () => false }))
 mock.module('../src/main/features/subagents/service', () => ({ manager: { snapshot: () => [], hasPendingWork: (id: string) => pendingChildren.has(id), abortAllAndWait: async () => { order.push('abortChildren') } } }))
 mock.module('../src/main/pi/session-registry', () => ({
   getLive: (id: string) => states.get(id),

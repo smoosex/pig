@@ -1,21 +1,22 @@
-/** Stable project identity; Chat scratch must not inherit its enclosing development checkout. */
+/** Stable project identity; Bot scratch workspace must not inherit its enclosing development checkout. */
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { realTarget } from '../../../sandbox/path'
+import { within } from '../../../sandbox/policy'
 import { sessionWorkspace } from '../../../sandbox/workspace'
 export interface MemoryAccess { project: string; session: string; cwd: string }
 
-export function isChatMemoryCwd(cwd: string): boolean {
+export function isBotMemoryCwd(cwd: string): boolean {
   const real = realTarget(cwd)
-  const chats = realTarget(join(process.env.PIG_DIR || join(process.cwd(), '.pig'), 'chats'))
-  return real === chats || dirname(real) === chats
+  const botWorkspace = realTarget(join(process.env.PIG_DIR || join(process.cwd(), '.pig'), 'bot', 'workspace'))
+  return within(botWorkspace, real)
 }
 
 export async function memoryAccess(ctx: Pick<ExtensionContext, 'cwd' | 'sessionManager'>): Promise<MemoryAccess> {
   const workspace = await sessionWorkspace(ctx.cwd)
   const session = ctx.sessionManager.getSessionId()
-  // Development Chat scratch directories sit inside the Pig repository. They must never inherit
+  // Development Bot workspace sits inside the Pig repository. It must never inherit
   // that enclosing repository's project memories merely because Git discovery walks upwards.
-  const chat = isChatMemoryCwd(workspace.cwd)
-  return { project: chat ? `chat:${session}` : workspace.gitCommonDir ?? workspace.cwd, session, cwd: workspace.cwd }
+  const bot = isBotMemoryCwd(workspace.cwd)
+  return { project: bot ? `bot:${session}` : workspace.gitCommonDir ?? workspace.cwd, session, cwd: workspace.cwd }
 }

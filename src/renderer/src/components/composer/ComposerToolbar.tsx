@@ -28,7 +28,7 @@ function SessionContextUsage({ sessionId }: { sessionId: string | null }) {
     const tab = s.openTabs.find((item) => item.id === sessionId)
     if (tab) return tab.loadState === 'ready'
     // Project draft ids precede registration; their first controls reply proves main holds them.
-    return s.chatDraft?.sessionId === sessionId || (s.runtime[sessionId]?.controlsRevision ?? 0) > 0
+    return (s.runtime[sessionId]?.controlsRevision ?? 0) > 0
   })
   const [memorySessionId, setMemorySessionId] = useState<string | null>(null)
   useEffect(() => {

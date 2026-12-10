@@ -15,7 +15,6 @@ import { unpinProjectDirectory } from '../project-unpin'
 import { hasRunningSessionProcesses } from '../features/processes'
 import { loadOpenedWorktreeProjects } from '../project-worktrees'
 import { forgetOpenProjectSession, rememberOpenProjectSession } from '../open-project-sessions'
-import { isChatCwd } from '../chats'
 import { manager as subagents } from '../features/subagents/service'
 import {
   closeSession, createPendingSession, discardDraftSession, getLive, getSessionCapabilities,
@@ -207,7 +206,6 @@ export class SessionAgentController {
     let lease: ReturnType<typeof reserveSessionControl> | undefined
     try {
       const cwd = await resolveProjectDirectory(options.cwd)
-      if (isChatCwd(cwd)) throw new Error('Create supports project directories, not Chat directories')
       const projects = await loadOpenedWorktreeProjects()
       const project = projects.find(item => item.cwd === cwd || item.worktrees?.some(worktree => worktree.cwd === cwd))
       if (!project) throw new Error('Register the project with session_open_project before creating a session')

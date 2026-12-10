@@ -1,11 +1,10 @@
 /**
  * Persona runs in all human conversations (never child agents).
- * Observational memory runs by default in Bot, standalone Chat, and project/worktree conversations;
+ * Observational memory runs by default in Bot and project/worktree conversations;
  * project/worktree conversations can be toggled independently via `enableInProjects`.
  */
 import { resolve } from 'node:path'
 import type { InlineExtension } from '@earendil-works/pi-coding-agent'
-import { isChatCwd } from '../chats'
 import type { PersonaPermissionOptions } from '../permissions/persona'
 import { pigPath } from '../pig-dir'
 import { loadConfig } from './memory/config'
@@ -14,7 +13,7 @@ export function isObservationalMemoryEnabledForCwd(
   cwd: string,
   options?: { isolatedWorkspace?: boolean }
 ): boolean {
-  if (options?.isolatedWorkspace || isChatCwd(cwd) || resolve(cwd) === resolve(pigPath('bot', 'workspace'))) {
+  if (options?.isolatedWorkspace || resolve(cwd) === resolve(pigPath('bot', 'workspace'))) {
     return true
   }
   return loadConfig(cwd).enableInProjects !== false

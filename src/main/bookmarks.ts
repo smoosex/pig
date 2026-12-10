@@ -20,7 +20,7 @@ function parseSnapshot(text: string): BookmarkSnapshot {
       typeof item.session.created !== 'string' || typeof item.session.modified !== 'string' ||
       typeof item.session.size !== 'number' || (item.session.name !== undefined && typeof item.session.name !== 'string') ||
       typeof item.turnId !== 'string' || typeof item.entryId !== 'string' || typeof item.preview !== 'string' ||
-      !Number.isFinite(item.createdAt) || !['project', 'chat'].includes(item.kind) ||
+      !Number.isFinite(item.createdAt) || item.kind !== 'project' ||
       item.id !== replyBookmarkId(item.session.id, item.entryId) || ids.has(item.id)) {
       throw new Error('Invalid bookmark record')
     }
@@ -78,7 +78,7 @@ export class BookmarkStore {
   }
 
   relocateSessions(
-    relocations: ReadonlyMap<string, { path: string; cwd: string; kind: 'project' | 'chat' }>
+    relocations: ReadonlyMap<string, { path: string; cwd: string; kind: 'project' }>
   ): Promise<BookmarkSnapshot> {
     if (relocations.size === 0) return this.list()
     return this.mutate((items) => {

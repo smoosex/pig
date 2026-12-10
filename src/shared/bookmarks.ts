@@ -4,7 +4,7 @@ import type { SessionMeta } from './api'
 export interface ReplyBookmark {
   id: string
   session: SessionMeta
-  kind: 'project' | 'chat'
+  kind: 'project'
   turnId: string
   /** Stable assistant reply entry, not the turn's mutable tail. */
   entryId: string

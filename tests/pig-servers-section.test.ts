@@ -18,7 +18,7 @@ async function fixture(): Promise<void> {
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
     const { createAgentSession, ModelRuntime, SessionManager, getAgentDir } = await import('@earendil-works/pi-coding-agent')
-    const { createNoExtensionsResourceLoader, sessionResourceSettings } = await import('../src/main/pi/chat-resources')
+    const { createNoExtensionsResourceLoader, sessionResourceSettings } = await import('../src/main/pi/session-resources')
     const { buildFeatureExtensions } = await import('../src/main/features/registry')
     const { applySessionTools } = await import('../src/main/pi/session-capabilities')
     const settingsManager = sessionResourceSettings(root, getAgentDir())

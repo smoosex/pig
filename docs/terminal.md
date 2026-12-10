@@ -4,7 +4,7 @@
 
 ## 进程、环境、显示与快捷键
 
-- 内置终端是与会话／浏览器同级的 `terminal:<uuid>` 标签，顶部 `+` 选「终端」创建，可分屏；项目内在当前 worktree 目录启动，Chat 侧（标签 cwd 为空）在 `$HOME` 启动，目录不存在直接报错。
+- 内置终端是与会话／浏览器同级的 `terminal:<uuid>` 标签，顶部 `+` 选「终端」创建，可分屏；项目内在当前 worktree 目录启动，无项目独立标签（cwd 为空）在 `$HOME` 启动，目录不存在直接报错。
 - 不绑定 Pi session，标签跨重启恢复（见 [工作区恢复](workspace.md)），shell 进程不恢复。
 - shell 跑在 main 懒启动的 `utilityProcess`（`src/main/terminal/pty-host-worker.ts`，构建为独立入口 `out/main/pty-host-worker.js`）里，node-pty 崩溃不影响 main；进程退出时各终端收到 `failed`，下一个终端重新拉起。
 - main 的 `TerminalHost` 只持有终端→窗口归属，IPC 仅接受所属 UI 主 frame，宿主页面跨文档导航、renderer 退出或窗口关闭时统一 kill；关闭幂等，仍在启动中的 shell 也会被 kill（kill 消息排在 spawn 之后）。
@@ -34,7 +34,7 @@
 
 - Agent 终端能力由内置内联扩展 `terminal`（`src/main/features/terminal/extension.ts`）提供（固定启用，子 agent 排除），经同目录 `agent-host.ts` 调用 `TerminalAgentController`，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个 deferred 工具。
 - main 的 `TerminalAgentController` 校验会话所属窗口并维护独占控制，一个会话同时控制一个终端；接管另一个释放旧控制，不结束 shell。
-- 新建经 `terminal:agent-open-request/answer` 让所属 renderer 在会话 worktree（Chat 为 Home）后台创建，`ensureTerminal` 初始化并停放同一 xterm，等待 shell 就绪才应答，不切标签、不抢焦点；拒绝迟到应答后清理孤立标签。
+- 新建经 `terminal:agent-open-request/answer` 让所属 renderer 在会话 worktree 后台创建，`ensureTerminal` 初始化并停放同一 xterm，等待 shell 就绪才应答，不切标签、不抢焦点；拒绝迟到应答后清理孤立标签。
 - worker 用 `@xterm/headless` 和同版本 Unicode11 解析 PTY 输出，串行处理输出、resize、快照，滚动历史最多 5000 行、读取最多 500 行／32768 字符，返回光标、备用屏幕、输入模式及输出版本，不把 headless 自动响应再写回 PTY。
 - Cmd+K 经 worker 发有序 clear 标记，前后输出与两端 parser 同序，不能只清 renderer 历史。
 - 工具读取按不可信文本 fence 返回。
@@ -56,7 +56,7 @@
 
 - 由内置内联扩展 `processes`（`src/main/features/processes/extension.ts`）提供（固定启用，子 agent 排除），以 deferred 工具归入 `process` namespace 并列入 `pig_servers`，提供 `process_start/list/read/wait/stop`，经同目录 `host.ts` 调用 `BackgroundProcessController`（`src/main/features/processes/`）。
 - 启动区分沙箱与无沙箱路径：沙箱路径由可信 `/bin/sh -c` 启动包装命令，环境经 `sandboxEnvironment` 工具链白名单过滤；无沙箱路径在 Unix 用选定 shell 的 `-c`，Windows 用非交互 PowerShell。基础环境来自已导入登录环境的 `process.env`，去掉 `PIG_DIR`、`ELECTRON_*`、`FORCE_COLOR`，设置 `NO_COLOR=1`、`TERM=dumb`；沙箱与降级审批见 [权限](permissions.md)。
-- stdin 关闭、stdout/stderr 走管道而非 PTY；默认目录为会话 worktree（Chat 为 Home），可传相对或绝对 cwd，目录不存在直接报错。
+- stdin 关闭、stdout/stderr 走管道而非 PTY；默认目录为会话 worktree，可传相对或绝对 cwd，目录不存在直接报错。
 - 每个进程独占进程组，停止时先 SIGTERM，1 秒后对进程组 SIGKILL（shell 退出后仍执行，子进程可能忽略 SIGTERM）；Windows 改用 `taskkill /T /F` 杀整棵树（未验证）。脱离进程组的守护进程可能持续占管道，因此 shell 退出 1 秒后强制断开管道，防止停止、等待与关会话挂起。
 - 行输出版本取首次出现时版本，未完成行补换行后不变；输出去 ANSI，`\r` 进度只留末段，每进程最多 5000 行／1M 字符，读取最多 500 行／32K 字符并以不可信 fence 返回（两管道无共同顺序）。
 - `process_wait` 带 text 时字面匹配最近 500 行（`afterVersion` 限定新输出），进程先退出则报错；不带 text 时等退出并返回退出码，默认 10 秒、最多 120 秒，超时报错，取消不停止进程。每会话最多同时运行 8 个、保留 32 条记录。

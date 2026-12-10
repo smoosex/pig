@@ -166,8 +166,7 @@ async function runUiFixture(): Promise<void> {
     projects: [
       { cwd: '/repo/pig', name: 'pig', sessions: [] },
       { cwd: '/repo/lumina', name: 'lumina', sessions: [] }
-    ],
-    chats: []
+    ]
   })
 
   const container = document.createElement('div')

@@ -38,7 +38,7 @@ export function ProjectSessionHome({ cwd, draftSessionId }: { cwd: string; draft
     setPending(session.id)
     setError(null)
     try {
-      await openExisting(session, 'project')
+      await openExisting(session)
     } catch (cause) {
       setError(failureMessage(cause))
     } finally {

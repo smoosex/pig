@@ -24,16 +24,16 @@ const tab = (id: string, kind: OpenTab['kind'], cwd: string): OpenTab => ({
 })
 
 const sessionA = tab('session-a', 'project', '/p')
-const chatX = tab('chat-x', 'chat', '/chats/x')
+const standaloneX = tab('browser:x', 'browser', '')
 const sessionB = tab('session-b', 'project', '/p')
 const fileY = tab(FILE_TAB, 'file', '/p')
 const sessionZ = tab('session-z', 'project', '/other')
 const diff = tab('diff:/p', 'diff', '/p')
-const chatW = tab('chat-w', 'chat', '/chats/w')
+const standaloneW = tab('terminal:w', 'terminal', '')
 
-// Interleaved on purpose: a chat sits between two of the worktree's sessions, another worktree's tab
-// sits among them, so no contiguous slice of this array is any half's sequence.
-const all = [sessionA, chatX, sessionB, fileY, sessionZ, diff, chatW]
+// Interleaved on purpose: a standalone tool tab sits between two of the worktree's sessions, another worktree's tab
+// sits among them, so no contiguous slice of this array is any scope's sequence.
+const all = [sessionA, standaloneX, sessionB, fileY, sessionZ, diff, standaloneW]
 const ids = (tabs: OpenTab[]) => tabs.map((item) => item.id)
 
 describe('a dragged half written back into the flat list', () => {
@@ -44,18 +44,18 @@ describe('a dragged half written back into the flat list', () => {
     expect(ids(sameScopeTabs(next, sessionA))).toEqual(['diff:/p', 'session-a', 'session-b', FILE_TAB])
   })
 
-  test('the other half keeps the positions it has always had', () => {
+  test('the other scope keeps the positions it has always had', () => {
     const next = applyVisibleOrder(all, ['diff:/p', 'session-a', 'session-b', FILE_TAB])
-    // chat-x was index 1 and session-z index 4; neither belongs to the sequence that was dragged.
-    expect(next[1]).toBe(chatX)
+    // browser:x was index 1 and session-z index 4; neither belongs to the sequence that was dragged.
+    expect(next[1]).toBe(standaloneX)
     expect(next[4]).toBe(sessionZ)
     expect(next).toHaveLength(all.length)
   })
 
-  test('reordering one worktree leaves another worktree and the chats alone', () => {
+  test('reordering one worktree leaves another worktree and standalone tabs alone', () => {
     const next = applyVisibleOrder(all, ['diff:/p', 'session-a', 'session-b', FILE_TAB])
     expect(ids(sameScopeTabs(next, sessionZ))).toEqual(['session-z'])
-    expect(ids(sameScopeTabs(next, chatX))).toEqual(['chat-x', 'chat-w'])
+    expect(ids(sameScopeTabs(next, standaloneX))).toEqual(['browser:x', 'terminal:w'])
   })
 
   test('an id that went away mid-drag is dropped rather than resurrected', () => {
@@ -90,19 +90,19 @@ describe('where the strip goes when a tab closes', () => {
     expect(neighbourTab(all, diff)?.id).toBe(FILE_TAB)
   })
 
-  test('nothing when the closed tab was the only one of its half', () => {
-    const onlyChat = [tab('chat-only', 'chat', '/chats/only'), sessionA]
-    expect(neighbourTab(onlyChat, onlyChat[0])).toBe(null)
+  test('nothing when the closed tab was the only one of its scope', () => {
+    const onlyStandalone = [tab('browser:only', 'browser', ''), sessionA]
+    expect(neighbourTab(onlyStandalone, onlyStandalone[0])).toBe(null)
   })
 
-  test('never a tab of the other half', () => {
-    // Closing a worktree tab may not land the pane on a chat, which would drop the worktree with it.
+  test('never a tab of another scope', () => {
+    // Closing a worktree tab may not land the pane on a standalone tool tab, which would drop the worktree with it.
     expect(neighbourTab(all, sessionA)?.id).toBe('session-b')
-    expect(neighbourTab(all, chatX)?.id).toBe('chat-w')
+    expect(neighbourTab(all, standaloneX)?.id).toBe('terminal:w')
   })
 
   test('another worktree tab is not a neighbour either', () => {
-    expect(neighbourTab([sessionZ, sessionA, chatX], sessionA)).toBe(null)
+    expect(neighbourTab([sessionZ, sessionA, standaloneX], sessionA)).toBe(null)
   })
 
   test('filtered candidates keep their position relative to the closed tab', () => {

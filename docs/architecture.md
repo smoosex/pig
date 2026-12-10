@@ -59,7 +59,7 @@ src/
 | `src/main/features/terminal/`        | 终端归属、shell 与环境选择、PTY utility process 与内联 `terminal` 工具扩展 |
 | `src/preload/browser-guest.ts`        | 网页隔离上下文中的元素拾取，不暴露 Pig API |
 | `src/main/project-directory-browser.ts` | 应用内添加项目的本机目录浏览、真实路径校验与目录列表 |
-| `src/main/open-project-sessions.ts`  | 持久化已打开会话、活动标签与标签顺序（Worktree 和 chats 两半）；与 session 生命周期分离 |
+| `src/main/open-project-sessions.ts`  | 持久化已打开会话、活动标签与标签顺序（Worktree 和无项目独立工具标签）；与 session 生命周期分离 |
 | `src/main/pi/session-jsonl.ts`       | 按行索引 JSONL，只解析要用的行；担保不了就报错让 SDK 接手               |
 | `src/main/pi/session-source.ts`      | pending / live 会话统一的只读条目视图                                   |
 | `src/main/features/registry.ts`      | 9 项固定内置功能注册表（内联 `<inline:<id>>` 工厂、作用域筛选与工具分组映射） |
@@ -124,7 +124,7 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 - 本地导入仅在 `skills/registry.json` 登记原 Skill 目录（`localPath`），直接加载，不复制也不建软链接，移除仅取消登记、绝不删除源目录。
 - GitHub 导入先按不可变 commit 探测 `SKILL.md` 再多选复制到 `$PIG_DIR/skills/installed/<uuid>/<name>/`，记录 `remote` 的 commit、ref、manifest 路径与整目录 SHA-256 fingerprint，不执行仓库代码，不走 Pi package 安装；没有 `localPath`/`remote` 的旧快照保持不变，不自动迁移。
 - 远程仅支持手动检查／更新：下载完整新版本并校验后，替换前检查本地修改（含文件、可执行位及链接），有冲突直接拒绝；下载与注册表临时文件就绪后，在同步守卫内再次确认会话空闲并完成目录 swap 与注册表 rename（提交失败同步恢复旧目录并重抛 IO 错误），旧版本与移除副本留在 `skills/backups/`。
-- `chat-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pig 个人／`~/.agents`／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；Chat 排除项目 Skills，空闲会话自动重载、运行中延后至任务结束。
+- `session-resources.ts` 的 loader 通过 `applySkillPreferences` 合并副本并按真实路径去重：Pig 个人／`~/.agents`／项目优先于导入项，导入引用优先于同路径的其他 Agent 发现项（引用关闭时不借后者绕开启用）；隔离工作区（如 Bot）排除项目 Skills 与上层目录 `AGENTS.md`，空闲会话自动重载、运行中延后至任务结束。
 
 ## 相关入口
 

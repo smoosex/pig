@@ -195,7 +195,7 @@ async function runRendererScenario(scenario: 'open-existing' | 'activate-cold' |
 
   try {
     if (scenario !== 'activate-cold') {
-      await store.getState().openExisting(meta, 'project')
+      await store.getState().openExisting(meta)
     } else {
       store.setState({
         openTabs: [{

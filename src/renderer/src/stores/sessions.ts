@@ -53,7 +53,7 @@ useSessionsStore.subscribe((state, previous) => {
       void api.browser.close(tab.id).catch((error: unknown) => {
         useSessionsStore.setState({ workspaceError: failureMessage(error) })
       })
-    } else if (tab.kind === 'project' || tab.kind === 'chat') {
+    } else if (tab.kind === 'project') {
       useSubagentStore.getState().clearSession(tab.id)
       useProcessStore.getState().clearSession(tab.id)
     }
@@ -101,11 +101,11 @@ useSessionsStore.subscribe((state, previous) => {
  */
 export function selectActiveSessionId(state: SessionsStore): string | null {
   const tab = state.openTabs.find((item) => item.id === state.activeTabId)
-  return tab && (tab.kind === 'project' || tab.kind === 'chat') ? tab.id : null
+  return tab?.kind === 'project' ? tab.id : null
 }
 
 /** The worktree holding the active session: the same tab the id above comes from, projected to cwd. */
 export function selectActiveSessionCwd(state: SessionsStore): string | null {
   const tab = state.openTabs.find((item) => item.id === state.activeTabId)
-  return tab && (tab.kind === 'project' || tab.kind === 'chat') ? tab.cwd : null
+  return tab?.kind === 'project' ? tab.cwd : null
 }

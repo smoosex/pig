@@ -36,13 +36,13 @@ async function fixture(): Promise<void> {
   useSettingsStore.setState({ locale: 'zh-CN', localeSetting: 'zh-CN' })
   const opens: string[] = []
   const branches: string[] = []
-  const navigated: string[] = []
+  const navigated: boolean[] = []
   useSessionsStore.setState({
     activeTabId: 'current',
     openTabs: ['current', 'other'].map(id => ({ id, title: id, cwd: '/project', kind: 'project', loadState: 'ready', meta: item(id).session })),
-    openExisting: async (meta, kind) => {
+    openExisting: async (meta) => {
       opens.push(meta.id)
-      useSessionsStore.setState({ activeTabId: meta.id, openTabs: [{ id: meta.id, title: 'Chat', cwd: meta.cwd, kind: kind ?? 'project', loadState: 'ready', meta }], runtime: { [meta.id]: emptyRuntime() } })
+      useSessionsStore.setState({ activeTabId: meta.id, openTabs: [{ id: meta.id, title: 'Chat', cwd: meta.cwd, kind: 'project', loadState: 'ready', meta }], runtime: { [meta.id]: emptyRuntime() } })
     },
     viewBranch: async (_id, entryId) => { branches.push(entryId); branch = true; return true }
   })
@@ -54,7 +54,7 @@ async function fixture(): Promise<void> {
   const visit = () => popover().querySelector<HTMLButtonElement>('button[title="Saved current"]')!
   const open = async () => { await act(async () => toggle().click()); await flush() }
   try {
-    await act(async () => root.render(h(TooltipProvider, null, h(ReplyBookmarks, { onNavigate: kind => navigated.push(kind) }))))
+    await act(async () => root.render(h(TooltipProvider, null, h(ReplyBookmarks, { onNavigate: () => { navigated.push(true) } }))))
     await flush(); await open()
     assert.match(popover().textContent!, /留住值得重读的回复/)
     assert.ok(popover().textContent!.startsWith('留住值得重读的回复'), 'no title or count precedes the empty state')
@@ -108,7 +108,7 @@ async function fixture(): Promise<void> {
     assert.equal(group('Chat other').getAttribute('data-state'), 'closed')
     await act(async () => visit().click()); await flush()
     assert.deepEqual(opens, ['current'])
-    assert.deepEqual(navigated, ['project'])
+    assert.deepEqual(navigated, [true])
     assert.equal(document.querySelector('[data-slot="popover-content"]'), null)
     assert.equal(useBookmarksStore.getState().jump?.turnIndex, 214, 'jump requests use the saved turn, including unloaded history')
     assert.deepEqual(branches, [], 'a reply on the current branch never changes branches')

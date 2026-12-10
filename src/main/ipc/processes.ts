@@ -1,9 +1,7 @@
 /** Background process snapshots for the composer's status button; only a UI main frame may stop or remove. */
-import { homedir } from 'node:os'
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { BackgroundProcessUpdate } from '../../shared/processes'
 import { assertBrowserSender } from '../features/browser/validation'
-import { isChatCwd } from '../chats'
 import { getLive } from '../pi/session-registry'
 import { backgroundProcesses, registerBackgroundProcesses } from '../features/processes'
 import { windowForEvent } from './window'
@@ -32,11 +30,7 @@ export function registerProcessIpc(): void {
     }
   }
   registerBackgroundProcesses({
-    sessionDirectory: (id) => {
-      const cwd = getLive(id)?.cwd
-      // Chat's working directory is an empty scratch folder; processes start in Home like its terminals.
-      return cwd === undefined ? undefined : isChatCwd(cwd) ? homedir() : cwd
-    },
+    sessionDirectory: (id) => getLive(id)?.cwd,
     sandbox: async (sessionId, command, shell, signal) => {
       const live = getLive(sessionId)
       if (!live) throw new Error('This session is no longer open')

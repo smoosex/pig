@@ -4,8 +4,6 @@ import { assertBrowserSender } from '../features/browser/validation'
 import { browseProjectDirectories, searchProjectDirectories } from '../project-directory-browser'
 import { openProjectDirectory } from '../project-open'
 import { unpinProjectDirectory } from '../project-unpin'
-import { closeSessionsForCwd, createPendingSession } from '../pi/session-registry'
-import { removeProjectSessions } from '../pi/session-removal'
 import { reorderOpenedProjects } from '../opened-projects'
 import {
   discoverOpenedWorktrees,
@@ -13,7 +11,6 @@ import {
   loadProjectForCwd,
   loadWorktreeSessions
 } from '../project-worktrees'
-import { createChatDir, isChatCwd, listChats, removeChatWorkDir } from '../chats'
 import { registerWorktreeIpc } from './worktrees'
 import { windowForEvent } from './window'
 
@@ -68,23 +65,6 @@ export function registerProjectIpc(): void {
     assertBrowserSender(event, windowForEvent(event))
     const { moveProjectDirectory } = await import('../project-relocate')
     return moveProjectDirectory(input)
-  })
-
-  ipcMain.handle('session:list-chats', async () => listChats())
-  ipcMain.handle('session:is-chat-cwd', async (_event, cwd: string) => isChatCwd(cwd))
-
-  ipcMain.handle('session:create-chat', async (event) => {
-    const win = windowForEvent(event)
-    const cwd = await createChatDir()
-    const session = createPendingSession(cwd, win, { draft: false })
-    return { sessionId: session.sessionId, cwd: session.cwd }
-  })
-
-  ipcMain.handle('session:delete-chat', async (_event, cwd: string) => {
-    if (!cwd || !isChatCwd(cwd)) throw new Error('Chat cwd is required')
-    await closeSessionsForCwd(cwd)
-    await removeProjectSessions(cwd)
-    await removeChatWorkDir(cwd)
   })
 
   ipcMain.handle('project:default-location', async (event) => {

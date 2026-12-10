@@ -15,7 +15,6 @@ import { registerSubagentIpc } from './subagents'
 import { registerBrowserIpc } from './browser'
 import { registerTerminalIpc } from './terminal'
 import { getLive } from '../pi/session-registry'
-import { isChatCwd } from '../chats'
 import { registerProcessIpc } from './processes'
 import { registerPermissionsIpc } from './permissions'
 import { registerSessionAgentIpc } from './session-agent'
@@ -52,10 +51,7 @@ export function registerIpc(): void {
   registerTerminalIpc(sessions)
   registerBrowserIpc({
     ...sessions,
-    sessionScope: (id) => {
-      const live = getLive(id)
-      return live ? (isChatCwd(live.cwd) ? '' : live.cwd) : undefined
-    }
+    sessionScope: (id) => getLive(id)?.cwd
   })
   registerProcessIpc()
   registerPermissionsIpc()

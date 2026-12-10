@@ -7,7 +7,7 @@ import { basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { probeSessionRow, readSessionHeader } from '../../../pi/session-jsonl'
 import { collectAllFiles } from '../../../pi/session-loader'
-import { memoryAccess, isChatMemoryCwd } from '../long-term/access'
+import { memoryAccess, isBotMemoryCwd } from '../long-term/access'
 import { projectMemoryKey, revisionOf } from '../long-term/files'
 
 export interface DreamSource { id: string; title: string; path: string; cwd: string }
@@ -233,7 +233,7 @@ export class DreamHistory {
     if (input.expectedProjectId !== undefined || input.altProjectId !== undefined) {
       const allowed = new Set([input.expectedProjectId, input.altProjectId].filter((id): id is string => typeof id === 'string'))
       if (!ctx.projectId || !allowed.has(ctx.projectId)) return { historyAvailable: false, reason: 'project_mismatch' }
-    } else if (ctx.projectIdentity !== 'chat') {
+    } else if (ctx.projectIdentity !== 'bot') {
       return { historyAvailable: false, reason: 'project_mismatch' }
     }
     let index: HistoryIndex
@@ -311,14 +311,14 @@ export class DreamHistory {
     this.indexes.delete(source.id); this.indexes.set(source.id, index)
     return index
   }
-  async context(source: DreamSource): Promise<{ project: string; originalCwd: string; projectId?: string; projectIdentity: 'resolved' | 'unresolved' | 'chat' }> {
+  async context(source: DreamSource): Promise<{ project: string; originalCwd: string; projectId?: string; projectIdentity: 'resolved' | 'unresolved' | 'bot' }> {
     const cached = this.contexts.get(source.id)
     if (cached) return cached
     let project: string | null = null
-    const chat = isChatMemoryCwd(source.cwd)
+    const bot = isBotMemoryCwd(source.cwd)
     try {
       const access = await memoryAccess({ cwd: source.cwd, sessionManager: { getSessionId: () => source.id } as Parameters<typeof memoryAccess>[0]['sessionManager'] })
-      if (!access.project.startsWith('chat:')) project = access.project
+      if (!access.project.startsWith('bot:')) project = access.project
     } catch (error) {
       if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
       try { await stat(source.cwd); throw error } catch (cause) {
@@ -327,8 +327,8 @@ export class DreamHistory {
     }
     const projectId = project ? projectMemoryKey(project) : undefined
     if (projectId) this.projects.set(projectId, project!)
-    const value = { project: chat ? 'Chat' : basename(source.cwd), originalCwd: redactDreamText(source.cwd), projectId,
-      projectIdentity: (chat ? 'chat' : project ? 'resolved' : 'unresolved') as 'chat' | 'resolved' | 'unresolved' }
+    const value = { project: bot ? 'Bot' : basename(source.cwd), originalCwd: redactDreamText(source.cwd), projectId,
+      projectIdentity: (bot ? 'bot' : project ? 'resolved' : 'unresolved') as 'bot' | 'resolved' | 'unresolved' }
     this.contexts.set(source.id, value)
     return value
   }

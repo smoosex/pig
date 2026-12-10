@@ -21,7 +21,7 @@ export async function answerSessionAgentRequest(request: SessionAgentUiRequest):
   }
   let attached: { id: string; instanceId: number } | undefined
   const requireOpen = (id: string): void => {
-    if (!useSessionsStore.getState().openTabs.some((tab) => tab.id === id && (tab.kind === 'project' || tab.kind === 'chat'))) {
+    if (!useSessionsStore.getState().openTabs.some((tab) => tab.id === id && tab.kind === 'project')) {
       throw new Error('The session is not open in this window')
     }
   }

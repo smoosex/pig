@@ -37,7 +37,6 @@ async function fixture(): Promise<void> {
   mock.module('../src/main/pig-dir', () => ({ pigPath: () => join(root, 'bookmarks.json') }))
   mock.module('../src/main/features/browser/validation', () => ({ assertBrowserSender: () => { if (guest) throw new Error('UI main frame required') } }))
   mock.module('../src/main/ipc/window', () => ({ windowForEvent: () => win }))
-  mock.module('../src/main/chats', () => ({ isChatCwd: () => false }))
   mock.module('../src/main/pi/session-registry', () => ({ sessionState: () => owner, withSource: async (_id: string, read: (source: SessionSource) => unknown) => { await gate; return read(source) } }))
   const { registerBookmarksIpc } = await import('../src/main/ipc/bookmarks')
   registerBookmarksIpc()

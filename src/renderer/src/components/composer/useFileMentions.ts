@@ -6,7 +6,6 @@ import { skillMentionText } from '../../../../shared/skill-mentions'
 import { atMentionToken, mentionValue } from './mentions'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
-import { useT } from '../../hooks/useT'
 import { issueMentionText, scopedIssueMentions, type IssueMention } from './issue-mentions'
 import { tabMentionMatches, tabMentions, tabMentionText, type TabMention } from './tab-mentions'
 
@@ -104,12 +103,10 @@ export function useFileMentions({
   editor: Editor | null
   disabled: boolean
 }) {
-  const t = useT()
   const [target, setTarget] = useState<MentionTarget | null>(null)
   const [files, setItems] = useState<FileSuggestion[]>([])
   const tabs = useSessionsStore((state) => state.openTabs)
   const projects = useSessionsStore((state) => state.projects)
-  const chatDraftSessionId = useSessionsStore((state) => state.chatDraft?.sessionId)
   const kanbanItems = useKanbanStore((state) => state.items)
   const kanbanLoaded = useKanbanStore((state) => state.loaded)
   const [browserUrls, setBrowserUrls] = useState<Record<string, string>>({})
@@ -217,11 +214,11 @@ export function useFileMentions({
       if (active) setBrowserUrls((current) => current[state.browserId] === state.url ? current : { ...current, [state.browserId]: state.url })
     }
     const off = api.browser.onState(accept)
-    for (const tab of tabMentions(tabs, resetKey, cwd, chatDraftSessionId)) if (tab.kind === 'browser') void api.browser.getState(tab.id).then(accept, (error: unknown) => {
+    for (const tab of tabMentions(tabs, resetKey, cwd)) if (tab.kind === 'browser') void api.browser.getState(tab.id).then(accept, (error: unknown) => {
       console.error(`Failed to read browser ${tab.id} for @ mentions`, error)
     })
     return () => { active = false; off() }
-  }, [tabs, resetKey, cwd, chatDraftSessionId, query === null, disabled])
+  }, [tabs, resetKey, cwd, query === null, disabled])
 
   useEffect(() => {
     if (query !== null && !disabled && !kanbanLoaded) {
@@ -237,11 +234,9 @@ export function useFileMentions({
     projects,
     currentSessionId: resetKey,
     cwd,
-    chatDraftSessionId,
-    query,
-    unassignedLabel: t('kanban.unassigned')
+    query
   }).map((issue) => ({ kind: 'issue', issue }))
-  const tabItems: MentionItem[] = query === null ? [] : tabMentions(tabs, resetKey, cwd, chatDraftSessionId)
+  const tabItems: MentionItem[] = query === null ? [] : tabMentions(tabs, resetKey, cwd)
     .map((tab) => tab.kind === 'browser' && browserUrls[tab.id] ? { ...tab, detail: [browserUrls[tab.id], tab.detail].filter(Boolean).join(' · ') } : tab)
     .filter((tab) => tabMentionMatches(tab, query))
     .map((tab) => ({ kind: 'tab', tab }))

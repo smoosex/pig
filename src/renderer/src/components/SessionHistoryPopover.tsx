@@ -50,7 +50,7 @@ export function SessionHistoryPopover({
     setError(null)
     try {
       if (action === 'open') {
-        await openExisting(session, 'project')
+        await openExisting(session)
         setOpen(false)
       } else {
         await deleteSession(session)

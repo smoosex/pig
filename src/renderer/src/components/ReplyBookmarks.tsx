@@ -17,7 +17,7 @@ import { SidebarHoverHighlight } from './sidebar/SidebarHoverHighlight'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 
 export function ReplyBookmarks({ onNavigate }: {
-  onNavigate: (kind: 'project' | 'chat') => void
+  onNavigate: () => void
 }) {
   const t = useT()
   const sessionId = useSessionsStore(selectActiveSessionId)
@@ -39,11 +39,11 @@ export function ReplyBookmarks({ onNavigate }: {
     setBusy(item.id)
     setActionError(null)
     try {
-      await useSessionsStore.getState().openExisting(item.session, item.kind)
+      await useSessionsStore.getState().openExisting(item.session)
       if (!current()) return
       const opened = useSessionsStore.getState().openTabs.find(tab => tab.id === item.session.id)
       if (opened?.loadState !== 'ready') throw new Error(opened?.loadError ?? t('bookmarks.unavailable'))
-      onNavigate(item.kind)
+      onNavigate()
       let location = await api.bookmarks.locate(item.id)
       if (!current()) return
       if (location.turnIndex === null) {

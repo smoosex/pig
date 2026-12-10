@@ -249,8 +249,6 @@ const api: SessionApi = {
   listWorktreeSessions: (projectCwd: string, cwd: string) =>
     ipcRenderer.invoke('project:list-worktree-sessions', projectCwd, cwd),
   listProject: (cwd: string) => ipcRenderer.invoke('session:list-project', cwd),
-  listChats: () => ipcRenderer.invoke('session:list-chats'),
-  isChatCwd: (cwd: string) => ipcRenderer.invoke('session:is-chat-cwd', cwd),
   browseProjectDirectories: (path, showHidden, includeFiles) => ipcRenderer.invoke('project:browse-directories', path, showHidden, includeFiles),
   searchProjectDirectories: (path, query, showHidden) => ipcRenderer.invoke('project:search-directories', path, query, showHidden),
   cancelProjectDirectorySearch: () => ipcRenderer.invoke('project:cancel-directory-search'),
@@ -266,8 +264,6 @@ const api: SessionApi = {
   unpinProject: (cwd: string) => ipcRenderer.invoke('session:unpin-project', cwd),
   reorderProjects: (cwds: string[]) =>
     ipcRenderer.invoke('session:reorder-projects', cwds),
-  createChat: () => ipcRenderer.invoke('session:create-chat'),
-  deleteChat: (cwd: string) => ipcRenderer.invoke('session:delete-chat', cwd),
   getDefaultProjectsLocation: () => ipcRenderer.invoke('project:default-location'),
   createSession: (cwd: string, sessionId?: string) =>
     ipcRenderer.invoke('session:create', cwd, sessionId),
@@ -430,8 +426,8 @@ const api: SessionApi = {
     ipcRenderer.invoke('system:select-open-project-workspace', cwd, sessionId, activeTabId),
   saveOpenProjectTabOrder: (cwd: string, tabIds: string[]) =>
     ipcRenderer.invoke('system:save-open-project-tab-order', cwd, tabIds),
-  saveOpenChatTabs: (tabIds: string[], activeTabId: string | null) =>
-    ipcRenderer.invoke('system:save-open-chat-tabs', tabIds, activeTabId),
+  saveOpenStandaloneTabs: (tabIds: string[], activeTabId: string | null) =>
+    ipcRenderer.invoke('system:save-open-standalone-tabs', tabIds, activeTabId),
   saveOpenToolTabs: (tabs) => ipcRenderer.invoke('system:save-open-tool-tabs', tabs),
   saveOpenSplitLayouts: (layouts) => ipcRenderer.invoke('system:save-open-split-layouts', layouts),
   getMcpSettings: () => ipcRenderer.invoke('mcp:get'),

@@ -7,8 +7,6 @@
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent'
 import type { SessionToolProvider } from '../../shared/session-capabilities'
 
-export type FeatureScope = 'project' | 'chat'
-
 export type FeatureId =
   | 'review'
   | 'web'
@@ -23,7 +21,8 @@ export type FeatureId =
 export interface BuiltInFeatureEntry {
   id: FeatureId
   name: string
-  scopes: readonly FeatureScope[]
+  /** Whether this feature is enabled in ordinary project workspaces (false for Bot-only global tools). */
+  inWorkspace: boolean
   factory: ExtensionFactory
 }
 
@@ -31,16 +30,16 @@ export const inlineFeaturePath = (id: FeatureId): string => `<inline:${id}>`
 export const SETTINGS_EXTENSION_PATH = inlineFeaturePath('settings')
 
 export const BUILT_IN_FEATURES: readonly BuiltInFeatureEntry[] = [
-  { id: 'review', name: 'Review', scopes: ['project'], factory: async (pi) => (await import('./review')).default(pi) },
-  { id: 'web', name: 'Web', scopes: ['project', 'chat'], factory: async (pi) => (await import('./web')).default(pi) },
-  { id: 'subagents', name: 'Subagents', scopes: ['project', 'chat'], factory: async (pi) => (await import('./subagents/extension')).default(pi) },
-  { id: 'browser', name: 'Browser', scopes: ['project', 'chat'], factory: async (pi) => (await import('./browser/extension')).default(pi) },
-  { id: 'terminal', name: 'Terminal', scopes: ['project', 'chat'], factory: async (pi) => (await import('./terminal/extension')).default(pi) },
-  { id: 'processes', name: 'Background Processes', scopes: ['project', 'chat'], factory: async (pi) => (await import('./processes/extension')).default(pi) },
-  // Bot-only global preferences: never loaded into project/chat workspaces, kept here for provider display metadata.
-  { id: 'settings', name: 'Settings', scopes: [], factory: async (pi) => (await import('../settings/extension')).default(pi) },
-  { id: 'kanban', name: 'Board', scopes: ['project', 'chat'], factory: async (pi) => (await import('./kanban/extension')).default(pi) },
-  { id: 'widgets', name: 'Widgets', scopes: ['project', 'chat'], factory: async (pi) => (await import('./widgets/extension')).default(pi) }
+  { id: 'review', name: 'Review', inWorkspace: true, factory: async (pi) => (await import('./review')).default(pi) },
+  { id: 'web', name: 'Web', inWorkspace: true, factory: async (pi) => (await import('./web')).default(pi) },
+  { id: 'subagents', name: 'Subagents', inWorkspace: true, factory: async (pi) => (await import('./subagents/extension')).default(pi) },
+  { id: 'browser', name: 'Browser', inWorkspace: true, factory: async (pi) => (await import('./browser/extension')).default(pi) },
+  { id: 'terminal', name: 'Terminal', inWorkspace: true, factory: async (pi) => (await import('./terminal/extension')).default(pi) },
+  { id: 'processes', name: 'Background Processes', inWorkspace: true, factory: async (pi) => (await import('./processes/extension')).default(pi) },
+  // Bot-only global preferences: never loaded into project workspaces, kept here for provider display metadata.
+  { id: 'settings', name: 'Settings', inWorkspace: false, factory: async (pi) => (await import('../settings/extension')).default(pi) },
+  { id: 'kanban', name: 'Board', inWorkspace: true, factory: async (pi) => (await import('./kanban/extension')).default(pi) },
+  { id: 'widgets', name: 'Widgets', inWorkspace: true, factory: async (pi) => (await import('./widgets/extension')).default(pi) }
 ]
 
 const FEATURE_BY_ID = new Map<FeatureId, BuiltInFeatureEntry>(BUILT_IN_FEATURES.map((entry) => [entry.id, entry]))
@@ -67,13 +66,8 @@ export function botManagedFeatureIds(overlay: { mode: 'read' | 'write'; browser?
   ]
 }
 
-export function enabledFeatureIds(scope: FeatureScope | 'any'): FeatureId[] {
-  const ids: FeatureId[] = []
-  for (const feature of BUILT_IN_FEATURES) {
-    if (!feature.scopes.length || (scope !== 'any' && !feature.scopes.includes(scope))) continue
-    ids.push(feature.id)
-  }
-  return ids
+export function enabledFeatureIds(): FeatureId[] {
+  return BUILT_IN_FEATURES.filter((feature) => feature.inWorkspace).map((feature) => feature.id)
 }
 
 /**

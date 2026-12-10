@@ -16,7 +16,7 @@ async function fixture(): Promise<void> {
     '@earendil-works/pi-coding-agent'
   )
   const { createNoExtensionsResourceLoader, sessionResourceSettings } = await import(
-    '../src/main/pi/chat-resources'
+    '../src/main/pi/session-resources'
   )
   const { sessionToolFactory } = await import('../src/main/pi/tool-resources')
   const { saveMcpServer, setMcpEnabled, sessionMcpConfig } = await import('../src/main/mcp/settings')

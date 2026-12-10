@@ -10,7 +10,7 @@ if (process.argv.includes('--dream-runner-fixture')) {
   mkdirSync(join(root, 'staged'))
   mock.module('../src/main/features/memory-settings', () => ({ getMemorySettings: async () => ({ fileMemory: { enabled: true } }) }))
   mock.module('../src/main/permissions/store', () => ({ sessionPermission: () => ({ mode: 'default' }) }))
-  mock.module('../src/main/features/memory/long-term/access', () => ({ isChatMemoryCwd: () => false, memoryAccess: async () => ({ project: '/p', session: 's', cwd: '/p' }) }))
+  mock.module('../src/main/features/memory/long-term/access', () => ({ isBotMemoryCwd: () => false, memoryAccess: async () => ({ project: '/p', session: 's', cwd: '/p' }) }))
   const { ModelRuntime } = await import('@earendil-works/pi-coding-agent')
   const { createAssistantMessageEventStream, getCurrentTools } = await import('@earendil-works/pi-ai')
   const runtime = await ModelRuntime.create({ authPath: join(root, 'auth.json'), modelsPath: join(root, 'models.json') })

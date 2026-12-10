@@ -39,7 +39,6 @@ async function fixture(): Promise<void> {
     contextUsage: null, followUpMessages: [], steeringMessages: []
   }
   api.getControls = async () => controls
-  api.isChatCwd = async () => false
   api.listProject = async () => null
 
   try {

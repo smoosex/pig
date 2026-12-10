@@ -79,8 +79,8 @@ export const Composer = memo(function Composer({
     if (!box) return
     const acceptsTab = (reference: TabMention | null | undefined): reference is TabMention => {
       if (!reference || !editor || inputDisabled || bashMode || approval !== undefined) return false
-      const { openTabs, chatDraft } = useSessionsStore.getState()
-      return tabMentions(openTabs, sessionId, mentions.cwd, chatDraft?.sessionId)
+      const { openTabs } = useSessionsStore.getState()
+      return tabMentions(openTabs, sessionId, mentions.cwd)
         .some((item) => item.kind === reference.kind && item.id === reference.id)
     }
     const onDrag = (event: Event) => {

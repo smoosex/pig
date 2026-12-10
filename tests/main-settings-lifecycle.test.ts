@@ -67,15 +67,11 @@ async function fixture(name: string): Promise<void> {
       setSessionModelThinkingPreference() {},
       tokenStatsFor: () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 })
     }))
-    mock.module(fileURLToPath(new URL('../src/main/pi/chat-resources.ts', import.meta.url)), () => ({
+    mock.module(fileURLToPath(new URL('../src/main/pi/session-resources.ts', import.meta.url)), () => ({
       sessionResourceSettings: () => resourceSettings,
-      createChatResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
+      createIsolatedResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
       createNoExtensionsResourceLoader: async () => ({ getExtensions: () => ({ extensions: [], errors: [] }) }),
       sessionSkillChoices: () => []
-    }))
-    mock.module(fileURLToPath(new URL('../src/main/chats.ts', import.meta.url)), () => ({
-      createChatDir: async () => '/chat',
-      isChatCwd: () => false
     }))
     mock.module(fileURLToPath(new URL('../src/main/project-worktrees.ts', import.meta.url)), () => ({ worktrees: { assertAvailable() {} } }))
     try {

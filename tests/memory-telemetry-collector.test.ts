@@ -10,10 +10,10 @@ if (process.argv.includes('--collector-fixture')) {
   const pigDir = join(root, 'pig')
   const projectA = join(root, 'project-a')
   const projectB = join(root, 'project-b')
-  const chatDir = join(pigDir, 'chats', 'chat-1')
+  const botDir = join(pigDir, 'bot', 'workspace')
   mkdirSync(projectA, { recursive: true })
   mkdirSync(projectB, { recursive: true })
-  mkdirSync(chatDir, { recursive: true })
+  mkdirSync(botDir, { recursive: true })
   process.env.PIG_DIR = pigDir
 
   let fileMemoryEnabled = true
@@ -26,9 +26,9 @@ if (process.argv.includes('--collector-fixture')) {
     sessionPermission: () => ({ mode: permMode })
   }))
   mock.module('../src/main/features/memory/long-term/access', () => ({
-    isChatMemoryCwd: (cwd: string) => cwd.startsWith(join(pigDir, 'chats')),
+    isBotMemoryCwd: (cwd: string) => cwd.startsWith(join(pigDir, 'bot', 'workspace')),
     memoryAccess: async (ctx: { sessionManager: { getSessionId: () => string } }) => ({
-      project: currentProject.startsWith(join(pigDir, 'chats')) ? `chat:${ctx.sessionManager.getSessionId()}` : currentProject,
+      project: currentProject.startsWith(join(pigDir, 'bot', 'workspace')) ? `bot:${ctx.sessionManager.getSessionId()}` : currentProject,
       session: ctx.sessionManager.getSessionId(),
       cwd: currentProject
     })
@@ -385,21 +385,21 @@ if (process.argv.includes('--collector-fixture')) {
     assert.equal(rowsAfterTree[6]!.ops.length, 1, 'tree switch settles only completed ops and drops late in-flight results')
     session.dispose()
 
-    // 9. Chat session omits row.projectId and never downgrades failed project call to global.
-    currentProject = chatDir
-    const chatSession = await makeSession(chatDir, join(root, 'sessions-chat'))
+    // 9. Bot session omits row.projectId and never downgrades failed project call to global.
+    currentProject = botDir
+    const botSession = await makeSession(botDir, join(root, 'sessions-bot'))
     scenario = 'chat'; step = 0
-    await chatSession.prompt('chat read', { expandPromptTemplates: false })
-    await chatSession.waitForIdle()
+    await botSession.prompt('bot read', { expandPromptTemplates: false })
+    await botSession.waitForIdle()
     await new Promise(resolve => setTimeout(resolve, 30))
-    const rowsChat = readTelemetryWindow().rows
-    assert.equal(rowsChat.length, 8)
-    assert.equal(rowsChat[7]!.projectId, undefined)
-    assert.equal(rowsChat[7]!.ops[0]!.scope, 'global')
-    assert.equal(rowsChat[7]!.ops[1]!.scope, 'project')
-    assert.equal(rowsChat[7]!.ops[1]!.ok, false)
-    assert.equal(rowsChat[7]!.ops[1]!.projectId, undefined)
-    chatSession.dispose()
+    const rowsBot = readTelemetryWindow().rows
+    assert.equal(rowsBot.length, 8)
+    assert.equal(rowsBot[7]!.projectId, undefined)
+    assert.equal(rowsBot[7]!.ops[0]!.scope, 'global')
+    assert.equal(rowsBot[7]!.ops[1]!.scope, 'project')
+    assert.equal(rowsBot[7]!.ops[1]!.ok, false)
+    assert.equal(rowsBot[7]!.ops[1]!.projectId, undefined)
+    botSession.dispose()
     currentProject = projectA
 
     // 10. Shutdown settles already-completed attributable ops as 'unknown' and ignores late in-flight results.

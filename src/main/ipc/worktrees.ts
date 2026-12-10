@@ -1,6 +1,5 @@
 import { ipcMain } from 'electron'
 import { basename, resolve } from 'node:path'
-import { isChatCwd, isChatsRoot } from '../chats'
 import { loadWorktreeProject, requireOpenedProject, worktrees } from '../project-worktrees'
 import { git, isGitProject, resolveGitHead } from '../worktrees'
 import { nameWorktreeBranch } from '../pi/branch-namer'
@@ -38,13 +37,11 @@ async function createInfo(project: string): Promise<{ hasGit: boolean; hasHead: 
 export function registerWorktreeIpc(): void {
   ipcMain.handle('project:worktree-create-info', async (_event, projectCwd: string) => {
     const project = await requireOpenedProject(projectCwd)
-    if (isChatCwd(project) || isChatsRoot(project)) throw new Error(t('error.chatHasNoWorktree'))
     return createInfo(project)
   })
 
   ipcMain.handle('project:create-worktree', async (_event, projectCwd: string, options?: { initGit?: boolean }) => {
     const project = await requireOpenedProject(projectCwd)
-    if (isChatCwd(project) || isChatsRoot(project)) throw new Error(t('error.chatHasNoWorktree'))
     const { hasGit, hasHead } = await createInfo(project)
     if (!hasHead && !hasGit) {
       if (!options?.initGit) throw new Error(t('error.gitRequired'))
@@ -56,13 +53,13 @@ export function registerWorktreeIpc(): void {
 
   ipcMain.handle('project:retry-worktree-naming', async (_event, projectCwd: string, cwd: string) => {
     const project = await requireOpenedProject(projectCwd)
-    if (typeof cwd !== 'string' || !cwd || isChatCwd(cwd) || isChatsRoot(cwd)) throw new Error('Invalid worktree cwd')
+    if (typeof cwd !== 'string' || !cwd) throw new Error('Invalid worktree cwd')
     await retryWorktreeNaming(project, cwd)
   })
 
   ipcMain.handle('project:worktree-deletion-info', async (_event, projectCwd: string, cwd: string) => {
     const project = await requireOpenedProject(projectCwd)
-    if (typeof cwd !== 'string' || !cwd || isChatCwd(cwd) || isChatsRoot(cwd)) throw new Error('Invalid worktree cwd')
+    if (typeof cwd !== 'string' || !cwd) throw new Error('Invalid worktree cwd')
     const info = await worktrees.deletionInfo(project, cwd)
     return {
       cwd: info.worktree.cwd,
@@ -82,7 +79,7 @@ export function registerWorktreeIpc(): void {
 
   ipcMain.handle('project:delete-worktree', async (_event, projectCwd: string, cwd: string, confirmation?: unknown) => {
     const project = await requireOpenedProject(projectCwd)
-    if (typeof cwd !== 'string' || !cwd || isChatCwd(cwd) || isChatsRoot(cwd)) throw new Error('Invalid worktree cwd')
+    if (typeof cwd !== 'string' || !cwd) throw new Error('Invalid worktree cwd')
     const info = await worktrees.deletionInfo(project, cwd)
     if (confirmation !== undefined && (typeof confirmation !== 'string' || !/^[a-f0-9]{64}$/.test(confirmation))) {
       throw new Error('Invalid worktree deletion confirmation')

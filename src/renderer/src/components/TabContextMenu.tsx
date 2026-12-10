@@ -24,7 +24,7 @@ export function TabContextMenu({
 }) {
   const t = useT()
   const { pending, runAction } = action
-  if (kind !== 'project' && kind !== 'chat' && kind !== 'terminal') return children
+  if (kind !== 'project' && kind !== 'terminal') return children
   const copyId = (
     <ContextMenuItem
       disabled={pending !== null}

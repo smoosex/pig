@@ -1,10 +1,9 @@
 /**
  * The strip's own ordering, as pure functions the store can apply.
  *
- * `openTabs` is one flat array holding both halves of the switcher, so a position in it is not a
- * position on screen: the tabs between two visible ones can belong to the other half. Everything here
- * therefore works on the visible sequence — the subset the strip actually lists — and leaves the other
- * half's elements exactly where they were.
+ * `openTabs` is one flat array holding tabs across worktrees and standalone tool tabs, so a position
+ * in it is not a position on screen: tabs between two visible ones can belong to another scope.
+ * Everything here works on the visible sequence and leaves other scopes' elements untouched.
  */
 import type { OpenTab } from './types'
 import type { OpenToolTabMembership } from '../../../../shared/api'
@@ -16,7 +15,7 @@ import type { OpenToolTabMembership } from '../../../../shared/api'
  */
 export function persistableIds(tabs: OpenTab[]): string[] {
   return tabs
-    .filter((tab) => tab.kind !== 'file' && tab.kind !== 'turn-diff' && !(tab.kind === 'diff' && tab.chatScope))
+    .filter((tab) => tab.kind !== 'file' && tab.kind !== 'turn-diff')
     .map((tab) => tab.id)
 }
 
@@ -29,20 +28,16 @@ export function toolTabMemberships(tabs: OpenTab[]): OpenToolTabMembership[] {
   })
 }
 
-/** Chat browsers, terminals, history diffs and chat-folder file/diff tabs belong to the chats strip. */
-export function isChatScope(tab: OpenTab): boolean {
-  return (
-    tab.kind === 'chat' ||
-    Boolean(tab.chatScope) ||
-    ((tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'turn-diff') && tab.cwd === '')
-  )
+/** Tool tabs opened outside any project worktree (`cwd === ''`, e.g. standalone browser/terminal). */
+export function isStandaloneTab(tab: OpenTab): boolean {
+  return (tab.kind === 'browser' || tab.kind === 'terminal') && tab.cwd === ''
 }
 
-/** The strip sequence a tab belongs to: the chats half's, or its own worktree's project tabs. */
+/** The strip sequence a tab belongs to: standalone tool tabs, or its own worktree's project tabs. */
 export function sameScopeTabs(tabs: OpenTab[], tab: OpenTab): OpenTab[] {
-  return isChatScope(tab)
-    ? tabs.filter(isChatScope)
-    : tabs.filter((item) => !isChatScope(item) && item.cwd === tab.cwd)
+  return isStandaloneTab(tab)
+    ? tabs.filter(isStandaloneTab)
+    : tabs.filter((item) => !isStandaloneTab(item) && item.cwd === tab.cwd)
 }
 
 /**

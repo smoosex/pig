@@ -142,11 +142,11 @@ async function fixture(): Promise<void> {
     assert.doesNotMatch((await prompt()).memory, /PROJECT A INDEX/)
     const empty = await call('memory_read', { scope: 'project' })
     assert.match(empty.content[0].text, /"files":\[\]/)
-    project = 'chat:session'
-    const chat = (await prompt()).memory
-    assert.equal(chat, MEMORY_GUIDANCE)
-    assert.doesNotMatch(chat, /## project index|PROJECT A INDEX/)
-    await assert.rejects(call('memory_add', { scope: 'project', path: 'a.md', content: 'no' }), /Chat/)
+    project = 'bot:session'
+    const bot = (await prompt()).memory
+    assert.equal(bot, MEMORY_GUIDANCE)
+    assert.doesNotMatch(bot, /## project index|PROJECT A INDEX/)
+    await assert.rejects(call('memory_add', { scope: 'project', path: 'a.md', content: 'no' }), /Bot/)
     project = 'project-a'
     const files = new MemoryFiles(join(memoryRoot(), 'global'))
     const before = files.read('cancellation.md')

@@ -13,7 +13,7 @@ test('the jiti-loaded spawn tool reaches the host registered by main', async () 
   process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
-    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+    const { createNoExtensionsResourceLoader } = await import('../src/main/pi/session-resources')
     const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
     const { registerSubagentHost } = await import('../src/main/features/subagents/host')
     const path = inlineFeaturePath('subagents')

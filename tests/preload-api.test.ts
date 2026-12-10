@@ -71,7 +71,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.selectOpenProjectWorkspace('/repo', 'session-1', 'diff:/repo')
   // Both take a whole sequence: a reorder replaces the arrangement rather than editing one tab out of it.
   await api.saveOpenProjectTabOrder('/repo', ['diff:/repo', 'session-1'])
-  await api.saveOpenChatTabs(['chat-1', 'chat-2'], 'chat-2')
+  await api.saveOpenStandaloneTabs(['browser:1', 'terminal:2'], 'terminal:2')
   await api.retryWorktreeNaming('/repo', '/repo-worktree')
   // The tree's own writes: each takes the worktree, the row, and the name a rename is given.
   await api.createFile('/repo', 'src/thing.ts')
@@ -224,8 +224,8 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
       args: ['/repo', ['diff:/repo', 'session-1']]
     },
     {
-      channel: 'system:save-open-chat-tabs',
-      args: [['chat-1', 'chat-2'], 'chat-2']
+      channel: 'system:save-open-standalone-tabs',
+      args: [['browser:1', 'terminal:2'], 'terminal:2']
     },
     { channel: 'project:retry-worktree-naming', args: ['/repo', '/repo-worktree'] },
     { channel: 'files:create-file', args: ['/repo', 'src/thing.ts'] },

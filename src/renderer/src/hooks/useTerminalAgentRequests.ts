@@ -7,7 +7,7 @@ import { useSessionsStore } from '../stores/sessions'
 
 export async function answerTerminalAgentOpen(request: TerminalAgentOpenRequest): Promise<void> {
   const store = useSessionsStore.getState()
-  const session = store.openTabs.find((tab) => tab.id === request.sessionId && (tab.kind === 'project' || tab.kind === 'chat'))
+  const session = store.openTabs.find((tab) => tab.id === request.sessionId && tab.kind === 'project')
   let terminalId: string | undefined
   let result: TerminalAgentOpenAnswer
   try {
@@ -22,7 +22,7 @@ export async function answerTerminalAgentOpen(request: TerminalAgentOpenRequest)
       }
       result = { terminalId: request.terminalId }
     } else {
-      const cwd = session!.kind === 'chat' ? null : session!.cwd
+      const cwd = session!.cwd
       terminalId = store.openTerminalTab(cwd, { background: true })
       // Keep xterm lazy for windows that never use terminals, but start parsing/ACKing before answering.
       const { ensureTerminal } = await import('../terminal/runtime')

@@ -3,8 +3,8 @@
  * 1. Sending a prompt during OM proactive idle compaction immediately aborts compaction and proceeds.
  * 2. Sending a prompt during explicit manual compaction waits for `compaction_end` without aborting
  *    compaction, and cancels cleanly if `stopSessionExecution` fires while waiting.
- * 3. `DEFAULTS` use 70% ratio mode (`0.7`), `compactionCatchUpMaxChunks = 0`, and `enableInProjects = false`.
- * 4. `isObservationalMemoryEnabledForCwd` enables OM for Bot & Chats by default and keeps Project sessions off unless opted in.
+ * 3. `DEFAULTS` use 70% ratio mode (`0.7`), `compactionCatchUpMaxChunks = 0`, and `enableInProjects = true`.
+ * 4. `isObservationalMemoryEnabledForCwd` enables OM for Bot & Project by default and allows opting Project sessions out independently.
  * 5. `bridgeEvents` tags proactive OM `compaction_start` events with `reason: 'memory'`.
  */
 import { mock, test } from 'bun:test'
@@ -45,11 +45,9 @@ async function fixture(): Promise<void> {
   assert.equal(resolveCompactAfterTokens(DEFAULTS, 200_000), 140_000)
   assert.equal(resolveCompactAfterTokens(DEFAULTS, 1_000_000), 700_000)
 
-  // 2. Session-kind scope differentiation: Bot, Chat & Project enabled by default; Project can opt out independently
-  const chatCwd = join(process.env.PIG_DIR!, 'chats', 'c1')
+  // 2. Session-kind scope differentiation: Bot & Project enabled by default; Project can opt out independently
   const botCwd = join(process.env.PIG_DIR!, 'bot', 'workspace')
   const projectCwd = join(process.env.PIG_DIR!, 'some-repo')
-  assert.equal(isObservationalMemoryEnabledForCwd(chatCwd), true)
   assert.equal(isObservationalMemoryEnabledForCwd(botCwd), true)
   assert.equal(isObservationalMemoryEnabledForCwd('/scratch/bot', { isolatedWorkspace: true }), true)
   assert.equal(isObservationalMemoryEnabledForCwd(projectCwd), true)
@@ -59,7 +57,6 @@ async function fixture(): Promise<void> {
     'observational-memory': { enableInProjects: false }
   }))
   assert.equal(isObservationalMemoryEnabledForCwd(projectCwd), false)
-  assert.equal(isObservationalMemoryEnabledForCwd(chatCwd), true)
   assert.equal(isObservationalMemoryEnabledForCwd(botCwd), true)
 
   // 2b. Ratio mode (70%) uses real context usage rather than chars/4 observed estimates, guards keepRecentTokens,
@@ -68,7 +65,7 @@ async function fixture(): Promise<void> {
     getCompactionSettings: () => ({ enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 })
   } as never
   assert.equal(
-    sessionAutoCompactAt(200_000, { provider: 'p', id: 'm' }, { sessionId: 'chat-1', cwd: chatCwd } as never, piSettings),
+    sessionAutoCompactAt(200_000, { provider: 'p', id: 'm' }, { sessionId: 'bot-1', cwd: botCwd } as never, piSettings),
     140_000,
     'active OM ratio mode lowers UI auto-compaction marker to 70% of contextWindow'
   )
@@ -96,7 +93,7 @@ async function fixture(): Promise<void> {
     let contextTokens: number | null = 142_000
     let entries: Entry[] = smallEntries
     const triggerCtx = {
-      cwd: chatCwd,
+      cwd: botCwd,
       model: { provider: 'p', id: 'm', contextWindow: 200_000 },
       getContextUsage: () => ({ tokens: contextTokens, contextWindow: 200_000 }),
       sessionManager: { getBranch: () => entries },
@@ -118,11 +115,11 @@ async function fixture(): Promise<void> {
       { type: 'message', id: 'm2', message: { role: 'assistant', content: [{ type: 'text', text: '这里是足够超过最近保留阈值的最新回复内容，确保切分点之前存在可压缩历史消息。'.repeat(3) }], timestamp: 2 } }
     ]
     assert.match(
-      memoryStatus('ratio-session', entries as never, 200_000, chatCwd, 142_000),
+      memoryStatus('ratio-session', entries as never, 200_000, botCwd, 142_000),
       /Next compaction:\s+~142,000 \/ 140,000 context tokens \(101%\)/
     )
     assert.match(
-      memoryStatus('ratio-session', entries as never, 200_000, chatCwd, null),
+      memoryStatus('ratio-session', entries as never, 200_000, botCwd, null),
       /observed source tokens/,
       'falls back to source tokens immediately after compaction when contextTokens is null'
     )

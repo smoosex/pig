@@ -398,7 +398,7 @@ async function runFixture(name: string): Promise<void> {
       return null
     }
     const fileTab = { id: 'file:README.md', cwd, kind: 'file' as const, path: 'README.md', title: 'README.md', loadState: 'ready' as const }
-    const chatTab = { id: 'chat-1', cwd: '/c', kind: 'chat' as const, title: 'Chat', loadState: 'ready' as const }
+    const chatTab = { id: 'chat-1', cwd: '/c', kind: 'project' as const, title: 'Chat', loadState: 'ready' as const }
     useSessionsStore.setState({
       openTabs: [fileTab, chatTab],
       activeTabId: fileTab.id,

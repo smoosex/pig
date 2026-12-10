@@ -87,18 +87,8 @@ export interface RuntimeState extends SessionControls {
   queuedEditText: string | null
 }
 
-export type TabKind = 'project' | 'chat' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal'
+export type TabKind = 'project' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal'
 export type TabLoadState = 'cold' | 'opening' | 'ready' | 'error'
-
-/**
- * The chat the chats half shows while nothing is open there. It exists in main from the moment the
- * half is entered — the composer needs a session to hold its controls — but stays out of the strip
- * and off the chat list until the first message, so a peek at the half leaves nothing behind.
- */
-export interface ChatDraft {
-  sessionId: string
-  cwd: string
-}
 
 export interface OpenTab {
   /** The tab's own identity: a session id, or a worktree's `diff:<cwd>`. */
@@ -124,18 +114,15 @@ export interface OpenTab {
   turnDiff?: { sessionId: string; turnId: string }
   /** Optional real session that receives browser annotations; never the browser's own id. */
   browserTargetSessionId?: string
-  /** Set on file/diff tabs opened from a standalone Chat directory rather than a project worktree. */
-  chatScope?: boolean
 }
 
 export interface SessionsStore {
   projects: ProjectGroup[]
-  chats: ProjectGroup[]
   openTabs: OpenTab[]
   /** Which tab the strip shows: a session tab or a diff tab. */
   activeTabId: string | null
   currentProjectCwd: string | null
-  /** The worktree persisted before launch, even when the chats half owns the restored pane. */
+  /** The worktree persisted before launch. */
   restoredProjectCwd: string | null
   activeSessionByCwd: Record<string, string | null>
   /**
@@ -145,9 +132,6 @@ export interface SessionsStore {
   activeTabByCwd: Record<string, string>
   draftSessionByCwd: Record<string, string | undefined>
   draftSessionErrorByCwd: Record<string, string | undefined>
-  chatDraft: ChatDraft | null
-  /** A chat home whose chat main could not make: the home stays empty until it is asked for again. */
-  chatDraftError: string | null
   workspaceRestoreReady: boolean
   workspaceRestoreError: string | null
   workspaceError: string | null
@@ -163,7 +147,6 @@ export interface SessionsStore {
   loadProjects: () => Promise<void>
   syncProjectWorktrees: () => Promise<void>
   loadWorktreeSessions: (cwd: string) => Promise<void>
-  loadChats: () => Promise<void>
   projectPickerOpen: boolean
   setProjectPickerOpen: (open: boolean) => void
   relocateProjectTarget: { cwd: string; name: string } | null
@@ -212,12 +195,10 @@ export interface SessionsStore {
   clearQueuedEditText: (sessionId: string) => void
   setThinkingLevel: (sessionId: string, thinkingLevel: ThinkingLevel) => void
 
-  initializeProjectWorkspaces: (startInChatHome?: boolean) => Promise<void>
-  /** A pending restore follows the latest sidebar half without starting another scan. */
-  setWorkspaceRestoreMode: (startInChatHome: boolean) => void
+  initializeProjectWorkspaces: () => Promise<void>
   selectProjectCwd: (cwd: string) => Promise<void>
   activateTab: (tabId: string) => Promise<void>
-  openExisting: (meta: SessionMeta, kind?: 'project' | 'chat') => Promise<void>
+  openExisting: (meta: SessionMeta) => Promise<void>
   /** Attaches a main-created project session without changing selection or draft membership. */
   attachAgentSession: (ref: SessionRef, title: string) => Promise<void>
   /**
@@ -244,29 +225,23 @@ export interface SessionsStore {
   setChangesScope: (cwd: string, scope: DiffScope) => void
   acquireProjectDraft: (cwd: string) => void
   releaseProjectDraft: (cwd: string) => void
-  /** Turns a draft into a tab: a worktree's session, or the chat home's chat. */
+  /** Turns a worktree's draft into a tab. */
   promoteDraft: (cwd: string, sessionId: string) => Promise<boolean>
-  acquireChatDraft: () => void
-  releaseChatDraft: () => void
-  /** Another try at the chat home's chat after a create failed. */
-  retryChatDraft: () => void
-  /** Leaves the worktree behind for the chat home, the way activating a chat tab does. */
-  focusChatHome: () => void
+  /** Clears the active project selection (e.g. when switching to an empty Project Space). */
+  clearActiveProject: () => void
   /** Drops the selection work in flight: the worktrees it was started for are gone. */
   invalidateSelection: () => void
   /** Evicts in-flight session opens and buffered open events for closed or removed tabs. */
   cancelPendingOpens: (filter: { sessionId?: string; path?: string; cwds?: Iterable<string> }) => void
   newSession: (cwd: string) => Promise<string | null>
   forkSession: (sessionId: string, entryId: string, position: ForkPosition) => Promise<void>
-  newChat: () => Promise<string>
   createWorktree: (projectCwd: string, options?: { initGit?: boolean }) => Promise<string | null>
   deleteWorktree: (projectCwd: string, cwd: string, confirmation?: string) => Promise<void>
   applyWorktreeDeletions: (cwds: string[]) => void
-  deleteChat: (cwd: string) => Promise<void>
   deleteSession: (meta: SessionMeta) => Promise<void>
   /**
-   * Writes the session's display name, and with it every list that shows it: the tab title, the
-   * project's rows, the chats. An empty name clears the override and hands the title back.
+   * Writes the session's display name, and with it every list that shows it: the tab title and
+   * the project's rows. An empty name clears the override and hands the title back.
    */
   renameSession: (sessionId: string, name: string, path?: string) => Promise<void>
   /**
@@ -277,12 +252,10 @@ export interface SessionsStore {
   /** Session tabs with running background subagents ask first unless `confirmed`. */
   closeTab: (tabId: string, options?: { confirmed?: boolean }) => void
   /**
-   * Writes back a dragged half of the strip: the visible ids in their new arrangement, which the store
-   * places into the slots those tabs already held so the other half is not disturbed.
+   * Writes back a dragged scope of the strip: the visible ids in their new arrangement, which the store
+   * places into the slots those tabs already held so other scopes are not disturbed.
    */
   reorderTabs: (visibleIds: string[]) => void
-  /** Mirrors the chats half's open tabs to disk: membership, order, and which one the pane shows. */
-  persistOpenChatTabs: (closedIds?: string[]) => void
   setActive: (tabId: string) => void
   renameTab: (tabId: string, title: string) => void
   relabelTabs: () => void
