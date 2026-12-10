@@ -1,13 +1,10 @@
-import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { pigPath } from './pig-dir'
 import { supportsGlass } from './surface-support'
 import { parseLocaleSetting } from '../shared/i18n'
 import { parseSurfaceStyle } from '../shared/surface-style'
 import { parsePaletteId } from '../shared/themes'
 import type { Appearance, LocaleSetting, PaletteId, SendShortcut, ThemePrefs } from '../shared/api'
 import { parseShortcutOverrides, type ShortcutOverrides } from '../shared/shortcuts'
-import { writeFileAtomic } from './atomic-write'
+import { readPigSettingsObject, updatePigSettingsObject } from './settings/json-file'
 
 export type { Appearance, PaletteId, SendShortcut } from '../shared/api'
 
@@ -29,10 +26,6 @@ const defaults: PigSettings = {
   surfaceStyle: parseSurfaceStyle(undefined, supportsGlass),
   lightTheme: 'pig',
   darkTheme: 'pig'
-}
-
-function filePath(): string {
-  return pigPath('settings.json')
 }
 
 function parseShortcut(value: unknown): SendShortcut {
@@ -61,35 +54,21 @@ function normalize(data: Partial<PigSettings> | null | undefined): PigSettings {
   }
 }
 
-async function readSettings(path: string, strict = false): Promise<PigSettings> {
+export async function loadPigSettings(strict = false): Promise<PigSettings> {
   try {
-    const data: unknown = JSON.parse(await readFile(path, 'utf8'))
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid Pig settings object')
-    return normalize(data)
+    return normalize(await readPigSettingsObject())
   } catch (error) {
-    if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (strict) throw error
     return { ...defaults }
   }
 }
 
-let mutationQueue: Promise<void> = Promise.resolve()
-
-export async function loadPigSettings(strict = false): Promise<PigSettings> {
-  await mutationQueue
-  return readSettings(filePath(), strict)
-}
-
-/** For patches computed from the current file; `update` runs inside the queue and may throw to abort. */
+/** For patches computed from the current file; `update` runs inside the shared queue and preserves sibling namespaces. */
 export function updatePigSettings(update: (current: PigSettings) => Partial<PigSettings>): Promise<PigSettings> {
-  const path = filePath()
-  // Independent controls share this file, so serialize the entire read/merge/write.
-  const result = mutationQueue.then(async () => {
-    const current = await readSettings(path, true)
+  return updatePigSettingsObject((raw) => {
+    const current = normalize(raw)
     const next = normalize({ ...current, ...update(current) })
-    await mkdir(dirname(path), { recursive: true })
-    await writeFileAtomic(path, `${JSON.stringify({ version: 1, ...next }, null, 2)}\n`)
+    Object.assign(raw, next)
     return next
   })
-  mutationQueue = result.then(() => undefined, () => undefined)
-  return result
 }

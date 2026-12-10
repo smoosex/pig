@@ -1,14 +1,10 @@
-/** Subagent preferences in `$PIG_DIR/subagent-settings.json`; read per spawn so edits apply to the next child. */
-import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+/** Subagent preferences under `subagents` in `$PIG_DIR/settings.json`; read per spawn so edits apply to the next child. */
 import type { SubagentSettings, SubagentSettingsPatch, ThinkingLevel } from '../../../shared/api'
-import { pigPath } from '../../pig-dir'
-import { writeFileAtomic } from '../../atomic-write'
+import { readPigSettingsObject, updatePigSettingsObject } from '../../settings/json-file'
 
 export const SUBAGENT_DEFAULTS: SubagentSettings = { maxConcurrent: 4, timeoutMinutes: 60, maxTurns: 100 }
 
 const THINKING: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-const settingsPath = () => pigPath('subagent-settings.json')
 
 function isModel(value: unknown): value is { provider: string; id: string } {
   return !!value && typeof value === 'object' &&
@@ -21,7 +17,9 @@ function count(value: unknown, fallback: number, min: number): number {
 }
 
 function parse(value: unknown): SubagentSettings {
-  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  if (value === undefined) return { ...SUBAGENT_DEFAULTS }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid subagent settings')
+  const raw = value as Record<string, unknown>
   return {
     ...(isModel(raw.model) ? { model: { provider: raw.model.provider, id: raw.model.id } } : {}),
     ...(THINKING.includes(raw.thinkingLevel as ThinkingLevel) ? { thinkingLevel: raw.thinkingLevel as ThinkingLevel } : {}),
@@ -32,23 +30,16 @@ function parse(value: unknown): SubagentSettings {
 }
 
 export async function readSubagentSettings(): Promise<SubagentSettings> {
-  try {
-    return parse(JSON.parse(await readFile(settingsPath(), 'utf8')))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...SUBAGENT_DEFAULTS }
-    throw error
-  }
+  return parse((await readPigSettingsObject()).subagents)
 }
-
-let writing: Promise<unknown> = Promise.resolve()
 
 export function writeSubagentSettings(
   patch: SubagentSettingsPatch,
   check?: (current: SubagentSettings) => void
 ): Promise<SubagentSettings> {
-  const run = writing.then(async () => {
+  return updatePigSettingsObject((raw) => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid subagent settings')
-    const current = await readSubagentSettings()
+    const current = parse(raw.subagents)
     check?.(current)
     const next: SubagentSettings = { ...current }
     if (patch.model === null) delete next.model
@@ -67,11 +58,7 @@ export function writeSubagentSettings(
       if (!Number.isSafeInteger(value) || value < min) throw new Error(`Invalid ${key}`)
       next[key] = value
     }
-    const path = settingsPath()
-    await mkdir(dirname(path), { recursive: true })
-    await writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`)
+    raw.subagents = next
     return next
   })
-  writing = run.catch(() => undefined)
-  return run
 }

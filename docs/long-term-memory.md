@@ -8,7 +8,7 @@
 
 - OM 是内置会话压缩功能，源于 pi-observational-memory，保留上游 MIT LICENSE；不恢复上游 slash／终端专用渲染。
 - 状态与历史从上下文用量弹层进入，仅会话所属窗口的 UI 主 frame 可查看可见／完整历史。人格统一接入项目、Chat 与 Bot，子 agent 排除；OM 默认在项目、独立 Chat 与单时间线 Bot 中全部启用，并在「人格与记忆 → 会话记忆」Tab 栏右侧提供项目对话开关（`enableInProjects`，默认开启）；文件记忆开关只控制长期文件记忆。
-- 记忆设置只属于 Pig，沿用 `PIG_DIR/plugins/observational-memory/settings.json`，不读取 CLI 记忆设置或 `PI_OBSERVATIONAL_MEMORY_PASSIVE`。
+- 记忆设置只属于 Pig，保存在 `$PIG_DIR/settings.json` 的 `observational-memory` 命名空间，不读取 CLI 记忆设置或 `PI_OBSERVATIONAL_MEMORY_PASSIVE`（仅当启用 `debugLog` 时才在 `$PIG_DIR/observational-memory/` 下写调试日志）。
 - 会话记忆设置允许调整项目会话启用开关、阈值、预算、补观察次数、被动模式和调试日志，沿用已保存的值。数字输入失焦或按 Enter 时保存，清空恢复默认。主动压缩默认采用按上下文比例模式（`ratio`，默认 `0.7` 即 `70%`），按会话模型窗口计算门槛，并在已知真实上下文用量（`getContextUsage().tokens`，与 UI 百分比环同口径）且可切分消息历史超出 `keepRecentTokens` 时触发，同时上下文用量弹层的自动压缩刻度线同步取 OM 比例门槛与 Pi 原生门槛中的更早值；窗口或真实用量尚未知时回退到账本估算。后台巩固运行期间主动压缩会等待巩固收尾并在空闲时自动衔接复查，避免竞争或漏用刚写回的观测覆盖。压缩前同步补观察默认关闭（`compactionCatchUpMaxChunks = 0`，未观察尾部在保留预算内原样保留，避免同步阻塞会话）。空闲主动压缩期间状态条显示「正在整理会话记忆」，用户发送新消息时自动中止本次空闲压缩为新消息让路；显式手动压缩期间发送新消息则自动排队等待压缩结束或取消后发出，不拒收报错。被动模式关闭 OM 的后台任务、主动触发和同步补观察，不关闭 Pi 原生自动压缩或已有记忆的召回。
 - 记忆任务通知和主动压缩通知默认关闭；已有的显式偏好不变。
 - 会话记忆的模型、思考强度和开关逐项即时保存。空闲会话立即重载，运行中的会话在任务结束后应用。保存或应用失败会显示错误并重读已落盘配置；重读也失败时禁止修改，直到手动重读成功。OM worker 按三级顺序选模与回退：`config.model` → `config.fallbackModel` → 当前会话模型 `ctx.model`（已作为前两级尝试过的同模型不重复重试）；落到当前会话模型兜底时按该模型自身的 `thinkingLevelMap` 自动采用支持的最低思考强度（优先 `off`，强制思考模型降到 `minimal`/`low`），不继承主会话高思考强度或失效记忆模型的思考配置。
@@ -36,7 +36,7 @@ $PIG_DIR/memory/
 
 global 是跨项目共用内容，不是绕过项目范围的副本库。项目实现细节应写在 project；记忆不构成上传、联网、命令执行等权限授权。
 
-文件记忆沿用 `$PIG_DIR/memory-settings.json` 中独立的 `fileMemory: { enabled: boolean }`，缺省时默认开启，用户明确保存的 false 保持关闭。只有独立文件不存在时，才从旧 OM namespace 迁移这一项，不改 OM 配置文件；OM 的设置和 IPC 与文件记忆分开。旧 `longTerm` 配置、独立模型配置和 SQLite 文件完全不读取、不迁移，也不自动删除。四个 memory_* 工具始终注册为 deferred，pig_servers 始终保留 memory 入口；关闭时仍有英文 memory 章节，说明当前不可用、引导用户在「人格与记忆 → 文件记忆」开启，并禁止用普通文件或命令工具绕过，也不能声称已持久保存。工具执行时读取当前开关，关闭返回 MEMORY_DISABLED 和相同英文引导，不读取或修改笔记；排队的修改在提交前重新检查。切换沿用空闲资源重载，当前有效说明通过 SDK 章节补丁替换，不擦除旧历史。原始聊天、OM 与人格数据不改动。
+文件记忆保存在 `$PIG_DIR/settings.json` 的 `fileMemory: { enabled: boolean }` 命名空间，缺省时默认开启，用户明确保存的 false 保持关闭；OM 的配置（`observational-memory` 命名空间）和 IPC 与文件记忆彼此独立。旧 `longTerm` 配置、独立模型配置和 SQLite 文件完全不读取、不迁移，也不自动删除。四个 memory_* 工具始终注册为 deferred，pig_servers 始终保留 memory 入口；关闭时仍有英文 memory 章节，说明当前不可用、引导用户在「人格与记忆 → 文件记忆」开启，并禁止用普通文件或命令工具绕过，也不能声称已持久保存。工具执行时读取当前开关，关闭返回 MEMORY_DISABLED 和相同英文引导，不读取或修改笔记；排队的修改在提交前重新检查。切换沿用空闲资源重载，当前有效说明通过 SDK 章节补丁替换，不擦除旧历史。原始聊天、OM 与人格数据不改动。
 
 ## 入口与按需阅读
 

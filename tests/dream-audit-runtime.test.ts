@@ -22,7 +22,7 @@ if (process.argv.includes('--audit-runtime-fixture')) {
   let permMode = 'default'
   let memorySettingsHook: (() => Promise<void>) | undefined
   const listeners = new Set<() => void>()
-  mock.module('../src/main/pig-dir', () => ({ pigPath: (...parts: string[]) => join(pigDir, ...parts) }))
+  mock.module('../src/main/pig-dir', () => ({ pigDir: () => pigDir, pigPath: (...parts: string[]) => join(pigDir, ...parts) }))
   mock.module('../src/main/features/memory-settings', () => ({
     getMemorySettings: async () => {
       if (memorySettingsHook) await memorySettingsHook()

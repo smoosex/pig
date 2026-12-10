@@ -1,15 +1,7 @@
-/** Configuration of built-in observational memory; preserves the existing data directory. */
-import { readSettingsObject, saveNamespacedSettings } from '../settings/json-file'
+/** Observational memory configuration stored under `observational-memory` in `$PIG_DIR/settings.json`. */
+import { readPigSettingsObject, updatePigSettingsObject } from '../settings/json-file'
 import type { MemorySettings, MemorySettingsPatch } from '../../shared/api'
 import { DEFAULTS } from './memory/config'
-import { memorySettingsPath } from './memory/paths'
-
-let mutation: Promise<unknown> = Promise.resolve()
-function serialize<T>(action: () => Promise<T>): Promise<T> {
-  const result = mutation.then(action)
-  mutation = result.catch(() => {})
-  return result
-}
 
 const integerKeys = [
   'observeAfterTokens', 'reflectAfterTokens', 'observerChunkMaxTokens', 'compactAfterTokens',
@@ -37,20 +29,18 @@ function editableSettings(value: Record<string, unknown>): MemorySettings {
 }
 
 export async function getMemoryDefaults(): Promise<Record<string, number>> {
-  await mutation
   return Object.fromEntries(memoryDefaultKeys.map(key => [key, DEFAULTS[key]]))
 }
 
 export async function getMemorySettings(): Promise<MemorySettings> {
-  await mutation
-  const value = (await readSettingsObject(memorySettingsPath()))['observational-memory']
+  const value = (await readPigSettingsObject())['observational-memory']
   if (value === undefined) return {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid observational-memory namespace')
   return editableSettings(value as Record<string, unknown>)
 }
 
 export function setMemorySettings(patch: MemorySettingsPatch): Promise<MemorySettings> {
-  return serialize(async () => {
+  return updatePigSettingsObject((settings) => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid memory settings')
     for (const [key, value] of Object.entries(patch)) {
       if (!allowed.has(key)) throw new Error(`Unknown memory setting: ${key}`)
@@ -72,8 +62,6 @@ export function setMemorySettings(patch: MemorySettingsPatch): Promise<MemorySet
           || (model.thinking !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(model.thinking as string))) throw new Error('Invalid memory model')
       }
     }
-    const path = memorySettingsPath()
-    const settings = await readSettingsObject(path)
     const previous = settings['observational-memory']
     if (previous !== undefined && (!previous || typeof previous !== 'object' || Array.isArray(previous))) {
       throw new Error('Invalid observational-memory namespace')
@@ -86,8 +74,8 @@ export function setMemorySettings(patch: MemorySettingsPatch): Promise<MemorySet
     if (typeof next.observationsPoolTargetTokens === 'number' && next.observationsPoolTargetTokens >= (typeof next.observationsPoolMaxTokens === 'number' ? next.observationsPoolMaxTokens : DEFAULTS.observationsPoolMaxTokens)) {
       throw new Error('Observation pool target must be smaller than its maximum')
     }
-    settings['observational-memory'] = next
-    await saveNamespacedSettings(path, settings)
+    if (Object.keys(next).length > 0) settings['observational-memory'] = next
+    else delete settings['observational-memory']
     return editableSettings(next)
   })
 }

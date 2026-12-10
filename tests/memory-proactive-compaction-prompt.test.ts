@@ -54,9 +54,8 @@ async function fixture(): Promise<void> {
   assert.equal(isObservationalMemoryEnabledForCwd('/scratch/bot', { isolatedWorkspace: true }), true)
   assert.equal(isObservationalMemoryEnabledForCwd(projectCwd), true)
 
-  const settingsDir = join(process.env.PIG_DIR!, 'observational-memory')
-  mkdirSync(settingsDir, { recursive: true })
-  writeFileSync(join(settingsDir, 'settings.json'), JSON.stringify({
+  mkdirSync(process.env.PIG_DIR!, { recursive: true })
+  writeFileSync(join(process.env.PIG_DIR!, 'settings.json'), JSON.stringify({
     'observational-memory': { enableInProjects: false }
   }))
   assert.equal(isObservationalMemoryEnabledForCwd(projectCwd), false)

@@ -83,7 +83,7 @@ test('pig-review: configured models borrow only the review turn and fall back on
   const previous = process.env.PIG_DIR
   process.env.PIG_DIR = root
   try {
-    const settingsPath = join(root, 'review-settings.json')
+    const settingsPath = join(root, 'settings.json')
     const original = { provider: 'session', id: 'original' }
     const review = { provider: 'review', id: 'configured' }
     for (const scenario of ['inherit', 'thinking-only', 'success', 'missing', 'no-auth', 'switch-failed', 'auth-error', 'switch-error', 'request-failed', 'aborted', 'manual-change']) {
@@ -176,7 +176,7 @@ test('pig-review: real agent follow-up queue uses restored session settings befo
     }
     const review = { ...original, id: 'review-model' }
     for (const thinkingOnly of [false, true]) {
-      await writeFile(join(root, 'review-settings.json'), JSON.stringify({ review: {
+      await writeFile(join(root, 'settings.json'), JSON.stringify({ review: {
         ...(thinkingOnly ? {} : { provider: review.provider, modelId: review.id }), thinking: 'high'
       } }))
       const session = createSession(`queue-${thinkingOnly}`)
@@ -234,7 +234,7 @@ test('pig-review: configuration parse, validation and IO errors abort before rev
   const previous = process.env.PIG_DIR
   process.env.PIG_DIR = root
   try {
-    const settingsPath = join(root, 'review-settings.json')
+    const settingsPath = join(root, 'settings.json')
     const invalid = [
       '{broken', 'null', '[]',
       JSON.stringify({ review: [] }),

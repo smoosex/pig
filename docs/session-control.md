@@ -73,7 +73,7 @@
 
 ## 子 agent（subagents）
 
-普通独立会话控制与子 agent（`src/main/features/subagents/`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/features/subagents/prompts.ts`。
+普通独立会话控制与子 agent（`src/main/features/subagents/`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/settings.json` 的 `subagents` 字段），委派提示词集中维护在 `src/main/features/subagents/prompts.ts`。
 
 - `subagents` 注册 `spawn({ title, prompt, background })` 和 `subagent_restart({ id, instruction? })`：后者仅显式恢复当前父会话中已结束但未完成的任务，复用原 ID 与 JSONL 并后台发送继续指令；缺少原始记录报错，运行中或已完成任务不可重启。失败通知由主 agent 自行判断，不自动重试；输出因长度截断不算完成。
 - 内联架构：`src/main/features/subagents/extension.ts` 作为主进程内联扩展注册工具并经 `pi.sendMessage({ triggerTurn: true, deliverAs: 'steer' })` 投递后台结果；子会话由同目录 `manager.ts` / `sdk-runner.ts` 构造，经同目录 `host.ts` 连接。

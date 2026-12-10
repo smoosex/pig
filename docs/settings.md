@@ -19,7 +19,7 @@
   - `skills`（已安装技能的全局启停，不含安装/更新/删除与本地路径/远程 URL，重载逻辑同 `mcp`）
   - `memory`（文件记忆开关 `fileMemoryEnabled`，不含记忆正文、Dream 运行与观察员模型；关闭时停止运行中 Dream）
 - `SettingsService` 不开放人格文件（由内置人格工具 `persona_soul`／`persona_user` 与人格设置页维护）、内置插件范围（已收敛为固定清单）、观察员模型、会话级工具开关、Web 搜索引擎凭据、权限模式/白名单、凭据、provider 与任意路径/JSON。
-- 外部存储分组（`mcp`/`persona`/`review`/`subagents`/`bot`/`skills`/`memory`）各有自己的存储与队列，revision 在对应写入锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
+- `review`、`subagents`、`memory` 与应用基础偏好（`theme`/`general`/`notifications`/`shortcuts`）及 OM 会话记忆配置共享 `$PIG_DIR/settings.json` 与 `src/main/settings/json-file.ts` 的唯一原子串行队列（各改自己的命名空间字段、互不覆盖）；其余外部存储分组（`mcp`/`persona`/`bot`/`skills`）各有自己的存储与队列，revision 在对应写入锁内再校验一次，批量 patch 一次写入、任一项非法则整批不写；人格 revision 只覆盖 `controlsRevision`、历史序号与自动变化开关，不含心情数值：会话活动租约提交时会写回衰减后的心情，若算进来会产生假冲突；后台观察会追加历史，所以仍然冲突。
 - 人格的任何写入（含 Agent）经 `onPersonaControlsChanged` 由 main 广播 `persona:changed`，打开的人格设置页重读状态，保留未保存的文件草稿。
 - `mcp` 与 `skills` 写入后与设置页走同样的广播并刷新会话：空闲会话立即重载，运行中的（含发起修改的 Agent）等本轮结束，结果的 `application` 为 `sessions-reload`；重载失败返回 `ok: false` 但不回滚。
 - 契约在 `src/shared/settings.ts`。
@@ -62,7 +62,7 @@
 
 ## Review 模型与恢复
 
-- Review（`review`）的全局模型偏好保存在 `$PIG_DIR/review-settings.json` 的 `review` 命名空间，配置入口位于通用设置页「内置功能」；设置页与运行时共用严格读取，坏文件不回退也不覆盖。
+- Review（`review`）的全局模型偏好保存在 `$PIG_DIR/settings.json` 的 `review` 命名空间，配置入口位于通用设置页「内置功能」；设置页与运行时共用严格读取，坏文件不回退也不覆盖。
 - 模型字段 `provider` / `modelId` 必须同时填写或清空；可选 `thinking` 配置该模型的思考强度。
 - 配置 UI 使用设置页统一的 `ModelThinkingPicker`（上方供应商／模型合并搜索，底部固定按所选模型过滤的思考强度栏，不提供 ID 手填）；「默认」按钮表示模型与思考强度都继承当前会话，选中后锁定列表。
 - 除输入框外，设置里所有选模型的地方（默认模型、Review、观测记忆主/备用模型、子 agent）都用这一个组件，档位来自 `SessionModelInfo.thinkingLevels`，插件与通用默认模型统一保留模型支持的 off/minimal；通用默认未配置或已有档位不支持时仍优先回落到原有可见档位，输入框的会话强度菜单仍使用原有过滤。

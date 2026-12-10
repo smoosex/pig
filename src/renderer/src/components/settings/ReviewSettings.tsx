@@ -1,4 +1,4 @@
-/** Global Review model and thinking effort dialog body; persists to `$PIG_DIR/review-settings.json`. */
+/** Global Review model and thinking effort dialog body; persists under `review` in `$PIG_DIR/settings.json`. */
 import { useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
 import { cn, dialogScroll } from '../../lib/utils'

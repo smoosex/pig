@@ -36,14 +36,14 @@ async function fixture(): Promise<void> {
     assert.deepEqual(registry.subagentFeatureIds(['settings', 'web']), ['web'], 'subagents exclude settings and preserve web')
 
     assert.deepEqual(await reviewSettings.getReviewSettings(), {})
-    const reviewConfig = join(root, 'pig', 'review-settings.json')
+    const reviewConfig = join(root, 'pig', 'settings.json')
     await mkdir(join(root, 'pig'), { recursive: true })
     const savedValues = { provider: 'test', modelId: 'saved-review', thinking: 'high' }
     await writeFile(reviewConfig, JSON.stringify({ review: savedValues }))
     assert.deepEqual(await reviewSettings.getReviewSettings(), savedValues)
     assert.deepEqual(await reviewSettings.readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'high' })
     await reviewSettings.setReviewSettings({ thinking: 'low' })
-    assert.deepEqual(JSON.parse(await readFile(reviewConfig, 'utf8')), { review: { ...savedValues, thinking: 'low' } })
+    assert.deepEqual(JSON.parse(await readFile(reviewConfig, 'utf8')), { version: 1, review: { ...savedValues, thinking: 'low' } })
     assert.deepEqual(await reviewSettings.readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'low' })
     await writeFile(reviewConfig, '{broken')
     await assert.rejects(reviewSettings.getReviewSettings(), SyntaxError)
@@ -120,9 +120,8 @@ async function fixture(): Promise<void> {
     await mkdir(join(root, 'agent'), { recursive: true })
     await writeFile(agentSettings, JSON.stringify({ 'observational-memory': { passive: true, observeAfterTokens: 999 } }))
     assert.deepEqual(await omSettings.getMemorySettings(), {})
-    const settingsDirectory = join(root, 'pig', 'observational-memory')
-    const settingsFile = join(settingsDirectory, 'settings.json')
-    await mkdir(settingsDirectory, { recursive: true })
+    const settingsFile = join(root, 'pig', 'settings.json')
+    await mkdir(join(root, 'pig'), { recursive: true })
     const previous = { observeAfterTokens: 800, compactAfterTokensMode: 'ratio', compactAfterTokensRatio: 0.3, compactionCatchUpMaxChunks: 0, passive: true, debugLog: false }
     await writeFile(settingsFile, JSON.stringify({ 'observational-memory': previous }))
     assert.deepEqual(await omSettings.getMemorySettings(), previous)
