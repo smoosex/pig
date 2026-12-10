@@ -76,7 +76,7 @@ bun run build
 | 模式、沙箱、文件／网络门控、审批和授权 | [权限](docs/permissions.md) |
 | 独立会话控制、项目移除、任务跟踪、审批委派与子 agent | [会话控制与子 agent](docs/session-control.md) |
 | 单 Bot 入口、异步任务委派、Notice 队列与 Bot 页面交互 | [Bot](docs/bot.md) |
-| MCP、OAuth、Codemode、Open Computer Use | [MCP](docs/mcp.md) |
+| MCP、OAuth、Codemode | [MCP](docs/mcp.md) |
 | 网页供应商、凭据、读取回退与页面缓存 | [Web](docs/pig-web.md) |
 | SDK／schema 升级、补丁、资源 alias 与滚动补丁 | [SDK 维护](docs/sdk-maintenance.md) |
 

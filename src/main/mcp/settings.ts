@@ -3,7 +3,6 @@ import { pigDir, pigPath } from '../pig-dir'
 import type { McpConfig, McpImportEntry } from '../../shared/tool-settings'
 import { mcpCredentials, mcpSdk, privateJson, readJson } from './sdk'
 import { withMcpAuthMutation } from './connections'
-import { openComputerUseMcp } from './featured'
 import { readPermissionSettings, updatePermissionSettings } from '../permissions/store'
 
 function object(value: unknown): Record<string, unknown> {
@@ -53,28 +52,6 @@ function iconDocument(): Record<string, string> {
 }
 export function mcpIcons(): Record<string, string> {
   return iconDocument()
-}
-/** Seed once, not on every catalog read: ordinary edits, disabling and removal must remain durable. */
-export function initializeMcpDefaults(): Promise<void> {
-  return serialize(async () => {
-    const raw = document()
-    const defaults = object(raw.pigDefaults ?? {})
-    const name = openComputerUseMcp.name
-    if (Object.hasOwn(defaults, name)) {
-      if (defaults[name] !== true) throw new Error(`Invalid MCP default marker: ${name}`)
-      return
-    }
-    const existing = await configuredServers()
-    const { mcp } = await mcpSdk()
-    const servers = object(raw.mcpServers ?? {})
-    // A pre-existing or namespace-equivalent entry belongs to the user, including its enabled state.
-    if (!existing.some((entry) => mcp.mcpNamespace(entry.name) === mcp.mcpNamespace(name))) {
-      servers[name] = { ...openComputerUseMcp.config }
-    }
-    privateJson(pigPath('mcp.json'), {
-      ...raw, mcpServers: servers, pigDefaults: { ...defaults, [name]: true }
-    })
-  })
 }
 
 export async function configuredServers() {

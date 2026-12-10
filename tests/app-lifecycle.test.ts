@@ -147,7 +147,7 @@ async function fixture(mode: string): Promise<void> {
     'pig-dir': { pigDir: () => '/unused' },
     'shell-env': { importShellEnvironment: () => shell.promise },
     'mcp/manager': { cancelMcpOperations: asyncNoop },
-    'mcp/settings': { flushToolMutations: asyncNoop, initializeMcpDefaults: asyncNoop }
+    'mcp/settings': { flushToolMutations: asyncNoop }
   }
   for (const [path, exports] of Object.entries(modules)) {
     mock.module(fileURLToPath(new URL(`../src/main/${path}.ts`, import.meta.url)), () => exports)

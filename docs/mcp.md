@@ -39,15 +39,8 @@ API keys go in the HTTP form's header rows, for example `Authorization: Bearer <
 
 `src/main/mcp/` owns configuration, catalog conversion, DNS-enforced networking and short-lived management connections. SDK version pins and all local patches are maintained in [SDK maintenance](sdk-maintenance.md). The HTTP/OAuth fetch and awaited browser-launch patches are security requirements, not optional compatibility work. `src/main/pi/tool-resources.ts` registers Pi's MCP, tool-search and Codemode factories for session runtimes. Session capability overrides determine Codemode activation; unless explicitly disabled for the session, tool-search remains available when deferred tools require it, even with Codemode disabled. MCP discovery uses deferred exposure, independent of Codemode; imported codemode exposure is treated as deferred. Hidden/direct exposures remain intact.
 
-QuickJS has no Node, filesystem, network or timer APIs. Scripts access tools through the SDK pipeline and available models through Pi's model runtime. Finished side effects are not rolled back if a script fails.
+QuickJS has no Node, filesystem, network or timer APIs. Scripts access tools through the SDK pipeline and available models through Pi's model runtime. Finished side effects are not rolled back if a script fails. Direct MCP calls forward image blocks automatically; Codemode scripts must pass image blocks explicitly via `image(block)` rather than `text(result)`.
 
 Nested calls appear in a collapsed list under the parent tool, not as synthetic transcript messages. Live events show parameters, state, duration and errors; replay uses Pi's bounded `nestedCalls` records and indicates omitted/incomplete metadata. Child result bodies are not persisted in those records. Pig separately persists nested file-operation evidence for historical diffs; see [File change records](architecture.md#文件修改记录).
 
 Validation covers configuration isolation and global enablement, serial writes, input/reload races, cancellation, real SDK discovery/direct MCP invocation and QuickJS execution without an external model. A macOS packaged-SDK smoke check also executes QuickJS from ASAR. Real-provider OAuth and UI end-to-end flows require manual verification.
-
-## Open Computer Use preset
-
-- Open Computer Use 作为普通 stdio MCP 预置，不增加专用审批、宿主生命周期或 project/chat 限制。
-- 启动时 `initializeMcpDefaults()` 一次性写入 `npx -y open-computer-use@1.1.2 mcp`（默认停用、`deferred`）；`mcp.json` 的 `pigDefaults` 记录已初始化项，保留已有同名/同 namespace 配置，修改、启停和删除都走普通 MCP 流程且重启不恢复已删除项。
-- 首次启用需 Node.js/npx 与联网下载，macOS 权限授给 Open Computer Use，不授给 Pig；安装包不内嵌 OCU。
-- MCP 直接调用会转发图片；codemode 脚本需显式 `image(block)`，仅 `text(result)` 不会把截图交给模型。

@@ -147,8 +147,7 @@ app.whenReady().then(async () => {
         await loaded.sessionRemoval.removeProjectSessions(cwd)
         await removeOpenProjectWorkspaces([cwd])
       }),
-      initLocale(settings.locale),
-      loaded.mcpSettings.initializeMcpDefaults()
+      initLocale(settings.locale)
     ])
   )
   const pendingDeletions = Array.isArray(deletions) ? deletions : await duringStartup(worktrees.listDeletions())
