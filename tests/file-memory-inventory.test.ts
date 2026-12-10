@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DreamStage } from '../src/main/features/memory/dream/staging'
 import { MemoryFiles } from '../src/main/features/memory/long-term/files'
 import { inspectMemoryDirectory } from '../src/main/features/memory/long-term/inventory'
+import { fileMemoryPath } from '../src/main/features/memory/paths'
 
 test('memory diagnostics isolate misplaced, unreadable, oversized and linked entries without hiding normal files', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pig-memory-inventory-')))
@@ -58,4 +59,26 @@ test('memory diagnostics explicitly mark bounded scans incomplete', () => {
     assert.equal(result.files.filter(file => file.repairable).length, 1000)
     assert.ok(result.files.some(file => file.issue === 'MEMORY_FILE_LIMIT'))
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('fileMemoryPath resolves symlinked PIG_DIR ancestors while still rejecting symlinked memory root', () => {
+  const realBase = realpathSync(mkdtempSync(join(tmpdir(), 'pig-memory-symlink-parent-')))
+  const aliasParent = join(realBase, 'alias-parent')
+  const targetParent = join(realBase, 'real-parent')
+  const previous = process.env.PIG_DIR
+  try {
+    mkdirSync(targetParent)
+    symlinkSync(targetParent, aliasParent)
+    process.env.PIG_DIR = join(aliasParent, 'fresh-pig')
+    assert.deepEqual(inspectMemoryDirectory(fileMemoryPath()).files, [])
+
+    mkdirSync(join(targetParent, 'fresh-pig'), { recursive: true })
+    mkdirSync(join(realBase, 'outside'))
+    symlinkSync(join(realBase, 'outside'), join(targetParent, 'fresh-pig', 'memory'))
+    assert.throws(() => inspectMemoryDirectory(fileMemoryPath()), /MEMORY_ROOT/)
+  } finally {
+    if (previous === undefined) delete process.env.PIG_DIR
+    else process.env.PIG_DIR = previous
+    rmSync(realBase, { recursive: true, force: true })
+  }
 })

@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DREAM_TOKEN_LIMIT, DREAM_COST_LIMIT, dreamTokens, type DreamAuditProject, type DreamRequest, type DreamStatus } from '../../../../shared/dream'
-import { pigPath } from '../../../pig-dir'
+import { dreamDataPath } from '../paths'
 import { currentLocale } from '../../../i18n'
 import { getMemorySettings } from '../../memory-settings'
 import { onPermissionsChanged, readPermissionSettings } from '../../../permissions/store'
@@ -92,7 +92,7 @@ export class DreamService {
   cancelOwner(owner: number): void { if (this.flight?.owner === owner) this.flight.controller.abort(new Error('DREAM_CANCELLED')) }
   private async run(controller: AbortController): Promise<void> {
     const signal = controller.signal, startedAt = Date.now()
-    const directory = pigPath('dream', this.value.id!)
+    const directory = dreamDataPath(this.value.id!)
     let unsubscribe = () => {}
     let published = false
     try {
