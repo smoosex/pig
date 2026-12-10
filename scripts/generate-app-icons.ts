@@ -1,6 +1,6 @@
 /** Build committed application icons (including macOS dynamic Light/Dark Assets.car); packaging itself needs no image tools. */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -10,10 +10,12 @@ if (process.platform !== 'darwin') {
 
 const root = resolve(import.meta.dirname, '..')
 const build = join(root, 'build')
+const rendererAssets = join(root, 'src/renderer/src/assets')
 const work = mkdtempSync(join(tmpdir(), 'pig-app-icons-'))
 const iconset = join(work, 'Pig.iconset')
 const actoolOut = join(work, 'actool')
 mkdirSync(build, { recursive: true })
+mkdirSync(rendererAssets, { recursive: true })
 mkdirSync(iconset)
 mkdirSync(actoolOut)
 
@@ -67,7 +69,34 @@ try {
   }
   execFileSync('iconutil', ['--convert', 'icns', '--output', join(build, 'icon.icns'), iconset], { stdio: 'inherit' })
   execFileSync('magick', [master, '-define', 'icon:auto-resize=256,128,64,48,32,16', join(build, 'icon.ico')], { stdio: 'inherit' })
-  console.log('Generated build/Assets.car, build/icon.png, build/icon.icns and build/icon.ico')
+
+  // 3. Build tight 256px squircle WebP assets (no outer shadow padding) for in-app Light/Dark branding
+  for (const [variant, svgFile] of [['light', 'icon.svg'], ['dark', 'icon-dark.svg']] as const) {
+    const tightSvg = readFileSync(join(root, 'resources', svgFile), 'utf8')
+      .replace('viewBox="0 0 1024 1024"', 'viewBox="98 98 828 828"')
+      .replace(' filter="url(#shadow)"', '')
+    const svgPath = join(work, `ui-${variant}.svg`)
+    const pngPath = join(work, `ui-${variant}.png`)
+    writeFileSync(svgPath, tightSvg)
+    execFileSync('rsvg-convert', ['--width', '256', '--height', '256', '--output', pngPath, svgPath], { stdio: 'inherit' })
+    execFileSync(
+      'magick',
+      [
+        pngPath,
+        '-strip',
+        '-quality',
+        '92',
+        '-define',
+        'webp:alpha-quality=100',
+        '-define',
+        'webp:method=6',
+        join(rendererAssets, `pig-icon-${variant}.webp`),
+      ],
+      { stdio: 'inherit' },
+    )
+  }
+
+  console.log('Generated build/Assets.car, build/icon.png, build/icon.icns, build/icon.ico and renderer pig-icon-{light,dark}.webp')
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

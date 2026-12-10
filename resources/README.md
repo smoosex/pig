@@ -11,6 +11,7 @@ The committed packaging assets are:
 - `build/icon.icns` — macOS static fallback icon
 - `build/icon.ico` — Windows multi-size icon (16–256px)
 - `build/icon.png` — Linux 1024px icon
+- `src/renderer/src/assets/pig-icon-light.webp` & `pig-icon-dark.webp` — tight 256px squircle assets for in-app Light/Dark branding
 
 `electron-builder.yml` bundles these committed files directly so packaging itself requires no Xcode
 or image-generation tools.
