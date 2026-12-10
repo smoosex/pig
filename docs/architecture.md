@@ -41,8 +41,8 @@ src/
 - Pig 自己的数据：开发时 `cwd/.pig`，打包后 `$HOME/.pig`，`PIG_DIR` 作为最高优先级覆盖（启动方式见根 [AGENTS.md](../AGENTS.md)，开发时不要带上它）。
 - Worktree 在该目录下 `worktrees/<项目名>/<uuid>`，同名项目撞目录时才加路径哈希；重命名只改 Git 分支，不改目录。
 - Pig 的 Pi SDK 状态全部独立在 `$PIG_DIR/agent/`（主进程启动时将 `PI_CODING_AGENT_DIR` 固定为 `$PIG_DIR/agent`，`shell-env` 忽略宿主 shell 的 `PI_CODING_AGENT_DIR`，终端／后台进程／非沙箱 Shell 子进程均剥离 `PIG_DIR` 与 `PI_CODING_AGENT_DIR` 防止劫持独立 `pi` CLI）：含 `auth.json`（登录态）、`models.json`（自定义供应商与模型）、`settings.json`（默认模型／思考强度／`modelThinkingLevels`／`enabledModels`）、`sessions/`、`skills/` 与可选 `AGENTS.md`，与 `~/.pi/agent/` 完全隔离。
-- 所有会话（含 Chat 与子 agent）经 `createSessionRuntime` 加载 `src/main/pi/pig-docs.ts`（辅助 loader 不带），用同名自定义章节原位替换 SDK 的 `docs`：先说明本实例实际的 Pig 数据目录与隔离的 `$PIG_DIR/agent`（auth、models、sessions、skills、settings.json 等）、外部 Agent Skills 目录及被忽略的 pi packages/extensions，安装版再提示 asar 内文档只能用 read 工具读，后面接 SDK 原文；路径不变时文本不变，不产生补丁。
-- SDK 的默认 docs 文本从 `event.systemPrompt` 截取，缺失（且未设 customPrompt）时直接报错；新增 Pig 自有数据文件时同步更新该说明。
+- 所有会话（含 Chat、Bot 与子 agent）经 `createSessionRuntime` 加载 `src/main/pi/pig-docs.ts`（辅助 loader 不带），用同名自定义章节原位完全替换 SDK 的 `docs`（不保留 Pi CLI 文档、不向常驻提示词暴露 `$PIG_DIR` 内部路径）：只告知运行在 Pig 桌面工作台中、应通过内置工具或设置页修改受管配置，并在用户询问 Pig 自身用法／主题／权限／快捷键／记忆／数据位置时按需 `read` 随包附带的 `resources/pig-guide.md`（打包后经 `extraResources` 位于 `process.resourcesPath/pig-guide.md`，不在 asar 内且在所有权限模式下可直接只读）；路径不变时文本不变，不产生补丁。
+- 新增或变更用户可见功能、主题规范、权限模式或默认快捷键时同步更新 `resources/pig-guide.md`。
 
 ## 进程与接口
 

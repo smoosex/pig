@@ -11,15 +11,11 @@ directories:
 files:
   - out/**/*
   - package.json
-  - from: node_modules/@earendil-works/pi-coding-agent
-    to: node_modules/@earendil-works/pi-coding-agent
-    filter:
-      - README.md
-      - docs/**/*.md
-      - examples/**/*
 extraResources:
   - from: build/icon.png
     to: icon.png
+  - from: resources/pig-guide.md
+    to: pig-guide.md
   - from: src/main/features/memory/LICENSE
     to: licenses/observational-memory-LICENSE
   - from: src/main/features/review/LICENSE

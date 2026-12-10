@@ -29,7 +29,7 @@ bun run build
 - 新增跨进程字段先改 shared 契约，再改 main、preload 和 renderer；不要各复制一份接口。
 - 新 IPC 校验所属 UI 主 frame、窗口／实例和资源 scope；不能只在 renderer 隐藏越界对象。
 - Agent 可修改的应用设置复用 `SettingsService`，不另写存储链路；内置功能路径与来源验证复用 `src/main/features/registry.ts`（`<inline:<id>>`）。
-- Pig 的 Pi SDK 状态（登录态、自定义模型、会话、模型偏好、个人 Skills）全部独立存放在 `$PIG_DIR/agent/`，不与独立 Pi CLI 共用 `~/.pi/agent/`，也不自动加载 CLI packages／extensions；`~/.pi/agent/skills/` 仅作为默认关闭的外部可发现 Skills 源。数据文件增减时同步 `src/main/pi/pig-docs.ts`。
+- Pig 的 Pi SDK 状态（登录态、自定义模型、会话、模型偏好、个人 Skills）全部独立存放在 `$PIG_DIR/agent/`，不与独立 Pi CLI 共用 `~/.pi/agent/`，也不自动加载 CLI packages／extensions；`~/.pi/agent/skills/` 仅作为默认关闭的外部可发现 Skills 源。用户可见功能、主题规范或快捷键变化时同步 `resources/pig-guide.md`。
 
 ## 状态、权限与错误
 
