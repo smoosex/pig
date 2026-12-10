@@ -1,10 +1,11 @@
-/** Builds the SDK runtime of a Pig session: approved plugins, Pig tools, and Chat's restricted resources. */
+/** Builds the SDK runtime of a Pig session: inline built-in features, Pig tools, and Chat's restricted resources. */
 import { createAgentSession, getAgentDir, type AgentSession, type ExtensionFactory, type ExtensionUIContext, type InlineExtension, type ResourceLoader, type SessionManager } from '@earendil-works/pi-coding-agent'
 import { isChatCwd } from '../chats'
 import { createChatResourceLoader, createNoExtensionsResourceLoader, sessionResourceSettings } from './chat-resources'
 import { startModelRuntime } from './model-settings'
 import { pigDocsExtension } from './pig-docs'
 import { pigIdentityExtension } from './pig-identity'
+import { buildFeatureExtensions, inlineFeaturePath, isBuiltInFeaturePath, type FeatureId } from '../features/registry'
 import { conversationFeatureFactories } from '../features/runtime'
 import { permissionsExtension, type PermissionOptions } from '../permissions/extension'
 import { runtimePermissionMode } from './managed-overlay'
@@ -23,9 +24,11 @@ export function assertExtensionResources(loader: ResourceLoader): void {
 export async function createSessionRuntime(
   cwd: string,
   sessionManager: SessionManager,
-  pluginPaths: string[],
+  featureIds: readonly FeatureId[],
   appendSystemPrompt?: string[],
-  options: Pick<NonNullable<Parameters<typeof createChatResourceLoader>[2]>, 'onSkillBase'> & {
+  options: Pick<NonNullable<Parameters<typeof createChatResourceLoader>[1]>, 'onSkillBase'> & {
+    /** Superset of built-in features that may become active on reload (e.g. after Bot takeover). */
+    candidateFeatures?: readonly FeatureId[]
     toolPreferences?: Parameters<typeof sessionToolFactory>[2]
     /** Subagents exclude human-conversation identity, persona and observational memory. */
     identity?: boolean
@@ -54,10 +57,24 @@ export async function createSessionRuntime(
       : () => runtimePermissionMode(sessionId)
   }
   const permissions = permissionsExtension(permissionOptions)
-  const resources = { onSkillBase: options.onSkillBase, settingsManager, sessionId,
+  const candidates = options.candidateFeatures
+    ? [...new Set([...options.candidateFeatures, ...featureIds])]
+    : [...featureIds]
+  const resources = {
+    onSkillBase: options.onSkillBase,
+    settingsManager,
+    sessionId,
+    extensionsOverride: (base: ReturnType<ResourceLoader['getExtensions']>) => {
+      const activePaths = new Set(featureIds.map(inlineFeaturePath))
+      return {
+        ...base,
+        extensions: base.extensions.filter((ext) => !isBuiltInFeaturePath(ext.path) || activePaths.has(ext.path))
+      }
+    },
     extensionFactories: [
       pigDocsExtension,
       permissions,
+      ...buildFeatureExtensions(() => featureIds, candidates),
       ...(options.identity === false ? [] : [
         ...conversationFeatureFactories({ cwd, isolatedWorkspace: options.isolatedWorkspace, permissions: permissionOptions }).map((extension) => {
           const { name, factory } = typeof extension === 'function' ? { name: extension.name, factory: extension } : extension
@@ -69,12 +86,14 @@ export async function createSessionRuntime(
       ]),
       { name: SESSION_TOOLS_EXTENSION, factory: sessionToolFactory(cwd, sessionId, options.toolPreferences, permissionOptions) },
       ...(options.extraExtensions ?? [])
-    ], appendSystemPrompt }
+    ],
+    appendSystemPrompt
+  }
   const resourceLoader = isChatCwd(cwd)
-    ? await createChatResourceLoader(cwd, pluginPaths, resources)
+    ? await createChatResourceLoader(cwd, resources)
     : options.isolatedWorkspace
-      ? await createChatResourceLoader(cwd, pluginPaths, { ...resources, includeChatPrompt: false })
-      : await createNoExtensionsResourceLoader(cwd, pluginPaths, resources)
+      ? await createChatResourceLoader(cwd, { ...resources, includeChatPrompt: false })
+      : await createNoExtensionsResourceLoader(cwd, resources)
   assertExtensionResources(resourceLoader)
   const result = await createAgentSession({
     cwd,

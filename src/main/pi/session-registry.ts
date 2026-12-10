@@ -37,11 +37,11 @@ import { configuredServers } from '../mcp/settings'
 import { featuredRecipe } from '../mcp/featured'
 import type { CapabilityGroup, SessionCapabilities, SessionCapability } from '../../shared/session-capabilities'
 import { assertExtensionResources, createSessionRuntime, SessionResourceError } from './session-runtime'
-import { closeSessionProcesses } from '../processes'
+import { closeSessionProcesses } from '../features/processes'
 import { forgetSessionHosts } from '../sandbox/service'
 import { forgetSessionGrants } from '../permissions/grants'
-import { closeSessionBrowserControl } from '../plugins/pig-browser-host'
-import { closeSubagents } from '../subagents/service'
+import { closeSessionBrowserControl } from '../features/browser/agent-host'
+import { closeSubagents } from '../features/subagents/service'
 import { sessionStopCoordinator, stopSessionExecution } from './session-stop'
 import type { SessionStopOrigin } from '../../shared/session-agent'
 import { cancelExtensionUI, createExtensionUI } from '../extension-ui'
@@ -54,7 +54,7 @@ import {
   isSessionRunActive,
   noteSessionBranchChanged
 } from './event-bridge'
-import { botManagedPluginPaths, enabledPluginPaths, reviewPath, toolProvidersByPath } from './plugins'
+import { botManagedFeatureIds, enabledFeatureIds, featureToolProviders, inlineFeaturePath, type FeatureId } from '../features/registry'
 import { managedOverlays, runtimeSessionCapabilities } from './managed-overlay'
 import { attachSystemUI, detachSystemUI, reportReviewError, resetSystemUI } from './system-plugin-ui'
 import { synchronizeModelCatalog } from './model-catalog'
@@ -209,9 +209,9 @@ function trackPreparation(
   return promise
 }
 
-function runtimePluginPaths(sessionId: string, cwd: string): Promise<string[]> {
+function runtimeFeatureIds(sessionId: string, cwd: string): FeatureId[] {
   const overlay = managedOverlays.get(sessionId)
-  return overlay ? botManagedPluginPaths(overlay) : enabledPluginPaths(isChatCwd(cwd) ? 'chat' : 'project')
+  return overlay ? botManagedFeatureIds(overlay) : enabledFeatureIds(isChatCwd(cwd) ? 'chat' : 'project')
 }
 
 async function build(
@@ -223,9 +223,11 @@ async function build(
   worktrees.assertAvailable(cwd)
   const chat = isChatCwd(cwd)
   const sessionId = sessionManager.getSessionId()
-  const pluginPaths = await runtimePluginPaths(sessionId, cwd)
+  const featureIds = runtimeFeatureIds(sessionId, cwd)
+  const candidateFeatures = enabledFeatureIds(chat ? 'chat' : 'project')
   let skillBase: Parameters<typeof sessionSkillChoices>[0] = { skills: [], diagnostics: [] }
-  const session = await createSessionRuntime(cwd, sessionManager, pluginPaths, undefined, {
+  const session = await createSessionRuntime(cwd, sessionManager, featureIds, undefined, {
+    candidateFeatures,
     onSkillBase: (base) => { skillBase = base },
     conversationFeatures: () => !managedOverlays.has(sessionId)
   })
@@ -235,7 +237,7 @@ async function build(
     agentSession: session,
     skillChoices: (overrides: Record<string, boolean>) => sessionSkillChoices(skillBase, chat, overrides),
     unsubscribe: () => {},
-    pluginPaths,
+    featureIds,
     win
   }
   try {
@@ -272,7 +274,7 @@ async function build(
         }
       },
       onError: (error) => {
-        if (!reportReviewError(session.sessionId, error.extensionPath, error.error, reviewPath())) {
+        if (!reportReviewError(session.sessionId, error.extensionPath, error.error, inlineFeaturePath('review'))) {
           notifications.notify(`${error.extensionPath}: ${error.error}`, 'error')
         }
       }
@@ -860,7 +862,7 @@ export async function getSessionCapabilities(sessionId: string): Promise<Session
     tools: groupPluginTools(sessionTools(session.agentSession, preferences.tools, {
       defaults: await defaultToolNames(session.agentSession),
       captureDefaults: !Object.hasOwn(preferences.tools, 'tool_search'),
-      plugins: toolProvidersByPath()
+      plugins: featureToolProviders()
     })),
     mcp: (await configuredServers()).map((server) => {
       const descriptionKey = featuredRecipe(server.config)?.descriptionKey
@@ -941,7 +943,7 @@ export async function restoreManagedOverlay(sessionId: string): Promise<void> {
 }
 
 async function refreshLivePlugins(session: LiveSession, force = false): Promise<void> {
-  const paths = session.pluginPaths
+  const active = session.featureIds
   if (refreshingPlugins.has(session.sessionId)) {
     queuedPluginRefresh.set(session.sessionId, force || queuedPluginRefresh.get(session.sessionId) === true)
     return
@@ -957,23 +959,23 @@ async function refreshLivePlugins(session: LiveSession, force = false): Promise<
         delay = Math.min(delay * 2, 2000)
         continue
       }
-      const next = await runtimePluginPaths(session.sessionId, session.cwd)
+      const next = runtimeFeatureIds(session.sessionId, session.cwd)
       if (live.get(session.sessionId) !== session || closing.has(session.sessionId)) return
-      if (!force && paths.length === next.length && paths.every((path, i) => path === next[i])) return
+      if (!force && active.length === next.length && active.every((id, i) => id === next[i])) return
       // Filesystem awaits above may let a prompt start. Once published, the reload promise gates
       // prepareSession so a new prompt cannot enter an extension runtime being replaced.
       if (!canReloadResources(session)) continue
       resetSystemUI(session.sessionId)
       cancelExtensionUI(session.sessionId, 'extension')
-      const previous = [...paths]
-      paths.splice(0, paths.length, ...next)
+      const previous = [...active]
+      active.splice(0, active.length, ...next)
       if (!resourceReloads.has(session.sessionId)) {
         resourceReloads.set(session.sessionId, new Promise<void>((resolve) => { releaseReload = resolve }))
       }
       try {
         await reloadSessionResources(session)
       } catch (error) {
-        paths.splice(0, paths.length, ...previous)
+        active.splice(0, active.length, ...previous)
         throw error
       }
       if (session.win && !session.win.isDestroyed()) session.win.webContents.send('plugins:changed')
@@ -1196,7 +1198,7 @@ sessionStopCoordinator.setRuntimeDeps({
   getAgent: (sessionId) => live.get(sessionId)?.agentSession,
   prepareAgent: async (sessionId) => (await prepareSession(sessionId)).agentSession,
   abortSubagents: async (sessionId) => {
-    const mod = await import('../subagents/service')
+    const mod = await import('../features/subagents/service')
     await mod.manager?.abortAllAndWait(sessionId)
   }
 })

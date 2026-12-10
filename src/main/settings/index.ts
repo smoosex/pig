@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, nativeTheme, type BrowserWindow as Window } from 'electron'
 import type { SettingsAgentUpdatedEvent, SettingsGroup, SettingsGroupSnapshot } from '../../shared/settings'
-import { registerSettingsAgentHost } from '../plugins/pig-settings-host'
+import { registerSettingsAgentHost } from './host'
 import { applyLocaleSetting } from '../i18n'
 import { applyShortcutOverrides } from '../shortcuts'
 import { applyWindowSurfaceStyle } from '../window-surface'
@@ -26,7 +26,7 @@ const UNDO_TTL_MS = 5 * 60 * 1000
 
 const broadcast = (channel: string, ...args: unknown[]) => {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed() && !win.webContents?.isDestroyed()) win.webContents.send(channel, ...args)
+    if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args)
   }
 }
 

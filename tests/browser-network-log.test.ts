@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import type { Session, WebContents, OnBeforeRequestListenerDetails } from 'electron'
-import { attachBrowserNetwork, type BrowserNetworkLog } from '../src/main/browser/network-log'
+import { attachBrowserNetwork, type BrowserNetworkLog } from '../src/main/features/browser/network-log'
 
 type Details = Pick<OnBeforeRequestListenerDetails, 'id' | 'webContentsId' | 'url' | 'method' | 'resourceType' | 'timestamp'> & {
   statusCode?: number

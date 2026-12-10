@@ -1,7 +1,7 @@
 /** Only the owning UI main frame may bookmark or locate a persisted reply. Lists span all chats. */
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { stat } from 'node:fs/promises'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { bookmarks } from '../bookmarks'
 import { sessionState, withSource } from '../pi/session-registry'

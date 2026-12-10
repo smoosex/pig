@@ -13,7 +13,7 @@ import { absolutePath, createEntry, renameEntry } from '../files/mutations'
 import { suggestFiles } from '../files/suggest'
 import { readDirectory } from '../files/tree'
 import { searchFiles } from '../files/search'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { openedWorktree, requireWorktree } from '../worktree-access'
 

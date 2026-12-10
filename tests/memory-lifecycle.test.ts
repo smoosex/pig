@@ -101,7 +101,7 @@ async function fixture(scenario: string): Promise<void> {
     },
     getContextUsage: () => { assertActive(); return undefined }
   }
-  const { registerSystemUI } = await import('../src/main/plugins/pig-ui')
+  const { registerSystemUI } = await import('../src/main/features/ui-bridge')
   registerSystemUI('session', {
     send: () => {},
     memory: { notify: (message) => notifications.push(message) },

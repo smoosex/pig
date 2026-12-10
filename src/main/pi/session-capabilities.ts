@@ -56,13 +56,14 @@ export function capability(id: string, name: string, defaultEnabled: boolean, ov
 // Definitions belong to an SDK runtime. Weak keys let reload discard old definitions, and retain
 // the original exposure when a disabled definition is inspected or toggled more than once.
 const originals = new WeakMap<object, { exposure: ReturnType<AgentSession['getAllTools']>[number]['exposure']; enabled: boolean }>()
-// Pi's built-ins are `builtin`; its codemode / tool_search / MCP extensions reach the session as
-// Pig's inline factories. Everything loaded from an extension file comes from a plugin.
+// Pi's built-ins are `builtin`; codemode / tool_search / MCP / persona / memory are Pig inline
+// extensions without a feature provider entry, so they fall into Core (`pi`). Named built-in
+// feature extensions (`<inline:<id>>`) map to their feature provider before the inline fallback.
 function toolProvider(source: { source: string; path: string }, plugins: ReadonlyMap<string, SessionToolProvider>): SessionToolProvider {
-  if (source.source === 'builtin' || source.source === 'inline') return { kind: 'pi' }
-  const known = plugins.get(resolve(source.path))
+  const known = plugins.get(source.path) ?? plugins.get(resolve(source.path))
   if (known) return known
-  // An extension Pig did not install (e.g. Pi's own extensions directory) is named after its file.
+  if (source.source === 'builtin' || source.source === 'inline') return { kind: 'pi' }
+  // An extension Pig did not register is named after its file.
   const file = basename(source.path, extname(source.path))
   return { kind: 'plugin', id: resolve(source.path), name: file === 'index' ? basename(dirname(source.path)) : file }
 }

@@ -6,7 +6,7 @@ import type { OpenProjectSessionsState, OpenProjectWorkspace, OpenToolTab, OpenT
 import { pigDir, pigPath } from './pig-dir'
 import { changesTabId } from '../shared/tab-ids'
 import { TERMINAL_ID_PATTERN } from '../shared/terminal'
-import { isBrowserUrl } from './browser/validation'
+import { isBrowserUrl } from './features/browser/validation'
 import type { LayoutNode, SavedSplitLayout } from '../shared/split-layout'
 
 interface OpenProjectSessionsFile extends OpenProjectSessionsState {

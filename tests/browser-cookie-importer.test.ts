@@ -1,8 +1,8 @@
 /** Cookie selection/mapping uses synthetic secrets and an in-memory Chromium store only. */
 import { describe, expect, test } from 'bun:test'
 import type { Cookie, CookiesSetDetails } from 'electron'
-import { BrowserCookieImporter, cookieSite, matchesCookieSite, prepareCookieRecords } from '../src/main/browser/cookies/importer'
-import type { SourceCookie } from '../src/main/browser/cookies/types'
+import { BrowserCookieImporter, cookieSite, matchesCookieSite, prepareCookieRecords } from '../src/main/features/browser/cookies/importer'
+import type { SourceCookie } from '../src/main/features/browser/cookies/types'
 import { t } from '../src/main/i18n'
 
 const record = (patch: Partial<SourceCookie> = {}): SourceCookie => ({

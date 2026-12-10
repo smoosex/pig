@@ -2,10 +2,10 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import type { WebContents } from 'electron'
-import { browserKeyEvent, interactWithPage, pinBrowserScreenshot, type BrowserInteraction } from '../src/main/browser/agent-interaction'
-import { snapshotPage } from '../src/main/browser/agent-snapshot'
-import { captureHiddenPage } from '../src/main/browser/hidden-screenshot'
-import { withBrowserDebugger } from '../src/main/browser/browser-debugger'
+import { browserKeyEvent, interactWithPage, pinBrowserScreenshot, type BrowserInteraction } from '../src/main/features/browser/agent-interaction'
+import { snapshotPage } from '../src/main/features/browser/agent-snapshot'
+import { captureHiddenPage } from '../src/main/features/browser/hidden-screenshot'
+import { withBrowserDebugger } from '../src/main/features/browser/browser-debugger'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {

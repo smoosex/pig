@@ -1,6 +1,6 @@
-/** Exercise the real jiti tools, including their strict write boundary and cross-module host registry. */
+/** Exercise the inline settings tools, including their strict write boundary and host registry. */
 import { expect, mock, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compile } from '@earendil-works/pi-schema'
@@ -17,14 +17,13 @@ async function fixture() {
   process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
   process.env.PI_OFFLINE = '1'
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
-  const registry = globalThis as Record<symbol, SettingsAgentHost | undefined>
-  const key = Symbol.for('pig:settings-agent-host')
-  const previous = registry[key]
+  const { registerSettingsAgentHost, settingsAgentHost } = await import('../src/main/settings/host')
+  const previous = settingsAgentHost()
   try {
     const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
-    const { registerSettingsAgentHost, settingsAgentHost } = await import('../src/main/plugins/pig-settings-host')
-    const path = join(process.cwd(), 'src/main/plugins/pig-settings/index.ts')
-    const loader = await createNoExtensionsResourceLoader(root, [path])
+    const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
+    const path = inlineFeaturePath('settings')
+    const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['settings']) })
     expect(loader.getExtensions().errors).toEqual([])
     const extension = loader.getExtensions().extensions.find(item => item.path === path)!
     expect([...extension.tools.keys()].sort()).toEqual(['settings_get', 'settings_list', 'settings_update'])
@@ -32,7 +31,7 @@ async function fixture() {
     let sessionId = 'session-1'
     const ctx = { sessionManager: { getSessionId: () => sessionId } }
     const signal = new AbortController().signal
-    delete registry[key]
+    registerSettingsAgentHost(undefined)
     expect(settingsAgentHost()).toBeUndefined()
     await expect(tool('settings_list').execute('0', {}, signal, undefined, ctx as never)).rejects.toThrow('unavailable')
 
@@ -83,7 +82,7 @@ async function fixture() {
     }
     registerSettingsAgentHost(host)
     expect(settingsAgentHost()).toBe(host)
-    expect(registry[key]).toBe(host)
+    expect(settingsAgentHost()).toBe(host)
     const options = { group: 'defaults' as const, query: 'model', offset: 2, limit: 7 }
     const request: SettingsUpdateRequest = { group: 'theme', expectedRevision: before.revision, patch: { appearance: 'dark' } }
     const listed = await tool('settings_list').execute('1', options, signal, undefined, ctx as never)
@@ -257,23 +256,8 @@ async function fixture() {
     expect(calls).toEqual([])
     expect(agent.state.messages.filter(message => message.role === 'toolResult' && message.isError)).toHaveLength(invalidUpdates.length)
     expect(invalidUpdates).toEqual(originals)
-
-    // No shared source files exist here; type-only contract imports must disappear during jiti loading.
-    const packaged = join(root, 'resources', 'system-plugins')
-    await mkdir(packaged, { recursive: true })
-    for (const name of ['pig-settings', 'pig-settings-host.ts', 'pig-servers.ts']) {
-      await cp(join(process.cwd(), 'src/main/plugins', name), join(packaged, name), { recursive: true })
-    }
-    const packagedPath = join(packaged, 'pig-settings', 'index.ts')
-    const packagedLoader = await createNoExtensionsResourceLoader(root, [packagedPath])
-    expect(packagedLoader.getExtensions().errors).toEqual([])
-    const packagedExtension = packagedLoader.getExtensions().extensions.find(item => item.path === packagedPath)!
-    const packagedResult = await (packagedExtension.tools.get('settings_get')!.definition as any).execute('8', { group: 'theme' }, signal, undefined, ctx as never)
-    expect(packagedResult.structuredContent).toBe(before)
-    expect(calls.pop()).toEqual(['get', 'session-2', ['theme'], ctx.sessionManager])
   } finally {
-    if (previous) registry[key] = previous
-    else delete registry[key]
+    registerSettingsAgentHost(previous)
     await rm(root, { recursive: true, force: true })
   }
 }

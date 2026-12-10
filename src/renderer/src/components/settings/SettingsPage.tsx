@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, Bot, Brain, ChevronLeft, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Webhook } from 'lucide-react'
-import { useGenUiStore } from '../../stores/gen-ui'
+import { useWidgetStore } from '../../stores/widgets'
 import { useT } from '../../hooks/useT'
 import { useSettingsStore } from '../../stores/settings'
 import { cn } from '../../lib/utils'
@@ -97,7 +97,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
   active?: boolean
 }) {
   const t = useT()
-  const settingsNav = useGenUiStore((s) => s.settingsNav)
+  const settingsNav = useWidgetStore((s) => s.settingsNav)
   const [section, setSection] = useState<SettingsSection>(() =>
     settingsNav && !settingsNav.sectionConsumed ? settingsNav.target.section : 'general'
   )
@@ -117,7 +117,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
   useEffect(() => {
     if (!settingsNav || settingsNav.sectionConsumed) return
     selectSection(settingsNav.target.section)
-    useGenUiStore.getState().markSettingsConsumed('section')
+    useWidgetStore.getState().markSettingsConsumed('section')
   }, [settingsNav])
   const [featureDirty, setFeatureDirty] = useState(false)
   const [featureBusy, setFeatureBusy] = useState(false)

@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import plugin from '../src/main/plugins/pig-web/index'
-import { htmlToMarkdown } from '../src/main/plugins/pig-web/fetch'
-import { parseDuckDuckGo } from '../src/main/plugins/pig-web/search'
-import { externalText, PageStore, PAGE_ENTRY } from '../src/main/plugins/pig-web/pages'
+import plugin from '../src/main/features/web/index'
+import { htmlToMarkdown } from '../src/main/features/web/fetch'
+import { parseDuckDuckGo } from '../src/main/features/web/search'
+import { externalText, PageStore, PAGE_ENTRY } from '../src/main/features/web/pages'
 
 let root: string
 const previousPigDir = process.env.PIG_DIR

@@ -19,10 +19,13 @@ async function fixture(): Promise<void> {
   try {
     const { createAgentSession, ModelRuntime, SessionManager, getAgentDir } = await import('@earendil-works/pi-coding-agent')
     const { createNoExtensionsResourceLoader, sessionResourceSettings } = await import('../src/main/pi/chat-resources')
+    const { buildFeatureExtensions } = await import('../src/main/features/registry')
     const { applySessionTools } = await import('../src/main/pi/session-capabilities')
-    const plugin = (name: string) => join(process.cwd(), 'src/main/plugins', name, 'index.ts')
     const settingsManager = sessionResourceSettings(root, getAgentDir())
-    const loader = await createNoExtensionsResourceLoader(root, [plugin('pig-browser'), plugin('pig-terminal'), plugin('pig-process')], { settingsManager })
+    const loader = await createNoExtensionsResourceLoader(root, {
+      settingsManager,
+      extensionFactories: buildFeatureExtensions(() => ['browser', 'terminal', 'processes'])
+    })
     assert.deepEqual(loader.getExtensions().errors, [])
     const { session } = await createAgentSession({
       cwd: root, resourceLoader: loader, settingsManager,

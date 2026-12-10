@@ -1,14 +1,14 @@
 import { createPastedTextDeliveryMetadata, PASTED_TEXT_CUSTOM_TYPE } from '../../shared/pasted-text'
 import { extractIssueMentionNumbers } from '../../shared/kanban'
 import { awaitCompactionBeforePrompt } from '../features/memory/proactive-compaction'
-import { kanban } from '../kanban/service'
+import { kanban } from '../features/kanban/service'
 import { worktrees } from '../project-worktrees'
 import { nameWorktreeBranch } from './branch-namer'
 import { queuePendingUserMessage } from './event-bridge'
 import { normalizeSessionPrompt, type SessionPromptInput } from './prompt-input'
 import { activateSessionInput } from './session-registry'
 import { sessionStopCoordinator } from './session-stop'
-import { isReviewReturning } from '../plugins/pig-ui'
+import { isReviewReturning } from '../features/ui-bridge'
 
 const compactionWaiters = new Map<string, Set<AbortController>>()
 sessionStopCoordinator.registerParticipant({

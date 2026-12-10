@@ -12,11 +12,11 @@ import { onPermissionsChanged, saveSessionPermission, sessionPermission } from '
 import { restrictPermissionMode } from '../permissions/mode'
 import { openProjectDirectory } from '../project-open'
 import { unpinProjectDirectory } from '../project-unpin'
-import { hasRunningSessionProcesses } from '../processes'
+import { hasRunningSessionProcesses } from '../features/processes'
 import { loadOpenedWorktreeProjects } from '../project-worktrees'
 import { forgetOpenProjectSession, rememberOpenProjectSession } from '../open-project-sessions'
 import { isChatCwd } from '../chats'
-import { manager as subagents } from '../subagents/service'
+import { manager as subagents } from '../features/subagents/service'
 import {
   closeSession, createPendingSession, discardDraftSession, getLive, getSessionCapabilities,
   getSessionControls, isNavigatingSessionBranch, openSessions, prepareSession, promoteDraftSession,

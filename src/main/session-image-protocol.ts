@@ -15,14 +15,14 @@ export const sessionImageScheme: CustomScheme = {
 }
 
 let handlersPromise: Promise<{
-  kanbanImageResponse: typeof import('./kanban/service').kanbanImageResponse
+  kanbanImageResponse: typeof import('./features/kanban/service').kanbanImageResponse
   sessionImageResponse: typeof import('./pi/session-images').sessionImageResponse
   sessionEntryLookup: typeof import('./pi/session-registry').sessionEntryLookup
 }> | null = null
 
 function loadHandlers() {
   handlersPromise ??= Promise.all([
-    import('./kanban/service'),
+    import('./features/kanban/service'),
     import('./pi/session-images'),
     import('./pi/session-registry')
   ]).then(([kanban, images, registry]) => ({

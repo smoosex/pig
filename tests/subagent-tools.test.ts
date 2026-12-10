@@ -1,6 +1,6 @@
 import { mock, test } from 'bun:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runSelf } from './helpers/subprocess.ts'
@@ -15,19 +15,22 @@ async function fixture(): Promise<void> {
   const runtime = await ModelRuntime.create({ refreshOnCreate: false, modelsPath: null })
   mock.module('../src/main/pi/model-settings', () => ({ startModelRuntime: async () => runtime, availableModels: () => [] }))
   const { saveSessionCapability, readSessionCapabilities } = await import('../src/main/pi/session-capabilities')
-  const plugin = join(root, 'fixture.ts')
-  await writeFile(plugin, `export default (pi) => {
-    for (const name of ['fixture_deferred', 'spawn']) pi.registerTool({
-      name, label: name, description: name, exposure: name === 'spawn' ? 'direct' : 'deferred',
-      parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [], details: {} })
-    })
-  }`)
-  const realPlugins = await import('../src/main/pi/plugins')
-  mock.module('../src/main/pi/plugins', () => ({
-    ...realPlugins,
-    enabledPluginPaths: async () => [plugin]
+  const { obj } = await import('@earendil-works/pi-schema')
+  const realRegistry = await import('../src/main/features/registry')
+  mock.module('../src/main/features/registry', () => ({
+    ...realRegistry,
+    enabledFeatureIds: () => ['web' as const],
+    buildFeatureExtensions: () => [{
+      name: 'fixture',
+      factory: (pi: import('@earendil-works/pi-coding-agent').ExtensionAPI) => {
+        for (const name of ['fixture_deferred', 'spawn']) pi.registerTool({
+          name, label: name, description: name, exposure: name === 'spawn' ? 'direct' : 'deferred',
+          parameters: obj({}, { open: true }), execute: async () => ({ content: [], details: {} })
+        })
+      }
+    }]
   }))
-  const { createSdkRunner } = await import('../src/main/subagents/sdk-runner')
+  const { createSdkRunner } = await import('../src/main/features/subagents/sdk-runner')
   saveSessionCapability('parent', 'tools', 'read', false)
   saveSessionCapability('parent', 'tools', 'codemode', false)
   saveSessionCapability('parent', 'tools', 'fixture_deferred', false)

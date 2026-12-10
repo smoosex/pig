@@ -12,7 +12,7 @@ async function fixture() {
   mock.module(fileURLToPath(new URL('../src/main/mcp/sdk.ts', import.meta.url)), () => ({
     mcpSdk: async () => { await gate; return { theme: {} } }, privateJson: () => {}
   }))
-  const { subagentApprovalUI } = await import('../src/main/subagents/approval')
+  const { subagentApprovalUI } = await import('../src/main/features/subagents/approval')
   const { replyExtensionUI, cancelExtensionUI } = await import('../src/main/extension-ui')
   const { approve } = await import('../src/main/permissions/approval')
   const { forgetSessionGrants, hasSessionGrant } = await import('../src/main/permissions/grants')

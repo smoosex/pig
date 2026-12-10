@@ -10,7 +10,7 @@ if (process.argv.includes('--dream-ipc-fixture')) {
   let owned = true
   mock.module('electron', () => ({ ipcMain: { handle: (name: string, handler: (...args: any[]) => unknown) => handlers.set(name, handler) } }))
   mock.module('../src/main/ipc/window', () => ({ windowForEvent: () => ({ webContents: contents }) }))
-  mock.module('../src/main/browser/validation', () => ({ assertBrowserSender: (event: { main: boolean; sender: unknown }) => {
+  mock.module('../src/main/features/browser/validation', () => ({ assertBrowserSender: (event: { main: boolean; sender: unknown }) => {
     if (!event.main || event.sender !== contents || !owned) throw new Error('Only the owning UI main frame may control Dream')
   } }))
   mock.module('../src/main/features/memory/dream/service', () => ({

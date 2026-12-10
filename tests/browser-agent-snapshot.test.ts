@@ -6,7 +6,7 @@ import { runSelf } from './helpers/subprocess.ts'
 async function fixture() {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
   GlobalRegistrator.register({ url: 'http://localhost' })
-  const { snapshotPage } = await import('../src/main/browser/agent-snapshot')
+  const { snapshotPage } = await import('../src/main/features/browser/agent-snapshot')
   document.body.innerHTML = `
     <header><nav aria-label="Primary"><a href="/docs">Docs</a></nav></header>
     <main>

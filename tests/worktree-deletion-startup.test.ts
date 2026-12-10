@@ -58,9 +58,9 @@ async function fixture(failure: Failure): Promise<void> {
     'quit-confirmation': { confirmQuit: async () => true, needsQuitConfirmation: () => false, registerQuitConfirmIpc: () => {} },
     'ipc/index': { registerIpc: noop },
     'ipc/terminal': { shutdownTerminals: asyncNoop },
-    'processes/index': { shutdownProcesses: asyncNoop },
+    'features/processes/index': { shutdownProcesses: asyncNoop },
     'sandbox/service': { shutdownSandbox: asyncNoop },
-    'terminal/history': { pruneTerminalHistories: asyncNoop },
+    'features/terminal/history': { pruneTerminalHistories: asyncNoop },
     'i18n': { initLocale: asyncNoop },
     'pig-settings': { loadPigSettings: async () => {
       assert.equal(startupShows, 1, 'the loading screen is visible before reading application settings')
@@ -80,7 +80,7 @@ async function fixture(failure: Failure): Promise<void> {
       loadOpenProjectSessions: async () => ({ tools: [] }),
       removeOpenProjectWorkspaces: async () => { workspacePrunes++ }
     },
-    'browser/history': { flushBrowserHistory: async () => {} },
+    'features/browser/history': { flushBrowserHistory: async () => {} },
     'chats': { pruneEmptyChatDirs: async () => { chatPrunes++ } },
     'pig-dir': { pigDir: () => root },
     'shell-env': { importShellEnvironment: asyncNoop },

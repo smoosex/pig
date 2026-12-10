@@ -29,9 +29,9 @@ async function fixture(): Promise<void> {
     BrowserWindow: { fromWebContents: (sender: unknown) => sender === other.webContents ? other : win },
     WebContentsView: class {}
   }))
-  mock.module('../src/main/browser/favicon', () => ({ fetchFavicon: async () => null }))
+  mock.module('../src/main/features/browser/favicon', () => ({ fetchFavicon: async () => null }))
   mock.module('../src/main/open-project-sessions', () => ({ saveBrowserTabUrl: async () => {}, forgetBrowserTabUrl: async () => {} }))
-  mock.module('../src/main/browser/host', () => ({
+  mock.module('../src/main/features/browser/host', () => ({
     BrowserHost: class {
       allowFocus() {}
       getState(_win: unknown, id: string) { return { browserId: id, url: '', title: '', agentSessionId: agents.get(id) ?? null } }
@@ -42,7 +42,7 @@ async function fixture(): Promise<void> {
     }
   }))
   const { registerBrowserIpc } = await import('../src/main/ipc/browser')
-  const { browserAgentHost, closeSessionBrowserControl } = await import('../src/main/plugins/pig-browser-host')
+  const { browserAgentHost, closeSessionBrowserControl } = await import('../src/main/features/browser/agent-host')
   registerBrowserIpc({
     sessionWindow: (id) => ['s1', 's2', 'chat'].includes(id) ? win as never : undefined,
     isSessionLive: (id) => ['s1', 's2', 'chat'].includes(id),

@@ -1,7 +1,7 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import { TerminalHost, type PtyHostProcess, type TerminalWindow } from '../src/main/terminal/host'
-import { terminalEnvironment } from '../src/main/terminal/environment'
+import { TerminalHost, type PtyHostProcess, type TerminalWindow } from '../src/main/features/terminal/host'
+import { terminalEnvironment } from '../src/main/features/terminal/environment'
 import type { PtyHostMessage, PtyHostRequest, TerminalEvent } from '../src/shared/terminal'
 import { runChild } from './helpers/subprocess.ts'
 
@@ -184,8 +184,8 @@ test('terminal IPC rejects malformed binary input before forwarding to the host'
     const writes = []
     const win = {}
     mock.module('electron', () => ({ app: { getVersion: () => '1' }, ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, utilityProcess: {} }))
-    mock.module(${JSON.stringify(new URL('../src/main/terminal/host.ts', import.meta.url).href)}, () => ({ TerminalHost: class { write(...args) { writes.push(args) } } }))
-    mock.module(${JSON.stringify(new URL('../src/main/browser/validation.ts', import.meta.url).href)}, () => ({ assertBrowserSender() {} }))
+    mock.module(${JSON.stringify(new URL('../src/main/features/terminal/host.ts', import.meta.url).href)}, () => ({ TerminalHost: class { write(...args) { writes.push(args) } } }))
+    mock.module(${JSON.stringify(new URL('../src/main/features/browser/validation.ts', import.meta.url).href)}, () => ({ assertBrowserSender() {} }))
     mock.module(${JSON.stringify(new URL('../src/main/ipc/window.ts', import.meta.url).href)}, () => ({ windowForEvent: () => win }))
     mock.module(${JSON.stringify(new URL('../src/main/i18n.ts', import.meta.url).href)}, () => ({ t: (key) => key }))
     const { registerTerminalIpc } = await import(${JSON.stringify(new URL('../src/main/ipc/terminal.ts', import.meta.url).href)})

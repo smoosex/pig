@@ -58,13 +58,13 @@ DeepSeek 使用直接工具 API `/v1/tools/search` 与 `/v1/tools/fetch`，而�
 - 原有顶层 `proxy` 与 `fetchContent.domainPolicy` 配置继续生效。配置代理可使用 HTTP(S)/SOCKS；域名解析和实际连接交给网络栈及代理处理，不再做本地 DNS/IP 网段拦截。Web 不再读取旧 `ssrf` 配置，也不提供相应设置项。它不保证只能访问公网；本机 HTTP 可以访问网络实际可达的本机／内网地址，其他模块的网络防护不受此变更影响。
 - JSON 解析错误不引用原始配置内容，供应商 HTTP 错误不回显响应正文，以免将凭据反射进对话。
 
-## 配置兼容
+## 配置与注册
 
-插件显示名为 Web，注册 ID 为 `pig-web`，作为内置能力固定启用，供应商与读取参数仍在通用设置页「内置功能」中配置并持久化到 `$PIG_DIR/web-search.json`。现有会话页面条目 `pig-web-page-v1` 与三个工具名称保持不变。
+显示名为 Web，注册 ID 为 `web`（内联路径 `<inline:web>`），作为内置能力固定启用，供应商与读取参数仍在通用设置页「内置功能」中配置并持久化到 `$PIG_DIR/web-search.json`。现有会话页面条目 `pig-web-page-v1` 与三个工具名称保持不变。
 
 ## 实现维护
 
-源码在 `src/main/plugins/pig-web/`，经 plugins:build 打成单文件，SDK 通过 jiti alias 提供依赖。`transport.ts` 统一执行 URL、域名与重定向策略。
+源码在 `src/main/features/web/`，直接随主进程由 `electron-vite` 打包（不再需要单独的 `plugins:build` 预打包）。`transport.ts` 统一执行 URL、域名与重定向策略。
 
 - `config.ts` 声明供应商、凭据与固定官方端点，`web-search-settings.ts` 是配置唯一写入者；坏 JSON 和非 ENOENT IO 错误不能当成空配置覆盖。
 - `config-file.ts` 每次延迟解析路径，按路径、mtime、size 缓存；解析错误只报告位置，不转发可能含 Key 的 V8 原文。Node 回归见 `tests/pig-web-config-errors.test.ts`。

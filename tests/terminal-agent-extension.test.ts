@@ -3,7 +3,7 @@ import { expect, mock, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TerminalAgentHost } from '../src/main/plugins/pig-terminal-host'
+import type { TerminalAgentHost } from '../src/main/features/terminal/agent-host'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {
@@ -13,9 +13,10 @@ async function fixture() {
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
     const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
-    const { registerTerminalAgentHost } = await import('../src/main/plugins/pig-terminal-host')
-    const path = join(process.cwd(), 'src/main/plugins/pig-terminal/index.ts')
-    const loader = await createNoExtensionsResourceLoader(root, [path])
+    const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
+    const { registerTerminalAgentHost } = await import('../src/main/features/terminal/agent-host')
+    const path = inlineFeaturePath('terminal')
+    const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['terminal']) })
     expect(loader.getExtensions().errors).toEqual([])
     const extension = loader.getExtensions().extensions.find(item => item.path === path)!
     expect([...extension.tools.keys()].sort()).toEqual(['terminal_close', 'terminal_open', 'terminal_press', 'terminal_read', 'terminal_release', 'terminal_switch', 'terminal_tabs', 'terminal_type', 'terminal_wait'])

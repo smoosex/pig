@@ -18,9 +18,9 @@ import type { KanbanApi } from './kanban'
 import type { ProjectSpacesApi } from './project-spaces'
 import type { CustomModelsApi } from './custom-models'
 import type { CustomPaletteId, CustomThemeRecord, PaletteId } from './themes'
-import type { GenUiTurnCard } from './gen-ui'
+import type { WidgetTurnCard } from './widgets'
 export type * from './bot'
-export type * from './gen-ui'
+export type * from './widgets'
 export type * from './kanban'
 export type * from './project-spaces'
 export type * from './custom-models'
@@ -572,7 +572,7 @@ export interface DisplayTurn {
   /** Review branch handoffs stay visible without loading the turn's process bodies. */
   branchSummaries: DisplayBranchSummary[]
   /** Persisted Generative UI cards and interactive prompt summaries projected from tool results. */
-  uiCards?: GenUiTurnCard[]
+  uiCards?: WidgetTurnCard[]
   /**
    * Work presence in each interval separated by an inline compaction, including the final interval.
    * Empty intervals stay false; trailing compactions and the standalone command card are excluded.
@@ -1170,8 +1170,8 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   getObservationalMemorySettings: () => Promise<MemorySettings>
   setObservationalMemorySettings: (patch: MemorySettingsPatch) => Promise<MemorySettings>
   getMemoryDetail: (sessionId: string, kind: 'status' | 'view', full?: boolean) => Promise<string>
-  getPluginSettings: (id: string) => Promise<Record<string, string | number | boolean>>
-  setPluginSettings: (id: string, patch: Record<string, string | number | boolean | null>) => Promise<Record<string, string | number | boolean>>
+  getReviewSettings: () => Promise<Record<string, string | number | boolean>>
+  setReviewSettings: (patch: Record<string, string | number | boolean | null>) => Promise<Record<string, string | number | boolean>>
   getWebSearchSettings: () => Promise<WebSearchSettingsState>
   setWebSearchSettings: (patch: WebSearchSettingsPatch) => Promise<WebSearchSettingsState>
   testWebSearch: (provider: string | null) => Promise<WebSearchTestResult>

@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { saveStartupBlueprint } from '../startup-blueprint'
 import { loadSidebarPrefs, saveSidebarPrefs, type SidebarPrefs } from '../sidebar-prefs'
 import { windowForEvent } from './window'

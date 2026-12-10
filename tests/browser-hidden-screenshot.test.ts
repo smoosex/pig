@@ -1,7 +1,7 @@
 /** Hidden screenshots own only their temporary CDP connection, including concurrent calls and failures. */
 import { expect, test } from 'bun:test'
 import type { WebContents } from 'electron'
-import { captureHiddenPage } from '../src/main/browser/hidden-screenshot'
+import { captureHiddenPage } from '../src/main/features/browser/hidden-screenshot'
 
 function fixture(attached = false) {
   const events: string[] = []

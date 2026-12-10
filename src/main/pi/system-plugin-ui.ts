@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow, WebContents } from 'electron'
 import type { ReviewOption, ReviewStep, SystemUIEvent } from '../../shared/api'
-import { registerSystemUI, reviewUI, type SystemNotifier } from '../plugins/pig-ui'
+import { registerSystemUI, reviewUI, type SystemNotifier } from '../features/ui-bridge'
 
 interface ReviewWaiter {
   sessionId: string

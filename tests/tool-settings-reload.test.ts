@@ -48,7 +48,7 @@ async function fixture(): Promise<void> {
     isIdle: boolean
     reloads: number
     starts: number
-    paths: string[]
+    paths: () => string[]
     emit(event: unknown): void
   }[] = []
   mock.module('@earendil-works/pi-coding-agent', () => ({
@@ -69,10 +69,20 @@ async function fixture(): Promise<void> {
       getProvider: () => ({ name: 'Extensions' })
     }) },
     DefaultResourceLoader: class {
-      constructor(readonly options: { additionalExtensionPaths: string[] }) {}
-      async reload() {}
+      extensions: Array<{ path: string }> = []
+      constructor(readonly options: {
+        extensionFactories?: Array<{ name?: string } | ((...args: unknown[]) => unknown)>
+        extensionsOverride?: (base: { extensions: Array<{ path: string }>; errors: { path: string; error: string }[] }) => { extensions: Array<{ path: string }>; errors: { path: string; error: string }[] }
+      }) {}
+      async reload() {
+        const raw = (this.options.extensionFactories ?? [])
+          .filter((item): item is { name: string } => typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string')
+          .map((item) => ({ path: `<inline:${item.name}>` }))
+        const base = { extensions: raw, errors: extensionErrors }
+        this.extensions = (this.options.extensionsOverride ? this.options.extensionsOverride(base) : base).extensions
+      }
       getExtensions() {
-        return { extensions: [], errors: extensionErrors }
+        return { extensions: this.extensions, errors: extensionErrors }
       }
     },
     getAgentDir: () => join(root, 'agent'),
@@ -81,7 +91,7 @@ async function fixture(): Promise<void> {
       resourceLoader
     }: {
       sessionManager: { getSessionId(): string }
-      resourceLoader: { options: { additionalExtensionPaths: string[] }; getExtensions(): { errors: { path: string; error: string }[] } }
+      resourceLoader: { reload(): Promise<void>; getExtensions(): { extensions: Array<{ path: string }>; errors: { path: string; error: string }[] } }
     }) => {
       let listener: ((event: unknown) => void) | undefined
       const session = {
@@ -91,7 +101,7 @@ async function fixture(): Promise<void> {
         getActiveToolNames: () => [], getAllTools: () => [], setActiveToolsByName() {},
         settingsManager: { getDefaultTools: () => undefined },
         resourceLoader,
-        paths: resourceLoader.options.additionalExtensionPaths,
+        paths: () => resourceLoader.getExtensions().extensions.map((ext) => ext.path),
         starts: 0,
         isIdle: false,
         isBashRunning: false,
@@ -112,6 +122,7 @@ async function fixture(): Promise<void> {
             started()
             await gate
           }
+          await resourceLoader.reload()
           models = models.filter((model) => model.id !== session.sessionId)
           await options?.beforeSessionStart?.()
           models.push({ id: session.sessionId, provider: 'extensions', name: `Reload ${session.reloads}`, contextWindow: 200, reasoning: true })
@@ -143,11 +154,11 @@ async function fixture(): Promise<void> {
       ids.push(pending.sessionId)
       await registry.prepareSession(pending.sessionId)
     }
-    const hasReview = (index: number) => sessions[index].paths.some((path) => path.endsWith(join('pig-review', 'index.ts')))
-    assert.ok(sessions[0].paths.length > 0)
+    const hasReview = (index: number) => sessions[index].paths().includes('<inline:review>')
+    assert.ok(sessions[0].paths().length > 0)
     assert.equal(hasReview(0), true, 'project sessions load Review')
-    assert.equal(hasReview(2), false, 'Chat starts without project-only Review plugin')
-    assert.ok(sessions[2].paths.some((path) => path.endsWith(join('pig-browser', 'index.ts'))), 'Chat loads the remaining fixed built-in plugins')
+    assert.equal(hasReview(2), false, 'Chat starts without project-only Review feature')
+    assert.ok(sessions[2].paths().includes('<inline:browser>'), 'Chat loads the remaining fixed built-in features')
     const { currentModelCatalog } = await import('../src/main/pi/model-catalog')
     assert.deepEqual((await currentModelCatalog()).models.map((model) => model.id), ids)
     assert.deepEqual(pushed.at(-1)!.models.map((model) => model.id), ids, 'binding extensions updates every selector')
@@ -264,18 +275,18 @@ async function fixture(): Promise<void> {
     await registry.prepareSession(managed.sessionId)
     const managedRuntime = sessions.at(-1)!
     managedRuntime.isIdle = true
-    const bundleNames = () => managedRuntime.paths.map(path => path.split('/').at(-2))
-    assert.ok(bundleNames().includes('pig-subagent') && bundleNames().includes('pig-kanban'), 'read runs load read-safe managed bundles')
-    assert.equal(bundleNames().includes('pig-process'), false, 'read runs cannot load process, even with browser opt-in')
-    assert.equal(bundleNames().includes('pig-browser'), false, 'read runs cannot load browser, even with browser opt-in')
-    assert.equal(bundleNames().includes('pig-settings'), false, 'managed runs exclude global settings')
+    const bundleNames = () => managedRuntime.paths()
+    assert.ok(bundleNames().includes('<inline:subagents>') && bundleNames().includes('<inline:kanban>'), 'read runs load read-safe managed features')
+    assert.equal(bundleNames().includes('<inline:processes>'), false, 'read runs cannot load processes, even with browser opt-in')
+    assert.equal(bundleNames().includes('<inline:browser>'), false, 'read runs cannot load browser, even with browser opt-in')
+    assert.equal(bundleNames().includes('<inline:settings>'), false, 'managed runs exclude global settings')
     const restore = registry.restoreManagedOverlay(managed.sessionId)
     const prepared = registry.prepareSession(managed.sessionId)
     await restore
     await prepared
-    assert.equal(bundleNames().includes('pig-settings'), false, 'ordinary project sessions stay free of Bot-only settings')
-    assert.ok(bundleNames().includes('pig-process'), 'takeover awaits ordinary resource reload')
-    assert.ok(bundleNames().includes('pig-browser'), 'takeover restores full project built-ins')
+    assert.equal(bundleNames().includes('<inline:settings>'), false, 'ordinary project sessions stay free of Bot-only settings')
+    assert.ok(bundleNames().includes('<inline:processes>'), 'takeover awaits ordinary resource reload')
+    assert.ok(bundleNames().includes('<inline:browser>'), 'takeover restores full project built-ins')
     assert.equal(sessionPermission(managed.sessionId).mode, 'read-only')
     assert.equal(readSessionCapabilities(managed.sessionId).tools.bash, false)
   } finally {

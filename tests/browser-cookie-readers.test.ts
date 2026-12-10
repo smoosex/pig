@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createCookieReaders } from '../src/main/browser/cookies/readers'
+import { createCookieReaders } from '../src/main/features/browser/cookies/readers'
 import { t } from '../src/main/i18n'
 
 const cleanup: (() => Promise<unknown>)[] = []

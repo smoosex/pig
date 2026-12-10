@@ -1,15 +1,15 @@
 import { describe, expect, mock, test } from 'bun:test'
 import type { SubagentInfo, SubagentSettings } from '../src/shared/api'
-import type { SubagentDelivery } from '../src/main/plugins/pig-subagent-host'
-import type { SubagentManager as Manager } from '../src/main/subagents/manager'
-import type { RunEvent, RunResult, RunSpec, SubagentRunner } from '../src/main/subagents/runner'
-import type { SubagentStore } from '../src/main/subagents/store'
+import type { SubagentDelivery } from '../src/main/features/subagents/host'
+import type { SubagentManager as Manager } from '../src/main/features/subagents/manager'
+import type { RunEvent, RunResult, RunSpec, SubagentRunner } from '../src/main/features/subagents/runner'
+import type { SubagentStore } from '../src/main/features/subagents/store'
 
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-const { SubagentManager } = await import('../src/main/subagents/manager')
-const { backgroundAck, formatReport } = await import('../src/main/subagents/result')
-const { chooseModel } = await import('../src/main/subagents/runner')
-const { interruptStale } = await import('../src/main/subagents/store')
+const { SubagentManager } = await import('../src/main/features/subagents/manager')
+const { backgroundAck, formatReport } = await import('../src/main/features/subagents/result')
+const { chooseModel } = await import('../src/main/features/subagents/runner')
+const { interruptStale } = await import('../src/main/features/subagents/store')
 
 interface FakeRun {
   spec: RunSpec
@@ -518,7 +518,7 @@ test('an incomplete timeline and legacy usage are rebuilt from the transcript wh
     tokens: { input: 0, output: 0 }, cost: 0, sessionFile: '/s/old.jsonl',
     turnTools: [{ calls: [], omitted: 2 }, { calls: [], omitted: 0 }]
   }
-  const { createFileStore } = await import('../src/main/subagents/store')
+  const { createFileStore } = await import('../src/main/features/subagents/store')
   const { mkdtemp, mkdir, writeFile, readFile, rm } = await import('node:fs/promises')
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')

@@ -13,36 +13,32 @@ async function fixture(): Promise<void> {
   process.env.PIG_DIR = root
   const { getMemorySettings, setMemorySettings } = await import('../src/main/features/memory-settings')
   const path = join(root, 'memory-settings.json')
-  const legacy = join(root, 'plugins', 'observational-memory', 'settings.json')
+  const omPath = join(root, 'observational-memory', 'settings.json')
   try {
     assert.deepEqual(await getMemorySettings(), {}, 'missing settings keep file memory enabled by default')
+    await setMemorySettings({ fileMemory: { enabled: false } })
     assert.equal((await stat(path)).mode & 0o777, 0o600)
-    await rm(path)
-    await mkdir(dirname(legacy), { recursive: true })
-    const old = JSON.stringify({ 'observational-memory': {
-      fileMemory: { enabled: false }, model: { provider: 'unused', id: 'unused' }, passive: true
-    } })
-    await writeFile(legacy, old)
-    assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } })
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { fileMemory: { enabled: false } })
-    assert.equal(await readFile(legacy, 'utf8'), old, 'the old file remains untouched')
 
+    await mkdir(dirname(omPath), { recursive: true })
+    await writeFile(omPath, JSON.stringify({ 'observational-memory': {
+      model: { provider: 'unused', id: 'unused' }, passive: true
+    } }))
     const om = await import('../src/main/features/observational-memory-settings')
     assert.deepEqual(await om.getMemorySettings(), { model: { provider: 'unused', id: 'unused' }, passive: true })
     await om.setMemorySettings({ consolidateWhenIdle: true })
     assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } })
-    assert.deepEqual(JSON.parse(await readFile(legacy, 'utf8'))['observational-memory'].fileMemory, { enabled: false })
-    await writeFile(legacy, '{broken')
+    await writeFile(omPath, '{broken')
     await assert.rejects(om.setMemorySettings({ consolidateWhenIdle: false }), SyntaxError)
-    assert.equal(await readFile(legacy, 'utf8'), '{broken')
-    assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } }, 'new settings never consult old worker config')
+    assert.equal(await readFile(omPath, 'utf8'), '{broken')
+    assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } }, 'file-memory settings never consult OM worker config')
     await Promise.all([
       setMemorySettings({ fileMemory: { enabled: true } }),
       setMemorySettings({ fileMemory: { enabled: false } })
     ])
     assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } })
     assert.deepEqual(await setMemorySettings({ fileMemory: null }), {})
-    assert.deepEqual(await getMemorySettings(), {}, 'reset does not resurrect old enablement')
+    assert.deepEqual(await getMemorySettings(), {})
 
     for (const patch of [
       { observeAfterTokens: 900 }, { model: { provider: 'x', id: 'y' } },
@@ -54,10 +50,7 @@ async function fixture(): Promise<void> {
     await assert.rejects(setMemorySettings({ fileMemory: { enabled: true } }), SyntaxError)
     assert.equal(await readFile(path, 'utf8'), broken)
     await rm(path)
-    await assert.rejects(getMemorySettings(), SyntaxError, 'broken previous settings must not silently re-enable file memory')
-    await writeFile(legacy, old)
-    assert.deepEqual(await getMemorySettings(), { fileMemory: { enabled: false } }, 'failed reads do not poison the queue')
-    await rm(path)
+    assert.deepEqual(await getMemorySettings(), {}, 'failed reads do not poison the queue')
     await mkdir(path)
     await assert.rejects(getMemorySettings(), { code: 'EISDIR' })
   } finally {

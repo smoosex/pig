@@ -4,6 +4,7 @@ import type { SessionTokenStats, SessionTreeRow, SessionTreeView, ThinkingLevel 
 import type { SessionFileEntry, SessionFileIndex } from './session-jsonl'
 import type { openTail } from './session-source'
 import type { SessionCapability } from '../../shared/session-capabilities'
+import type { FeatureId } from '../features/registry'
 
 export interface LiveSession {
   sessionId: string
@@ -12,7 +13,7 @@ export interface LiveSession {
   skillChoices: (overrides: Record<string, boolean>) => SessionCapability[]
   agentSession: AgentSession
   unsubscribe: () => void
-  pluginPaths: string[]
+  featureIds: FeatureId[]
   win?: BrowserWindow
 }
 

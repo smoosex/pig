@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BrowserAgentHost } from '../src/main/plugins/pig-browser-host'
+import type { BrowserAgentHost } from '../src/main/features/browser/agent-host'
 
 test('the jiti-loaded browser tools forward the session to the host registered by main', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pig-browser-ext-'))
@@ -13,9 +13,10 @@ test('the jiti-loaded browser tools forward the session to the host registered b
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
     const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
-    const { registerBrowserAgentHost } = await import('../src/main/plugins/pig-browser-host')
-    const path = join(process.cwd(), 'src', 'main', 'plugins', 'pig-browser', 'index.ts')
-    const loader = await createNoExtensionsResourceLoader(root, [path])
+    const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
+    const { registerBrowserAgentHost } = await import('../src/main/features/browser/agent-host')
+    const path = inlineFeaturePath('browser')
+    const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['browser']) })
     expect(loader.getExtensions().errors).toEqual([])
     const extension = loader.getExtensions().extensions.find((item) => item.path === path)!
     expect([...extension.tools.keys()].sort()).toEqual([

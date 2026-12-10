@@ -12,7 +12,7 @@ export default defineConfig({
           index: resolve(__dirname, 'src/main/index.ts'),
           'branch-namer-worker': resolve(__dirname, 'src/main/pi/branch-namer-worker.ts'),
           'session-history-worker': resolve(__dirname, 'src/main/pi/session-history-worker.ts'),
-          'pty-host-worker': resolve(__dirname, 'src/main/terminal/pty-host-worker.ts'),
+          'pty-host-worker': resolve(__dirname, 'src/main/features/terminal/pty-host-worker.ts'),
           'readonly-worker': resolve(__dirname, 'src/main/sandbox/readonly-worker.ts'),
           'file-worker': resolve(__dirname, 'src/main/sandbox/file-worker.ts')
         },

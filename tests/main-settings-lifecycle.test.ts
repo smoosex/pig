@@ -34,7 +34,7 @@ async function fixture(name: string): Promise<void> {
     let unsubscribed = false
     const shutdownError = Object.assign(new Error('index write failed'), { code: 'ENOSPC' })
     if (name === 'child-close-failure') {
-      mock.module(fileURLToPath(new URL('../src/main/subagents/service.ts', import.meta.url)), () => ({
+      mock.module(fileURLToPath(new URL('../src/main/features/subagents/service.ts', import.meta.url)), () => ({
         closeSubagents: async () => { throw shutdownError }
       }))
     }
@@ -185,7 +185,7 @@ async function fixture(name: string): Promise<void> {
     } as unknown as import('@earendil-works/pi-coding-agent').AgentSession
     await controls.applyPendingControls(pending, session)
     assert.equal(applied, selected.thinkingLevel)
-    await assert.rejects(controls.setSessionThinking({ sessionId: 'live', cwd: '/tmp', agentSession: session, pluginPaths: [], skillChoices: () => [], unsubscribe() {} }, 'max'), /not supported/)
+    await assert.rejects(controls.setSessionThinking({ sessionId: 'live', cwd: '/tmp', agentSession: session, featureIds: [], skillChoices: () => [], unsubscribe() {} }, 'max'), /not supported/)
     available = false
     await assert.rejects(controls.applyPendingControls(pending, session), /Model not found/)
 

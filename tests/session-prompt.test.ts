@@ -64,7 +64,7 @@ async function fixture(): Promise<void> {
   assert.equal(released, 6, 'disabled commands release the input lease')
 
   const { attachSystemUI, detachSystemUI, resetSystemUI } = await import('../src/main/pi/system-plugin-ui')
-  const { reviewUI } = await import('../src/main/plugins/pig-ui')
+  const { reviewUI } = await import('../src/main/features/ui-bridge')
   const events: unknown[] = []
   attachSystemUI('session', {
     isDestroyed: () => false,

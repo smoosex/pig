@@ -20,64 +20,12 @@ files:
 extraResources:
   - from: build/icon.png
     to: icon.png
-  - from: src/main/plugins/pig-ui.ts
-    to: system-plugins/pig-ui.ts
-  - from: src/main/plugins/pig-subagent-host.ts
-    to: system-plugins/pig-subagent-host.ts
-  - from: src/main/plugins/pig-subagent
-    to: system-plugins/pig-subagent
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-servers.ts
-    to: system-plugins/pig-servers.ts
-  - from: src/main/plugins/pig-browser-host.ts
-    to: system-plugins/pig-browser-host.ts
-  - from: src/main/plugins/pig-browser
-    to: system-plugins/pig-browser
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-terminal-host.ts
-    to: system-plugins/pig-terminal-host.ts
-  - from: src/main/plugins/pig-terminal
-    to: system-plugins/pig-terminal
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-process-host.ts
-    to: system-plugins/pig-process-host.ts
-  - from: src/main/plugins/pig-process
-    to: system-plugins/pig-process
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-kanban-host.ts
-    to: system-plugins/pig-kanban-host.ts
-  - from: src/main/plugins/pig-kanban
-    to: system-plugins/pig-kanban
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-settings-host.ts
-    to: system-plugins/pig-settings-host.ts
-  - from: src/main/plugins/pig-settings
-    to: system-plugins/pig-settings
-    filter:
-      - '**/*.ts'
-  - from: src/main/plugins/pig-gen-ui-host.ts
-    to: system-plugins/pig-gen-ui-host.ts
-  - from: src/main/plugins/pig-gen-ui
-    to: system-plugins/pig-gen-ui
-    filter:
-      - '**/*.ts'
   - from: src/main/features/memory/LICENSE
     to: licenses/observational-memory-LICENSE
-  - from: src/main/plugins/pig-review
-    to: system-plugins/pig-review
-    filter:
-      - '**/*.ts'
-      - LICENSE
-  - from: out/system-plugins/pig-web
-    to: system-plugins/pig-web
-    filter:
-      - index.js
-      - LICENSE
+  - from: src/main/features/review/LICENSE
+    to: licenses/review-LICENSE
+  - from: src/main/features/web/LICENSE
+    to: licenses/web-LICENSE
 asarUnpack:
   - resources/**
   # The PTY host loads node-pty's native module and execs its spawn-helper from disk.

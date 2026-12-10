@@ -1794,7 +1794,7 @@ export const zh = {
     issueNotFound: '事项 #{number} 不存在或已被删除',
     loadFailed: '读取看板失败：{error}'
   },
-  genUi: {
+  widget: {
     sendSelection: '发送给 Agent',
     submitting: '正在发送…',
     fillComposer: '填入输入框',

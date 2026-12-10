@@ -3,11 +3,11 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SubagentInfo } from '../src/shared/api'
-import type { SubagentStore } from '../src/main/subagents/store'
-import type { SubagentRunner } from '../src/main/subagents/runner'
+import type { SubagentStore } from '../src/main/features/subagents/store'
+import type { SubagentRunner } from '../src/main/features/subagents/runner'
 
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-const { SubagentManager } = await import('../src/main/subagents/manager')
+const { SubagentManager } = await import('../src/main/features/subagents/manager')
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10))
 const request = { parentSessionId: 'p', toolCallId: 'call', cwd: '/repo', title: 'task', prompt: 'do it', background: false }
 const ioError = () => Object.assign(new Error('storage failure'), { code: 'ENOSPC' })
@@ -35,7 +35,7 @@ test('index read failures reject load/spawn and never replace history', async ()
 })
 
 test('corrupt JSON and invalid index shapes are never overwritten', async () => {
-  const { createFileStore } = await import('../src/main/subagents/store')
+  const { createFileStore } = await import('../src/main/features/subagents/store')
   const root = await mkdtemp(join(tmpdir(), 'pig-subagent-corrupt-'))
   try {
     await mkdir(join(root, 'p'))

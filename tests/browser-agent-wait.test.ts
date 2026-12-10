@@ -6,7 +6,7 @@ import { runSelf } from './helpers/subprocess.ts'
 async function fixture() {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
   GlobalRegistrator.register({ url: 'https://example.test' })
-  const { pageElementMatches } = await import('../src/main/browser/agent-wait')
+  const { pageElementMatches } = await import('../src/main/features/browser/agent-wait')
   const run = (options: Parameters<typeof pageElementMatches>[0]) => new Function(`return (${pageElementMatches.toString()})(${JSON.stringify(options)})`)() as boolean
   document.body.innerHTML = '<div id="ready">Ready</div><div hidden><button id="hidden">Hidden</button></div>'
   const element = document.getElementById('ready')!

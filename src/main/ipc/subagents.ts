@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import type { SubagentSettingsPatch } from '../../shared/api'
-import { manager, setSubagentPublisher, setSubagentErrorPublisher, setSubagentParentSession, startSubagents } from '../subagents/service'
-import { readSubagentSettings, writeSubagentSettings } from '../subagents/settings'
+import { manager, setSubagentPublisher, setSubagentErrorPublisher, setSubagentParentSession, startSubagents } from '../features/subagents/service'
+import { readSubagentSettings, writeSubagentSettings } from '../features/subagents/settings'
 
 function assertIds(...values: unknown[]): void {
   if (values.some((value) => typeof value !== 'string' || !value)) throw new Error('Invalid subagent request')

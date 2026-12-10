@@ -5,10 +5,10 @@ import type {
   DisplayImage,
   DisplayTurn,
   DisplayUser,
-  GenUiTurnCard,
+  WidgetTurnCard,
   TurnUsage
 } from '../../shared/api'
-import { extractGenUiTurnCardsFromToolResult } from '../../shared/gen-ui'
+import { extractWidgetTurnCardsFromToolResult } from '../../shared/widgets'
 import { addUsage, type UsageCounts } from '../../shared/turn-usage'
 import { turnTiming } from '../../shared/turn-timing'
 import { stripImageHintsFromContent } from '../../shared/image-hints'
@@ -265,7 +265,7 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
   let answer: DisplayAnswer[] = []
   const compactions: DisplayCompaction[] = []
   const branchSummaries: DisplayTurn['branchSummaries'] = []
-  const uiCards: GenUiTurnCard[] = []
+  const uiCards: WidgetTurnCard[] = []
   let errorMessage: string | undefined
   let usage: TurnUsage | undefined
   // The work clock runs from the prompt to the next landmark and stops while a summary is written.
@@ -355,7 +355,7 @@ function summarizeChunk(chunk: PathMessage[], sessionId: string): Omit<DisplayTu
             if (callId) seenToolCallIds.add(callId)
             addBlockTool(message.toolName)
           }
-          const extractedCards = extractGenUiTurnCardsFromToolResult(message.toolName, message.details)
+          const extractedCards = extractWidgetTurnCardsFromToolResult(message.toolName, message.details)
           if (extractedCards.length) uiCards.push(...extractedCards)
         }
       }

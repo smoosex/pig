@@ -1,7 +1,7 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { TerminalHost, type PtyHostProcess } from '../src/main/terminal/host'
+import { TerminalHost, type PtyHostProcess } from '../src/main/features/terminal/host'
 import { exitAfterCleanup } from '../src/main/shutdown'
 import type { PtyHostRequest } from '../src/shared/terminal'
 

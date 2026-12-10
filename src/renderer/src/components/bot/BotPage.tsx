@@ -56,7 +56,7 @@ import { useBotStore } from '../../stores/bot'
 import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
 import { ApprovalPrompt, useApprovalPrompt } from '../composer/ApprovalPrompt'
-import { GenUiCardView, GenUiPendingCardView } from '../gen-ui/GenUiCardView'
+import { WidgetCardView, WidgetPendingCardView } from '../widgets/WidgetCardView'
 import { botColumn } from '../../chat/layout'
 import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
@@ -979,7 +979,7 @@ const BotTimelineViewport = memo(function BotTimelineViewport({
 
           {!hasMoreBelow && streamingUiCard ? (
             <MessageScrollerItem messageId={`bot-streaming-ui-${streamingUiCard.id}`} className={cn(unclippedItem, 'flex justify-start')}>
-              <div className="w-full max-w-2xl"><GenUiPendingCardView card={streamingUiCard} /></div>
+              <div className="w-full max-w-2xl"><WidgetPendingCardView card={streamingUiCard} /></div>
             </MessageScrollerItem>
           ) : null}
 
@@ -1185,7 +1185,7 @@ const BotTimelineRow = memo(function BotTimelineRow({
   if (item.kind === 'ui_card') {
     return (
       <MessageScrollerItem ref={rowRef} messageId={item.id} data-bot-row-id={item.id} className={cn(unclippedItem, 'flex justify-start')}>
-        <div className="w-full max-w-2xl"><GenUiCardView card={item.card} surface="bot" animateIn={animateUiCard} /></div>
+        <div className="w-full max-w-2xl"><WidgetCardView card={item.card} surface="bot" animateIn={animateUiCard} /></div>
       </MessageScrollerItem>
     )
   }

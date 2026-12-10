@@ -38,7 +38,7 @@ async function fixture(): Promise<void> {
     requestMoveProjectDialog
   } = await import('../src/main/project-relocate')
   const { projectSpaces } = await import('../src/main/project-spaces')
-  const { kanban } = await import('../src/main/kanban/service')
+  const { kanban } = await import('../src/main/features/kanban/service')
   const { bookmarks } = await import('../src/main/bookmarks')
   const { rememberOpenProjectSession, loadOpenProjectSessions } = await import('../src/main/open-project-sessions')
   const { MemoryFiles, memoryRoot, projectMemoryKey } = await import('../src/main/features/memory/long-term/files')

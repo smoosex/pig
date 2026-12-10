@@ -6,13 +6,13 @@ import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import type { ExtensionUIContext } from '@earendil-works/pi-coding-agent'
 import type { PermissionMode } from '../src/shared/permissions'
-import type { BrowserAgentDeps } from '../src/main/browser/agent'
-import { emptyBrowserState } from '../src/main/browser/host'
+import type { BrowserAgentDeps } from '../src/main/features/browser/agent'
+import { emptyBrowserState } from '../src/main/features/browser/host'
 import type { ApprovalOptions } from '../src/main/permissions/approval'
 
 mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
-const { approveBrowserUpload } = await import('../src/main/browser/upload-approval')
-const { BrowserAgentController } = await import('../src/main/browser/agent')
+const { approveBrowserUpload } = await import('../src/main/features/browser/upload-approval')
+const { BrowserAgentController } = await import('../src/main/features/browser/agent')
 const { applyLocaleSetting, currentLocale } = await import('../src/main/i18n')
 const { saveSessionPermission } = await import('../src/main/permissions/store')
 const { clearSandboxTemporary } = await import('../src/main/sandbox/temporary')

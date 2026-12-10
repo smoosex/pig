@@ -1,6 +1,6 @@
 /** Manual Dream is available only to the owning Pig UI main frame, never to model tools. */
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { dreamService, validateDreamRequest } from '../features/memory/dream/service'
 import { listDreamRecords, readDreamRecord } from '../features/memory/dream/records'

@@ -32,7 +32,7 @@
 
 ## Agent 工具与输入审批
 
-- Agent 终端能力由内置 `pig-terminal` 插件提供（固定启用，子 agent 排除），沿用浏览器的 deferred 工具与 globalThis host bridge，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个工具。
+- Agent 终端能力由内置内联扩展 `terminal`（`src/main/features/terminal/extension.ts`）提供（固定启用，子 agent 排除），经同目录 `agent-host.ts` 调用 `TerminalAgentController`，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个 deferred 工具。
 - main 的 `TerminalAgentController` 校验会话所属窗口并维护独占控制，一个会话同时控制一个终端；接管另一个释放旧控制，不结束 shell。
 - 新建经 `terminal:agent-open-request/answer` 让所属 renderer 在会话 worktree（Chat 为 Home）后台创建，`ensureTerminal` 初始化并停放同一 xterm，等待 shell 就绪才应答，不切标签、不抢焦点；拒绝迟到应答后清理孤立标签。
 - worker 用 `@xterm/headless` 和同版本 Unicode11 解析 PTY 输出，串行处理输出、resize、快照，滚动历史最多 5000 行、读取最多 500 行／32768 字符，返回光标、备用屏幕、输入模式及输出版本，不把 headless 自动响应再写回 PTY。
@@ -47,15 +47,14 @@
 - `terminal_type` / `terminal_press` 在实际持有的终端内审批：默认模式显示完整输入并提供「本次允许 / 允许此终端（本会话） / 拒绝」，授权只适用于当前会话与终端 ID 的组合，会话关闭后失效；只读拒绝，完全访问不询问。
 - 审批绑定控制租约，释放、关闭、shell/PTY host 退出或权限模式变化取消等待，权限监听持续到输入真正写入，写入前再次检查控制与模式。
 - 终端进程未沙箱化，创建、读取和用户手工输入不受该审批限制。
-- 释放／关窗／会话关闭使旧控制读取失效，插件重载不释放；用户停止 Agent 不发送 Ctrl+C、不杀 shell，已发送输入不可撤回。
+- 释放／关窗／会话关闭使旧控制读取失效，资源重载不释放；用户停止 Agent 不发送 Ctrl+C、不杀 shell，已发送输入不可撤回。
 - 用户可同时人工输入；面板右上 Bot 按钮复用浏览器的运行中直接释放／停止后释放及空闲确认，main 按 expectedSessionId 拒绝迟到确认。
-- `pig-terminal` 目录和 `pig-terminal-host.ts` 都必须进入 extraResources。
 
-## Agent 后台进程（pig-process）
+## Agent 后台进程（processes）
 
 用于 dev server、watch、长构建等非交互长任务（交互程序使用上方 PTY 终端，不要复用 PTY 来推断退出码）；后台进程记录不跨重启恢复。
 
-- 由内置 `pig-process` 插件提供（固定启用，子 agent 排除），以 deferred 工具归入 `process` namespace 并列入 `pig_servers`，提供 `process_start/list/read/wait/stop`；结构同 `pig-terminal`，经 `pig-process-host.ts` 的 globalThis 注册表调用 main 的 `BackgroundProcessController`（`src/main/processes/`），两者均须进 `extraResources`。
+- 由内置内联扩展 `processes`（`src/main/features/processes/extension.ts`）提供（固定启用，子 agent 排除），以 deferred 工具归入 `process` namespace 并列入 `pig_servers`，提供 `process_start/list/read/wait/stop`，经同目录 `host.ts` 调用 `BackgroundProcessController`（`src/main/features/processes/`）。
 - 启动区分沙箱与无沙箱路径：沙箱路径由可信 `/bin/sh -c` 启动包装命令，环境经 `sandboxEnvironment` 工具链白名单过滤；无沙箱路径在 Unix 用选定 shell 的 `-c`，Windows 用非交互 PowerShell。基础环境来自已导入登录环境的 `process.env`，去掉 `PIG_DIR`、`ELECTRON_*`、`FORCE_COLOR`，设置 `NO_COLOR=1`、`TERM=dumb`；沙箱与降级审批见 [权限](permissions.md)。
 - stdin 关闭、stdout/stderr 走管道而非 PTY；默认目录为会话 worktree（Chat 为 Home），可传相对或绝对 cwd，目录不存在直接报错。
 - 每个进程独占进程组，停止时先 SIGTERM，1 秒后对进程组 SIGKILL（shell 退出后仍执行，子进程可能忽略 SIGTERM）；Windows 改用 `taskkill /T /F` 杀整棵树（未验证）。脱离进程组的守护进程可能持续占管道，因此 shell 退出 1 秒后强制断开管道，防止停止、等待与关会话挂起。

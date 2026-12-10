@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BackgroundProcessController, RUNNING_LIMIT } from '../src/main/processes/controller'
+import { BackgroundProcessController, RUNNING_LIMIT } from '../src/main/features/processes/controller'
 
 const roots: string[] = []
 const controllers: BackgroundProcessController[] = []

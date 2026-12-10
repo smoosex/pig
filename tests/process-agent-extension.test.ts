@@ -3,7 +3,7 @@ import { expect, mock, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ProcessAgentHost } from '../src/main/plugins/pig-process-host'
+import type { ProcessAgentHost } from '../src/main/features/processes/host'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {
@@ -13,9 +13,10 @@ async function fixture() {
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
     const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
-    const { registerProcessAgentHost } = await import('../src/main/plugins/pig-process-host')
-    const path = join(process.cwd(), 'src/main/plugins/pig-process/index.ts')
-    const loader = await createNoExtensionsResourceLoader(root, [path])
+    const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
+    const { registerProcessAgentHost } = await import('../src/main/features/processes/host')
+    const path = inlineFeaturePath('processes')
+    const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['processes']) })
     expect(loader.getExtensions().errors).toEqual([])
     const extension = loader.getExtensions().extensions.find(item => item.path === path)!
     expect([...extension.tools.keys()].sort()).toEqual(['process_list', 'process_read', 'process_start', 'process_stop', 'process_wait'])

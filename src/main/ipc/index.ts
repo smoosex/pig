@@ -5,7 +5,7 @@ import { registerSettingsIpc } from './settings'
 import { registerSystemIpc } from './system'
 import { registerDiffIpc } from './diff'
 import { registerFilesIpc } from './files'
-import { registerPluginIpc } from './plugins'
+import { registerFeatureIpc } from './features'
 import { registerPersonaIpc } from './persona'
 import { registerConversationFeaturesIpc } from './conversation-features'
 import { registerMcpIpc } from './mcp'
@@ -22,7 +22,7 @@ import { registerSessionAgentIpc } from './session-agent'
 import { registerBotIpc } from './bot'
 import { registerKanbanIpc } from './kanban'
 import { registerProjectSpacesIpc } from './project-spaces'
-import { registerGenUiHost } from '../gen-ui/service'
+import { registerWidgetHost } from '../features/widgets/service'
 
 export function registerIpc(): void {
   registerProjectIpc()
@@ -35,7 +35,7 @@ export function registerIpc(): void {
   registerSystemIpc()
   registerDiffIpc()
   registerFilesIpc()
-  registerPluginIpc()
+  registerFeatureIpc()
   registerPersonaIpc()
   registerConversationFeaturesIpc()
   registerMcpIpc()
@@ -48,7 +48,7 @@ export function registerIpc(): void {
   }
   registerSubagentIpc(getLive)
   registerSettingsIpc(sessions)
-  registerGenUiHost(sessions)
+  registerWidgetHost(sessions)
   registerTerminalIpc(sessions)
   registerBrowserIpc({
     ...sessions,

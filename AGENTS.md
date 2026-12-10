@@ -12,7 +12,7 @@ bun run build
 
 - 开发启动必须摘掉继承的 `PIG_DIR`，否则会与安装版共用数据并互相覆盖。开发默认 `cwd/.pig`，打包后 `$HOME/.pig`，显式 `PIG_DIR` 优先级最高。
 - `electron-vite` 同时启动 main／preload／renderer；改 main、preload 或 IPC 后重启 Electron，单改 renderer 通常热更新即可。
-- `bun run plugins:build` 重打包内置插件，dev／build 已自动调用；安装包用 `bun run build:mac`／`build:win`／`build:linux`。
+- 安装包用 `bun run build:mac`／`build:win`／`build:linux`。
 
 ## 架构与事实来源
 
@@ -22,14 +22,13 @@ bun run build
 | `src/main/` | 窗口、IPC、Pi runtime、权限及持久化 |
 | `src/preload/` | contextBridge 白名单，隔离 renderer 与 main |
 | `src/renderer/src/` | React UI、Zustand stores、消息投影与主题 |
-| `src/main/features/` | 内置人格、观测记忆和文件记忆，不是可停用插件 |
-| `src/main/plugins/` | 内置工具注册与 host bridge |
+| `src/main/features/` | 所有内置功能模块（人格、记忆、Review、Web、看板、Widgets、子 agent、浏览器、终端、后台进程）及其内联 Pi 扩展与统一注册表 `registry.ts` |
 
 - Pi 会话运行在 main，普通会话构造复用 `createSessionRuntime`；辅助 runtime／子 agent 的资源排除必须显式保留。
 - 会话事实来自 `~/.pi/agent/sessions/` 的 JSONL。UI 跟随 Pi messages／turns，不再造一套扁平 ChatMessage。
 - 新增跨进程字段先改 shared 契约，再改 main、preload 和 renderer；不要各复制一份接口。
 - 新 IPC 校验所属 UI 主 frame、窗口／实例和资源 scope；不能只在 renderer 隐藏越界对象。
-- Agent 可修改的应用设置复用 `SettingsService`，不另写存储链路；插件工具路径与来源验证复用 `sessionToolPath`。
+- Agent 可修改的应用设置复用 `SettingsService`，不另写存储链路；内置功能路径与来源验证复用 `src/main/features/registry.ts`（`<inline:<id>>`）。
 - Pig 与 Pi CLI 只共享约定的登录态、会话、Skills 和模型偏好，不自动加载 CLI packages／extensions。数据文件增减时同步 `src/main/pi/pig-docs.ts`。
 
 ## 状态、权限与错误

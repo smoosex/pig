@@ -40,9 +40,9 @@ async function fixture(): Promise<void> {
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => any) => handlers.set(channel, handler) },
     BrowserWindow: { fromWebContents: (sender: unknown) => sender === win.webContents ? win : sender === other.webContents ? other : undefined }
   }))
-  mock.module('../src/main/browser/favicon', () => ({ fetchFavicon: async () => null }))
+  mock.module('../src/main/features/browser/favicon', () => ({ fetchFavicon: async () => null }))
   mock.module('../src/main/open-project-sessions', () => ({ saveBrowserTabUrl: async () => {}, forgetBrowserTabUrl: async () => {} }))
-  mock.module('../src/main/browser/host', () => ({
+  mock.module('../src/main/features/browser/host', () => ({
     BrowserHost: class {
       constructor(factory: () => unknown, _live: unknown, _container: unknown, _save: unknown, _visits: unknown, options: { opened: typeof popup; closed: typeof closeNative; webPreferences: Record<string, unknown> }) {
         popup = options.opened

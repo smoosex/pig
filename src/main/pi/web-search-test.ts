@@ -1,7 +1,7 @@
 /** One bounded search through the same adapters as the Agent, without creating a model session. */
 import type { WebSearchTestResult } from '../../shared/api'
-import { searchProvider } from '../plugins/pig-web/config'
-import { searchWeb } from '../plugins/pig-web/search'
+import { searchProvider } from '../features/web/config'
+import { searchWeb } from '../features/web/search'
 
 export async function testWebSearchProvider(provider: string | null): Promise<WebSearchTestResult> {
   try {

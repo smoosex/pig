@@ -18,12 +18,12 @@ async function fixture() {
   const { saveSessionPermission } = await import('../src/main/permissions/store')
   const { hasSessionGrant, forgetSessionGrants } = await import('../src/main/permissions/grants')
   const { restrictPermissionMode } = await import('../src/main/permissions/mode')
-  const realPlugins = await import('../src/main/pi/plugins')
-  mock.module('../src/main/pi/plugins', () => ({
-    ...realPlugins,
-    enabledPluginPaths: async () => []
+  const realRegistry = await import('../src/main/features/registry')
+  mock.module('../src/main/features/registry', () => ({
+    ...realRegistry,
+    enabledFeatureIds: () => []
   }))
-  const { createSdkRunner } = await import('../src/main/subagents/sdk-runner')
+  const { createSdkRunner } = await import('../src/main/features/subagents/sdk-runner')
   for (const ceiling of ['read-only', 'default', 'full-access'] as const) {
     for (const parent of ['read-only', 'default', 'full-access'] as const) {
       const expected = ['read-only', 'default', 'full-access'][Math.min(['read-only', 'default', 'full-access'].indexOf(ceiling), ['read-only', 'default', 'full-access'].indexOf(parent))]

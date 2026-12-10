@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
-import { openResumeSession } from '../src/main/subagents/resume-session'
+import { openResumeSession } from '../src/main/features/subagents/resume-session'
 
 describe('subagent resume transcript', () => {
   test('rejects missing, empty and invalid transcripts instead of creating a session', () => {

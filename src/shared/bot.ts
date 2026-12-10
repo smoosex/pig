@@ -3,7 +3,7 @@ import type { SessionControls, ThinkingLevel } from './api'
 import type { FileMention } from './file-mentions'
 import type { PermissionMode } from './permissions'
 import type { PastedTextAttachmentInput } from './pasted-text'
-import type { GenUiPendingCard, GenUiTurnCard } from './gen-ui'
+import type { WidgetPendingCard, WidgetTurnCard } from './widgets'
 
 export interface BotImageAttachment {
   mimeType: string
@@ -255,7 +255,7 @@ export type BotTimelineItem =
   | {
       id: string
       kind: 'ui_card'
-      card: GenUiTurnCard
+      card: WidgetTurnCard
       createdAt: number
     }
 
@@ -378,7 +378,7 @@ export interface BotSnapshot {
   /** Non-empty while Bot is composing a reply for settled background task notice(s) rather than a fresh user prompt. */
   reportingTaskIds?: string[]
   streamingReply?: BotStreamingReply | null
-  streamingUiCard?: GenUiPendingCard | null
+  streamingUiCard?: WidgetPendingCard | null
   unreadCount: number
   approvals: BotMirroredApproval[]
   controls: SessionControls | null
@@ -397,7 +397,7 @@ export type BotEvent = { cursor?: number } & (
     }
   | { type: 'activity_changed'; activityPhase: BotActivityPhase }
   | { type: 'reply_stream'; reply: BotStreamingReply | null }
-  | { type: 'ui_card_stream'; card: GenUiPendingCard | null }
+  | { type: 'ui_card_stream'; card: WidgetPendingCard | null }
   | { type: 'task_updated'; task: BotTask }
   | { type: 'task_progress_changed'; taskId: string; progress: BotTaskLiveProgress | null }
   | { type: 'tasks_replaced'; tasks: BotTask[] }

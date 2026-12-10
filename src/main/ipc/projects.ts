@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import type { MoveProjectInput } from '../../shared/api'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { browseProjectDirectories, searchProjectDirectories } from '../project-directory-browser'
 import { openProjectDirectory } from '../project-open'
 import { unpinProjectDirectory } from '../project-unpin'

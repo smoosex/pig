@@ -74,7 +74,8 @@ async function fixture(): Promise<void> {
   const settingsManager = sessionResourceSettings(root, getAgentDir())
   const pluginFile = join(root, 'fixture-plugin.ts')
   await writeFile(pluginFile, `export default (pi) => pi.registerTool({ name: 'fixture_plugin', label: 'Fixture plugin', description: 'Plugin fixture', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [], details: {} }) })`)
-  const loader = await createNoExtensionsResourceLoader(root, [pluginFile], {
+  const loader = await createNoExtensionsResourceLoader(root, {
+    additionalExtensionPaths: [pluginFile],
     settingsManager,
     extensionFactories: [sessionToolFactory(root, 'fixture-session'), (pi) => {
       registerDeferred = () => pi.registerTool({

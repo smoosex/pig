@@ -48,6 +48,8 @@ export function sessionResourceSettings(cwd: string, agentDir: string): Settings
 interface SessionResourceOptions {
   settingsManager?: SettingsManager
   extensionFactories?: InlineExtension[]
+  additionalExtensionPaths?: string[]
+  extensionsOverride?: NonNullable<ConstructorParameters<typeof DefaultResourceLoader>[0]['extensionsOverride']>
   appendSystemPrompt?: string[]
   includeChatPrompt?: boolean
   sessionId?: string
@@ -67,7 +69,7 @@ export function sessionSkillChoices(base: SkillBase, chat: boolean, overrides: R
     ({ ...capability(skill.filePath, skill.name, defaultEnabled, overrides, skill.description), source }))
 }
 
-export async function createNoExtensionsResourceLoader(cwd: string, pluginPaths: string[] = [], options: SessionResourceOptions = {}): Promise<ResourceLoader> {
+export async function createNoExtensionsResourceLoader(cwd: string, options: SessionResourceOptions = {}): Promise<ResourceLoader> {
   const agentDir = getAgentDir()
   const loader = new DefaultResourceLoader({
     cwd,
@@ -75,7 +77,8 @@ export async function createNoExtensionsResourceLoader(cwd: string, pluginPaths:
     settingsManager: options.settingsManager ?? sessionResourceSettings(cwd, agentDir),
     extensionFactories: options.extensionFactories,
     noExtensions: true,
-    additionalExtensionPaths: pluginPaths,
+    additionalExtensionPaths: options.additionalExtensionPaths ?? [],
+    ...(options.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
     skillsOverride: (base) => sessionSkills(base, false, options),
     ...(options.appendSystemPrompt?.length ? { appendSystemPrompt: options.appendSystemPrompt } : {})
   })
@@ -83,7 +86,7 @@ export async function createNoExtensionsResourceLoader(cwd: string, pluginPaths:
   return loader
 }
 
-export async function createChatResourceLoader(cwd: string, pluginPaths: string[] = [], options: SessionResourceOptions = {}): Promise<ResourceLoader> {
+export async function createChatResourceLoader(cwd: string, options: SessionResourceOptions = {}): Promise<ResourceLoader> {
   const agentDir = getAgentDir()
   const append = [
     ...(options.includeChatPrompt !== false ? [CHAT_APPEND_PROMPT] : []),
@@ -95,7 +98,8 @@ export async function createChatResourceLoader(cwd: string, pluginPaths: string[
     settingsManager: options.settingsManager ?? sessionResourceSettings(cwd, agentDir),
     extensionFactories: options.extensionFactories,
     noExtensions: true,
-    additionalExtensionPaths: pluginPaths,
+    additionalExtensionPaths: options.additionalExtensionPaths ?? [],
+    ...(options.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
     agentsFilesOverride: ({ agentsFiles }) => ({
       agentsFiles: agentsFiles.filter((file) => isInside(file.path, agentDir))
     }),

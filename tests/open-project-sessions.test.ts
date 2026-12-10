@@ -546,7 +546,7 @@ describe('open project sessions', () => {
 })
 
 test('terminal records survive only for the terminal tabs that will come back', async () => {
-  const { pruneTerminalHistories, terminalHistoryPath } = await import('../src/main/terminal/history')
+  const { pruneTerminalHistories, terminalHistoryPath } = await import('../src/main/features/terminal/history')
   const kept = terminalHistoryPath('terminal:kept')
   const gone = terminalHistoryPath('terminal:gone')
   expect(kept).toBe(join(root, 'terminals', 'kept.json'))

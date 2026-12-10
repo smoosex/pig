@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import type { CustomModelInput, CustomProviderInput, DiscoverModelsInput } from '../../shared/api'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import {
   discoverCustomModels,
   getCustomModels,

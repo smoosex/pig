@@ -1,14 +1,14 @@
 /** Agent browser control over a fake host: binding, takeover, untrusted output and navigation waiting. */
 import { describe, expect, mock, test } from 'bun:test'
 import type { BrowserWindow } from 'electron'
-import type { BrowserAgentDeps } from '../src/main/browser/agent'
-import { emptyBrowserState } from '../src/main/browser/host'
-import type { BrowserConsoleEntry } from '../src/main/browser/host'
+import type { BrowserAgentDeps } from '../src/main/features/browser/agent'
+import { emptyBrowserState } from '../src/main/features/browser/host'
+import type { BrowserConsoleEntry } from '../src/main/features/browser/host'
 import type { BrowserState } from '../src/shared/browser'
 import type { PermissionMode } from '../src/shared/permissions'
 
 mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
-const { BrowserAgentController } = await import('../src/main/browser/agent')
+const { BrowserAgentController } = await import('../src/main/features/browser/agent')
 
 function fixture() {
   const win = { isDestroyed: () => false } as unknown as BrowserWindow

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
-import { attachBrowserNetworkCapture } from '../src/main/browser/network-capture'
-import { withBrowserDebugger } from '../src/main/browser/browser-debugger'
+import { attachBrowserNetworkCapture } from '../src/main/features/browser/network-capture'
+import { withBrowserDebugger } from '../src/main/features/browser/browser-debugger'
 
 function fixture(external = false) {
   let attached = external

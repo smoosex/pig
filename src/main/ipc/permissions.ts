@@ -1,7 +1,7 @@
 /* Permission modes and allowed hosts; only a window's UI main frame may change them. */
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { isMcpApproval, isPermissionDomain, isPermissionMode, type PermissionsSnapshot } from '../../shared/permissions'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import {
   onPermissionsChanged, readPermissionSettings, saveSessionPermission, sessionPermission, updatePermissionSettings
 } from '../permissions/store'

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { decodeIco } from '../src/main/browser/ico'
+import { decodeIco } from '../src/main/features/browser/ico'
 
 function icon(bits: 24 | 32, alpha: number) {
   const stride = 4

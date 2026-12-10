@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { runChild } from './helpers/subprocess.ts'
 
 // Keep node-pty's mock and process.parentPort confined to a separate Bun process.
-const workerUrl = new URL('../src/main/terminal/pty-host-worker.ts', import.meta.url).href
+const workerUrl = new URL('../src/main/features/terminal/pty-host-worker.ts', import.meta.url).href
 
 function fixture(mode: 'descendant' | 'esrch' | 'eperm' | 'shell'): string {
   return `

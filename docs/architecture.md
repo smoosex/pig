@@ -55,20 +55,19 @@ src/
 | `src/main/session-image-protocol.ts` | 注册 `pig-image` scheme 并按需返回图片字节                              |
 | `src/main/app-url.ts`                | 窗口只允许停在自己的 UI 上（含重定向）                                  |
 | `src/main/shell-env.ts`              | 启动时从用户登录 shell 导入 PATH 与缺失的环境变量（GUI 启动不继承终端环境） |
-| `src/main/browser/`                  | 内嵌预览的视图生命周期、导航安全、截图与元素拾取事件 |
-| `src/main/terminal/`                 | 终端归属、shell 与环境选择，PTY utility process（合批与背压） |
+| `src/main/features/browser/`         | 内嵌预览的视图生命周期、导航安全、截图、元素拾取与内联 `browser` 工具扩展 |
+| `src/main/features/terminal/`        | 终端归属、shell 与环境选择、PTY utility process 与内联 `terminal` 工具扩展 |
 | `src/preload/browser-guest.ts`        | 网页隔离上下文中的元素拾取，不暴露 Pig API |
 | `src/main/project-directory-browser.ts` | 应用内添加项目的本机目录浏览、真实路径校验与目录列表 |
 | `src/main/open-project-sessions.ts`  | 持久化已打开会话、活动标签与标签顺序（Worktree 和 chats 两半）；与 session 生命周期分离 |
 | `src/main/pi/session-jsonl.ts`       | 按行索引 JSONL，只解析要用的行；担保不了就报错让 SDK 接手               |
 | `src/main/pi/session-source.ts`      | pending / live 会话统一的只读条目视图                                   |
-| `src/main/pi/plugins.ts`             | 9 项固定内置扩展路径、工具分组映射与 Review 模型偏好持久化（不含人格／记忆）       |
-| `src/main/pi/web-search-settings.ts` | 内置 pig-web 的配置读写（`$PIG_DIR/web-search.json`，权限 0600）  |
+| `src/main/features/registry.ts`      | 9 项固定内置功能注册表（内联 `<inline:<id>>` 工厂、作用域筛选与工具分组映射） |
+| `src/main/pi/web-search-settings.ts` | 内置 `web` 搜索配置读写（`$PIG_DIR/web-search.json`，权限 0600） |
 | `src/main/skills/`                  | 个人 Skills 清单、本地引用、远程副本与手动更新、启停偏好及 skills.sh 搜索 |
-| `src/main/subagents/`               | 子 agent 的排队、上限、生命周期、结果投递与落盘；执行器接口与同进程 SDK 实现 |
-| `src/main/kanban/`                   | 本地看板存储（`$PIG_DIR/kanban.json`）及 `pig-kanban` 工具的项目与权限门控 |
-| `src/main/gen-ui/`                   | 统一非阻塞 `show_widget`（namespace `ui`）协调服务（对话内沙箱 HTML 画布及主题适配样式注入、原生交互表单与设置直达入口） |
-| `scripts/build-system-plugins.ts`    | 用 esbuild 将 pig-web 打成单文件到 `out/system-plugins/pig-web/`           |
+| `src/main/features/subagents/`       | 子 agent 的排队、上限、生命周期、结果投递、落盘与内联 `subagents` 工具扩展 |
+| `src/main/features/kanban/`          | 本地看板存储（`$PIG_DIR/kanban.json`）及内联 `kanban` 工具的项目与权限门控 |
+| `src/main/features/widgets/`         | 统一非阻塞 `show_widget`（namespace `ui`）协调服务与内联扩展（沙箱 HTML 画布、主题适配样式注入、原生交互表单与设置直达入口） |
 | `src/renderer/src/ipc/api.ts`        | renderer 的接口入口，复用共享类型                                       |
 | `src/renderer/src/lib/highlight.ts`  | Shiki 高亮（WASM 引擎、按可见性触发、LRU 缓存）                         |
 
@@ -111,12 +110,12 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 
 ## 内置扩展、工具分组与系统 UI
 
-- Pig 固定内置 9 项系统扩展，不提供外部 npm/Git/本地包安装或独立插件设置页，也不会因 Pi 设置存在而自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式清单。
-- 固定作用域（忽略旧 `plugins.json`）：`pig-review` 仅在项目工作区加载；`pig-settings` 仅在 Bot 主会话加载（不暴露给项目工作区）；`pig-web`、`pig-subagent`、`pig-browser`、`pig-terminal`、`pig-process`、`pig-kanban`、`pig-gen-ui` 在项目工作区启用。`enabledPluginPaths(scope)` 按作用域过滤并跳过缺失文件；Bot 与子 agent 的裁剪分别走 `botMainPluginPaths()`、`botManagedPluginPaths(overlay)` 与 `subagentPluginPaths()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
-- 人格与观测记忆属于 `src/main/features/` 内置会话特性，不经内置扩展路径清单。
+- Pig 固定内置 9 项功能扩展，全部以具名内联 `extensionFactories`（`<inline:<id>>`）随主进程统一打包，不走 jiti 磁盘加载或 `extraResources` 拷 TS，不提供外部包安装或独立插件设置页，也不会自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式白名单。
+- 固定作用域：`review` 仅在项目工作区加载；`settings` 仅在 Bot 主会话加载（不暴露给项目工作区）；`web`、`subagents`、`browser`、`terminal`、`processes`、`kanban`、`widgets` 在项目工作区启用。`enabledFeatureIds(scope)` 按作用域过滤；Bot 与子 agent 的裁剪分别走 `botMainFeatureIds()`、`botManagedFeatureIds(overlay)` 与 `subagentFeatureIds()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
+- 人格与观测记忆由 `src/main/features/runtime.ts` 作为会话级内联工厂注入，不暴露为 Features 工具开关行。
 - 普通会话以 `rpc` 模式经 `src/main/pi/session-registry.ts` 的 `createExtensionUI` 绑定扩展，对话框与审批应答按窗口绑定，明确拒绝扩展驱动的 new-session／fork 替换。
-- 系统通知（`src/main/plugins/pig-ui.ts` + `src/main/pi/system-plugin-ui.ts`）仅对活动会话展示、收到后 8 秒过期（非活动期间照常计时，切换会话不续期），每会话最多留 5 条、每窗口最多 20 条（超限丢弃旧条）；长消息不自动弹框，通过显式详情动作消费通知并保留正文。
-- 会话能力面板的工具页按来源分组：「内置」仅含 Pi 自身工具（builtin 与 codemode／tool_search 等 inline），逐个开关；「Pig 插件」与「其他来源」每个插件占一行一个开关，名称来自 `toolProvidersByPath()`（未登记扩展按文件名），分组键取插件注册 ID（未登记取完整路径），不按显示名合并。`groupPluginTools` 按全部工具启用才算开，会话偏好仍按工具名逐个记录。
+- 系统通知（`src/main/features/ui-bridge.ts` + `src/main/pi/system-plugin-ui.ts`）仅对活动会话展示、收到后 8 秒过期（非活动期间照常计时，切换会话不续期），每会话最多留 5 条、每窗口最多 20 条（超限丢弃旧条）；长消息不自动弹框，通过显式详情动作消费通知并保留正文。
+- 会话能力面板的工具页按来源分组：`Core` 仅含 Pi 自身工具（builtin 与 codemode／tool_search 等非功能内联扩展），逐个开关；`Features` 与「其他来源」每个功能占一行一个开关，名称来自 `featureToolProviders()`，分组键取功能注册 ID，不按显示名合并。`groupPluginTools` 按全部工具启用才算开，会话偏好仍按工具名逐个记录。
 
 ## Skills 的来源、导入与更新
 

@@ -33,10 +33,9 @@
 
 - preamble 实现见 `src/main/features/persona/preamble.ts`；唯一不包 XML 标签的系统章节由 SDK 补丁放行，`tests/sdk-preamble-patch.test.ts` 守护。不能因升级丢失这项补丁而强制重写整个系统前缀。
 
-## 插件与构建边界
+## 内置扩展与构建边界
 
-- `tsconfig` 开启 `allowImportingTsExtensions`，vendored 插件保留 `.ts` 后缀 import。
-- 独立 TS 插件只能依赖宿主 alias 提供的 Pi/schema 入口和允许的 Node 内置模块；共享契约尽量使用 type import，不从外部资源直接导入 Electron 或项目运行时模块。
-- `system-plugin-paths.ts` 是内置插件路径、子 agent 排除和权限来源验证的统一入口；新 host bridge 与插件目录需同步 `extraResources`。
+- `tsconfig` 开启 `allowImportingTsExtensions`，部分 vendored 模块（如 `features/web/`）保留 `.ts` 后缀 import。
+- 全部内置功能均经 `src/main/features/registry.ts` 以具名 `InlineExtension`（`<inline:<id>>`）随主进程由 `electron-vite` 统一打包，不再走 jiti 磁盘加载或 `extraResources` 拷 TS；`extraResources` 仅保留图标与开源 `LICENSE`。
 - sandbox preload 必须独立打成单文件，不能拆出需要本地 `require` 的公共 chunk，详见 [浏览器](browser.md)。
 - 包管理、验证命令和测试进程规则统一见根 [AGENTS.md](../AGENTS.md)。

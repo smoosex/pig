@@ -65,9 +65,9 @@ async function agentFixture(): Promise<void> {
 
     const { saveSessionPermission } = await import('../src/main/permissions/store')
     const { setCurrentBotSessionId } = await import('../src/main/bot/lifecycle')
-    const { kanban, kanbanImageResponse, KanbanStore } = await import('../src/main/kanban/service')
-    const { registerKanbanAgent } = await import('../src/main/kanban/agent-host')
-    const { kanbanAgentHost } = await import('../src/main/plugins/pig-kanban-host')
+    const { kanban, kanbanImageResponse, KanbanStore } = await import('../src/main/features/kanban/service')
+    const { registerKanbanAgent } = await import('../src/main/features/kanban/agent-host')
+    const { kanbanAgentHost } = await import('../src/main/features/kanban/agent-host')
 
     // 1. KanbanStore persistence, monotonic numbering & corruption protection
     const customFile = join(root, 'custom-kanban.json')

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import type { WebContents } from 'electron'
-import { browserMotionState, waitForBrowserMotion } from '../src/main/browser/browser-motion'
+import { browserMotionState, waitForBrowserMotion } from '../src/main/features/browser/browser-motion'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {

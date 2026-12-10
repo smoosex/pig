@@ -56,7 +56,7 @@ async function fixture() {
     utilityProcess: { fork: () => { const worker = new Worker(); workers.push(worker); return worker } }
   }))
   const { registerTerminalIpc } = await import('../src/main/ipc/terminal')
-  const { terminalAgentHost } = await import('../src/main/plugins/pig-terminal-host')
+  const { terminalAgentHost } = await import('../src/main/features/terminal/agent-host')
   registerTerminalIpc({ sessionWindow: id => live.has(id) ? win as never : undefined, isSessionLive: id => live.has(id) })
   const agent = terminalAgentHost()!
   const event = { sender: win.webContents, senderFrame: win.webContents.mainFrame }

@@ -48,8 +48,8 @@ async function fixture(): Promise<void> {
     setScopedModels: async () => ({ patterns: [], selections: [], warnings: [], missingProviderPatterns: [] }),
     onScopedModelsChanged: () => () => {},
     onPluginsChanged: () => () => {},
-    getPluginSettings: async () => reviewConfig,
-    setPluginSettings: async (_id: string, patch: Record<string, string | number | boolean | null>) => {
+    getReviewSettings: async () => reviewConfig,
+    setReviewSettings: async (patch: Record<string, string | number | boolean | null>) => {
       reviewPatches.push(patch)
       reviewConfig = Object.fromEntries(Object.entries({ ...reviewConfig, ...patch }).filter(([, value]) => value !== null)) as typeof reviewConfig
       return reviewConfig
@@ -272,7 +272,7 @@ async function fixture(): Promise<void> {
     const openWeb = document.querySelector<HTMLButtonElement>('[aria-label="配置 Web"]')!
     await act(async () => { openWeb.click() })
     await flush()
-    assert.equal(dialogContent().dataset.plugin, 'pig-web')
+    assert.equal(dialogContent().dataset.feature, 'web')
     await act(async () => { dialogButtons('取消')[0]!.click() })
     await flush()
 

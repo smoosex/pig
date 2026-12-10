@@ -26,8 +26,8 @@ import {
   availableModels, readDefaultSettings, startModelRuntime, updateDefaultSettings,
   type DefaultSettingsSnapshot
 } from '../pi/model-settings'
-import { getPluginSettings, setPluginSettings } from '../pi/plugins'
-import { readSubagentSettings, writeSubagentSettings } from '../subagents/settings'
+import { getReviewSettings, setReviewSettings } from '../features/review/settings'
+import { readSubagentSettings, writeSubagentSettings } from '../features/subagents/settings'
 import { configuredServers, mcpEnabled, updateMcpEnabled } from '../mcp/settings'
 import { listSkills, skillsEnabled, updateSkillsEnabled } from '../skills/manager'
 import { getMemorySettings, setMemorySettings } from '../features/memory-settings'
@@ -287,7 +287,7 @@ export class SettingsService {
       case 'defaults': return defaultsSnapshot(await readDefaultSettings())
       case 'persona': return personaSnapshot(await getPersonaControls())
       case 'mcp': return simpleSnapshot('mcp', { enabled: await mcpEnabled() })
-      case 'review': return simpleSnapshot('review', normalizeReview(await getPluginSettings('pig-review')))
+      case 'review': return simpleSnapshot('review', normalizeReview(await getReviewSettings()))
       case 'subagents': return simpleSnapshot('subagents', normalizeSubagents(await readSubagentSettings()))
       case 'bot': return simpleSnapshot('bot', normalizeBot(await (await this.botAdapter()).get()))
       case 'skills': return simpleSnapshot('skills', { enabled: await skillsEnabled() })
@@ -547,7 +547,7 @@ export class SettingsService {
       if (resolved.model === null) { patch.provider = null; patch.modelId = null }
       else if (resolved.model) { patch.provider = resolved.model.provider; patch.modelId = resolved.model.id }
       if (resolved.thinkingLevel !== undefined) patch.thinking = resolved.thinkingLevel
-      after = simpleSnapshot('review', normalizeReview(await setPluginSettings('pig-review', patch, check(normalizeReview))))
+      after = simpleSnapshot('review', normalizeReview(await setReviewSettings(patch, check(normalizeReview))))
     } else if (group === 'subagents') {
       const prev = before.values as SettingsValuesByGroup['subagents']
       const resolved = await resolveNullableModelAndThinking(value.model as SettingsModelRef | null | undefined, value.thinkingLevel as ThinkingLevel | null | undefined, prev.model, prev.thinkingLevel)

@@ -71,13 +71,13 @@
 
 `durationMs` 使用单调时钟，包含目标 prompt 初始化、工具执行和子 agent 等待，不包含注册/创建/配置。回复最多返回 32K 字符。usage 汇总父记录（含已记载的压缩/辅助 usage）及子索引增量，不重复加 reasoning；当前子索引不含全部辅助请求，涉及子任务时保守标 `usageIncomplete`。`cost` 是 SDK 报告/估算，不是供应商账单；0 不证明免费。工具输出均为不可信 fenced 数据。
 
-## 子 agent（pig-subagent）
+## 子 agent（subagents）
 
-普通独立会话控制与子 agent（`pig-subagent`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/plugins/pig-subagent/prompts.ts`。
+普通独立会话控制与子 agent（`src/main/features/subagents/`）边界独立：子 agent 归属父会话、同进程干净上下文，配置位于「设置 → 通用设置 → 内置功能 → Subagents」（`$PIG_DIR/subagent-settings.json`），委派提示词集中维护在 `src/main/features/subagents/prompts.ts`。
 
-- `pig-subagent` 注册 `spawn({ title, prompt, background })` 和 `subagent_restart({ id, instruction? })`：后者仅显式恢复当前父会话中已结束但未完成的任务，复用原 ID 与 JSONL 并后台发送继续指令；缺少原始记录报错，运行中或已完成任务不可重启。失败通知由主 agent 自行判断，不自动重试；输出因长度截断不算完成。
-- 两层架构：`src/main/plugins/pig-subagent/` 是 jiti 加载的扩展，负责工具与 `pi.sendMessage({ triggerTurn: true, deliverAs: 'steer' })` 投递后台结果；子会话由 main 的 `src/main/subagents/` 构造，经 `pig-subagent-host.ts` 的 globalThis 注册表连接（两者均须进 `extraResources`）。
-- 子 agent 复用 `createSessionRuntime`，采用干净上下文：`identity: false` 排除人格与观测记忆，`subagentPluginPaths` 排除自身、窗口宿主工具（浏览器／终端）、后台进程、设置、会话控制与看板；不绑定普通扩展 UI，prompt 不做模板展开。
+- `subagents` 注册 `spawn({ title, prompt, background })` 和 `subagent_restart({ id, instruction? })`：后者仅显式恢复当前父会话中已结束但未完成的任务，复用原 ID 与 JSONL 并后台发送继续指令；缺少原始记录报错，运行中或已完成任务不可重启。失败通知由主 agent 自行判断，不自动重试；输出因长度截断不算完成。
+- 内联架构：`src/main/features/subagents/extension.ts` 作为主进程内联扩展注册工具并经 `pi.sendMessage({ triggerTurn: true, deliverAs: 'steer' })` 投递后台结果；子会话由同目录 `manager.ts` / `sdk-runner.ts` 构造，经同目录 `host.ts` 连接。
+- 子 agent 复用 `createSessionRuntime`，采用干净上下文：`identity: false` 排除人格与观测记忆，`subagentFeatureIds` 排除自身、窗口宿主工具（浏览器／终端）、后台进程、设置、看板与 Widgets；不绑定普通扩展 UI，prompt 不做模板展开。
 - 启动时快照继承父会话工具与 MCP 开关并强制禁用 `spawn`，运行中不跟随父会话后续开关变化；权限以启动时父模式为上限，之后取上限与父当前模式较严格者，仅权限审批转发到父会话并共用父会话授权（见 [权限](permissions.md)）。
 - 独立生命周期信号覆盖异步启动和审批，停止、超时及关闭父会话立即取消请求，迟到回复不生效；父资源重载不取消后台子 agent 审批。用户点停止仅中止前台子 agent，后台继续运行；扩展 `session_shutdown` 仅解除投递，实际中断由 `disposeLiveSession` 负责（关闭标签、删除会话、退出时标为 `interrupted`，不恢复）。
 - 头像从 Lucide 动物图标随机分配（同一父会话大轮内优先不重复），动物与主题 `chart-*` 颜色索引随记录持久化到 `$PIG_DIR/subagents/<父会话 id>/`（`index.json` + 各子会话 JSONL）。启动时按保存的父 JSONL 路径清理孤儿目录（清理完成前暂停加载与 spawn）；关闭父会话等待最终索引落盘，删除目录不被迟到写入重建。

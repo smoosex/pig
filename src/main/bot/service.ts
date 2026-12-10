@@ -47,7 +47,7 @@ import { worktrees as projectWorktrees } from '../project-worktrees'
 import { createSessionRuntime } from '../pi/session-runtime'
 import { exportSession as exportAgentSession } from '../pi/session-actions'
 import { applySessionTools } from '../pi/session-capabilities'
-import { botMainPluginPaths } from '../pi/plugins'
+import { botMainFeatureIds } from '../features/registry'
 import {
   createPendingSession,
   getLive,
@@ -60,16 +60,16 @@ import { promptSession } from '../pi/session-prompt'
 import { isSessionRunActive } from '../pi/event-bridge'
 import { managedOverlays } from '../pi/managed-overlay'
 import { SessionTaskTracker } from '../pi/session-agent-tasks'
-import { manager as subagents } from '../subagents/service'
+import { manager as subagents } from '../features/subagents/service'
 import { restrictPermissionMode } from '../permissions/mode'
 import { getSessionAgentController } from '../pi/session-agent'
 import { sessionStopCoordinator, stopSessionExecution } from '../pi/session-stop'
-import { closeSessionProcesses } from '../processes'
+import { closeSessionProcesses } from '../features/processes'
 import { onPermissionsChanged, saveSessionPermission, sessionPermission } from '../permissions/store'
 import { delegateApprovals } from '../permissions/delegation'
 import { createExtensionUI, listPendingApprovals, onApprovalLifecycle } from '../extension-ui'
-import type { GenUiBotTarget } from '../gen-ui/service'
-import { GEN_UI_NAMESPACE, GEN_UI_TOOL_NAME, extractGenUiPendingFromToolCall, type GenUiPendingCard, type GenUiTurnCard } from '../../shared/gen-ui'
+import type { WidgetBotTarget } from '../features/widgets/service'
+import { WIDGET_NAMESPACE, WIDGET_TOOL_NAME, extractWidgetPendingFromToolCall, type WidgetPendingCard, type WidgetTurnCard } from '../../shared/widgets'
 import {
   startModelRuntime,
   toModelInfo,
@@ -95,7 +95,7 @@ import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
 import { projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from './projection'
 import { awaitCompactionBeforePrompt } from '../features/memory/proactive-compaction'
 import { extractIssueMentionNumbers } from '../../shared/kanban'
-import { kanban } from '../kanban/service'
+import { kanban } from '../features/kanban/service'
 
 export class BotService {
   readonly store: BotStore
@@ -143,7 +143,7 @@ export class BotService {
   private notificationLifetime = new AbortController()
   private streamingReplyIds = new Map<string, { id: string; createdAt: number }>()
   private activeStreamingReply: BotStreamingReply | null = null
-  private activeStreamingUiCard: GenUiPendingCard | null = null
+  private activeStreamingUiCard: WidgetPendingCard | null = null
   private queuedStreamingReply: {
     id: string
     toolCallId: string
@@ -550,7 +550,7 @@ export class BotService {
         session = await createSessionRuntime(
           this.workspaceDir,
           sessionManager,
-          botMainPluginPaths(),
+          botMainFeatureIds(),
           undefined,
           {
             identity: true,
@@ -675,10 +675,10 @@ export class BotService {
     }
   }
 
-  private pushStreamingUiCard(card: GenUiPendingCard): void {
+  private pushStreamingUiCard(card: WidgetPendingCard): void {
     const prev = this.activeStreamingUiCard
     if (prev && prev.id === card.id && prev.title === card.title && prev.description === card.description && prev.height === card.height && prev.kind === card.kind) return
-    const next: GenUiPendingCard = { ...card, createdAt: prev?.id === card.id ? prev.createdAt : Date.now() }
+    const next: WidgetPendingCard = { ...card, createdAt: prev?.id === card.id ? prev.createdAt : Date.now() }
     this.activeStreamingUiCard = next
     this.emit({ type: 'ui_card_stream', card: next })
   }
@@ -769,11 +769,11 @@ export class BotService {
         if (aEvent.type === 'toolcall_start') {
           const def = session.getToolDefinition(block.name)
           this.dispatcher.markToolPreparation(block.name, def?.annotations, def?.namespace?.name)
-        } else if (aEvent.type === 'toolcall_delta' && block.name === 'codemode' && typeof (block.arguments as Record<string, unknown> | undefined)?.code === 'string' && ((block.arguments as Record<string, unknown>).code as string).includes(`${GEN_UI_TOOL_NAME}(`)) {
-          this.dispatcher.markToolPreparation(GEN_UI_TOOL_NAME, undefined, GEN_UI_NAMESPACE)
+        } else if (aEvent.type === 'toolcall_delta' && block.name === 'codemode' && typeof (block.arguments as Record<string, unknown> | undefined)?.code === 'string' && ((block.arguments as Record<string, unknown>).code as string).includes(`${WIDGET_TOOL_NAME}(`)) {
+          this.dispatcher.markToolPreparation(WIDGET_TOOL_NAME, undefined, WIDGET_NAMESPACE)
         }
-        if ((block.name === GEN_UI_TOOL_NAME || block.name === 'codemode') && this.dispatcher.isTurnActive()) {
-          const pendingUi = extractGenUiPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
+        if ((block.name === WIDGET_TOOL_NAME || block.name === 'codemode') && this.dispatcher.isTurnActive()) {
+          const pendingUi = extractWidgetPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
           if (pendingUi) this.pushStreamingUiCard(pendingUi)
         }
       }
@@ -1734,15 +1734,15 @@ export class BotService {
     return win
   }
 
-  genUiTarget(sessionId: string, manager?: object): GenUiBotTarget | undefined {
+  widgetTarget(sessionId: string, manager?: object): WidgetBotTarget | undefined {
     const win = this.settingsWindow(sessionId, manager)
     if (!win) return undefined
     return {
       win,
-      appendCard: async (card: GenUiTurnCard, options?: { notifyVisible?: boolean }) => {
+      appendCard: async (card: WidgetTurnCard, options?: { notifyVisible?: boolean }) => {
         if (this.settingsWindow(sessionId, manager) !== win) throw new Error('The requesting Bot session is no longer open in a Pig window')
         await this.appendTimelineAndBroadcast({ id: `ui-${card.id}`, kind: 'ui_card', card, createdAt: Date.now() })
-        if (options?.notifyVisible) this.dispatcher.markSideEffect(GEN_UI_TOOL_NAME)
+        if (options?.notifyVisible) this.dispatcher.markSideEffect(WIDGET_TOOL_NAME)
       }
     }
   }
@@ -1789,8 +1789,8 @@ export function liveBotSettingsWindow(sessionId: string, manager?: object): Brow
   return singleton?.settingsWindow(sessionId, manager)
 }
 
-export function liveBotGenUiTarget(sessionId: string, manager?: object): GenUiBotTarget | undefined {
-  return singleton?.genUiTarget(sessionId, manager)
+export function liveBotWidgetTarget(sessionId: string, manager?: object): WidgetBotTarget | undefined {
+  return singleton?.widgetTarget(sessionId, manager)
 }
 
 export async function assertBotUserInputAvailable(sessionId: string): Promise<void> {

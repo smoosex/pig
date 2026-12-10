@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
-import { registerBrowserDownloads } from '../src/main/browser/downloads'
+import { registerBrowserDownloads } from '../src/main/features/browser/downloads'
 
 class MockSession extends EventEmitter {
   start(contents?: MockContents, item = new MockDownload()) {

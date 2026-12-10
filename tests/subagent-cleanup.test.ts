@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-const { pruneOrphanSubagents } = await import('../src/main/subagents/cleanup')
+const { pruneOrphanSubagents } = await import('../src/main/features/subagents/cleanup')
 
 test('startup removes only known orphans, preserving legacy, live and unreadable parent records', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pig-subagent-cleanup-'))

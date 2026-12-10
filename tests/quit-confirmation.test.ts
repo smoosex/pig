@@ -39,10 +39,10 @@ mock.module('electron', () => ({
 const modules: Record<string, Record<string, unknown>> = {
   'i18n': { t: (key: string) => key },
   'pi/session-registry': { runningSessionCount: () => running },
-  'subagents/service': { manager: { runningBackgroundCount: () => 0 } },
-  'processes/index': { runningProcessCount: () => 0 },
+  'features/subagents/service': { manager: { runningBackgroundCount: () => 0 } },
+  'features/processes/index': { runningProcessCount: () => 0 },
   'ipc/window': { windowForEvent: (event: { win: FakeWindow }) => event.win },
-  'browser/validation': { assertBrowserSender: () => {} }
+  'features/browser/validation': { assertBrowserSender: () => {} }
 }
 for (const [path, exports] of Object.entries(modules)) {
   mock.module(fileURLToPath(new URL(`../src/main/${path}.ts`, import.meta.url)), () => exports)

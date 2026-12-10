@@ -5,10 +5,10 @@
 import { clipboard, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { resolve } from 'node:path'
 import type { KanbanCreateInput, KanbanUpdateInput } from '../../shared/kanban'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { t } from '../i18n'
-import { registerKanbanAgent } from '../kanban/agent-host'
-import { kanban } from '../kanban/service'
+import { registerKanbanAgent } from '../features/kanban/agent-host'
+import { kanban } from '../features/kanban/service'
 import { listOpenedCwds } from '../opened-projects'
 import { windowForEvent } from './window'
 

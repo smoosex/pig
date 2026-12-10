@@ -1,6 +1,6 @@
 /** Dedicated UI-only configuration of Pig's built-in persona and memory. */
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { getMemorySettings, setMemorySettings } from '../features/memory-settings'
 import { getMemoryDefaults, getMemorySettings as getObservationalMemorySettings, setMemorySettings as setObservationalMemorySettings } from '../features/observational-memory-settings'

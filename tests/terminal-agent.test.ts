@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { BrowserWindow } from 'electron'
 import type { TerminalSnapshot } from '../src/shared/terminal'
-import { TerminalAgentController, terminalKey, type TerminalAgentDeps } from '../src/main/terminal/agent'
+import { TerminalAgentController, terminalKey, type TerminalAgentDeps } from '../src/main/features/terminal/agent'
 
 function fixture() {
   const win = { isDestroyed: () => false } as BrowserWindow

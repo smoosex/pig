@@ -1,7 +1,6 @@
 /** File-memory enablement, independent of session compaction and auxiliary models. */
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { readSettingsObject, saveNamespacedSettings } from '../settings/json-file'
+import { saveNamespacedSettings } from '../settings/json-file'
 import type { FileMemorySettings, FileMemorySettingsPatch } from '../../shared/api'
 import { fileMemorySettingsPath } from './memory/paths'
 import { validateLongTermSettings } from './memory/long-term/settings'
@@ -24,14 +23,8 @@ async function read(): Promise<FileMemorySettings> {
   let value: unknown
   try { value = JSON.parse(await readFile(path, 'utf8')) }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    // Carry over only file-memory enablement once; never load the retired worker settings.
-    const old = (await readSettingsObject(join(dirname(path), 'plugins', 'observational-memory', 'settings.json')))['observational-memory']
-    if (old !== undefined && (!old || typeof old !== 'object' || Array.isArray(old))) throw new Error('Invalid previous memory settings')
-    const fileMemory = (old as FileMemorySettings | undefined)?.fileMemory
-    value = fileMemory === undefined ? {} : { fileMemory }
-    validate(value)
-    await saveNamespacedSettings(path, { ...value })
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw error
   }
   validate(value)
   return value

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { WebContents } from 'electron'
-import { executeBrowserScript } from '../src/main/browser/browser-script'
+import { executeBrowserScript } from '../src/main/features/browser/browser-script'
 
 const electronBoundary = {
   async executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>) {

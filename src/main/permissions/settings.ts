@@ -1,15 +1,14 @@
 /** Settings approval displays validated `Before -> After` diffs, never revisions or catalog details. */
-import { isAbsolute, resolve } from 'node:path'
 import { compile, type JsonSchema } from '@earendil-works/pi-schema'
 import type { SettingsBatchUpdateRequest, SettingsGroup, SettingsGroupSnapshot, SettingsUpdateRequest } from '../../shared/settings'
-import { settingsAgentHost } from '../plugins/pig-settings-host'
-import { settingsToolPath } from '../pi/system-plugin-paths'
+import { SETTINGS_EXTENSION_PATH } from '../features/registry'
+import { settingsAgentHost } from '../settings/host'
 import { formatSettingsChangesDisplay, isSafeSettingsValue } from '../settings/format'
 
-export { settingsToolPath } from '../pi/system-plugin-paths'
+export { SETTINGS_EXTENSION_PATH } from '../features/registry'
 
 export function isSettingsToolPath(path: string | undefined): boolean {
-  return typeof path === 'string' && isAbsolute(path) && resolve(path) === resolve(settingsToolPath())
+  return path === SETTINGS_EXTENSION_PATH
 }
 
 const MAX_DISPLAY_CHARS = 16000

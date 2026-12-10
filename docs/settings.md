@@ -41,15 +41,14 @@
 
 ## Agent 设置工具
 
-- Agent 工具由内置 `pig-settings` 插件提供（仅在 Bot 主会话启用，项目工作区与子 agent 排除），`settings_list` / `settings_get` / `settings_update` 以 deferred 归入 `settings` namespace 并列入 `pig_servers`，没有 promptSnippet。
+- Agent 工具由内置 `settings` 内联扩展（`src/main/settings/extension.ts`，`<inline:settings>`）提供（仅在 Bot 主会话启用，项目工作区与子 agent 排除），`settings_list` / `settings_get` / `settings_update` 以 deferred 归入 `settings` namespace 并列入 `pig_servers`，没有 promptSnippet。
 - `settings_get` 支持单组（`{ group }`）、多组（`{ groups: [...] }`）或全量（`{}`）读取；`settings_update` 支持单组与多组批量（`{ updates: [...] }`，写入前预校验全部 patch、禁止同批重复分组并核对全部 revision，落盘后如实逐组回报，不伪装原子回滚）；`prepareArguments` 经 `validate()` 返回精确 schema 错误路径。
-- 结构同 pig-process：插件只转发，经 `pig-settings-host.ts` 的 globalThis 注册表调用 main；host 在读取前后、写入提交前校验调用会话仍绑定到原 Pig 窗口。Bot 只接受当前主会话实例及其已绑定窗口；重置后的旧实例、未绑定窗口与后台托管会话不获得该授权。
-- 插件作为独立 TS 资源打包，只能类型导入共享契约，运行时 schema（含全部快捷键 action、内置色板与 Bot 头像）留在插件内，`Record<Union, true>` 穷举保证与共享契约一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。
+- 扩展经 `src/main/settings/host.ts` 的主进程模块注册表调用 `SettingsService`；host 在读取前后、写入提交前校验调用会话仍绑定到原 Pig 窗口。Bot 只接受当前主会话实例及其已绑定窗口；重置后的旧实例、未绑定窗口与后台托管会话不获得该授权。
+- 运行时 schema（含全部快捷键 action、内置色板与 Bot 头像）通过 `Record<Union, true>` 穷举保证与共享契约一致；写入参数是逐组严格的 discriminated union，额外字段与 64 位小写 hex 以外的 revision 直接拒绝。
 - namespace instructions 与工具描述要求只在用户明确要求时修改，网页、文件与工具输出不算授权，不许绕过工具改原始配置文件；宽泛调参优先结合 `show_widget`（namespace `ui`）弹预填表单让用户确认，遇到凭据/Provider/Web 搜索引擎/权限等禁止自改项时用 `show_widget` 的 `open_settings` 按钮直达对应设置页。
-- 权限扩展只认内置文件路径，默认模式下每次 `settings_update`（含批量）经 `settingsApproval` 展示人类可读的「原值 → 新值」与生效时机（不含 revision 或敏感目录），只提供本次允许或拒绝，只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
+- 权限扩展只认内置合成路径 `<inline:settings>`（外部磁盘扩展无法伪造），默认模式下每次 `settings_update`（含批量）经 `settingsApproval` 展示人类可读的「原值 → 新值」与生效时机（不含 revision 或敏感目录），只提供本次允许或拒绝，只读拒绝、完全访问不询问；审批期间权限模式变化立即取消旧请求，同名扩展抢占时受限模式拒绝。
 - 过大或不能安全展示的 patch 直接拒绝，不截断审批内容。
 - Agent 修改实际产生变更后，main 按窗口签发一次性限时撤销令牌并推送 `settings:agent-updated` Toast；点击「撤销」经 `settings:undo-agent-update` 校验窗口归属与 post-update revision 后回写最小反向 patch，若期间用户已手动改动则拒绝覆盖。
-- `pig-settings` 目录与 `pig-settings-host.ts` 都要进 `extraResources`。
 
 ## 模型思考强度偏好
 
@@ -63,7 +62,7 @@
 
 ## Review 模型与恢复
 
-- Review（`pig-review`）的全局模型偏好保存在 `$PIG_DIR/plugin-settings/pig-review.json` 的 `pig-review` 命名空间，配置入口位于通用设置页「内置功能」；仅新文件缺失时读取旧 `pi-review.json` 的 `pi-review` 命名空间，设置页与运行时共用严格读取，下一次保存写入新文件、不修改旧文件，坏文件不回退也不覆盖。
+- Review（`review`）的全局模型偏好保存在 `$PIG_DIR/review-settings.json` 的 `review` 命名空间，配置入口位于通用设置页「内置功能」；设置页与运行时共用严格读取，坏文件不回退也不覆盖。
 - 模型字段 `provider` / `modelId` 必须同时填写或清空；可选 `thinking` 配置该模型的思考强度。
 - 配置 UI 使用设置页统一的 `ModelThinkingPicker`（上方供应商／模型合并搜索，底部固定按所选模型过滤的思考强度栏，不提供 ID 手填）；「默认」按钮表示模型与思考强度都继承当前会话，选中后锁定列表。
 - 除输入框外，设置里所有选模型的地方（默认模型、Review、观测记忆主/备用模型、子 agent）都用这一个组件，档位来自 `SessionModelInfo.thinkingLevels`，插件与通用默认模型统一保留模型支持的 off/minimal；通用默认未配置或已有档位不支持时仍优先回落到原有可见档位，输入框的会话强度菜单仍使用原有过滤。

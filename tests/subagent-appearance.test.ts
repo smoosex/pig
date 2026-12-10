@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { chooseSubagentAppearance } from '../src/main/subagents/appearance'
+import { chooseSubagentAppearance } from '../src/main/features/subagents/appearance'
 import { SUBAGENT_ANIMALS, type SubagentAppearance } from '../src/shared/subagent-appearance'
 import type { SubagentInfo } from '../src/shared/api'
 import { runSelf } from './helpers/subprocess.ts'

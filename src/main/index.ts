@@ -20,8 +20,8 @@ import { handleMcpIcons, mcpIconScheme } from './mcp/icon-protocol'
 import { handleWorktreeFiles, worktreeFileScheme } from './worktree-file-protocol'
 import { flushOpenProjectSessions, loadOpenProjectSessions, removeOpenProjectWorkspaces } from './open-project-sessions'
 import { flushStartupBlueprint } from './startup-blueprint'
-import { flushBrowserHistory } from './browser/history'
-import { pruneTerminalHistories } from './terminal/history'
+import { flushBrowserHistory } from './features/browser/history'
+import { pruneTerminalHistories } from './features/terminal/history'
 import { pruneEmptyChatDirs } from './chats'
 import { pigDir } from './pig-dir'
 import { importShellEnvironment } from './shell-env'
@@ -56,7 +56,7 @@ if (!app.requestSingleInstanceLock()) {
 interface DeferredServices {
   ipc: typeof import('./ipc/index')
   terminal: typeof import('./ipc/terminal')
-  processes: typeof import('./processes/index')
+  processes: typeof import('./features/processes/index')
   quit: typeof import('./quit-confirmation')
   registry: typeof import('./pi/session-registry')
   sessionRemoval: typeof import('./pi/session-removal')
@@ -74,7 +74,7 @@ function loadDeferredServices(): Promise<DeferredServices> {
   servicesPromise ??= Promise.all([
     import('./ipc/index'),
     import('./ipc/terminal'),
-    import('./processes/index'),
+    import('./features/processes/index'),
     import('./quit-confirmation'),
     import('./pi/session-registry'),
     import('./pi/session-removal'),

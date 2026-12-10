@@ -3,15 +3,15 @@ import { expect, mock, test } from 'bun:test'
 import { createServer } from 'node:http'
 import type { LookupFunction } from 'node:net'
 import { deflateSync } from 'node:zlib'
-import { faviconLookup, fetchFaviconBytes } from '../src/main/browser/favicon-network'
-import { isBoundedFavicon } from '../src/main/browser/favicon-image'
+import { faviconLookup, fetchFaviconBytes } from '../src/main/features/browser/favicon-network'
+import { isBoundedFavicon } from '../src/main/features/browser/favicon-image'
 
 let decoded = 0
 mock.module('electron', () => ({ nativeImage: {
   createFromBuffer: () => { decoded++; throw new Error('Unexpected native decode') },
   createFromBitmap: () => { decoded++; throw new Error('Unexpected native decode') }
 } }))
-const { decodeFavicon } = await import('../src/main/browser/favicon')
+const { decodeFavicon } = await import('../src/main/features/browser/favicon')
 
 function resolveUsing(lookup: LookupFunction): Promise<unknown> {
   return new Promise((resolve, reject) => lookup('public.test', { all: true }, (error, address) => error ? reject(error) : resolve(address)))

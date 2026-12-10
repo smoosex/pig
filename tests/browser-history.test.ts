@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-const { BrowserHistory, BrowserHistoryRecorder } = await import('../src/main/browser/history')
+const { BrowserHistory, BrowserHistoryRecorder } = await import('../src/main/features/browser/history')
 
 const DAY = 24 * 60 * 60 * 1000
 const dirs: string[] = []

@@ -1797,7 +1797,7 @@ export const en: Messages = {
     issueNotFound: 'Issue #{number} was not found or has been deleted',
     loadFailed: 'Could not load board: {error}'
   },
-  genUi: {
+  widget: {
     sendSelection: 'Send to Agent',
     submitting: 'Sending…',
     fillComposer: 'Insert into composer',

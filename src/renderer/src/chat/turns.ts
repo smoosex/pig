@@ -1,5 +1,5 @@
-import type { DisplayCompaction, DisplayTurn, GenerationStats, GenUiTurnCard, TurnUsage } from '../../../shared/api'
-import { extractGenUiPendingFromToolCall, extractGenUiTurnCardsFromToolResult, type GenUiPendingCard } from '../../../shared/gen-ui'
+import type { DisplayCompaction, DisplayTurn, GenerationStats, WidgetTurnCard, TurnUsage } from '../../../shared/api'
+import { extractWidgetPendingFromToolCall, extractWidgetTurnCardsFromToolResult, type WidgetPendingCard } from '../../../shared/widgets'
 import { addUsage } from '../../../shared/turn-usage'
 import { turnTiming } from '../../../shared/turn-timing'
 export { userTurnRenderKey as renderKeyForUser } from '../../../shared/turn-identity'
@@ -82,9 +82,9 @@ export interface Turn {
   compactions?: CompactionItem[]
   branchSummaries?: DisplayTurn['branchSummaries']
   /** Inline Generative UI cards and prompt result summaries belonging to this turn. */
-  uiCards?: GenUiTurnCard[]
-  /** In-flight `gen-ui` placeholders while the turn is actively streaming tool arguments. */
-  pendingUiCards?: GenUiPendingCard[]
+  uiCards?: WidgetTurnCard[]
+  /** In-flight inline widget placeholders while the turn is actively streaming tool arguments. */
+  pendingUiCards?: WidgetPendingCard[]
   /** Persisted work layout, available before the process bodies are read. */
   workBlocks?: DisplayTurn['workBlocks']
   workBlockCounts?: DisplayTurn['workBlockCounts']
@@ -330,8 +330,8 @@ export function buildTurn(
   const process: ProcessItem[] = []
   const stepsById = new Map<string, ToolStep>()
   const branchSummaries: DisplayTurn['branchSummaries'] = []
-  const uiCards: GenUiTurnCard[] = []
-  const pendingUiById = new Map<string, GenUiPendingCard>()
+  const uiCards: WidgetTurnCard[] = []
+  const pendingUiById = new Map<string, WidgetPendingCard>()
   let thinkingBoundary = 0
   let textBoundary = 0
   let answer: AnswerBlock[] = []
@@ -401,7 +401,7 @@ export function buildTurn(
         for (const block of message.content) {
           if (block.type === 'toolCall' && !failed) {
             ;(pendingToolCalls ??= new Set<string>()).add(block.id)
-            const pendingCard = extractGenUiPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
+            const pendingCard = extractWidgetPendingFromToolCall(block.id, block.name, (block.arguments ?? {}) as Record<string, unknown>)
             if (pendingCard) pendingUiById.set(block.id, pendingCard)
           }
         }
@@ -447,7 +447,7 @@ export function buildTurn(
     }
     if (message.role === 'toolResult') {
       addToolResult(process, message, stepsById)
-      const extractedCards = extractGenUiTurnCardsFromToolResult(message.toolName, message.details)
+      const extractedCards = extractWidgetTurnCardsFromToolResult(message.toolName, message.details)
       if (extractedCards.length) uiCards.push(...extractedCards)
       pendingUiById.delete(message.toolCallId)
       // Matched results update earlier tools instead of appending a visible boundary.

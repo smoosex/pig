@@ -4,9 +4,9 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent'
-import reviewExtension from '../src/main/plugins/pig-review/index'
+import reviewExtension from '../src/main/features/review/index'
 import type { ReviewFeedback, ReviewReturnPhase } from '../src/shared/api'
-import { isReviewReturning, registerSystemUI, type ReviewUI } from '../src/main/plugins/pig-ui'
+import { isReviewReturning, registerSystemUI, type ReviewUI } from '../src/main/features/ui-bridge'
 
 interface Session {
   api: unknown
@@ -83,12 +83,11 @@ test('pig-review: configured models borrow only the review turn and fall back on
   const previous = process.env.PIG_DIR
   process.env.PIG_DIR = root
   try {
-    await mkdir(join(root, 'plugin-settings'))
-    const settingsPath = join(root, 'plugin-settings', 'pig-review.json')
+    const settingsPath = join(root, 'review-settings.json')
     const original = { provider: 'session', id: 'original' }
     const review = { provider: 'review', id: 'configured' }
     for (const scenario of ['inherit', 'thinking-only', 'success', 'missing', 'no-auth', 'switch-failed', 'auth-error', 'switch-error', 'request-failed', 'aborted', 'manual-change']) {
-      await writeFile(settingsPath, JSON.stringify({ 'pig-review': scenario === 'inherit' ? {} : scenario === 'thinking-only' ? { thinking: 'high' } : { provider: review.provider, modelId: review.id, thinking: 'high' } }))
+      await writeFile(settingsPath, JSON.stringify({ review: scenario === 'inherit' ? {} : scenario === 'thinking-only' ? { thinking: 'high' } : { provider: review.provider, modelId: review.id, thinking: 'high' } }))
       let thinking = 'medium'
       const unexpected = new Error('Unexpected model selection failure')
       const session = createSession(`model-${scenario}`)
@@ -169,7 +168,6 @@ test('pig-review: real agent follow-up queue uses restored session settings befo
   const previous = process.env.PIG_DIR
   process.env.PIG_DIR = root
   try {
-    await mkdir(join(root, 'plugin-settings'))
     const original: import('@earendil-works/pi-ai').Model<'openai-responses'> = {
       id: 'session-model', name: 'Session model', provider: 'fixture', api: 'openai-responses',
       baseUrl: 'http://unused.invalid', reasoning: true, input: ['text'],
@@ -178,7 +176,7 @@ test('pig-review: real agent follow-up queue uses restored session settings befo
     }
     const review = { ...original, id: 'review-model' }
     for (const thinkingOnly of [false, true]) {
-      await writeFile(join(root, 'plugin-settings', 'pig-review.json'), JSON.stringify({ 'pig-review': {
+      await writeFile(join(root, 'review-settings.json'), JSON.stringify({ review: {
         ...(thinkingOnly ? {} : { provider: review.provider, modelId: review.id }), thinking: 'high'
       } }))
       const session = createSession(`queue-${thinkingOnly}`)
@@ -236,13 +234,12 @@ test('pig-review: configuration parse, validation and IO errors abort before rev
   const previous = process.env.PIG_DIR
   process.env.PIG_DIR = root
   try {
-    await mkdir(join(root, 'plugin-settings'))
-    const settingsPath = join(root, 'plugin-settings', 'pig-review.json')
+    const settingsPath = join(root, 'review-settings.json')
     const invalid = [
       '{broken', 'null', '[]',
-      JSON.stringify({ 'pig-review': [] }),
-      JSON.stringify({ 'pig-review': { provider: 'only-provider' } }),
-      JSON.stringify({ 'pig-review': { thinking: 'invalid' } })
+      JSON.stringify({ review: [] }),
+      JSON.stringify({ review: { provider: 'only-provider' } }),
+      JSON.stringify({ review: { thinking: 'invalid' } })
     ]
     for (const [index, text] of invalid.entries()) {
       await writeFile(settingsPath, text)
@@ -396,7 +393,7 @@ for (const action of ['returnOnly', 'returnAndSummarize', 'returnAndFix']) {
 
 test('pig-review: host forwards panel errors and feedback without notification events', async () => {
   const { attachSystemUI, detachSystemUI, replyReviewUI, reportReviewError } = await import('../src/main/pi/system-plugin-ui')
-  const { reviewUI } = await import('../src/main/plugins/pig-ui')
+  const { reviewUI } = await import('../src/main/features/ui-bridge')
   const events: import('../src/shared/api').SystemUIEvent[] = []
   const sender = { isDestroyed: () => false, send: (_channel: string, event: import('../src/shared/api').SystemUIEvent) => events.push(event) }
   attachSystemUI('review-host-errors', { isDestroyed: () => false, webContents: sender } as unknown as Parameters<typeof attachSystemUI>[1])

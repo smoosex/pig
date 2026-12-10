@@ -1,8 +1,8 @@
 /** Core application behavior: interface language, notifications, default models, and built-in feature settings. */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GenUiSettingsSubtarget } from '../../../../shared/gen-ui'
+import type { WidgetSettingsSubtarget } from '../../../../shared/widgets'
 import { LOCALES, type Locale, type MessageKey } from '../../../../shared/i18n'
-import { useGenUiStore } from '../../stores/gen-ui'
+import { useWidgetStore } from '../../stores/widgets'
 import { useT } from '../../hooks/useT'
 import {
   api,
@@ -39,12 +39,10 @@ const languageLabels: Record<Locale, MessageKey> = {
   en: 'settings.languageEn'
 }
 
-type BuiltInFeatureId = 'pig-review' | 'pig-web' | 'pig-subagent'
-
-const FEATURE_NAMES: Record<BuiltInFeatureId, string> = {
-  'pig-review': 'Review',
-  'pig-web': 'Web',
-  'pig-subagent': 'Subagents'
+const FEATURE_NAMES: Record<WidgetSettingsSubtarget, string> = {
+  review: 'Review',
+  web: 'Web',
+  subagents: 'Subagents'
 }
 
 interface FeatureSummaries {
@@ -67,12 +65,6 @@ function modelLabel(
     : base
 }
 
-const SUBTARGET_TO_FEATURE: Record<GenUiSettingsSubtarget, BuiltInFeatureId> = {
-  review: 'pig-review',
-  web: 'pig-web',
-  subagents: 'pig-subagent'
-}
-
 export function GeneralPane() {
   const t = useT()
   const localeSetting = useSettingsStore((s) => s.localeSetting)
@@ -90,12 +82,12 @@ export function GeneralPane() {
   const setDefaultModel = useSettingsStore((s) => s.setDefaultModel)
   const setDefaultThinking = useSettingsStore((s) => s.setDefaultThinking)
 
-  const [activeFeature, setActiveFeature] = useState<BuiltInFeatureId | null>(null)
-  const settingsNav = useGenUiStore((s) => s.settingsNav)
+  const [activeFeature, setActiveFeature] = useState<WidgetSettingsSubtarget | null>(null)
+  const settingsNav = useWidgetStore((s) => s.settingsNav)
   useEffect(() => {
     if (!settingsNav || settingsNav.subtargetConsumed || settingsNav.target.section !== 'general' || !settingsNav.target.subtarget) return
-    setActiveFeature(SUBTARGET_TO_FEATURE[settingsNav.target.subtarget])
-    useGenUiStore.getState().markSettingsConsumed('subtarget')
+    setActiveFeature(settingsNav.target.subtarget)
+    useWidgetStore.getState().markSettingsConsumed('subtarget')
   }, [settingsNav])
   const [summaries, setSummaries] = useState<FeatureSummaries>({ review: {}, web: {}, subagent: {} })
   const summaryRequest = useRef(0)
@@ -103,7 +95,7 @@ export function GeneralPane() {
   const refreshSummaries = useCallback(async () => {
     const request = ++summaryRequest.current
     const [review, web, subagent] = await Promise.all([
-      api.getPluginSettings('pig-review').then(
+      api.getReviewSettings().then(
         (config) => ({ config }),
         (failure) => ({ error: failureMessage(failure) })
       ),
@@ -279,35 +271,35 @@ export function GeneralPane() {
           {t('settings.builtInFeatures')}
         </p>
         <SettingsCard>
-          <SettingsRow title={FEATURE_NAMES['pig-review']} description={reviewDescription}>
+          <SettingsRow title={FEATURE_NAMES.review} description={reviewDescription}>
             <Button
               type="button"
               variant="outline"
               size="xs"
-              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES['pig-review']}`}
-              onClick={() => setActiveFeature('pig-review')}
+              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES.review}`}
+              onClick={() => setActiveFeature('review')}
             >
               {t('plugins.configure')}
             </Button>
           </SettingsRow>
-          <SettingsRow title={FEATURE_NAMES['pig-web']} description={webDescription}>
+          <SettingsRow title={FEATURE_NAMES.web} description={webDescription}>
             <Button
               type="button"
               variant="outline"
               size="xs"
-              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES['pig-web']}`}
-              onClick={() => setActiveFeature('pig-web')}
+              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES.web}`}
+              onClick={() => setActiveFeature('web')}
             >
               {t('plugins.configure')}
             </Button>
           </SettingsRow>
-          <SettingsRow title={FEATURE_NAMES['pig-subagent']} description={subagentDescription}>
+          <SettingsRow title={FEATURE_NAMES.subagents} description={subagentDescription}>
             <Button
               type="button"
               variant="outline"
               size="xs"
-              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES['pig-subagent']}`}
-              onClick={() => setActiveFeature('pig-subagent')}
+              aria-label={`${t('plugins.configure')} ${FEATURE_NAMES.subagents}`}
+              onClick={() => setActiveFeature('subagents')}
             >
               {t('plugins.configure')}
             </Button>
@@ -317,18 +309,18 @@ export function GeneralPane() {
 
       <Dialog open={activeFeature !== null} onOpenChange={(open) => { if (!open) closeFeatureDialog() }}>
         <DialogContent
-          data-plugin={activeFeature ?? undefined}
-          className="flex max-h-[80vh] flex-col overflow-hidden sm:max-w-2xl sm:data-[plugin=pig-web]:max-w-xl data-[plugin=pig-web]:[&>[data-slot=dialog-close]]:top-4 data-[plugin=pig-web]:[&>[data-slot=dialog-close]]:right-4"
+          data-feature={activeFeature ?? undefined}
+          className="flex max-h-[80vh] flex-col overflow-hidden sm:max-w-2xl sm:data-[feature=web]:max-w-xl data-[feature=web]:[&>[data-slot=dialog-close]]:top-4 data-[feature=web]:[&>[data-slot=dialog-close]]:right-4"
           onOpenAutoFocus={(event) => event.preventDefault()}
         >
-          <DialogHeader className={activeFeature === 'pig-web' ? 'min-h-7 min-w-0 justify-center pr-44' : undefined}>
-            <DialogTitle className={activeFeature === 'pig-web' ? 'truncate' : undefined}>
+          <DialogHeader className={activeFeature === 'web' ? 'min-h-7 min-w-0 justify-center pr-44' : undefined}>
+            <DialogTitle className={activeFeature === 'web' ? 'truncate' : undefined}>
               {activeFeature ? `${t('plugins.configure')} · ${FEATURE_NAMES[activeFeature]}` : ''}
             </DialogTitle>
           </DialogHeader>
-          {activeFeature === 'pig-review' ? <ReviewSettings onClose={closeFeatureDialog} /> : null}
-          {activeFeature === 'pig-web' ? <WebSearchSettings onClose={closeFeatureDialog} /> : null}
-          {activeFeature === 'pig-subagent' ? <SubagentSettings onClose={closeFeatureDialog} /> : null}
+          {activeFeature === 'review' ? <ReviewSettings onClose={closeFeatureDialog} /> : null}
+          {activeFeature === 'web' ? <WebSearchSettings onClose={closeFeatureDialog} /> : null}
+          {activeFeature === 'subagents' ? <SubagentSettings onClose={closeFeatureDialog} /> : null}
         </DialogContent>
       </Dialog>
     </div>

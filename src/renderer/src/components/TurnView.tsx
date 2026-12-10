@@ -18,7 +18,7 @@ import { formatWorkBlockSummary } from './turn/process-model'
 import { LiveProcessList, ProcessList, ProcessOutline } from './turn/TurnProcess'
 import { useWorkBlockMs } from './turn/useWorkBlockMs'
 import { TurnFileChanges } from './turn/TurnFileChanges'
-import { GenUiCardList } from './gen-ui/GenUiCardView'
+import { WidgetCardList } from './widgets/WidgetCardView'
 import { failureMessage } from '../lib/ipc-error'
 import { useBookmarksStore } from '../stores/bookmarks'
 import { useSessionsStore } from '../stores/sessions'
@@ -332,7 +332,7 @@ function AgentTurnView({
           ) : null}
           <div data-bookmarked={bookmarked || undefined}
             className={cn(bookmarked && 'rounded-xl bg-primary/5 px-3 pt-3 pb-2 ring-1 ring-primary/15 shadow-sm')}>
-            <GenUiCardList cards={turn.uiCards} pendingCards={turn.pendingUiCards} surface="session" sessionId={sessionId} className="mt-0 mb-3" />
+            <WidgetCardList cards={turn.uiCards} pendingCards={turn.pendingUiCards} surface="session" sessionId={sessionId} className="mt-0 mb-3" />
             {turn.streaming && turn.answer.length === 0 ? null : (
               <Answer blocks={turn.answer} errorMessage={turn.errorMessage} streaming={turn.streaming} />
             )}

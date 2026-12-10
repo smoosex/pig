@@ -2,8 +2,8 @@ import { expect, mock, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SpawnRequest } from '../src/main/plugins/pig-subagent-host'
-import { SPAWN_GUIDELINES, SPAWN_SNIPPET } from '../src/main/plugins/pig-subagent/prompts'
+import type { SpawnRequest } from '../src/main/features/subagents/host'
+import { SPAWN_GUIDELINES, SPAWN_SNIPPET } from '../src/main/features/subagents/prompts'
 
 test('the jiti-loaded spawn tool reaches the host registered by main', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pig-subagent-ext-'))
@@ -14,9 +14,10 @@ test('the jiti-loaded spawn tool reaches the host registered by main', async () 
   mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
   try {
     const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
-    const { registerSubagentHost } = await import('../src/main/plugins/pig-subagent-host')
-    const path = join(process.cwd(), 'src', 'main', 'plugins', 'pig-subagent', 'index.ts')
-    const loader = await createNoExtensionsResourceLoader(root, [path])
+    const { buildFeatureExtensions, inlineFeaturePath } = await import('../src/main/features/registry')
+    const { registerSubagentHost } = await import('../src/main/features/subagents/host')
+    const path = inlineFeaturePath('subagents')
+    const loader = await createNoExtensionsResourceLoader(root, { extensionFactories: buildFeatureExtensions(() => ['subagents']) })
     expect(loader.getExtensions().errors).toEqual([])
     const extension = loader.getExtensions().extensions.find((item) => item.path === path)!
     const spawn = extension.tools.get('spawn')!.definition

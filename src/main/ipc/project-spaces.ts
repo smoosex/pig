@@ -8,7 +8,7 @@ import type {
   ProjectSpacesSnapshot,
   UpdateProjectSpaceInput
 } from '../../shared/project-spaces'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { projectSpaces } from '../project-spaces'
 import { requireOpenedProject } from '../project-worktrees'
 import { requireWorktree } from '../worktree-access'

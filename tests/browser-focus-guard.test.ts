@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow, WebContents } from 'electron'
-import { BrowserFocusGuard } from '../src/main/browser/focus-guard'
+import { BrowserFocusGuard } from '../src/main/features/browser/focus-guard'
 
 function fixture() {
   const all: Contents[] = []

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, appendFile, chmod } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isThinkingLevel } from '../../shared/api'
-import { parseGenUiTurnCard } from '../../shared/gen-ui'
+import { parseWidgetTurnCard } from '../../shared/widgets'
 import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
@@ -236,7 +236,7 @@ export class BotStore {
         if (!trimmed) continue
         const parsed = JSON.parse(trimmed) as BotTimelineItem
         if (parsed.kind === 'ui_card') {
-          const validCard = parseGenUiTurnCard(parsed.card)
+          const validCard = parseWidgetTurnCard(parsed.card)
           if (validCard) items.push({ ...parsed, card: validCard })
           continue
         }

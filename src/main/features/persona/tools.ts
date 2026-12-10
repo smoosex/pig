@@ -8,7 +8,7 @@ import { defineTool, type ExtensionAPI, type ExtensionContext } from '@earendil-
 import { fenced } from '../../../shared/browser-annotations'
 import type { PersonaDocument, PersonaFileName } from '../../../shared/persona'
 import { openPersonaMutationGuard, type PersonaPermissionOptions } from '../../permissions/persona'
-import { listPigServer } from '../../plugins/pig-servers'
+import { listPigServer } from '../servers'
 import { notifyPersonaAgentFileSaved, notifyPersonaControlsChanged } from './controls'
 import { parseDocuments, revision } from './documents'
 import { personaTransaction, snapshot } from './kernel'

@@ -1,6 +1,6 @@
 /* Persona configuration is owned by Pig; only a window's UI main frame can edit its files. */
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { refreshConversationFeatures } from '../pi/session-registry'
 import {

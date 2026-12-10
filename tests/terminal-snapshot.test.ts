@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { runChild } from './helpers/subprocess.ts'
 
 // Exercise the real headless parser with a fake PTY, isolated from other node-pty mocks.
-const workerUrl = new URL('../src/main/terminal/pty-host-worker.ts', import.meta.url).href
+const workerUrl = new URL('../src/main/features/terminal/pty-host-worker.ts', import.meta.url).href
 const fixture = `
 import { mock } from 'bun:test'
 import assert from 'node:assert/strict'

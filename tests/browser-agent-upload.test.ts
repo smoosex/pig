@@ -5,8 +5,8 @@ import { mkdtemp, realpath, rename, rm, symlink, unlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebContents } from 'electron'
-import { uploadBrowserFiles, type BrowserUploadApproval } from '../src/main/browser/agent-upload'
-import { withBrowserDebugger } from '../src/main/browser/browser-debugger'
+import { uploadBrowserFiles, type BrowserUploadApproval } from '../src/main/features/browser/agent-upload'
+import { withBrowserDebugger } from '../src/main/features/browser/browser-debugger'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {

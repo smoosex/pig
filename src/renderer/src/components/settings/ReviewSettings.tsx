@@ -1,4 +1,4 @@
-/** Global Review model and thinking effort dialog body; persists to `$PIG_DIR/plugin-settings/pig-review.json`. */
+/** Global Review model and thinking effort dialog body; persists to `$PIG_DIR/review-settings.json`. */
 import { useEffect, useState } from 'react'
 import { useT } from '../../hooks/useT'
 import { cn, dialogScroll } from '../../lib/utils'
@@ -34,7 +34,7 @@ export function ReviewSettings({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let cancelled = false
-    void api.getPluginSettings('pig-review').then((next) => {
+    void api.getReviewSettings().then((next) => {
       if (cancelled) return
       setConfig(next)
       setDraft(toDraft(next))
@@ -65,7 +65,7 @@ export function ReviewSettings({ onClose }: { onClose: () => void }) {
     setSaving(true)
     setError(null)
     try {
-      const saved = await api.setPluginSettings('pig-review', patch)
+      const saved = await api.setReviewSettings(patch)
       setConfig(saved)
       onClose()
     } catch (failure) {

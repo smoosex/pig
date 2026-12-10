@@ -82,7 +82,7 @@ async function fixture(): Promise<void> {
     assert.equal(await readFile(join(source, 'imported-workflow', 'references', 'guide.md'), 'utf8'), 'source text')
 
     let base: Parameters<typeof sessionSkillChoices>[0] = { skills: [], diagnostics: [] }
-    const loader = await createNoExtensionsResourceLoader(workspace, [], { onSkillBase: (next) => { base = next } })
+    const loader = await createNoExtensionsResourceLoader(workspace, { onSkillBase: (next) => { base = next } })
     // The full list is computed on demand from the SDK base the last reload saw.
     const choices = (): SessionCapability[] => sessionSkillChoices(base, false, {})
     assert.deepEqual(choices().find((skill) => skill.name === 'project-workflow')?.source, { kind: 'project' })
@@ -113,7 +113,7 @@ async function fixture(): Promise<void> {
     const { saveSessionCapability } = await import('../src/main/pi/session-capabilities')
     saveSessionCapability('skill-session', 'skills', imported.filePath, true)
     saveSessionCapability('skill-session', 'skills', join(workspace, '.agents', 'skills', 'project-workflow', 'SKILL.md'), false)
-    const scoped = await createNoExtensionsResourceLoader(workspace, [], { sessionId: 'skill-session' })
+    const scoped = await createNoExtensionsResourceLoader(workspace, { sessionId: 'skill-session' })
     assert.ok(scoped.getSkills().skills.some((skill) => skill.name === 'imported-workflow'), 'session can enable a globally disabled skill')
     assert.equal(scoped.getSkills().skills.some((skill) => skill.name === 'project-workflow'), false, 'project skills can be disabled per session')
     assert.equal(loader.getSkills().skills.some((skill) => skill.name === 'imported-workflow'), false, 'other loaders keep global preferences')

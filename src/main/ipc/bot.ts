@@ -16,7 +16,7 @@ import {
   type BotSurface,
   type BotTextAttachment
 } from '../../shared/bot'
-import { assertBrowserSender } from '../browser/validation'
+import { assertBrowserSender } from '../features/browser/validation'
 import { t } from '../i18n'
 import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'

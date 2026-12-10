@@ -1,7 +1,6 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MemorySettingsPatch } from '../src/shared/api'
@@ -18,29 +17,13 @@ async function fixture(): Promise<void> {
   const { mock } = await import('bun:test')
   const app = { isPackaged: false, getAppPath: () => process.cwd() }
   mock.module('electron', () => ({ app }))
-  const webAccessBundle = join(process.cwd(), 'out', 'system-plugins', 'pig-web', 'index.js')
-  const personaBundle = join(process.cwd(), 'out', 'system-plugins', 'pig-persona', 'index.js')
-  const settingsPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-settings', 'index.ts')
-  const kanbanPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-kanban', 'index.ts')
-  const genUiPath = join(process.cwd(), 'src', 'main', 'plugins', 'pig-gen-ui', 'index.ts')
   try {
-    const module = { ...await import('../src/main/pi/plugins'), ...await import('../src/main/features/observational-memory-settings') }
-    const { settingsToolPath } = await import('../src/main/pi/system-plugin-paths')
-    assert.equal(settingsToolPath(), settingsPath)
-    const originalResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
-    try {
-      app.isPackaged = true
-      Object.defineProperty(process, 'resourcesPath', { value: join(root, 'resources'), configurable: true })
-      const packagedSettings = join(process.resourcesPath, 'system-plugins', 'pig-settings', 'index.ts')
-      assert.equal(settingsToolPath(), packagedSettings)
-      assert.deepEqual(module.subagentPluginPaths([packagedSettings, '/unrelated.ts']), ['/unrelated.ts'], 'packaged exclusion and permission identity share the same path')
-    } finally {
-      app.isPackaged = false
-      if (originalResources) Object.defineProperty(process, 'resourcesPath', originalResources)
-      else Reflect.deleteProperty(process, 'resourcesPath')
-    }
+    const registry = await import('../src/main/features/registry')
+    const reviewSettings = await import('../src/main/features/review/settings')
+    const omSettings = await import('../src/main/features/observational-memory-settings')
+    const module = omSettings
     const ui = await import('../src/main/pi/system-plugin-ui')
-    const { reviewUI } = await import('../src/main/plugins/pig-ui')
+    const { reviewUI } = await import('../src/main/features/ui-bridge')
     const sdk = await import('@earendil-works/pi-coding-agent')
     const fixturePlugin = join(root, 'example')
     await mkdir(join(fixturePlugin, 'extensions'), { recursive: true })
@@ -49,101 +32,66 @@ async function fixture(): Promise<void> {
     await writeFile(join(fixturePlugin, 'extensions', 'entry.ts'), 'export default function () {}')
     await writeFile(join(fixturePlugin, 'package.json'), JSON.stringify({ name: 'example', pi: { extensions: ['./extensions/entry.ts'], skills: ['./skills'] } }))
 
-    assert.deepEqual(await module.getPluginSettings('pig-review'), {})
-    const { readReviewSettings } = await import('../src/main/plugins/pig-review/settings')
-    const reviewConfigDir = join(root, 'pig', 'plugin-settings')
-    const oldReviewConfig = join(reviewConfigDir, 'pi-review.json')
-    const reviewConfig = join(reviewConfigDir, 'pig-review.json')
-    await mkdir(reviewConfigDir, { recursive: true })
-    const oldReviewValues = { provider: 'test', modelId: 'saved-review', thinking: 'high' }
-    await writeFile(oldReviewConfig, JSON.stringify({ 'pi-review': oldReviewValues }))
-    assert.deepEqual(await module.getPluginSettings('pig-review'), oldReviewValues)
-    assert.deepEqual(await readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'high' })
-    await module.setPluginSettings('pig-review', { thinking: 'low' })
-    assert.deepEqual(JSON.parse(await readFile(reviewConfig, 'utf8')), { 'pig-review': { ...oldReviewValues, thinking: 'low' } })
-    assert.deepEqual(await readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'low' })
-    await writeFile(reviewConfig, '{broken')
-    await assert.rejects(module.getPluginSettings('pig-review'), SyntaxError)
-    await assert.rejects(module.setPluginSettings('pig-review', { thinking: 'high' }), SyntaxError)
-    await assert.rejects(readReviewSettings(), SyntaxError)
-    assert.equal(await readFile(reviewConfig, 'utf8'), '{broken')
-    await writeFile(reviewConfig, JSON.stringify({ 'pig-review': {} }))
-    assert.deepEqual(await readReviewSettings(), {}, 'an explicit reset never restores old model preferences')
-    assert.deepEqual(await module.getPluginSettings('pig-review'), {})
-    await rm(reviewConfig)
-    await writeFile(oldReviewConfig, JSON.stringify({ 'pi-review': [] }))
-    await assert.rejects(module.getPluginSettings('pig-review'), /Invalid review settings namespace/)
-    await assert.rejects(module.setPluginSettings('pig-review', { thinking: 'high' }), /Invalid review settings namespace/)
-    await assert.rejects(readReviewSettings(), /Invalid review settings namespace/)
-    assert.equal(existsSync(reviewConfig), false, 'invalid old settings cannot be silently migrated')
-    await rm(oldReviewConfig)
-    await assert.rejects(module.setPluginSettings('pig-review', { provider: 'test' }), /both provider and model ID/)
-    await module.setPluginSettings('pig-review', { provider: ' test ', modelId: ' review-model ', thinking: 'high' })
-    assert.deepEqual(await module.getPluginSettings('pig-review'), { provider: 'test', modelId: 'review-model', thinking: 'high' })
-    await assert.rejects(module.setPluginSettings('pig-review', { thinking: 'invalid' }), /Invalid choice/)
-    await assert.rejects(module.setPluginSettings('pig-review', { provider: null }), /both provider and model ID/)
-    await module.setPluginSettings('pig-review', { provider: null, modelId: null })
-    assert.deepEqual(await module.getPluginSettings('pig-review'), { thinking: 'high' })
-    await module.setPluginSettings('pig-review', { thinking: null })
-    assert.deepEqual(await module.getPluginSettings('pig-review'), {})
+    assert.equal(registry.SETTINGS_EXTENSION_PATH, '<inline:settings>')
+    assert.deepEqual(registry.subagentFeatureIds(['settings', 'web']), ['web'], 'subagents exclude settings and preserve web')
 
-    const bundledPaths = await module.enabledPluginPaths('project')
-    const chatPaths = await module.enabledPluginPaths('chat')
-    const anyPaths = await module.enabledPluginPaths('any')
-    assert.deepEqual(anyPaths, bundledPaths)
-    assert.equal(bundledPaths.some((path) => path.endsWith(join('plugins', 'observational-memory', 'index.ts'))), false)
-    assert.equal(bundledPaths.includes(personaBundle), false)
-    const reviewBundle = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-review', 'index.ts')))
-    assert.ok(reviewBundle, 'review runs in project workspaces')
-    assert.equal(chatPaths.includes(reviewBundle), false, 'review stays project-only')
-    const subagentPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-subagent', 'index.ts')))!
-    const browserPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-browser', 'index.ts')))!
-    const terminalPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-terminal', 'index.ts')))!
-    const processPath = bundledPaths.find((path) => path.endsWith(join('plugins', 'pig-process', 'index.ts')))!
-    assert.deepEqual(
-      chatPaths,
-      [webAccessBundle, subagentPath, browserPath, terminalPath, processPath, kanbanPath, genUiPath].filter(existsSync),
-      'workspace scopes exclude Bot-only pig-settings and project-only pig-review'
-    )
-    assert.equal(bundledPaths.includes(settingsPath), false, 'pig-settings is Bot-only')
-    const providers = module.toolProvidersByPath()
-    assert.deepEqual(providers.get(terminalPath), { kind: 'pig', id: 'pig-terminal', name: 'Terminal' })
-    assert.deepEqual(providers.get(processPath), { kind: 'pig', id: 'pig-process', name: 'Background Processes' })
-    assert.deepEqual(providers.get(settingsPath), { kind: 'pig', id: 'pig-settings', name: 'Settings' })
-    assert.deepEqual(providers.get(genUiPath), { kind: 'pig', id: 'pig-gen-ui', name: 'Interactive UI' })
-    await assert.rejects(module.getPluginSettings('pig-settings'), /Plugin not found/, 'only Review exposes plugin settings')
-    assert.deepEqual(
-      module.subagentPluginPaths(bundledPaths),
-      bundledPaths.filter((path) => ![subagentPath, browserPath, terminalPath, processPath, settingsPath, kanbanPath, genUiPath, personaBundle].includes(path)),
-      'children cannot alter global mood or settings, spawn, control window tools, pop interactive UI or own processes'
-    )
-    assert.deepEqual(
-      module.botMainPluginPaths(),
-      [webAccessBundle, settingsPath, kanbanPath, genUiPath].filter(existsSync),
-      'Bot main session includes pig-gen-ui alongside web, settings and kanban'
-    )
-    assert.equal(bundledPaths.some((path) => path.endsWith(join('system-plugins', 'pig-web', 'index.js'))), existsSync(webAccessBundle))
-
-    // Stale legacy plugins.json files cannot disable fixed built-in plugins or load external plugins.
-    const registryFile = join(root, 'pig', 'plugins.json')
+    assert.deepEqual(await reviewSettings.getReviewSettings(), {})
+    const reviewConfig = join(root, 'pig', 'review-settings.json')
     await mkdir(join(root, 'pig'), { recursive: true })
-    await writeFile(registryFile, JSON.stringify({
-      version: 2,
-      reviewScopes: [],
-      browserScopes: [],
-      terminalScopes: [],
-      installed: [{ id: 'legacy', source: fixturePlugin, kind: 'local', scopes: ['project', 'chat'] }]
-    }))
-    assert.deepEqual(await module.enabledPluginPaths('project'), bundledPaths)
-    assert.deepEqual(await module.enabledPluginPaths('chat'), chatPaths)
+    const savedValues = { provider: 'test', modelId: 'saved-review', thinking: 'high' }
+    await writeFile(reviewConfig, JSON.stringify({ review: savedValues }))
+    assert.deepEqual(await reviewSettings.getReviewSettings(), savedValues)
+    assert.deepEqual(await reviewSettings.readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'high' })
+    await reviewSettings.setReviewSettings({ thinking: 'low' })
+    assert.deepEqual(JSON.parse(await readFile(reviewConfig, 'utf8')), { review: { ...savedValues, thinking: 'low' } })
+    assert.deepEqual(await reviewSettings.readReviewSettings(), { model: { provider: 'test', id: 'saved-review' }, thinking: 'low' })
+    await writeFile(reviewConfig, '{broken')
+    await assert.rejects(reviewSettings.getReviewSettings(), SyntaxError)
+    await assert.rejects(reviewSettings.setReviewSettings({ thinking: 'high' }), SyntaxError)
+    await assert.rejects(reviewSettings.readReviewSettings(), SyntaxError)
+    assert.equal(await readFile(reviewConfig, 'utf8'), '{broken')
+    await writeFile(reviewConfig, JSON.stringify({ review: {} }))
+    assert.deepEqual(await reviewSettings.readReviewSettings(), {})
+    assert.deepEqual(await reviewSettings.getReviewSettings(), {})
+    await writeFile(reviewConfig, JSON.stringify({ review: [] }))
+    await assert.rejects(reviewSettings.getReviewSettings(), /Invalid review settings namespace/)
+    await assert.rejects(reviewSettings.setReviewSettings({ thinking: 'high' }), /Invalid review settings namespace/)
+    await assert.rejects(reviewSettings.readReviewSettings(), /Invalid review settings namespace/)
+    await rm(reviewConfig)
+    await assert.rejects(reviewSettings.setReviewSettings({ provider: 'test' }), /both provider and model ID/)
+    await reviewSettings.setReviewSettings({ provider: ' test ', modelId: ' review-model ', thinking: 'high' })
+    assert.deepEqual(await reviewSettings.getReviewSettings(), { provider: 'test', modelId: 'review-model', thinking: 'high' })
+    await assert.rejects(reviewSettings.setReviewSettings({ thinking: 'invalid' }), /Invalid choice/)
+    await assert.rejects(reviewSettings.setReviewSettings({ provider: null }), /both provider and model ID/)
+    await reviewSettings.setReviewSettings({ provider: null, modelId: null })
+    assert.deepEqual(await reviewSettings.getReviewSettings(), { thinking: 'high' })
+    await reviewSettings.setReviewSettings({ thinking: null })
+    assert.deepEqual(await reviewSettings.getReviewSettings(), {})
+
+    const projectIds = registry.enabledFeatureIds('project')
+    const chatIds = registry.enabledFeatureIds('chat')
+    const anyIds = registry.enabledFeatureIds('any')
+    assert.deepEqual(anyIds, projectIds)
+    assert.deepEqual(projectIds, ['review', 'web', 'subagents', 'browser', 'terminal', 'processes', 'kanban', 'widgets'])
+    assert.deepEqual(chatIds, ['web', 'subagents', 'browser', 'terminal', 'processes', 'kanban', 'widgets'], 'chat excludes project-only review and Bot-only settings')
+    assert.equal(projectIds.includes('settings'), false, 'settings is Bot-only')
+    const providers = registry.featureToolProviders()
+    assert.deepEqual(providers.get('<inline:terminal>'), { kind: 'pig', id: 'terminal', name: 'Terminal' })
+    assert.deepEqual(providers.get('<inline:processes>'), { kind: 'pig', id: 'processes', name: 'Background Processes' })
+    assert.deepEqual(providers.get('<inline:settings>'), { kind: 'pig', id: 'settings', name: 'Settings' })
+    assert.deepEqual(providers.get('<inline:widgets>'), { kind: 'pig', id: 'widgets', name: 'Widgets' })
     assert.deepEqual(
-      await module.botManagedPluginPaths({ mode: 'read', browser: true }),
-      [webAccessBundle, subagentPath, kanbanPath].filter(existsSync)
+      registry.subagentFeatureIds(projectIds),
+      ['review', 'web'],
+      'children cannot alter global settings, spawn, control window tools, pop widgets or own processes'
     )
     assert.deepEqual(
-      await module.botManagedPluginPaths({ mode: 'write', browser: true }),
-      [webAccessBundle, subagentPath, kanbanPath, processPath, browserPath].filter(existsSync)
+      registry.botMainFeatureIds(),
+      ['web', 'settings', 'kanban', 'widgets'],
+      'Bot main session includes widgets alongside web, settings and kanban'
     )
+    assert.deepEqual(registry.botManagedFeatureIds({ mode: 'read', browser: true }), ['web', 'subagents', 'kanban'])
+    assert.deepEqual(registry.botManagedFeatureIds({ mode: 'write', browser: true }), ['web', 'subagents', 'kanban', 'processes', 'browser'])
 
     const { createChatResourceLoader, createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
     await mkdir(join(root, '.pi', 'skills', 'project-only'), { recursive: true })
@@ -154,14 +102,14 @@ async function fixture(): Promise<void> {
     await writeFile(join(root, 'agent', 'skills', 'user-visible', 'SKILL.md'), '---\nname: user-visible\ndescription: user skill\n---\n')
     await writeFile(join(root, '.pi', 'settings.json'), JSON.stringify({ packages: [fixturePlugin] }))
     const approvedExtension = [join(fixturePlugin, 'extensions', 'entry.ts')]
-    const chatLoader = await createChatResourceLoader(root, approvedExtension)
+    const chatLoader = await createChatResourceLoader(root, { additionalExtensionPaths: approvedExtension })
     assert.deepEqual(chatLoader.getExtensions().errors, [])
     assert.deepEqual(chatLoader.getExtensions().extensions.map((extension) => extension.path), approvedExtension, 'Chat loads its approved extensions')
     assert.deepEqual(chatLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
     assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'user-visible'), true)
     assert.equal(chatLoader.getSkills().skills.some((skill) => skill.name === 'project-only' || skill.name === 'plugin-invisible'), false)
     assert.match(chatLoader.getAppendSystemPrompt().join('\n'), /This session is a conversation, not a software project/)
-    const botLoader = await createChatResourceLoader(root, [], { includeChatPrompt: false })
+    const botLoader = await createChatResourceLoader(root, { includeChatPrompt: false })
     assert.deepEqual(botLoader.getAgentsFiles().agentsFiles.map((file) => file.path), [join(root, 'agent', 'AGENTS.md')])
     assert.equal(botLoader.getSkills().skills.some((skill) => skill.name === 'project-only'), false)
     assert.deepEqual(botLoader.getAppendSystemPrompt(), [])
@@ -171,13 +119,13 @@ async function fixture(): Promise<void> {
     const agentSettings = join(root, 'agent', 'settings.json')
     await mkdir(join(root, 'agent'), { recursive: true })
     await writeFile(agentSettings, JSON.stringify({ 'observational-memory': { passive: true, observeAfterTokens: 999 } }))
-    assert.deepEqual(await module.getMemorySettings(), {})
-    const settingsDirectory = join(root, 'pig', 'plugins', 'observational-memory')
+    assert.deepEqual(await omSettings.getMemorySettings(), {})
+    const settingsDirectory = join(root, 'pig', 'observational-memory')
     const settingsFile = join(settingsDirectory, 'settings.json')
     await mkdir(settingsDirectory, { recursive: true })
     const previous = { observeAfterTokens: 800, compactAfterTokensMode: 'ratio', compactAfterTokensRatio: 0.3, compactionCatchUpMaxChunks: 0, passive: true, debugLog: false }
     await writeFile(settingsFile, JSON.stringify({ 'observational-memory': previous }))
-    assert.deepEqual(await module.getMemorySettings(), previous)
+    assert.deepEqual(await omSettings.getMemorySettings(), previous)
     const { loadConfig, resolveCompactAfterTokens } = await import('../src/main/features/memory/config')
     const config = loadConfig()
     assert.equal(config.observeAfterTokens, 800)
@@ -264,27 +212,14 @@ async function fixture(): Promise<void> {
     ui.detachSystemUI('one')
     assert.equal(context.available, false)
 
-    const packagedPlugins = join(root, 'resources', 'system-plugins')
-    await mkdir(packagedPlugins, { recursive: true })
-    for (const name of ['pig-review', 'pig-ui.ts']) {
-      await cp(join(process.cwd(), 'src', 'main', 'plugins', name), join(packagedPlugins, name), { recursive: true })
-    }
     const builderConfig = await readFile(join(process.cwd(), 'electron-builder.yml'), 'utf8')
-    assert.match(builderConfig, /to: system-plugins\/pig-ui\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-terminal-host\.ts\s+to: system-plugins\/pig-terminal-host\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-process-host\.ts\s+to: system-plugins\/pig-process-host\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-settings-host\.ts\s+to: system-plugins\/pig-settings-host\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-settings\s+to: system-plugins\/pig-settings\s+filter:\s+- '\*\*\/\*\.ts'/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-gen-ui-host\.ts\s+to: system-plugins\/pig-gen-ui-host\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-gen-ui\s+to: system-plugins\/pig-gen-ui\s+filter:\s+- '\*\*\/\*\.ts'/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-process\s+to: system-plugins\/pig-process\s+filter:\s+- '\*\*\/\*\.ts'/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-servers\.ts\s+to: system-plugins\/pig-servers\.ts/)
-    assert.match(builderConfig, /from: src\/main\/plugins\/pig-terminal\s+to: system-plugins\/pig-terminal\s+filter:\s+- '\*\*\/\*\.ts'/)
-    assert.doesNotMatch(builderConfig, /to: system-plugins\/pig-persona/)
+    assert.doesNotMatch(builderConfig, /system-plugins\//)
     assert.match(builderConfig, /to: licenses\/observational-memory-LICENSE/)
+    assert.match(builderConfig, /to: licenses\/review-LICENSE/)
+    assert.match(builderConfig, /to: licenses\/web-LICENSE/)
     const { conversationFeatureFactories } = await import('../src/main/features/runtime')
-    const memoryLoader = await createNoExtensionsResourceLoader(root, [join(packagedPlugins, 'pig-review', 'index.ts')], {
-      extensionFactories: conversationFeatureFactories()
+    const memoryLoader = await createNoExtensionsResourceLoader(root, {
+      extensionFactories: [...registry.buildFeatureExtensions(() => ['review']), ...conversationFeatureFactories()]
     })
     assert.deepEqual(memoryLoader.getExtensions().errors, [])
     const { session } = await sdk.createAgentSession({

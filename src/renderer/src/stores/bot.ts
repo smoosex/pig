@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand'
 import type { SessionControls, ThinkingLevel } from '../../../shared/api'
-import type { GenUiPendingCard } from '../../../shared/gen-ui'
+import type { WidgetPendingCard } from '../../../shared/widgets'
 import type { PermissionMode } from '../../../shared/permissions'
 import {
   BOT_TIMELINE_PAGE_SIZE,
@@ -74,7 +74,7 @@ export interface BotStoreState {
   activityPhase: BotActivityPhase
   reportingTaskIds: string[]
   streamingReply: BotStreamingReply | null
-  streamingUiCard: GenUiPendingCard | null
+  streamingUiCard: WidgetPendingCard | null
   unreadCount: number
   approvals: BotMirroredApproval[]
   controls: SessionControls | null

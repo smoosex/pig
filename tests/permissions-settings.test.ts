@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PermissionMode } from '../src/shared/permissions'
 
+import { SETTINGS_EXTENSION_PATH } from '../src/main/features/registry'
+
 mock.module('electron', () => ({ app: { isPackaged: false, getAppPath: () => process.cwd() } }))
 
 const store = await import('../src/main/permissions/store')
@@ -13,7 +15,7 @@ const root = mkdtempSync(join(tmpdir(), 'pig-settings-permissions-'))
 const previousPigDir = process.env.PIG_DIR
 const sessionId = 'settings-test'
 const revision = 'a'.repeat(64)
-const path = join(process.cwd(), 'src/main/plugins/pig-settings/index.ts')
+const path = SETTINGS_EXTENSION_PATH
 type Handler = (event: any, ctx: any) => Promise<any>
 
 beforeAll(() => { process.env.PIG_DIR = root })
@@ -25,7 +27,7 @@ afterAll(() => {
 })
 
 async function setup(initialMode: PermissionMode | null = 'default', source = path, mode?: () => PermissionMode) {
-  const { default: settings } = await import('../src/main/plugins/pig-settings/index')
+  const { default: settings } = await import('../src/main/settings/extension')
   const { permissionsExtension } = await import('../src/main/permissions/extension')
   const definitions = new Map<string, any>()
   settings({ registerTool: (tool: any) => definitions.set(tool.name, tool), on: () => {} } as never)
@@ -82,8 +84,9 @@ const update = (group: string, patch: object) => ({ group, patch, expectedRevisi
 
 test('the SDK-loaded built-in path and schema pass the identity and display checks', async () => {
   const { createNoExtensionsResourceLoader } = await import('../src/main/pi/chat-resources')
+  const { buildFeatureExtensions } = await import('../src/main/features/registry')
   const { isSettingsToolPath, settingsApproval } = await import('../src/main/permissions/settings')
-  const loader = await createNoExtensionsResourceLoader(process.cwd(), [path])
+  const loader = await createNoExtensionsResourceLoader(process.cwd(), { extensionFactories: buildFeatureExtensions(() => ['settings']) })
   expect(loader.getExtensions().errors).toEqual([])
   const extension = loader.getExtensions().extensions.find((item) => item.path === path)!
   const tool = extension.tools.get('settings_update')!
@@ -107,7 +110,7 @@ test('default asks every time, shows human-readable Before -> After diffs withou
   expect(card.message).not.toContain(revision)
 
   // With a live settings host, approval includes actual Before -> After values and applies scope for batch updates.
-  const { registerSettingsAgentHost } = await import('../src/main/plugins/pig-settings-host')
+  const { registerSettingsAgentHost } = await import('../src/main/settings/host')
   const registry = globalThis as Record<symbol, unknown>
   const key = Symbol.for('pig:settings-agent-host')
   const prevHost = registry[key]

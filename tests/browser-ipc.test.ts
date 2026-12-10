@@ -33,9 +33,9 @@ async function fixture(): Promise<void> {
     BrowserWindow: { fromWebContents: (sender: unknown) => sender === other.webContents ? other : win },
     WebContentsView: class { constructor(options: unknown) { viewOptions = options } }
   }))
-  mock.module('../src/main/browser/favicon', () => ({ fetchFavicon: async () => null }))
+  mock.module('../src/main/features/browser/favicon', () => ({ fetchFavicon: async () => null }))
   mock.module('../src/main/open-project-sessions', () => ({ saveBrowserTabUrl: async () => {}, forgetBrowserTabUrl: async () => {} }))
-  mock.module('../src/main/browser/host', () => ({
+  mock.module('../src/main/features/browser/host', () => ({
     BrowserHost: class {
       constructor(factory: () => unknown) { createView = factory }
       retainUrl(_win: unknown, id: string, url: string) { calls.push(['retain', id, url]) }
@@ -47,7 +47,7 @@ async function fixture(): Promise<void> {
       closeWindow(win: unknown) { calls.push(['closeWindow', win]) }
     }
   }))
-  mock.module('../src/main/browser/cookies/importer', () => ({ BrowserCookieImporter: class {
+  mock.module('../src/main/features/browser/cookies/importer', () => ({ BrowserCookieImporter: class {
     list(context: () => string) { cookieCalls.push(['list', context()]); cookieContexts.push(context) }
     preview(context: () => string, sourceId: string, scope: string) { cookieCalls.push(['preview', context(), sourceId, scope]) }
     import(context: () => string, sourceId: string, scope: string, expectedSite: string | null) { cookieCalls.push(['import', context(), sourceId, scope, expectedSite]) }
