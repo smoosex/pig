@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index ea7625e2179a375b22022d6954d7e019c095f737..df2147fe33ecdc29538761aefd058724afb30fdf 100644
+index ee7b3d926ce5b9682bb3efdd491df7462c01236b..d1ea39f7a776bdf2b5a610076a255de3ef78f34a 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -187,6 +187,8 @@ export interface PromptOptions {
@@ -12,10 +12,10 @@ index ea7625e2179a375b22022d6954d7e019c095f737..df2147fe33ecdc29538761aefd058724
  /** Options for model/thinking mutations. */
  export interface ModelMutationOptions {
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 0d618adc6434e21202f80fa816de2efea16c48d5..6d11536badc4c1797cb7deb71d7f5afacc3ad9f9 100644
+index 0be74a1b2ab4186a243633fd98a14d215114e2f4..96295b201cc6f3de7fd2e604cc47411ce84f1184 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
-@@ -1761,6 +1761,9 @@ export class AgentSession {
+@@ -1762,6 +1762,9 @@ export class AgentSession {
              await this._queuePrompt(prepared.text, prepared.images, options);
              return;
          }
@@ -39,12 +39,12 @@ index d8f5ee14b88509731f36c39fef390278287dd13e..c1bee5f406370ea5ae42772b2edc49a2
          "@earendil-works/pi-agent-core": piAgentCoreEntry,
          "@earendil-works/pi-tui": piTuiEntry,
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 524f6f3e55f76aed51c6f10204a4f227b0d5a907..3cdb1553f1f58e6dda125b1adabe08d3629f23c4 100644
+index 0f5e4d726792d86de6f3cbcb4852627c709352e1..68cc1a5c4f4a49693e52a948f5b9c47595285d46 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
 @@ -10,7 +10,8 @@
  import type { AgentMessage, AgentTool, AgentToolCallOutcome, AgentToolResult, AgentToolUpdateCallback, ThinkingLevel, ToolExecutionMode } from "@earendil-works/pi-agent-core";
- import type { AnyModel, Api, AssistantMessageEvent, AssistantMessageEventStream, ClassifierApi, ConstrainedSamplingConfig, ImageApi, ImageContent, JsonValue, Message, Model, OAuthCredentials, OAuthLoginCallbacks, Provider, ProviderClassifier, ProviderHeaders, ProviderId, ProviderImages, RefreshModelsContext, SimpleStreamOptions, TextContent, ToolResultMessage, TranscriptContext, Usage } from "@earendil-works/pi-ai";
+ import type { Api, AssistantMessageEvent, AssistantMessageEventStream, ClassifierApi, ConstrainedSamplingConfig, ImageApi, ImageContent, JsonValue, Message, Model, OAuthCredentials, OAuthLoginCallbacks, Provider, ProviderClassifier, ProviderHeaders, ProviderId, ProviderImages, RefreshModelsContext, SimpleStreamOptions, TextContent, ToolResultMessage, TranscriptContext, Usage } from "@earendil-works/pi-ai";
  import type { AutocompleteItem, AutocompleteProvider, Component, EditorComponent, EditorTheme, Keybinding, KeyId, OverlayHandle, OverlayOptions, ProgramStatus, TUI } from "@earendil-works/pi-tui";
 -import type { Static, TSchema } from "typebox";
 +import type { Static } from "@earendil-works/pi-schema";
@@ -85,7 +85,7 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..89d88aa17e6355b38a928eb89ccbac40
          }
      }
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
-index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..a1230f90ddd3ed88dc9d1956fdb2fd92a2ac588c 100644
+index ba5ff5a0b20e56f6263215e12dceab6c8d3f2013..0252b27f6d632face80418e0d2251771b881a8ba 100644
 --- a/dist/extensions/mcp/index.d.ts
 +++ b/dist/extensions/mcp/index.d.ts
 @@ -25,6 +25,7 @@
@@ -112,10 +112,10 @@ index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..a1230f90ddd3ed88dc9d1956fdb2fd92
       * Saves `/mcp` changes to the server's config file: its project `override` when set, else its
       * `source`. Defaults to editing that `mcp.json`.
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index 073dcb09d824330d8c8c2bcc709438c7abf55000..cb77da218898a2c8c8cc8c9b48d8567944b69eb2 100644
+index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207adf9ba27 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -458,8 +458,9 @@ export function createMcpExtension(options = {}) {
+@@ -476,8 +476,9 @@ export function createMcpExtension(options = {}) {
              const connection = new runtime.McpServerConnection({
                  entry: server.entry,
                  cwd: sessionCwd,
@@ -126,7 +126,7 @@ index 073dcb09d824330d8c8c2bcc709438c7abf55000..cb77da218898a2c8c8cc8c9b48d85679
                  providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
                  log: getServerLog(runtime),
                  onTools: (connection) => {
-@@ -566,6 +567,7 @@ export function createMcpExtension(options = {}) {
+@@ -588,6 +589,7 @@ export function createMcpExtension(options = {}) {
              try {
                  await track(runtime.signInMcpServer({
                      serverUrl: url,
@@ -134,7 +134,7 @@ index 073dcb09d824330d8c8c2bcc709438c7abf55000..cb77da218898a2c8c8cc8c9b48d85679
                      store: getCredentials(runtime).forServer(server.entry.name, url),
                      settings: connection.oauthSettings(),
                      challenge: connection.challenge,
-@@ -799,7 +801,7 @@ export function createMcpExtension(options = {}) {
+@@ -821,7 +823,7 @@ export function createMcpExtension(options = {}) {
              return signIn(server, {
                  showAuthorizationUrl: (url) => {
                      authorizationUrl = url.href;
@@ -143,7 +143,7 @@ index 073dcb09d824330d8c8c2bcc709438c7abf55000..cb77da218898a2c8c8cc8c9b48d85679
                  },
                  promptForRedirectUrl: async (signal) => {
                      const value = await ui.redirectUrl(title, authorizationUrl, signal);
-@@ -951,7 +953,7 @@ export function createMcpExtension(options = {}) {
+@@ -973,7 +975,7 @@ export function createMcpExtension(options = {}) {
                  failure = await signIn(server, {
                      showAuthorizationUrl: (url) => {
                          ctx.ui.notify(`Sign in to MCP server "${name}" in your browser:\n${url.href}`, "info");

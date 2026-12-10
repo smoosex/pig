@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
-    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
     "@electron-toolkit/utils": "^4.0.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-unicode11": "^0.9.0",
@@ -39,8 +39,8 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-schema": "1.8.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-schema": "1.9.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/lilex": "^5.3.1",
@@ -125,7 +125,7 @@
     "@xterm/addon-webgl@0.19.0": "patches/@xterm%2Faddon-webgl@0.19.0.patch",
     "bot-avatars@0.2.2": "patches/bot-avatars@0.2.2.patch",
     "thinking-orbs@0.3.2": "patches/thinking-orbs@0.3.2.patch",
-    "@earendil-works/pi-coding-agent@1.8.0": "patches/@earendil-works%2Fpi-coding-agent@1.8.0.patch",
-    "@earendil-works/pi-mcp@1.8.0": "patches/@earendil-works%2Fpi-mcp@1.8.0.patch"
+    "@earendil-works/pi-coding-agent@1.9.0": "patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch",
+    "@earendil-works/pi-mcp@1.9.0": "patches/@earendil-works%2Fpi-mcp@1.9.0.patch"
   }
 }

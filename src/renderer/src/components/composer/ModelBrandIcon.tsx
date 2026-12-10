@@ -28,6 +28,7 @@ const providerIcons: Record<string, SimpleIcon> = {
   openai: siOpenaigym,
   'openai-codex': siOpenaigym,
   google: siGooglegemini,
+  'google-ai-ultra': siGooglegemini,
   'google-vertex': siGooglecloud,
   deepseek: siDeepseek,
   nvidia: siNvidia,
