@@ -9,21 +9,24 @@ import type { OpenTab } from './types'
 import type { OpenToolTabMembership } from '../../../../shared/api'
 
 /**
- * The tabs an order may be written for. A file tab is never part of what a worktree remembers across
- * launches, so its place is its own to lose when the run ends: dragging one moves it now, and it comes
- * back at the tail later, where the restore appends it.
+ * The tabs an order may be written for. A preview file tab is never part of what a worktree remembers
+ * across launches, while pinned (non-preview) file tabs keep their strip order alongside sessions,
+ * changes, browser, and terminal tabs.
  */
 export function persistableIds(tabs: OpenTab[]): string[] {
   return tabs
-    .filter((tab) => tab.kind !== 'file' && tab.kind !== 'turn-diff')
+    .filter((tab) => (tab.kind !== 'file' || !tab.preview) && tab.kind !== 'turn-diff')
     .map((tab) => tab.id)
 }
 
-/** Browser and terminal tabs come back after a restart; main records which are open and where. */
+/** Browser, terminal, and pinned (non-preview) file tabs come back after a restart; main records which are open and where. */
 export function toolTabMemberships(tabs: OpenTab[]): OpenToolTabMembership[] {
   return tabs.flatMap((tab): OpenToolTabMembership[] => {
     if (tab.kind === 'browser') return [{ id: tab.id, kind: 'browser', cwd: tab.cwd, targetSessionId: tab.browserTargetSessionId ?? null }]
     if (tab.kind === 'terminal') return [{ id: tab.id, kind: 'terminal', cwd: tab.cwd }]
+    if (tab.kind === 'file' && !tab.preview && tab.cwd && tab.path) {
+      return [{ id: tab.id, kind: 'file', cwd: tab.cwd, path: tab.path }]
+    }
     return []
   })
 }

@@ -8,7 +8,7 @@ import { isSubagentActive, useSubagentStore } from '../subagents'
 import { useSplitLayoutStore, paneOfTab } from '../split-layout'
 import { newSessionId } from '../../lib/session-id'
 import { resolveSpaceTargetCwd, resolveWorktreeSpaceId } from '../../../../shared/project-spaces'
-import { changesTabId } from '../../../../shared/tab-ids'
+import { changesTabId, fileTabId } from '../../../../shared/tab-ids'
 import { useProjectSpacesStore } from '../project-spaces'
 import { t } from '../../lib/i18n'
 import { fillEmptySessionTitle } from './catalog'
@@ -25,10 +25,7 @@ const DEFAULT_SCOPE: DiffScope = 'all'
 
 type PendingOpen = { sessionId: string; cwd: string; promise: Promise<OpenSessionRef | undefined>; cancelled: boolean }
 
-/** One file tab per worktree and path: two worktrees hold a `src/main.ts` each, and they are not the same. */
-export function fileTabId(cwd: string, path: string): string {
-  return `file:${cwd}\u0000${path}`
-}
+export { fileTabId }
 
 /** One history diff pane per session: opening another turn's diff in that session retargets it. */
 export function turnDiffTabId(sessionId: string): string {
@@ -206,7 +203,25 @@ export const createTabsSlice: SessionSlice<
     }
   }
 
-  /** A browser or terminal comes back after a restart, so the strip selecting one is saved too. */
+  /** A browser, terminal, or pinned file tab comes back after a restart, so the strip selecting one is saved too. */
+  function isPersistedFileTab(tab: OpenTab): boolean {
+    return tab.kind === 'file' && !tab.preview && Boolean(tab.cwd && tab.path)
+  }
+
+  function persistWorktreeTabOrder(cwd: string): void {
+    const state = get()
+    if (!state.workspaceRestoreReady || !cwd) return
+    const scopeTab = state.openTabs.find((tab) => tab.cwd === cwd && !isStandaloneTab(tab))
+    if (!scopeTab) return
+    persist(api.saveOpenProjectTabOrder(cwd, persistableIds(sameScopeTabs(state.openTabs, scopeTab))))
+  }
+
+  function persistFileSelection(cwd: string, activeTabId: string | null): void {
+    const state = get()
+    if (!state.workspaceRestoreReady || !cwd) return
+    persistSelection(cwd, state.activeSessionByCwd[cwd] ?? null, activeTabId)
+  }
+
   function persistToolSelection(tab: OpenTab): void {
     if (isStandaloneTab(tab)) persistStandaloneTabs()
     else persistSelection(tab.cwd, get().activeSessionByCwd[tab.cwd] ?? null, tab.id)
@@ -306,16 +321,35 @@ export const createTabsSlice: SessionSlice<
         }
 
         const restorableSessionIds = new Set(metas.keys())
-        // A tool tab returns only with the strip it sat in; its annotation target only with that session.
-        const toolTab = (tool: OpenToolTab): OpenTab => tool.kind === 'browser'
-          ? {
-            id: tool.id, cwd: tool.cwd, title: t('tabBar.newBrowser'), kind: 'browser', loadState: 'ready',
-            browserTargetSessionId: tool.targetSessionId && restorableSessionIds.has(tool.targetSessionId)
-              ? tool.targetSessionId
-              : undefined
+        // Tool and pinned file tabs return only with the strip they sat in; a browser's target only with that session.
+        const toolTab = (tool: OpenToolTab): OpenTab => {
+          if (tool.kind === 'browser') {
+            return {
+              id: tool.id, cwd: tool.cwd, title: t('tabBar.newBrowser'), kind: 'browser', loadState: 'ready',
+              browserTargetSessionId: tool.targetSessionId && restorableSessionIds.has(tool.targetSessionId)
+                ? tool.targetSessionId
+                : undefined
+            }
           }
-          : { id: tool.id, cwd: tool.cwd, title: t('tabBar.newTerminal'), kind: 'terminal', loadState: 'ready' }
-        const restoredTools = persisted.tools.filter((tool) => tool.cwd === '' || worktreeCwds.has(tool.cwd))
+          if (tool.kind === 'file') {
+            const filePath = tool.path ?? ''
+            return {
+              id: tool.id,
+              cwd: tool.cwd,
+              path: filePath,
+              title: filePath.slice(filePath.lastIndexOf('/') + 1),
+              kind: 'file',
+              loadState: 'ready',
+              preview: false
+            }
+          }
+          return { id: tool.id, cwd: tool.cwd, title: t('tabBar.newTerminal'), kind: 'terminal', loadState: 'ready' }
+        }
+        const restoredTools = persisted.tools.filter((tool) =>
+          tool.kind === 'file'
+            ? Boolean(tool.cwd && tool.path && worktreeCwds.has(tool.cwd))
+            : (tool.cwd === '' || worktreeCwds.has(tool.cwd))
+        )
         const workspaces = persisted.workspaces.flatMap((workspace) => {
           if (!worktreeCwds.has(workspace.cwd)) return []
           const sessionIds = workspace.sessionIds.filter((id) => metas.get(id)?.cwd === workspace.cwd)
@@ -516,8 +550,8 @@ export const createTabsSlice: SessionSlice<
         return
       }
       if (tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal') {
-        // These views load their own data, never Pi controls or history. A file or history diff tab's
-        // selection lasts only this run; a browser or terminal comes back after a restart, so its selection is saved.
+        // These views load their own data, never Pi controls or history. A preview file or history diff tab's
+        // selection lasts only this run; a pinned file, browser, or terminal comes back after a restart.
         ++selectionVersion
         const projectCwd = isStandaloneTab(tab) ? null : (tab.cwd || null)
         set((state) => ({
@@ -526,6 +560,7 @@ export const createTabsSlice: SessionSlice<
           openTabs: state.openTabs
         }))
         if (tab.kind === 'browser' || tab.kind === 'terminal') persistToolSelection(tab)
+        else if (isPersistedFileTab(tab)) persistFileSelection(tab.cwd, tab.id)
         return
       }
       if (tab.kind === 'project' && get().draftSessionByCwd[tab.cwd] === tab.id) {
@@ -648,10 +683,15 @@ export const createTabsSlice: SessionSlice<
       const id = fileTabId(cwd, path)
       ++selectionVersion
       let replaced = null as { id: string; cwd: string; path?: string } | null
+      let shouldPersistSelection = false
+      let shouldPersistOrder = false
       set((state) => {
         const existing = state.openTabs.find((tab) => tab.id === id)
         if (existing) {
-          const nextTab = !preview && existing.preview ? { ...existing, preview: false } : existing
+          const promoted = !preview && Boolean(existing.preview)
+          shouldPersistSelection = !preview || !existing.preview
+          shouldPersistOrder = promoted
+          const nextTab = promoted ? { ...existing, preview: false } : existing
           const projectCwd = nextTab.cwd || null
           return {
             openTabs: nextTab === existing
@@ -673,6 +713,7 @@ export const createTabsSlice: SessionSlice<
         }
         const projectCwd = nextTab.cwd || null
         if (!preview) {
+          shouldPersistSelection = true
           return {
             openTabs: [...state.openTabs, nextTab],
             ...activeTabPatch(state, id, projectCwd),
@@ -695,6 +736,7 @@ export const createTabsSlice: SessionSlice<
           reusableIndex = i
           break
         }
+        if (pinnedDirty) shouldPersistOrder = true
 
         let openTabs: OpenTab[]
         if (reusableIndex !== -1) {
@@ -729,6 +771,9 @@ export const createTabsSlice: SessionSlice<
         }
       })
 
+      if (shouldPersistOrder) persistWorktreeTabOrder(cwd)
+      if (shouldPersistSelection) persistFileSelection(cwd, id)
+
       const layout = useSplitLayoutStore.getState()
       if (replaced && replaced.id !== id) {
         layout.renameTabId(replaced.id, id)
@@ -738,14 +783,18 @@ export const createTabsSlice: SessionSlice<
       if (pane) useSplitLayoutStore.getState().setActivePane(pane.id)
     },
 
-    pinFileTab: (tabId) =>
-      set((state) => {
-        const target = state.openTabs.find((tab) => tab.id === tabId)
-        if (!target || target.kind !== 'file' || !target.preview) return state
-        return {
-          openTabs: state.openTabs.map((tab) => (tab.id === tabId ? { ...tab, preview: false } : tab))
-        }
-      }),
+    pinFileTab: (tabId) => {
+      const target = get().openTabs.find((tab) => tab.id === tabId)
+      if (!target || target.kind !== 'file' || !target.preview) return
+      set((state) => ({
+        openTabs: state.openTabs.map((tab) => (tab.id === tabId ? { ...tab, preview: false } : tab))
+      }))
+      const state = get()
+      const pinned = state.openTabs.find((tab) => tab.id === tabId)
+      if (!pinned || !isPersistedFileTab(pinned)) return
+      persistWorktreeTabOrder(pinned.cwd)
+      if (state.activeTabId === tabId) persistFileSelection(pinned.cwd, tabId)
+    },
 
     /**
      * Docks the session's history diff pane to the right of the session, or retargets the pane it
@@ -1265,6 +1314,8 @@ export const createTabsSlice: SessionSlice<
         return
       }
       if (tab.kind === 'file') {
+        const wasPinned = isPersistedFileTab(tab)
+        if (wasActive) ++selectionVersion
         // No session to close: the tab goes, the file store keeps a draft nobody has saved yet and lets
         // a clean document go. The strip falls back to its neighbour, or to the worktree's session.
         set((current) => ({
@@ -1272,7 +1323,11 @@ export const createTabsSlice: SessionSlice<
           ...(wasActive ? fallbackSelection(current) : {})
         }))
         if (tab.path) useFilesStore.getState().releaseDocument(tab.cwd, tab.path)
-        if (wasActive && fallback) void get().activateTab(fallback)
+        if (wasActive && fallback) {
+          void get().activateTab(fallback)
+        } else if (wasActive && wasPinned) {
+          persistFileSelection(tab.cwd, null)
+        }
         return
       }
       // Two memories, two rules. The strip prefers a surviving pane, then its neighbour, whatever kind of tab
@@ -1323,8 +1378,8 @@ export const createTabsSlice: SessionSlice<
 
     /**
      * Writes back a dragged scope strip. The ids are the visible sequence in its new arrangement, which
-     * lands in the flat list by slot so other scopes keep their positions; only persistable tabs are
-     * handed to main, because a file tab has no record to be ordered in.
+     * lands in the flat list by slot so other scopes keep their positions; preview file tabs and turn
+     * diff tabs have no persisted record, so only persistable tabs are handed to main.
      */
     reorderTabs: (visibleIds) => {
       const state = get()
@@ -1396,6 +1451,18 @@ export const createTabsSlice: SessionSlice<
       // nothing at all.
       const layout = useSplitLayoutStore.getState()
       for (const [id, next] of movedIds) layout.renameTabId(id, next)
+      const state = get()
+      const movedPinned = [...movedIds.values()].some((nextId) => {
+        const tab = state.openTabs.find((item) => item.id === nextId)
+        return Boolean(tab && isPersistedFileTab(tab))
+      })
+      if (movedPinned) {
+        persistWorktreeTabOrder(cwd)
+        const active = state.openTabs.find((tab) => tab.id === state.activeTabId)
+        if (active && active.cwd === cwd && isPersistedFileTab(active)) {
+          persistFileSelection(cwd, active.id)
+        }
+      }
     },
 
     renameTab: (tabId, title) => set((state) => ({

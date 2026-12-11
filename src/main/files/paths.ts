@@ -34,7 +34,7 @@ export function worktreeRelative(directory: string, name: string): string {
  * The absolute path behind a renderer-supplied worktree path, or null when the path is not inside the
  * worktree. Nothing here touches the disk: it is the string that is being judged.
  */
-function worktreePath(cwd: string, path: string): WorktreePath | null {
+export function worktreePath(cwd: string, path: string): WorktreePath | null {
   const root = resolve(cwd)
   const absolute = resolve(root, path)
   if (isAbsolute(path) || (absolute !== root && !absolute.startsWith(`${root}${sep}`))) return null

@@ -1762,7 +1762,7 @@ async function runFixture(name: string): Promise<void> {
     await state().openFileTab('/other', 'src/one.ts')
     assert.equal(state().openTabs.length, 3)
     assert.equal(state().currentProjectCwd, '/other')
-    assert.equal(persistedOpenProjectSessions.workspaces.length, 0, 'a file tab is not remembered across launches')
+    assert.equal(persistedOpenProjectSessions.workspaces.length, 0, 'a preview file tab is not remembered across launches')
 
     // Closing one hands the strip back to a tab of its own worktree, and closes no session with it.
     await state().activateTab(oneTabId)
@@ -1805,7 +1805,7 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(state().openTabs[1].id, 'browser:s1', 'standalone tabs keep the slot they had')
     assert.equal(state().openTabs.findIndex((t) => t.id === 'three'), 0, 'the visible sequence moved in its own slots')
 
-    // A file tab is draggable but has no record to be ordered in, so it stays out of what main is told.
+    // A preview file tab is draggable but not persisted; once pinned, its strip order is saved with the worktree.
     tabOrders.length = 0
     await state().openFileTab('/project', 'src/a.ts')
     const fileTabId = 'file:/project\u0000src/a.ts'
@@ -1814,7 +1814,14 @@ async function runFixture(name: string): Promise<void> {
     assert.equal(
       state().openTabs.filter((t) => t.cwd === '/project').findIndex((t) => t.id === fileTabId),
       1,
-      'the file tab still moved where the reader put it, this run'
+      'the preview file tab still moved where the reader put it, this run'
+    )
+    tabOrders.length = 0
+    state().pinFileTab(fileTabId)
+    assert.deepEqual(
+      tabOrders,
+      [{ cwd: '/project', tabIds: ['one', fileTabId, 'three', 'two', 'diff:/project'] }],
+      'pinning a preview file tab persists its current strip slot'
     )
 
     // Dragging a tab that belongs to another worktree writes that worktree's order instead.
@@ -1917,6 +1924,96 @@ async function runFixture(name: string): Promise<void> {
     await Bun.sleep(0)
     assert.equal(state().activeTabId, 'terminal:old')
     assert.deepEqual(standaloneTabWrites.at(-1), { tabIds: ['terminal:old'], activeTabId: 'terminal:old' })
+  } else if (name === 'pinned-file-tabs-restored') {
+    store.setState({ openTabs: [], activeTabId: null, workspaceRestoreReady: false })
+    const session = { ...meta, id: 'one', path: '/project/one.jsonl' }
+    api.listProjects = async () => [{
+      cwd: '/project', name: 'project', sessions: [session],
+      worktrees: [{ cwd: '/project', branch: 'main', isPrimary: true, locked: false, missing: false, managed: false, sessions: [session] }]
+    }]
+    const toolWrites: unknown[] = []
+    const selectionWrites: Array<{ cwd: string; sessionId: string | null; activeTabId: string | null }> = []
+    Object.assign(api, {
+      browser: { create: async () => ({}), close: async () => {} },
+      saveOpenToolTabs: async (tabs: unknown) => { toolWrites.push(tabs) },
+      selectOpenProjectWorkspace: async (cwd: string, sessionId: string | null, activeTabId: string | null) => {
+        selectionWrites.push({ cwd, sessionId, activeTabId })
+      }
+    })
+    const pinnedId = 'file:/project\u0000src/app.ts'
+    const deletedWorktreeFileId = 'file:/deleted\u0000old.ts'
+    const previewOnlySplitId = 'file:/project\u0000src/temp-preview.ts'
+    persistedOpenProjectSessions = {
+      currentCwd: '/project',
+      workspaces: [{
+        cwd: '/project',
+        sessionIds: ['one'],
+        activeSessionId: 'one',
+        changesOpen: false,
+        activeTabId: pinnedId,
+        tabOrder: [pinnedId, 'one']
+      }],
+      standaloneOrder: [],
+      activeStandaloneTabId: null,
+      tools: [
+        { id: pinnedId, kind: 'file', cwd: '/project', path: 'src/app.ts' },
+        { id: deletedWorktreeFileId, kind: 'file', cwd: '/deleted', path: 'old.ts' }
+      ],
+      splits: [
+        {
+          root: { id: 's1', direction: 'horizontal', sizes: [50, 50], children: [{ id: 'p1', tabId: 'one' }, { id: 'p2', tabId: pinnedId }] },
+          activePaneId: 'p1'
+        },
+        {
+          root: { id: 's2', direction: 'horizontal', sizes: [50, 50], children: [{ id: 'q1', tabId: 'one' }, { id: 'q2', tabId: previewOnlySplitId }] },
+          activePaneId: 'q1'
+        }
+      ]
+    }
+
+    await state().initializeProjectWorkspaces()
+    assert.deepEqual(state().openTabs.map((tab) => [tab.id, tab.kind, tab.preview]), [
+      [pinnedId, 'file', false],
+      ['one', 'project', undefined]
+    ])
+    assert.equal(state().openTabs[0].title, 'app.ts')
+    assert.equal(state().openTabs[0].path, 'src/app.ts')
+    assert.equal(state().activeTabId, pinnedId, 'returns to the active pinned file tab')
+    assert.equal(openCalls, 0, 'restoring onto a pinned file tab opens no session')
+    assert.deepEqual(toolWrites.at(-1), [{ id: pinnedId, kind: 'file', cwd: '/project', path: 'src/app.ts' }])
+
+    const { useSplitLayoutStore } = await import('../src/renderer/src/stores/split-layout')
+    assert.equal(useSplitLayoutStore.getState().groups.length, 1, 'split with pinned file survives while missing preview split dissolves')
+    assert.equal(useSplitLayoutStore.getState().groups[0].activePaneId, 'p2')
+
+    // Opening a preview file does not write tool membership or persisted active selection.
+    const writesBeforePreview = toolWrites.length
+    const selectionsBeforePreview = selectionWrites.length
+    await state().openFileTab('/project', 'src/peek.ts', { preview: true })
+    assert.equal(toolWrites.length, writesBeforePreview, 'preview file tab is never persisted')
+    assert.equal(selectionWrites.length, selectionsBeforePreview, 'preview file tab never overwrites persisted active tab')
+
+    // Promoting that preview tab persists it and its active selection; renaming updates both; closing removes it.
+    const peekId = 'file:/project\u0000src/peek.ts'
+    const renamedId = 'file:/project\u0000src/renamed.ts'
+    state().pinFileTab(peekId)
+    assert.deepEqual(toolWrites.at(-1), [
+      { id: pinnedId, kind: 'file', cwd: '/project', path: 'src/app.ts' },
+      { id: peekId, kind: 'file', cwd: '/project', path: 'src/peek.ts' }
+    ])
+    assert.deepEqual(selectionWrites.at(-1), { cwd: '/project', sessionId: 'one', activeTabId: peekId })
+
+    tabOrders.length = 0
+    state().moveFileTab('/project', 'src/peek.ts', 'src/renamed.ts')
+    assert.deepEqual(toolWrites.at(-1), [
+      { id: pinnedId, kind: 'file', cwd: '/project', path: 'src/app.ts' },
+      { id: renamedId, kind: 'file', cwd: '/project', path: 'src/renamed.ts' }
+    ])
+    assert.deepEqual(tabOrders.at(-1), { cwd: '/project', tabIds: [pinnedId, 'one', renamedId] })
+    assert.deepEqual(selectionWrites.at(-1), { cwd: '/project', sessionId: 'one', activeTabId: renamedId })
+
+    state().closeTab(renamedId)
+    assert.deepEqual(toolWrites.at(-1), [{ id: pinnedId, kind: 'file', cwd: '/project', path: 'src/app.ts' }])
   } else {
     throw new Error(`Unknown fixture: ${name}`)
   }
@@ -1994,6 +2091,7 @@ if (process.argv[2] === '--session-store-fixture') {
     'tab-reorder': 'a dragged scope of the strip is written back without disturbing other scopes',
     'tab-close-neighbour': 'closing a tab lands on its neighbour, not on the end of the list',
     'standalone-tabs-restored': 'standalone tool tabs restore in saved order and persist closure',
+    'pinned-file-tabs-restored': 'pinned file tabs persist and restore with strip order and splits while preview tabs do not',
     'project-load-order': 'a slow project scan cannot replace a newer list',
     'unread-after-background-run': 'a run that finishes behind another tab stays unread until shown'
   }

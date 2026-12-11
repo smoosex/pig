@@ -16,7 +16,12 @@ if (!process.argv.includes('--browser-tabs-fixture')) test('browser and terminal
   const other = tab('browser:other', 'browser', '/other')
   const terminal = tab('terminal:project', 'terminal')
   const standaloneTerminal = tab('terminal:standalone', 'terminal', '')
-  assert.deepEqual(persistableIds([project, terminal, standaloneTerminal, tab('file', 'file')]), ['project', terminal.id, standaloneTerminal.id])
+  const pinnedFile: OpenTab = { ...tab('file:/project\u0000README.md', 'file'), path: 'README.md', preview: false }
+  const previewFile: OpenTab = { ...tab('file:/project\u0000preview.md', 'file'), path: 'preview.md', preview: true }
+  assert.deepEqual(
+    persistableIds([project, terminal, standaloneTerminal, pinnedFile, previewFile]),
+    ['project', terminal.id, standaloneTerminal.id, pinnedFile.id]
+  )
   assert.deepEqual(sameScopeTabs([project, terminal, standaloneBrowser, standaloneTerminal], standaloneTerminal), [standaloneBrowser, standaloneTerminal])
   const tabs = [project, browser, standaloneTerminal, standaloneBrowser, other]
   assert.deepEqual(persistableIds(tabs), tabs.map((item) => item.id))

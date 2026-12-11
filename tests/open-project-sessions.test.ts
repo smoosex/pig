@@ -546,6 +546,65 @@ describe('open project sessions', () => {
     expect((await state.loadOpenProjectSessions()).tools[0]).not.toHaveProperty('url')
     expect(() => state.saveOpenToolTabs([{ id: 'terminal:x', kind: 'browser', cwd: '' }])).toThrow('Invalid open tool tabs')
   })
+
+  test('pinned file tabs persist per worktree, keep strip order, and refuse invalid paths', async () => {
+    const cwd = resolve(join(root, 'file-project'))
+    const readmeId = `file:${cwd}\u0000README.md`
+    const srcId = `file:${cwd}\u0000src/index.ts`
+
+    await state.rememberOpenProjectSession(cwd, 'one')
+    await state.saveOpenToolTabs([
+      { id: readmeId, kind: 'file', cwd, path: 'README.md' },
+      { id: srcId, kind: 'file', cwd, path: 'src/index.ts' }
+    ])
+    await state.saveOpenProjectTabOrder(cwd, [srcId, 'one', `file:${cwd}\u0000preview.ts`, readmeId])
+    await state.selectOpenProjectWorkspace(cwd, 'one', srcId)
+
+    let loaded = await state.loadOpenProjectSessions()
+    expect(loaded.tools).toEqual([
+      { id: readmeId, kind: 'file', cwd, path: 'README.md' },
+      { id: srcId, kind: 'file', cwd, path: 'src/index.ts' }
+    ])
+    expect(loaded.workspaces[0]).toMatchObject({
+      activeTabId: srcId,
+      tabOrder: [srcId, 'one', readmeId]
+    })
+
+    // Closing the session keeps the workspace alive while pinned file tabs remain; closing all files drops it.
+    await state.forgetOpenProjectSession('one')
+    expect((await state.loadOpenProjectSessions()).workspaces[0].tabOrder).toEqual([srcId, readmeId])
+    await state.saveOpenToolTabs([])
+    expect(await state.loadOpenProjectSessions()).toMatchObject({ workspaces: [], tools: [] })
+
+    // Invalid file entries (empty cwd, traversal, absolute path, NUL, or id mismatch) are rejected.
+    for (const invalid of [
+      { id: `file:\u0000a.ts`, kind: 'file' as const, cwd: '', path: 'a.ts' },
+      { id: `file:${cwd}\u0000../secret`, kind: 'file' as const, cwd, path: '../secret' },
+      { id: `file:${cwd}\u0000/etc/passwd`, kind: 'file' as const, cwd, path: '/etc/passwd' },
+      { id: `file:${cwd}\u0000a\u0000b`, kind: 'file' as const, cwd, path: 'a\u0000b' },
+      { id: `file:${cwd}\u0000other.ts`, kind: 'file' as const, cwd, path: 'a.ts' }
+    ]) {
+      expect(() => state.saveOpenToolTabs([invalid])).toThrow('Invalid open tool tabs')
+    }
+
+    // Malformed file tabs on disk are silently dropped on load while valid ones survive.
+    await writeFile(join(root, 'open-project-sessions.json'), JSON.stringify({
+      version: 5,
+      currentCwd: cwd,
+      workspaces: [{ cwd, sessionIds: [], activeSessionId: null, changesOpen: false, activeTabId: readmeId, tabOrder: [readmeId] }],
+      standaloneOrder: [readmeId],
+      activeStandaloneTabId: readmeId,
+      tools: [
+        { id: readmeId, kind: 'file', cwd, path: 'README.md' },
+        { id: `file:${cwd}\u0000../escape.ts`, kind: 'file', cwd, path: '../escape.ts' },
+        { id: `file:\u0000standalone.ts`, kind: 'file', cwd: '', path: 'standalone.ts' }
+      ]
+    }))
+    loaded = await state.loadOpenProjectSessions()
+    expect(loaded.tools).toEqual([{ id: readmeId, kind: 'file', cwd, path: 'README.md' }])
+    expect(loaded.standaloneOrder).toEqual([])
+    expect(loaded.activeStandaloneTabId).toBeNull()
+  })
 })
 
 test('terminal records survive only for the terminal tabs that will come back', async () => {

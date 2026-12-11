@@ -192,16 +192,18 @@ export interface OpenProjectWorkspace {
  */
 export interface OpenToolTab {
   id: string
-  kind: 'browser' | 'terminal'
-  /** The worktree whose strip it sits in, or '' for standalone (no-project) tool tabs. */
+  kind: 'browser' | 'terminal' | 'file'
+  /** The worktree whose strip it sits in, or '' for standalone (no-project) browser/terminal tabs. */
   cwd: string
   /** Browser only, written by main as pages commit; absent until the first navigation. */
   url?: string
   /** Browser only: the session its annotations go to. */
   targetSessionId?: string | null
+  /** File only: worktree-relative `/`-separated path for a pinned (non-preview) file tab. */
+  path?: string
 }
 
-/** What the renderer states about a tool tab: main alone records where a browser has navigated. */
+/** What the renderer states about a tool or pinned file tab: main alone records browser URLs. */
 export type OpenToolTabMembership = Omit<OpenToolTab, 'url'>
 
 export interface OpenProjectSessionsState {
@@ -211,7 +213,7 @@ export interface OpenProjectSessionsState {
   standaloneOrder: string[]
   /** Active standalone tool tab ID, or null when showing empty home. */
   activeStandaloneTabId: string | null
-  /** Every open browser and terminal tab, across worktrees and standalone tabs. */
+  /** Every open browser, terminal, and pinned (non-preview) file tab across scopes. */
   tools: OpenToolTab[]
   /** Every split group at the last write, each a merged tab; absent when there were none. */
   splits?: SavedSplitLayout[]
@@ -1154,11 +1156,11 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
     activeTabId: string | null
   ) => Promise<void>
   saveOpenProjectChangesTab: (cwd: string, open: boolean, activeTabId: string | null) => Promise<void>
-  /** Records a worktree's strip order: its sessions and changes tab, never its file tabs. */
+  /** Records a worktree's strip order: its sessions, changes, browser, terminal, and pinned file tabs. */
   saveOpenProjectTabOrder: (cwd: string, tabIds: string[]) => Promise<void>
   /** Records standalone (no-project) tool tabs and which one was active. */
   saveOpenStandaloneTabs: (tabIds: string[], activeTabId: string | null) => Promise<void>
-  /** Records which browser and terminal tabs are open; a new one joins the end of its strip. */
+  /** Records open browser, terminal, and pinned (non-preview) file tabs; new ones join their strip tail. */
   saveOpenToolTabs: (tabs: OpenToolTabMembership[]) => Promise<void>
   /** Every split group; an empty list once nothing is split. */
   saveOpenSplitLayouts: (layouts: SavedSplitLayout[]) => Promise<void>

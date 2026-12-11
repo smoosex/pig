@@ -60,9 +60,9 @@ useSessionsStore.subscribe((state, previous) => {
   }
 })
 
-// Main records which browser and terminal tabs are open. Nothing is written until the restore has merged
-// the saved list, so an early tab cannot replace it; the first write after that also drops what did not
-// come back, such as a terminal of a worktree since deleted.
+// Main records which browser, terminal, and pinned (non-preview) file tabs are open. Nothing is written
+// until the restore has merged the saved list, so an early tab cannot replace it; the first write after
+// that also drops what did not come back, such as a tab of a worktree since deleted.
 let savedToolTabs: string | null = null
 useSessionsStore.subscribe((state, previous) => {
   if (!state.workspaceRestoreReady || (state.openTabs === previous.openTabs && savedToolTabs !== null)) return

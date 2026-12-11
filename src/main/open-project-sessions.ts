@@ -4,9 +4,10 @@ import { resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-write'
 import type { OpenProjectSessionsState, OpenProjectWorkspace, OpenToolTab, OpenToolTabMembership } from '../shared/api'
 import { pigDir, pigPath } from './pig-dir'
-import { changesTabId } from '../shared/tab-ids'
+import { changesTabId, fileTabId } from '../shared/tab-ids'
 import { TERMINAL_ID_PATTERN } from '../shared/terminal'
 import { isBrowserUrl } from './features/browser/validation'
+import { worktreePath } from './files/paths'
 import type { LayoutNode, SavedSplitLayout } from '../shared/split-layout'
 
 interface OpenProjectSessionsFile extends OpenProjectSessionsState {
@@ -18,7 +19,7 @@ const BROWSER_ID_PATTERN = /^browser:[a-z\d-]{1,128}$/i
 /**
  * The strip's order, kept a permutation of the tabs that can actually come back: an id in the order is
  * a member placed there, a member the order never mentions is appended in its own arrival order, and an
- * id with no member behind it is dropped. A file tab is never a member, so it cannot be written here.
+ * id with no member behind it is dropped. A preview file tab is never a member, so it cannot be written here.
  * A worktree nobody has ever dragged reads back the shape it had before ordering existed.
  */
 function normalizeOrder(order: unknown, members: string[]): string[] {
@@ -88,6 +89,15 @@ function isToolTabId(id: string): boolean {
 function normalizeTool(value: unknown): OpenToolTab | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Partial<OpenToolTab>
+  if (item.kind === 'file') {
+    if (typeof item.cwd !== 'string' || !item.cwd) return null
+    if (typeof item.path !== 'string' || !item.path || item.path.includes('\u0000')) return null
+    const target = worktreePath(item.cwd, item.path)
+    if (!target || !target.relative) return null
+    const id = fileTabId(target.root, target.relative)
+    if (item.id !== id && item.id !== fileTabId(item.cwd, item.path)) return null
+    return { id, kind: 'file', cwd: target.root, path: target.relative }
+  }
   if (item.kind !== 'browser' && item.kind !== 'terminal') return null
   if (typeof item.id !== 'string' || !(item.kind === 'browser' ? BROWSER_ID_PATTERN : TERMINAL_ID_PATTERN).test(item.id)) return null
   if (typeof item.cwd !== 'string') return null
@@ -108,7 +118,7 @@ function normalizeTools(value: unknown): OpenToolTab[] {
   return [...byId.values()]
 }
 
-/** What a worktree's order arranges: its sessions, its open changes tab, then its browsers and terminals. */
+/** What a worktree's order arranges: its sessions, its open changes tab, then its browsers, terminals, and pinned files. */
 function workspaceMembers(workspace: Pick<OpenProjectWorkspace, 'cwd' | 'sessionIds' | 'changesOpen'>, tools: OpenToolTab[]): string[] {
   return [
     ...workspace.sessionIds,
@@ -423,9 +433,9 @@ export function relocateOpenProjectWorkspace(oldCwd: string, nextCwd: string): P
 }
 
 /**
- * Which browser and terminal tabs are open, written whole by the renderer. A tab seen for the first
- * time joins the end of its strip, which is where the renderer appends it; a browser keeps the page
- * main last recorded for it, since the renderer never knows where a page has navigated.
+ * Which browser, terminal, and pinned (non-preview) file tabs are open, written whole by the renderer.
+ * A tab seen for the first time joins the end of its strip, which is where the renderer appends it;
+ * a browser keeps the page main last recorded for it, since the renderer never knows where a page has navigated.
  */
 export function saveOpenToolTabs(tabs: OpenToolTabMembership[]): Promise<void> {
   const next = normalizeTools(tabs)
@@ -435,6 +445,7 @@ export function saveOpenToolTabs(tabs: OpenToolTabMembership[]): Promise<void> {
     const members = new Set(next.map((tool) => tool.id))
     const removed = state.tools.filter(tool => tool.kind === 'browser' && !members.has(tool.id))
     state.tools = next.filter((tool) => !forgottenBrowserIds.has(tool.id)).map((tool) => {
+      if (tool.kind !== 'browser') return tool
       const url = previous.get(tool.id)?.url
       return url ? { ...tool, url } : tool
     })
@@ -454,6 +465,10 @@ export function saveOpenToolTabs(tabs: OpenToolTabMembership[]): Promise<void> {
     for (const workspace of state.workspaces) {
       workspace.tabOrder = normalizeOrder(workspace.tabOrder, workspaceMembers(workspace, state.tools))
     }
+    state.workspaces = state.workspaces.filter(
+      (workspace) => workspace.sessionIds.length > 0 || workspace.changesOpen ||
+        state.tools.some((tool) => tool.cwd === workspace.cwd)
+    )
     Object.assign(state, standaloneStateFor(state, state.tools))
     const committed = applyPendingBrowserUrls(state)
     return () => {
