@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN" data-palette="pig" data-surface="glass">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pig — Personal Agent Desktop Workbench</title>
+  <meta name="description" content="Pig is a personal agent desktop app built on Pi SDK with traversable session trees, Bot mode, persona & two-layer memory, multi-worktree workflows, Interactive UI, sandboxing, Kanban, terminal, and embedded browser." />
+  <meta property="og:title" content="Pig — Personal Agent Desktop Workbench" />
+  <meta property="og:description" content="Open Pig right in your browser: try Liquid Glass, Interactive UI, Split Browser & Terminal, Sandbox approvals, Bot mode, Kanban, and download for macOS." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/webp" href="./assets/pig-icon-light.webp" media="(prefers-color-scheme: light)" />
+  <link rel="icon" type="image/webp" href="./assets/pig-icon-dark.webp" media="(prefers-color-scheme: dark)" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    // Apply saved appearance / palette before first paint to avoid flash.
+    (function () {
+      try {
+        var dark = localStorage.getItem('pig-web-dark');
+        if (dark === '1' || (dark === null && matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        }
+        var palette = localStorage.getItem('pig-web-palette');
+        if (palette) document.documentElement.dataset.palette = palette;
+        var surface = localStorage.getItem('pig-web-surface');
+        if (surface === 'solid' || surface === 'glass') document.documentElement.dataset.surface = surface;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="desktop-stage" class="desktop-stage">
+    <div id="pig-window" class="pig-window" role="application" aria-label="Pig Desktop Interactive Preview">
+      <!-- Top App Header -->
+      <header class="app-header">
+        <div class="header-leading">
+          <div class="traffic-lights" aria-hidden="false">
+            <button id="tl-close" class="traffic-dot close" type="button" title="Reset demo"></button>
+            <button id="tl-min" class="traffic-dot min" type="button" title="Toggle Glass / Solid"></button>
+            <button id="tl-max" class="traffic-dot max" type="button" title="Toggle Fullscreen"></button>
+          </div>
+          <button id="btn-left-toggle" class="orb-btn" type="button" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <button id="btn-kanban-toggle" class="orb-btn" type="button" aria-label="Toggle Kanban">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg>
+          </button>
+          <span class="header-sep" aria-hidden="true"></span>
+          <button id="btn-bot-toggle" class="bot-orb-btn" type="button" aria-label="Toggle Bot">
+            <span class="bot-orb-shell" aria-hidden="true"></span>
+            <svg class="bot-clover-svg" viewBox="0 0 100 100" aria-hidden="true">
+              <defs>
+                <radialGradient id="pig-bot-grad" cx="38%" cy="28%" r="70%">
+                  <stop offset="0%" stop-color="#9fe5ff"/>
+                  <stop offset="48%" stop-color="#41c4ff"/>
+                  <stop offset="100%" stop-color="#1982c4"/>
+                </radialGradient>
+              </defs>
+              <path fill="url(#pig-bot-grad)" d="M26.53 22.38A25 25 0 0 1 73.47 22.38A7 7 0 0 0 77.62 26.53A25 25 0 0 1 77.62 73.47A7 7 0 0 0 73.47 77.62A25 25 0 0 1 26.53 77.62A7 7 0 0 0 22.38 73.47A25 25 0 0 1 22.38 26.53A7 7 0 0 0 26.53 22.38Z"/>
+              <ellipse cx="38" cy="30" rx="14" ry="8" fill="#ffffff" opacity="0.34" transform="rotate(-18 38 30)"/>
+              <g class="bot-clover-eyes">
+                <rect x="35" y="42" width="9" height="14" rx="4.5" fill="#102536"/>
+                <rect x="56" y="42" width="9" height="14" rx="4.5" fill="#102536"/>
+                <circle cx="38" cy="46" r="2.1" fill="#ffffff" opacity="0.92"/>
+                <circle cx="59" cy="46" r="2.1" fill="#ffffff" opacity="0.92"/>
+              </g>
+            </svg>
+            <span class="bot-orb-lens" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="header-tabs-wrap">
+          <div id="tab-strip" class="tab-strip" role="tablist"></div>
+        </div>
+
+        <div class="header-trailing">
+          <button id="btn-download-cta" class="header-cta" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span id="header-download-label">下载</span>
+          </button>
+          <button id="btn-lang" class="header-chip" type="button" aria-label="Switch language">EN</button>
+          <button id="btn-theme-mode" class="orb-btn" type="button" aria-label="Toggle dark mode">
+            <svg id="icon-theme-mode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+          <a class="orb-btn" href="https://github.com/smoosex/pig" target="_blank" rel="noreferrer" aria-label="GitHub Repository" title="GitHub">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.24c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.22 10.22 0 0 0 22 12.24C22 6.58 17.52 2 12 2Z"/></svg>
+          </a>
+          <button id="btn-right-toggle" class="orb-btn" type="button" aria-label="Toggle right panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace 3-Column Body -->
+      <div class="workspace-body">
+        <div id="mobile-backdrop" class="mobile-backdrop"></div>
+
+        <!-- Left Sidebar -->
+        <aside id="left-rail" class="left-rail" aria-label="Sidebar">
+          <div id="left-rail-scroll" class="rail-scroll"></div>
+          <div id="left-rail-footer" class="sidebar-footer"></div>
+        </aside>
+
+        <!-- Center Content Surface -->
+        <main id="center-surface" class="center-surface" aria-live="polite"></main>
+
+        <!-- Right Workspace Panel -->
+        <aside id="right-rail" class="right-rail" aria-label="Workspace files and changes">
+          <div id="right-tabs" class="right-tabs"></div>
+          <div id="right-rail-body" class="rail-scroll"></div>
+        </aside>
+
+        <!-- Dedicated Bot Stage Overlay -->
+        <section id="bot-stage" class="bot-stage" aria-hidden="true" aria-label="Personal Bot"></section>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
