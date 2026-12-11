@@ -18,6 +18,8 @@ const readme = [
   '',
   '![dot](data:image/png;base64,AA==) <img src="data:image/gif;base64,R0=="> <img src="data:text/html,x">',
   '',
+  '<picture><source media="(prefers-color-scheme: dark)" srcset="dark.webp"><img src="light.webp" alt="icon"></picture>',
+  '',
   'Note[^1]',
   '',
   '[^1]: The footnote.'
@@ -38,6 +40,7 @@ async function runFixture(): Promise<void> {
   expect(html).toContain('src="data:image/png;base64,AA=="')
   expect(html).toContain('src="data:image/gif;base64,R0=="')
   expect(html).not.toContain('data:text/html')
+  expect(html).toContain('<picture><source media="(prefers-color-scheme: dark)" srcSet="dark.webp"/><img src="light.webp" alt="icon"')
   // Footnote links point at sanitized ids, which the preview's anchor handler looks up by id.
   expect(html).toContain('href="#fn-1"')
   expect(html).toContain('id="user-content-fn-1"')

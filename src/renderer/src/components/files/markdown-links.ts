@@ -37,6 +37,38 @@ export function markdownImageSrc(cwd: string, filePath: string, src: string): st
   return target.kind === 'file' ? worktreeFileUrl(cwd, target.path) : undefined
 }
 
+/**
+ * Rewrite every image candidate in an HTML `srcset` (`<picture><source srcset="...">`) through
+ * `markdownImageSrc`, dropping candidates with blocked schemes or paths outside the worktree.
+ */
+export function markdownImageSrcSet(cwd: string, filePath: string, srcSet: string): string | undefined {
+  const candidates: string[] = []
+  let i = 0
+  const len = srcSet.length
+  while (i < len) {
+    while (i < len && (srcSet[i] === ',' || /\s/.test(srcSet[i]))) i++
+    if (i >= len) break
+    const urlStart = i
+    while (i < len && !/\s/.test(srcSet[i])) i++
+    let rawUrl = srcSet.slice(urlStart, i)
+    let descriptor = ''
+    if (rawUrl.endsWith(',')) {
+      rawUrl = rawUrl.replace(/,+$/, '')
+    } else {
+      while (i < len && /\s/.test(srcSet[i])) i++
+      const descStart = i
+      while (i < len && srcSet[i] !== ',') i++
+      descriptor = srcSet.slice(descStart, i).trim()
+      if (i < len && srcSet[i] === ',') i++
+    }
+    if (!rawUrl) continue
+    const resolved = markdownImageSrc(cwd, filePath, rawUrl)
+    if (!resolved) continue
+    candidates.push(descriptor ? `${resolved} ${descriptor}` : resolved)
+  }
+  return candidates.length > 0 ? candidates.join(', ') : undefined
+}
+
 /** GitHub's heading anchors: lower case, punctuation dropped, spaces turned into hyphens. */
 export function headingSlug(text: string): string {
   return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')

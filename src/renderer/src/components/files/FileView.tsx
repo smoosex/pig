@@ -83,7 +83,7 @@ import { cn } from '../../lib/utils'
 import { isComposingKey, isShortcutRecording, matchesShortcut } from '../../lib/shortcuts'
 import { useSessionsStore } from '../../stores/sessions'
 import { fileTabId } from '../../stores/sessions/tabs-slice'
-import { headingSlug, markdownImageSrc, markdownTarget } from './markdown-links'
+import { headingSlug, markdownImageSrc, markdownImageSrcSet, markdownTarget } from './markdown-links'
 
 const MARKDOWN_PATH = /\.(md|markdown)$/i
 const SVG_PATH = /\.svg$/i
@@ -252,7 +252,11 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
           height={height}
           className="inline max-w-full"
         />
-      )
+      ),
+      source: ({ srcSet, media, type, sizes }) => {
+        const resolved = typeof srcSet === 'string' ? markdownImageSrcSet(cwd, path, srcSet) : undefined
+        return resolved ? <source srcSet={resolved} media={media} type={type} sizes={sizes} /> : null
+      }
     }
   }, [cwd, path, openFileTab])
 

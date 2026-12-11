@@ -1,6 +1,6 @@
 /** A README's links and images are relative to the file, not to the app's own URL. */
 import { expect, test } from 'bun:test'
-import { headingSlug, markdownImageSrc, markdownTarget } from '../src/renderer/src/components/files/markdown-links'
+import { headingSlug, markdownImageSrc, markdownImageSrcSet, markdownTarget } from '../src/renderer/src/components/files/markdown-links'
 import {
   localImageFileUrl,
   parseLocalImageFileUrl,
@@ -29,6 +29,22 @@ test('worktree images load through the pig-file scheme; remote and inline images
   expect(markdownImageSrc('/repo', 'README.md', '../escape.png')).toBeUndefined()
   expect(markdownImageSrc('/repo', 'README.md', 'file:///etc/a.png')).toBeUndefined()
   expect(markdownImageSrc('/repo', 'README.md', 'data:text/html,<b>x</b>')).toBeUndefined()
+})
+
+test('picture source srcset rewrites each worktree candidate and drops unsafe entries', () => {
+  expect(markdownImageSrcSet('/repo', 'README.md', 'src/assets/pig-dark.webp')).toBe(
+    worktreeFileUrl('/repo', 'src/assets/pig-dark.webp')
+  )
+  expect(markdownImageSrcSet('/repo', 'docs/README.md', 'img/a.png 1x, img/b.png 2x')).toBe(
+    `${worktreeFileUrl('/repo', 'docs/img/a.png')} 1x, ${worktreeFileUrl('/repo', 'docs/img/b.png')} 2x`
+  )
+  expect(markdownImageSrcSet('/repo', 'README.md', 'data:image/png;base64,AA== 1x, https://x.test/b.png 2x')).toBe(
+    'data:image/png;base64,AA== 1x, https://x.test/b.png 2x'
+  )
+  expect(markdownImageSrcSet('/repo', 'README.md', '../escape.png 1x, ok.png 2x')).toBe(
+    `${worktreeFileUrl('/repo', 'ok.png')} 2x`
+  )
+  expect(markdownImageSrcSet('/repo', 'README.md', '../escape.png, file:///etc/a.png')).toBeUndefined()
 })
 
 test('worktree and local image file URLs round-trip and reject anything else', () => {

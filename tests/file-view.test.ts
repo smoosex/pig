@@ -55,6 +55,10 @@ async function runFixture(name: string): Promise<void> {
       React.createElement(props.overrides.a, { href: 'https://example.com' }, 'site'),
       React.createElement(props.overrides.a, { href: '../outside.md' }, 'outside'),
       React.createElement(props.overrides.img, { src: 'docs/logo.png', alt: 'logo' }),
+      React.createElement('picture', null,
+        React.createElement(props.overrides.source, { media: '(prefers-color-scheme: dark)', srcSet: 'docs/logo-dark.webp' }),
+        React.createElement(props.overrides.source, { media: '(prefers-color-scheme: light)', srcSet: '../escape.webp' })
+      ),
       React.createElement(props.overrides.a, { href: '#fn-1' }, 'note'),
       React.createElement('h2', null, 'Getting Started'),
       React.createElement(props.overrides.a, { href: '#getting-started' }, 'start'),
@@ -337,6 +341,10 @@ async function runFixture(name: string): Promise<void> {
     assert.ok(preview(), 'markdown opens on its preview')
     const link = (text: string) => [...preview()!.querySelectorAll('a')].find((a) => a.textContent === text)!
     assert.equal(preview()!.querySelector('img')!.getAttribute('src'), worktreeFileUrl(cwd, 'docs/logo.png'), 'images resolve against the file')
+    const sources = [...preview()!.querySelectorAll('source')]
+    assert.equal(sources.length, 1, 'blocked picture sources are omitted so the browser falls back cleanly')
+    assert.equal(sources[0].getAttribute('srcset'), worktreeFileUrl(cwd, 'docs/logo-dark.webp'), 'picture sources resolve against the file')
+    assert.equal(sources[0].getAttribute('media'), '(prefers-color-scheme: dark)')
     assert.equal(link('site').getAttribute('target'), '_blank', 'only external links leave the app')
     assert.equal(link('guide').getAttribute('target'), null)
     await React.act(async () => { link('guide').click() })
