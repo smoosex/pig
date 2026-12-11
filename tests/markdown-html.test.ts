@@ -32,7 +32,8 @@ async function runFixture(): Promise<void> {
   const { MarkdownText } = await import('../src/renderer/src/components/MarkdownText')
   const { FileMarkdownText } = await import('../src/renderer/src/components/FileMarkdownText')
   const html = renderToStaticMarkup(createElement(FileMarkdownText, { text: readme }))
-  expect(html).toContain('<p class="mb-2 whitespace-pre-wrap last:mb-0 text-center"><img src="logo.png" width="80"')
+  expect(html).toContain('<p class="mb-2 last:mb-0 text-center"><img src="logo.png" width="80"')
+  expect(html).not.toContain('whitespace-pre-wrap')
   expect(html).toContain('<details><summary>More</summary>')
   expect(html).toContain('<b>bold</b>')
   for (const unsafe of ['<script', 'alert(1)', '<iframe', 'onerror', 'javascript:', 'color:red']) expect(html).not.toContain(unsafe)
@@ -48,6 +49,7 @@ async function runFixture(): Promise<void> {
   expect(html).not.toContain('user-content-user-content-')
   const chat = renderToStaticMarkup(createElement(MarkdownText, { text: 'hi <b>bold</b>' }))
   expect(chat).toContain('&lt;b&gt;bold&lt;/b&gt;')
+  expect(chat).toContain('whitespace-pre-wrap')
 }
 
 if (process.argv[2] === '--markdown-html-fixture') {

@@ -100,7 +100,7 @@ function findSafePreprocessSplit(text: string, fromOffset: number): number {
 }
 
 /** `align` on block HTML, the way READMEs center a logo or a title. */
-function alignClass(node: Element | undefined): string | undefined {
+export function markdownAlignClass(node: Element | undefined): string | undefined {
   const align = node?.properties.align
   return align === 'center' ? 'text-center' : align === 'right' ? 'text-right' : undefined
 }
@@ -154,8 +154,8 @@ function MermaidBlock({ code }: { code: string }) {
 }
 
 export const markdownBaseComponents: Components = {
-  p: ({ node, children }) => <p className={cn('mb-2 whitespace-pre-wrap last:mb-0', alignClass(node))}>{children}</p>,
-  div: ({ node, children }) => <div className={alignClass(node)}>{children}</div>,
+  p: ({ node, children }) => <p className={cn('mb-2 whitespace-pre-wrap last:mb-0', markdownAlignClass(node))}>{children}</p>,
+  div: ({ node, children }) => <div className={markdownAlignClass(node)}>{children}</div>,
   a: ({ id, href, children }) => (
     <a id={id} href={href} className="text-link underline underline-offset-2" target="_blank" rel="noreferrer">
       {children}
@@ -165,9 +165,9 @@ export const markdownBaseComponents: Components = {
   ol: ({ children }) => <ol className="mb-2 flex list-decimal flex-col gap-1 pl-5 last:mb-0">{children}</ol>,
   // Footnote references and their back-links are anchors, so their ids have to reach the DOM.
   li: ({ id, children }) => <li id={id} className="leading-relaxed">{children}</li>,
-  h1: ({ node, children }) => <h1 className={cn('mt-3 mb-2 text-base font-semibold first:mt-0', alignClass(node))}>{children}</h1>,
-  h2: ({ node, children }) => <h2 className={cn('mt-3 mb-2 text-sm font-semibold first:mt-0', alignClass(node))}>{children}</h2>,
-  h3: ({ node, children }) => <h3 className={cn('mt-2.5 mb-1.5 text-sm font-semibold first:mt-0', alignClass(node))}>{children}</h3>,
+  h1: ({ node, children }) => <h1 className={cn('mt-3 mb-2 text-base font-semibold first:mt-0', markdownAlignClass(node))}>{children}</h1>,
+  h2: ({ node, children }) => <h2 className={cn('mt-3 mb-2 text-sm font-semibold first:mt-0', markdownAlignClass(node))}>{children}</h2>,
+  h3: ({ node, children }) => <h3 className={cn('mt-2.5 mb-1.5 text-sm font-semibold first:mt-0', markdownAlignClass(node))}>{children}</h3>,
   blockquote: ({ children }) => (
     <blockquote className="mb-2 border-l-2 border-glass-border pl-3 text-muted-foreground last:mb-0 solid:border-border">{children}</blockquote>
   ),

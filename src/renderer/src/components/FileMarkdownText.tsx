@@ -13,6 +13,7 @@ import { loadKatexCss } from '../lib/lazy-assets'
 import { cn } from '../lib/utils'
 import {
   MarkdownInlineCodeContext,
+  markdownAlignClass,
   markdownBaseComponents,
   markdownRemarkPlugins
 } from './MarkdownText'
@@ -44,6 +45,13 @@ const htmlRemarkRehypeOptions: Options['remarkRehypeOptions'] = { clobberPrefix:
 const fileUrlTransform: Options['urlTransform'] = (url, key, node) =>
   node.tagName === 'img' && key === 'src' && /^data:image\//i.test(url) ? url : defaultUrlTransform(url)
 
+// Follow CommonMark/GitHub soft-break collapsing in file previews so multi-line HTML paragraphs
+// (e.g. badge rows in READMEs) stay inline instead of breaking like chat messages.
+const fileMarkdownComponents: Components = {
+  ...markdownBaseComponents,
+  p: ({ node, children }) => <p className={cn('mb-2 last:mb-0', markdownAlignClass(node))}>{children}</p>
+}
+
 export const FileMarkdownText = memo(function FileMarkdownText({
   text,
   className,
@@ -59,7 +67,7 @@ export const FileMarkdownText = memo(function FileMarkdownText({
     if (hasMathSyntax) loadKatexCss()
   }, [hasMathSyntax])
   const merged = useMemo(
-    () => (overrides ? { ...markdownBaseComponents, ...overrides } : markdownBaseComponents),
+    () => (overrides ? { ...fileMarkdownComponents, ...overrides } : fileMarkdownComponents),
     [overrides]
   )
   return (
