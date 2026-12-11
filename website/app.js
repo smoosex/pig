@@ -268,7 +268,7 @@
     },
     'package.json': {
       lang: 'json',
-      content: `{\n  "name": "pig",\n  "version": "0.0.1",\n  "description": "Desktop GUI for the pi coding agent",\n  "license": "MIT",\n  "dependencies": {\n    "@anthropic-ai/sandbox-runtime": "0.0.83",\n    "@earendil-works/pi-coding-agent": "1.9.0",\n    "@xterm/headless": "^6.0.0",\n    "node-pty": "^1.1.0"\n  }\n}`
+      content: `{\n  "name": "pig",\n  "version": "0.0.2",\n  "description": "Desktop GUI for the pi coding agent",\n  "license": "MIT",\n  "dependencies": {\n    "@anthropic-ai/sandbox-runtime": "0.0.83",\n    "@earendil-works/pi-coding-agent": "1.9.0",\n    "@xterm/headless": "^6.0.0",\n    "node-pty": "^1.1.0"\n  }\n}`
     },
     'electron-builder.yml': {
       lang: 'yaml',
@@ -323,8 +323,8 @@
     ],
     botMessages: [],
     release: {
-      tag: 'v0.0.1',
-      version: '0.0.1',
+      tag: 'v0.0.2',
+      version: '0.0.2',
       publishedAt: '',
       armUrl: `${RELEASES_LATEST_URL}`,
       x64Url: `${RELEASES_LATEST_URL}`,
