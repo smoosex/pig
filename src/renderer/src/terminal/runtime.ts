@@ -25,10 +25,22 @@ export const TERMINAL_FONT_FAMILY = "'Lilex Nerd Font Mono', monospace"
 const FONT_SIZE = 13
 const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 
+/**
+ * Release GPU WebGL contexts from parked terminals only after the switch frame has painted and
+ * xterm's IntersectionObserver has paused RenderService; synchronous disposal during unmount would
+ * fall back to DomRenderer while still unpaused and thrash layout via WidthCache on every glyph.
+ */
+const DEFAULT_PARKED_WEBGL_GRACE_MS = 2_000
+const MAX_PARKED_WEBGL = 2
+
 interface Entry {
   term: Terminal
   fit: FitAddon
   webgl: WebglAddon | null
+  /** Pending deferred WebGL release while parked; cancelled if re-attached in time. */
+  cancelWebglDetach: (() => void) | null
+  /** True once two animation frames have elapsed after parking (past paint and IO pause). */
+  webglReadyToDetach: boolean
   element: HTMLDivElement
   status: 'starting' | 'running' | 'ended'
   /** Focus asked for before the font loaded and xterm opened. */
@@ -37,8 +49,15 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>()
+const parkedWebglQueue = new Set<Entry>()
+let parkedWebglGraceMs = DEFAULT_PARKED_WEBGL_GRACE_MS
 let parking: HTMLDivElement | null = null
 let fontsReady: Promise<unknown> | null = null
+
+/** Test seam to avoid real multi-second sleeps when verifying deferred WebGL disposal. */
+export function setParkedWebglGraceMsForTest(ms: number): void {
+  parkedWebglGraceMs = ms
+}
 
 /** Palette tokens resolved to literal colours; the background stays clear so the pane surface shows. */
 function readTheme(): ITheme {
@@ -110,7 +129,8 @@ function install(): void {
   })
   parking = document.createElement('div')
   parking.setAttribute('aria-hidden', 'true')
-  parking.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;overflow:hidden;visibility:hidden'
+  // Keep explicit dimensions for background font measurement while isolating layout/style from the app.
+  parking.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict'
   document.body.append(parking)
 }
 
@@ -118,15 +138,70 @@ function isParked(entry: Entry): boolean {
   return entry.element.parentElement === parking || !entry.element.isConnected
 }
 
+function cancelWebglDetach(entry: Entry): void {
+  parkedWebglQueue.delete(entry)
+  if (!entry.cancelWebglDetach) return
+  const cancel = entry.cancelWebglDetach
+  entry.cancelWebglDetach = null
+  cancel()
+}
+
+function flushExcessParkedWebgl(): void {
+  for (const candidate of parkedWebglQueue) {
+    if (parkedWebglQueue.size <= MAX_PARKED_WEBGL) break
+    if (!candidate.webglReadyToDetach) continue
+    cancelWebglDetach(candidate)
+    if (isParked(candidate)) detachWebgl(candidate)
+  }
+}
+
+function scheduleWebglDetach(entry: Entry): void {
+  if (!entry.webgl || entry.cancelWebglDetach) return
+  let cancelled = false
+  let frame1 = 0
+  let frame2 = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  entry.webglReadyToDetach = false
+  parkedWebglQueue.add(entry)
+  entry.cancelWebglDetach = () => {
+    cancelled = true
+    entry.webglReadyToDetach = false
+    cancelAnimationFrame(frame1)
+    cancelAnimationFrame(frame2)
+    if (timer !== null) clearTimeout(timer)
+  }
+  const finish = () => {
+    if (cancelled) return
+    cancelWebglDetach(entry)
+    if (isParked(entry)) detachWebgl(entry)
+  }
+  const armGrace = () => {
+    if (cancelled) return
+    entry.webglReadyToDetach = true
+    flushExcessParkedWebgl()
+    if (cancelled || !entry.webgl) return
+    timer = setTimeout(finish, parkedWebglGraceMs)
+  }
+  frame1 = requestAnimationFrame(() => {
+    if (cancelled) return
+    frame2 = requestAnimationFrame(armGrace)
+  })
+}
+
 /**
- * Keep GPU WebGL contexts only for visible terminals: parked tabs stay on xterm's DOM renderer
- * while still parsing PTY output and ACKing normally, then re-attach WebGL when brought on screen.
+ * Keep GPU WebGL contexts only for visible (and briefly parked) terminals: parked tabs release
+ * WebGL after paint and xterm's IntersectionObserver pause, while still parsing PTY output and
+ * ACKing normally, then re-attach WebGL when brought back on screen.
  */
 function attachWebgl(entry: Entry): void {
+  cancelWebglDetach(entry)
   if (entry.webgl || !entry.term.element || isParked(entry)) return
   try {
     const webgl = new WebglAddon()
-    webgl.onContextLoss(() => detachWebgl(entry, webgl))
+    webgl.onContextLoss(() => {
+      cancelWebglDetach(entry)
+      detachWebgl(entry, webgl)
+    })
     entry.term.loadAddon(webgl)
     entry.webgl = webgl
   } catch (error) {
@@ -145,8 +220,10 @@ function dispose(id: string): void {
   const entry = entries.get(id)
   if (!entry) return
   entries.delete(id)
-  detachWebgl(entry)
+  cancelWebglDetach(entry)
+  // Dispose the terminal before WebGL cleanup so WebglAddon sees `_isDisposed` and skips creating a throwaway DomRenderer.
   entry.term.dispose()
+  detachWebgl(entry)
   entry.element.remove()
   api.terminal.close(id).catch((error: unknown) => {
     useSessionsStore.setState({ workspaceError: failureMessage(error) })
@@ -202,7 +279,10 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
     return true
   })
   term.resize(120, 30)
-  const entry: Entry = { term, fit, webgl: null, element, status: 'starting', focusOnOpen: false, ready: Promise.resolve() }
+  const entry: Entry = {
+    term, fit, webgl: null, cancelWebglDetach: null, webglReadyToDetach: false,
+    element, status: 'starting', focusOnOpen: false, ready: Promise.resolve()
+  }
   entries.set(id, entry)
   const sendInput = (data: string, binary = false): void => {
     if (entry.status !== 'running') return
@@ -300,7 +380,7 @@ export function attachTerminal(id: string, cwd: string | null, host: HTMLElement
     if (entries.get(id) === entry && entry.element.parentElement === host) {
       entry.focusOnOpen = false
       parking!.append(entry.element)
-      detachWebgl(entry)
+      scheduleWebglDetach(entry)
     }
   }
 }

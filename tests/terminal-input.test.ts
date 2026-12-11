@@ -107,7 +107,8 @@ if (process.argv.includes('--terminal-input-fixture')) {
     if (++fontLoads === 1) throw new Error('font missing')
     return fontDelay ?? []
   } } })
-  const { attachTerminal, ensureTerminal } = await import('../src/renderer/src/terminal/runtime')
+  const { attachTerminal, ensureTerminal, setParkedWebglGraceMsForTest } = await import('../src/renderer/src/terminal/runtime')
+  setParkedWebglGraceMsForTest(15)
   const host = document.createElement('div')
   document.body.append(host)
   const detach = attachTerminal('terminal:input', null, host)
@@ -219,6 +220,7 @@ if (process.argv.includes('--terminal-input-fixture')) {
   assert.equal(aborted.length, 1, 'idle release never calls abort')
   await act(async () => { root.unmount() })
   assert.equal(paneFocuses, 0, 'Bot/dialog focus must not activate a pane')
+  await new Promise((resolve) => setTimeout(resolve, 30))
 
   const beforeBackground = creates.length
   const webglBeforeBackground = webglCreated
@@ -237,7 +239,15 @@ if (process.argv.includes('--terminal-input-fixture')) {
   assert.equal(creates.length, beforeBackground + 1, 'later attachment never starts a second shell')
   assert.equal(background.focuses, 0, 'attachment alone does not request focus')
   detachBackground()
-  assert.equal(webglDisposed, disposedBeforeBackground + 1, 'parking a terminal disposes its WebGL context')
+  assert.equal(background.element?.parentElement?.style.contain, 'strict', 'parking container isolates layout and style from the app')
+  assert.equal(webglDisposed, disposedBeforeBackground, 'parking a terminal does not synchronously dispose WebGL during switch commit')
+  const reattachBackground = attachTerminal('terminal:background', '/worktree', host)
+  assert.equal(webglCreated, webglBeforeBackground + 1, 'quick re-attach reuses the warm WebGL context')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(webglDisposed, disposedBeforeBackground, 're-attaching cancels the pending WebGL disposal')
+  reattachBackground()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(webglDisposed, disposedBeforeBackground + 1, 'parked terminal disposes its WebGL context after paint and grace window')
   receiveEvent({ terminalId: 'terminal:background', kind: 'output', data: 'exit\r\n' })
   assert.equal(closedTabs.length, 0, 'printing exit does not close a running shell')
   receiveEvent({ terminalId: 'terminal:input', kind: 'exit', exitCode: 0, signal: null })
