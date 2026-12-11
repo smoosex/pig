@@ -364,7 +364,7 @@ describe('ImagePreview in-pane viewer', () => {
 
       const galleryEl = host.querySelector<HTMLElement>('[data-user-images]')!
       assert.ok(galleryEl, 'renders glass-framed user image gallery')
-      assert.ok(galleryEl.className.includes('rounded-t-2xl') && galleryEl.className.includes('rounded-b-lg'), 'links bottom corners when attached above text')
+      assert.ok(galleryEl.className.includes('rounded-t-2xl') && galleryEl.className.includes('rounded-b-sm'), 'links bottom corners with tight seam radius when attached above text')
       assert.equal(galleryEl.querySelectorAll('[data-user-image-tile]').length, 6, 'caps visible collage tiles at 6')
       assert.equal(galleryEl.querySelector('[data-user-images-overflow]')?.textContent, '+4', 'renders +4 overflow pill on the 6th tile')
 
@@ -390,6 +390,86 @@ describe('ImagePreview in-pane viewer', () => {
         root.unmount()
       })
       surface.remove()
+    }
+  })
+
+  test('UserBubble constrains text bubble to the paired image width without affecting text-only messages', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+    const { UserBubble } = await import('../src/renderer/src/components/turn/TurnMessages')
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            TooltipProvider,
+            null,
+            h(UserBubble, {
+              message: {
+                role: 'user',
+                timestamp: 1000,
+                content: [
+                  {
+                    type: 'image',
+                    mimeType: 'image/png',
+                    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+                  },
+                  {
+                    type: 'text',
+                    text: '这个页面中的tab不要了，改为只能通过操作列进入策略命中和查看会话。其他不用动，明白我的意思吗'
+                  }
+                ]
+              }
+            })
+          )
+        )
+      })
+
+      const stack = host.querySelector<HTMLElement>('[data-user-media-stack]')
+      assert.ok(stack, 'wraps paired images and text in a shared media stack')
+      assert.ok(stack.querySelector('[data-user-images]'), 'keeps UserMessageImages inside the stack')
+      const pairedBubble = stack.querySelector<HTMLElement>('[data-slot="bubble"]')
+      assert.ok(pairedBubble, 'keeps paired text bubble inside the stack')
+      const pairedClasses = pairedBubble.className.split(/\s+/)
+      assert.ok(pairedClasses.includes('w-0') && pairedClasses.includes('min-w-full'), 'bubble fills stack width without contributing intrinsic max-content width')
+      const pairedBubbleContent = pairedBubble.querySelector<HTMLElement>('[data-slot="bubble-content"]')!
+      assert.ok(
+        pairedBubbleContent.className.includes('rounded-t-sm') && pairedBubbleContent.className.includes('rounded-b-2xl'),
+        'uses tight top seam radius paired with the image bottom edge'
+      )
+      assert.equal(stack.querySelector('[data-slot="user-message-actions"]'), null, 'keeps action bar outside the media stack')
+
+      await act(async () => {
+        root.render(
+          h(
+            TooltipProvider,
+            null,
+            h(UserBubble, {
+              message: {
+                role: 'user',
+                timestamp: 1000,
+                content: 'text only prompt'
+              }
+            })
+          )
+        )
+      })
+
+      assert.equal(host.querySelector('[data-user-media-stack]'), null, 'does not wrap text-only bubble in media stack')
+      const textOnlyBubble = host.querySelector<HTMLElement>('[data-slot="bubble"]')!
+      const textOnlyClasses = textOnlyBubble.className.split(/\s+/)
+      assert.ok(textOnlyClasses.includes('w-fit') && !textOnlyClasses.includes('w-0'), 'text-only bubble keeps intrinsic fit width')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
     }
   })
 })

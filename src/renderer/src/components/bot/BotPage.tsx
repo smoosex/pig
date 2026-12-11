@@ -62,7 +62,7 @@ import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { FileMentionChip, FileMentionContext, FileMentionProvider } from '../FileMentionChip'
 import { ImagePreview } from '../ImagePreview'
-import { UserMessageImages } from '../UserMessageImages'
+import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { IssueMentionChip, renderTextWithIssueChips } from '../IssueMentionNode'
 import { MarkdownText } from '../MarkdownText'
 import { PastedTextChip } from '../PastedTextChip'
@@ -1925,7 +1925,7 @@ function BotUserRow({
     <BubbleContent
       className={cn(
         'pointer-events-auto relative flex w-full max-w-full flex-col gap-1.5 border-0 px-3.5 py-2.5',
-        images.length > 0 ? 'rounded-t-lg rounded-b-2xl' : 'rounded-2xl'
+        images.length > 0 ? 'rounded-t-sm rounded-b-2xl' : 'rounded-2xl'
       )}
     >
       {item.replyTo ? (
@@ -2025,6 +2025,51 @@ function BotUserRow({
 
   const imageSrcs = useMemo(() => images.map((img) => img.src), [images])
   const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
+  const hasPairedMedia = images.length > 0 && hasTextBubble
+
+  const textBubble = hasTextBubble ? (
+    <Bubble
+      align="end"
+      data-bot-user-bubble
+      data-bot-quotable
+      className={cn(
+        userBubbleSurface,
+        hasPairedMedia && pairedUserBubbleWidthClass,
+        '**:data-[slot=bubble-content]:bg-glass-popover-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble solid:**:data-[slot=bubble-content]:bg-user-message-background solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-user-message-foreground solid:**:data-[slot=bubble-content]:shadow-none',
+        hasReactions && 'mb-3.5'
+      )}
+    >
+      <div
+        data-bot-bubble-anchor
+        style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
+        className={cn(
+          'relative max-w-full min-w-0 group-data-[align=end]/bubble:self-end',
+          hasPairedMedia ? 'w-full' : 'w-fit',
+          hasReactions && 'min-w-18'
+        )}
+      >
+        {hasReactions ? (
+          <div
+            data-bot-bubble-cutout
+            style={cutoutStyle}
+            className="pointer-events-none box-content w-full p-7 -m-7"
+          >
+            {userBubbleContent}
+          </div>
+        ) : (
+          userBubbleContent
+        )}
+        <BotBubbleReactions
+          messageId={item.id}
+          tone="user"
+          reactions={item.reactions}
+          onSizeChange={setReactionPillSize}
+          onToggleReaction={onToggleReaction}
+          onOpenPicker={() => setReactionOpen(true)}
+        />
+      </div>
+    </Bubble>
+  ) : null
 
   return (
     <MessageScrollerItem
@@ -2040,78 +2085,41 @@ function BotUserRow({
     >
       <Message align="end" className="group/user-message">
         <MessageContent className="w-fit max-w-9/10 gap-1.5">
-          {images.length > 0 ? (
-            hasTextBubble ? (
+          {hasPairedMedia ? (
+            <UserMessageMediaStack>
               <UserMessageImages
                 images={images}
                 attachedToText
                 onSelect={setPreviewIndex}
                 className="self-end"
               />
-            ) : (
-              <Bubble
-                variant="ghost"
-                align="end"
-                className={cn('w-fit max-w-full', hasReactions && 'mb-3.5 min-w-18')}
-              >
-                <UserMessageImages
-                  images={images}
-                  attachedToText={false}
-                  onSelect={setPreviewIndex}
-                />
-                <BotBubbleReactions
-                  messageId={item.id}
-                  tone="user"
-                  reactions={item.reactions}
-                  onToggleReaction={onToggleReaction}
-                  onOpenPicker={() => setReactionOpen(true)}
-                />
-              </Bubble>
-            )
-          ) : null}
-          {hasTextBubble ? (
-            <Bubble
-              align="end"
-              data-bot-user-bubble
-              data-bot-quotable
-              className={cn(
-                userBubbleSurface,
-                images.length > 0 && 'w-full',
-                '**:data-[slot=bubble-content]:bg-glass-popover-background **:data-[slot=bubble-content]:bg-[image:var(--glass-popover-sheen)] **:data-[slot=bubble-content]:text-glass-prompt-foreground **:data-[slot=bubble-content]:shadow-glass-bubble solid:**:data-[slot=bubble-content]:bg-user-message-background solid:**:data-[slot=bubble-content]:bg-none solid:**:data-[slot=bubble-content]:text-user-message-foreground solid:**:data-[slot=bubble-content]:shadow-none',
-                hasReactions && 'mb-3.5'
-              )}
-            >
-              <div
-                data-bot-bubble-anchor
-                style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
-                className={cn(
-                  'relative max-w-full min-w-0 group-data-[align=end]/bubble:self-end',
-                  images.length > 0 ? 'w-full' : 'w-fit',
-                  hasReactions && 'min-w-18'
-                )}
-              >
-                {hasReactions ? (
-                  <div
-                    data-bot-bubble-cutout
-                    style={cutoutStyle}
-                    className="pointer-events-none box-content w-full p-7 -m-7"
-                  >
-                    {userBubbleContent}
-                  </div>
-                ) : (
-                  userBubbleContent
-                )}
-                <BotBubbleReactions
-                  messageId={item.id}
-                  tone="user"
-                  reactions={item.reactions}
-                  onSizeChange={setReactionPillSize}
-                  onToggleReaction={onToggleReaction}
-                  onOpenPicker={() => setReactionOpen(true)}
-                />
-              </div>
-            </Bubble>
-          ) : null}
+              {textBubble}
+            </UserMessageMediaStack>
+          ) : (
+            <>
+              {images.length > 0 ? (
+                <Bubble
+                  variant="ghost"
+                  align="end"
+                  className={cn('w-fit max-w-full', hasReactions && 'mb-3.5 min-w-18')}
+                >
+                  <UserMessageImages
+                    images={images}
+                    attachedToText={false}
+                    onSelect={setPreviewIndex}
+                  />
+                  <BotBubbleReactions
+                    messageId={item.id}
+                    tone="user"
+                    reactions={item.reactions}
+                    onToggleReaction={onToggleReaction}
+                    onOpenPicker={() => setReactionOpen(true)}
+                  />
+                </Bubble>
+              ) : null}
+              {textBubble}
+            </>
+          )}
           <BotMessageActions
             align="end"
             messageId={item.id}

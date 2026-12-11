@@ -11,7 +11,7 @@ import { Bubble, BubbleContent } from '../ui/bubble'
 import { Button } from '../ui/button'
 import { Message, MessageContent } from '../ui/message'
 import { ImagePreview } from '../ImagePreview'
-import { UserMessageImages } from '../UserMessageImages'
+import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { MarkdownImageContext, MarkdownInlineCodeContext, MarkdownLinkContext, MarkdownText } from '../MarkdownText'
 import {
   FileMentionChip,
@@ -111,78 +111,92 @@ export const UserBubble = memo(function UserBubble({
   const imageSrcs = useMemo(() => images.map((item) => item.src), [images])
   const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
   const hasTextBubble = Boolean(segments) || text.length > 0 || textAttachments.length > 0
+  const hasPairedMedia = images.length > 0 && hasTextBubble
   const cwd = useSessionsStore((state) => sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null)
   const mentionContext = useMemo(() => ({ cwd, sessionId: sessionId ?? null }), [cwd, sessionId])
+
+  const imageGallery = images.length > 0 ? (
+    <UserMessageImages
+      images={images}
+      attachedToText={hasTextBubble}
+      onSelect={setPreviewIndex}
+      className="self-end"
+    />
+  ) : null
+
+  const textBubble = hasTextBubble ? (
+    <Bubble align="end" className={cn(userBubbleSurface, hasPairedMedia && pairedUserBubbleWidthClass)}>
+      <BubbleContent
+        className={cn(
+          'flex max-w-full flex-col gap-2',
+          hasPairedMedia && 'w-full rounded-t-sm rounded-b-2xl',
+          (segments || textAttachments.length > 0) && 'border-border'
+        )}
+      >
+        {segments ? (
+          <FileMentionContext.Provider value={mentionContext}>
+            <InlinePastedText segments={segments} />
+          </FileMentionContext.Provider>
+        ) : null}
+        {!segments ? textAttachments.map((attachment) => (
+          <PastedTextPreview
+            key={attachment.id}
+            text={attachment.text}
+            byteSize={attachment.byteSize}
+            title={attachment.filename}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto w-full min-w-0 max-w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal"
+            >
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 text-xs font-medium">
+                  <FileText data-icon="inline-start" />
+                  <span>{attachment.filename ?? t('composer.pastedText')}</span>
+                </span>
+                <span className="line-clamp-3 max-h-15 block overflow-hidden whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                  {attachment.text}
+                </span>
+                <span className="mt-1 block text-[10px] text-muted-foreground">
+                  UTF-8 {formatPastedTextSize(attachment.byteSize)}
+                </span>
+              </span>
+            </Button>
+          </PastedTextPreview>
+        )) : null}
+        {!segments && text ? (
+          <FileMentionContext.Provider value={mentionContext}>
+            <div className="whitespace-pre-wrap break-words">
+              {expandedSkill ? (
+                <>
+                  <SkillMentionChip name={expandedSkill.name} location={expandedSkill.location} opensSkill />
+                  {expandedSkill.userMessage ? <span> {renderTextWithIssueChips(expandedSkill.userMessage)}</span> : null}
+                </>
+              ) : (
+                renderUserText(text, true)
+              )}
+            </div>
+          </FileMentionContext.Provider>
+        ) : null}
+      </BubbleContent>
+    </Bubble>
+  ) : null
 
   return (
     <Message align="end" className="group/user-message mb-4" data-turn-user="">
       <MessageContent className="w-fit max-w-9/10 gap-1.5">
-        {images.length > 0 ? (
-          <UserMessageImages
-            images={images}
-            attachedToText={hasTextBubble}
-            onSelect={setPreviewIndex}
-            className="self-end"
-          />
-        ) : null}
-        {hasTextBubble ? (
-          <Bubble align="end" className={cn(userBubbleSurface, images.length > 0 && 'w-full')}>
-            <BubbleContent
-              className={cn(
-                'flex max-w-full flex-col gap-2',
-                images.length > 0 && 'w-full rounded-t-lg rounded-b-2xl',
-                (segments || textAttachments.length > 0) && 'border-border'
-              )}
-            >
-              {segments ? (
-                <FileMentionContext.Provider value={mentionContext}>
-                  <InlinePastedText segments={segments} />
-                </FileMentionContext.Provider>
-              ) : null}
-              {!segments ? textAttachments.map((attachment) => (
-                <PastedTextPreview
-                  key={attachment.id}
-                  text={attachment.text}
-                  byteSize={attachment.byteSize}
-                  title={attachment.filename}
-                >
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-auto w-full min-w-0 max-w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal"
-                  >
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 text-xs font-medium">
-                        <FileText data-icon="inline-start" />
-                        <span>{attachment.filename ?? t('composer.pastedText')}</span>
-                      </span>
-                      <span className="line-clamp-3 max-h-15 block overflow-hidden whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                        {attachment.text}
-                      </span>
-                      <span className="mt-1 block text-[10px] text-muted-foreground">
-                        UTF-8 {formatPastedTextSize(attachment.byteSize)}
-                      </span>
-                    </span>
-                  </Button>
-                </PastedTextPreview>
-              )) : null}
-              {!segments && text ? (
-                <FileMentionContext.Provider value={mentionContext}>
-                  <div className="whitespace-pre-wrap break-words">
-                    {expandedSkill ? (
-                      <>
-                        <SkillMentionChip name={expandedSkill.name} location={expandedSkill.location} opensSkill />
-                        {expandedSkill.userMessage ? <span> {renderTextWithIssueChips(expandedSkill.userMessage)}</span> : null}
-                      </>
-                    ) : (
-                      renderUserText(text, true)
-                    )}
-                  </div>
-                </FileMentionContext.Provider>
-              ) : null}
-            </BubbleContent>
-          </Bubble>
-        ) : null}
+        {hasPairedMedia ? (
+          <UserMessageMediaStack>
+            {imageGallery}
+            {textBubble}
+          </UserMessageMediaStack>
+        ) : (
+          <>
+            {imageGallery}
+            {textBubble}
+          </>
+        )}
         <UserMessageActions text={copyText} timestamp={message.timestamp} sessionId={sessionId} turnId={turnId} />
         <ImagePreview
           src={previewSrc}
