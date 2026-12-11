@@ -87,6 +87,17 @@ const CONSOLE_LIMIT = 200
 /** Height (DIP) of the draggable edges on either side of docked DevTools. */
 const DEVTOOLS_EDGE = 10
 const DEVTOOLS_PAGE_EDGE = 5
+/**
+ * User-origin scrollbar defaults matching Pig's 6px hover scrollbar without `!important`,
+ * so pages with custom scrollbar CSS or `scrollbar-width` keep their own styling untouched.
+ */
+const BROWSER_SCROLLBAR_CSS = [
+  '::-webkit-scrollbar { width: 6px; height: 6px; }',
+  '::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }',
+  '::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 9999px; border: 1px solid transparent; background-clip: content-box; }',
+  ':hover::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.34); }',
+  '::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: rgba(128, 128, 128, 0.56); }'
+].join('\n')
 // A hidden page that was never laid out has no size; agent snapshots and captures need a viewport.
 const AGENT_VIEWPORT = { x: 0, y: 0, width: 1280, height: 800 }
 
@@ -535,6 +546,9 @@ export class BrowserHost {
       this.push(owner, page)
     })
     wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) {
+        void wc.insertCSS(BROWSER_SCROLLBAR_CSS, { cssOrigin: 'user' }).catch(() => {})
+      }
       this.picker(owner, page, page.state.selecting)
       this.syncDevtoolsPageEdge(owner, page, true)
     })

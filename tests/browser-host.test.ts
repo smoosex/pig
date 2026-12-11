@@ -35,8 +35,13 @@ class FakeContents extends EventEmitter {
   focus() { this.focused = true; this.focusCalls++; this.emit('focus') }
   getZoomFactor() { return 1.5 }
   insertedCss: string[] = []
+  insertedCssOrigins: Array<string | undefined> = []
   removedCss: string[] = []
-  async insertCSS(css: string) { this.insertedCss.push(css); return String(this.insertedCss.length) }
+  async insertCSS(css: string, options?: Electron.InsertCSSOptions) {
+    this.insertedCss.push(css)
+    this.insertedCssOrigins.push(options?.cssOrigin)
+    return String(this.insertedCss.length)
+  }
   async removeInsertedCSS(key: string) { this.removedCss.push(key) }
   getURL() { return this.url }
   isLoading() { return this.loading }
@@ -808,6 +813,8 @@ describe('browser host', () => {
     expect(pageEdges().at(-1), 'the page cursor edge follows page zoom').toEqual(['browser:devtools-page-edge', 2.5])
     page.webContents.emit('dom-ready')
     expect(pageEdges().at(-1), 'the current edge is restored after navigation').toEqual(['browser:devtools-page-edge', 2.5])
+    expect(page.webContents.insertedCss.at(-1), 'guest pages receive Pig hover scrollbar defaults').toContain('::-webkit-scrollbar')
+    expect(page.webContents.insertedCssOrigins.at(-1), 'guest scrollbar CSS stays at user origin so page styles win').toBe('user')
     const pageModal = (blocked: unknown, documentId = host.getState(owner, 'a').documentId, frame: unknown = page.webContents.mainFrame) => {
       page.webContents.emit('ipc-message', { sender: page.webContents, senderFrame: frame },
         'browser:devtools-page-edge-state', { documentId, blocked })
@@ -829,6 +836,7 @@ describe('browser host', () => {
     await Promise.resolve()
     const cursorCssKey = String(tools.webContents.insertedCss.length)
     expect(tools.webContents.insertedCss.at(-1)).toContain(`height: ${10 / 1.5}px`)
+    expect(tools.webContents.insertedCss.some((css) => css.includes('::-webkit-scrollbar')), 'DevTools keeps its own scrollbars').toBe(false)
     expect(mouse('mouseDown', 10, { button: 'left' }), 'below the edge DevTools get the click').toBe(false)
     expect(mouse('mouseDown', 9, { button: 'right' }), 'right clicks do not start a drag').toBe(false)
     expect(mouse('mouseMove', 10, { button: 'left' })).toBe(false)
