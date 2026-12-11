@@ -24,10 +24,10 @@ import { TurnMinimap } from './TurnMinimap'
 import { ReviewReturnProgress } from './ReviewReturnProgress'
 import { useConversationScroll } from './useConversationScroll'
 
-// Only streaming turns disable content-visibility so live collapsible animations stay unclipped;
-// settled turns use MessageScrollerItem's `content-visibility: auto` so offscreen turns skip
-// style and layout work when a retained pane returns from `display: none`.
-const streamingItem = '[content-visibility:visible] [contain-intrinsic-size:none]'
+// Streaming turns and turns with interactive widget iframes disable content-visibility so live
+// collapsible animations stay unclipped and sandboxed iframes are not evicted/re-composited during
+// layout shifts; other settled turns keep `content-visibility: auto`.
+const unclippedItem = '[content-visibility:visible] [contain-intrinsic-size:none]'
 /** A jump pages at most this far; a click further back grows the window and can be repeated. */
 const MAX_JUMP_PAGES = 32
 /** The keys MessageScroller treats as the reader scrolling on their own. */
@@ -59,7 +59,11 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
       ref={ref}
       data-turn-key={turnKey}
       data-turn-index={turnIndex}
-      className={cn(turn.streaming && streamingItem, chatColumn, leadingUserTurn && 'pt-(--chat-edge-fade)')}
+      className={cn(
+        (turn.streaming || Boolean(turn.uiCards?.length || turn.pendingUiCards?.length)) && unclippedItem,
+        chatColumn,
+        leadingUserTurn && 'pt-(--chat-edge-fade)'
+      )}
     >
       <TurnView sessionId={sessionId} turn={turn} onNeedProcess={onNeedProcess} onAbortBash={onAbortBash} />
     </MessageScrollerItem>
@@ -209,7 +213,7 @@ export function ConversationViewport({
           }
         }}
         onClickCapture={(event) => {
-          if ((event.target as HTMLElement).closest('[data-slot="collapsible-trigger"]')) {
+          if ((event.target as HTMLElement).closest('[data-slot="collapsible-trigger"], [data-process-collapse-bottom]')) {
             scroller.pauseAutoScroll()
           }
         }}

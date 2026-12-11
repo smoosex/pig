@@ -310,12 +310,13 @@ function AgentTurnView({
                       ) : (
                         <ProcessList items={block.items} />
                       )}
-                      {isExpanded ? (
+                      {!isCompactLive && !(liveOutline && !isExpanded && block.block === landmarks.length) ? (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
                           data-process-collapse-bottom=""
+                          disabled={!isExpanded}
                           onClick={() => void toggleProcess(block.block, false)}
                           className={cn(disclosureButton, 'mt-1 w-fit max-w-full px-1.5')}
                         >
