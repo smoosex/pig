@@ -143,7 +143,7 @@ export function captureStartupBlueprint(
     anchor: StartupBlueprintAnchor,
     radius: number
   ) => {
-    if (!rect || rect.w < 5 || rect.h < 5 || items.length >= 88) return
+    if (!rect || rect.w < 5 || rect.h < 5 || items.length >= 136) return
     items.push(encodeBlueprintItem(rect, box, region, kind, anchor, radius))
   }
 
@@ -490,6 +490,63 @@ export function captureStartupBlueprint(
         }
       }
 
+      const imageStage = container.querySelector('[data-file-image-stage]')
+      if (imageStage && !isHiddenElement(imageStage)) {
+        const previewImg = imageStage.querySelector('[data-file-image-preview]')
+        if (previewImg && !isHiddenElement(previewImg)) {
+          const ir = clipBox(toBox(previewImg.getBoundingClientRect()), bodyClip)
+          if (ir && ir.w >= 24 && ir.h >= 24) {
+            push(ir, centerBox, 2, 'capsule', anchor, 10)
+          }
+        }
+        const toolbar = imageStage.querySelector('[data-file-image-toolbar]')
+        if (toolbar && !isHiddenElement(toolbar)) {
+          const tr = clipBox(toBox(toolbar.getBoundingClientRect()), bodyClip)
+          if (tr) push(tr, centerBox, 2, 'pill', anchor, Math.min(tr.h * 0.5, 14))
+        }
+        return
+      }
+
+      const markdownPreview = container.querySelector('[data-markdown-preview]')
+      if (markdownPreview && !isHiddenElement(markdownPreview)) {
+        const mdClip = clipBox(toBox(markdownPreview.getBoundingClientRect()), bodyClip) ?? bodyClip
+        const imgs = Array.from(markdownPreview.querySelectorAll('img')).filter((el) => !isHiddenElement(el))
+        for (const img of imgs.slice(0, 2)) {
+          const ir = clipBox(toBox(img.getBoundingClientRect()), mdClip)
+          if (!ir || ir.w < 28 || ir.h < 28) continue
+          const aspect = ir.w / Math.max(1, ir.h)
+          const isSquareLogo = aspect >= 0.75 && aspect <= 1.35 && ir.w <= 128 && ir.h <= 128
+          push(ir, centerBox, 2, isSquareLogo ? 'ghost' : 'capsule', anchor, isSquareLogo ? 12 : 10)
+        }
+        const mdBlocks = Array.from(markdownPreview.querySelectorAll('h1, h2, h3, h4, p, li, pre')).filter(
+          (el) => !isHiddenElement(el)
+        )
+        const seenBands = new Set<number>()
+        let count = 0
+        for (const block of mdBlocks) {
+          if (count >= rowLimit) break
+          if (block.tagName === 'PRE') {
+            const pr = clipBox(toBox(block.getBoundingClientRect()), mdClip)
+            if (pr && pr.h >= 24) {
+              push(pr, centerBox, 2, 'capsule', anchor, 10)
+              count++
+            }
+            continue
+          }
+          const lines = measureTextLines(block, mdClip, 2)
+          for (const line of lines) {
+            if (count >= rowLimit) break
+            const band = Math.round(line.y / 16)
+            if (seenBands.has(band)) continue
+            seenBands.add(band)
+            const h = block.tagName === 'H1' ? 12 : block.tagName === 'H2' ? 11 : 9
+            push({ ...line, h }, centerBox, 2, 'bar', anchor, h * 0.5)
+            count++
+          }
+        }
+        return
+      }
+
       const cards = Array.from(container.querySelectorAll('pre, [data-slot="card"], [role="region"]')).filter(
         (el) => !isHiddenElement(el)
       )
@@ -519,8 +576,11 @@ export function captureStartupBlueprint(
     )
 
     if (splitPanes.length > 1) {
-      const visibleSplitPanes = splitPanes.slice(0, 4)
-      const perPaneShapes = Math.max(3, Math.floor(10 / visibleSplitPanes.length))
+      const visibleSplitPanes = splitPanes.slice(0, 8)
+      const perPaneShapes = Math.max(4, Math.floor(18 / visibleSplitPanes.length))
+      const paneBodies: Array<{ pane: Element; bodyClip: BlueprintBox }> = []
+
+      // Pass 1: capture every split pane's outer frame and header first so dense layouts never drop a pane.
       for (const pane of visibleSplitPanes) {
         const paneClip = clipBox(toBox(pane.getBoundingClientRect()), centerBox)
         if (!paneClip) continue
@@ -551,22 +611,26 @@ export function captureStartupBlueprint(
             }
           }
         }
+        paneBodies.push({ pane, bodyClip: paneBodyClip })
+      }
 
+      // Pass 2: populate each pane's interior within the shared blueprint budget.
+      for (const { pane, bodyClip } of paneBodies) {
         const paneComposer = Array.from(pane.querySelectorAll('[data-tab-reference-target]')).find(
           (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
         )
         if (paneComposer) {
-          captureComposer(paneComposer, paneBodyClip, 'box')
+          captureComposer(paneComposer, bodyClip, 'box')
           const paneScrollers = Array.from(pane.querySelectorAll('[data-slot="message-scroller-viewport"]')).filter(
             (el) => !isHiddenElement(el)
           )
           if (paneScrollers.length > 0) {
-            captureTranscript(paneScrollers.slice(0, 1), paneBodyClip, 'box', perPaneShapes)
+            captureTranscript(paneScrollers.slice(0, 1), bodyClip, 'box', perPaneShapes)
           } else {
-            captureGreeting(pane, paneBodyClip, 'box')
+            captureGreeting(pane, bodyClip, 'box')
           }
         } else {
-          captureNonChatPane(pane, paneBodyClip, 'box', perPaneShapes)
+          captureNonChatPane(pane, bodyClip, 'box', perPaneShapes)
         }
       }
     } else {

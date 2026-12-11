@@ -222,6 +222,16 @@ function StartupBlueprintRecorder({
     const rt = s.runtime[activeSessionId]
     return (rt?.turns.length ?? 0) + (rt?.liveMessages.length ?? 0)
   })
+  const pinnedFilesCount = useSessionsStore((s) =>
+    s.openTabs.reduce((count, tab) => count + (tab.kind === 'file' && !tab.preview ? 1 : 0), 0)
+  )
+  const fileViewSignature = useFilesStore((s) => {
+    let sig = ''
+    for (const [key, doc] of Object.entries(s.documents)) {
+      sig += `${key}:${doc.status}:${doc.preview}:${s.sourceViews[key] ? 1 : 0};`
+    }
+    return sig
+  })
   const kanbanLoaded = useKanbanStore((s) => s.loaded)
   const kanbanItems = useKanbanStore((s) => s.items)
   const kanbanViewMode = useKanbanStore((s) => s.viewMode)
@@ -276,6 +286,8 @@ function StartupBlueprintRecorder({
     openTabsCount,
     splitGroups,
     activeMessageCount,
+    pinnedFilesCount,
+    fileViewSignature,
     kanbanLoaded,
     kanbanItems,
     kanbanViewMode,

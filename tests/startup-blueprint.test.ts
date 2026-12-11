@@ -476,6 +476,87 @@ async function domFixture(): Promise<void> {
   )
   const bottomPaneBars = vSplitBp.items.filter((it) => it.region === 2 && it.kind === 'bar' && it.b > 0.78)
   assert.ok(bottomPaneBars.length >= 3, 'captures Terminal line stubs inside bottom split pane')
+
+  // 7. 5-pane split including a Markdown file pane + image file preview pane
+  document.body.innerHTML = `
+    <div data-workspace-shell>
+      <header data-app-header>
+        <div data-header-leading></div>
+        <div data-header-tabs></div>
+        <div data-header-trailing></div>
+      </header>
+      <div data-workspace-left-rail></div>
+      <div data-content-surface>
+        <div data-content-inner>
+          <div id="p1" data-pane-frame data-split-pane="true">
+            <div id="p1-hdr" data-pane-header="true"><span>Chat</span></div>
+            <div id="p1-comp" data-tab-reference-target></div>
+          </div>
+          <div id="p2" data-pane-frame data-split-pane="true">
+            <div id="p2-hdr" data-pane-header="true"><span>Terminal</span></div>
+            <div id="p2-term" data-terminal-panel></div>
+          </div>
+          <div id="p3" data-pane-frame data-split-pane="true">
+            <div id="p3-hdr" data-pane-header="true"><span>Changes</span></div>
+            <diffs-container></diffs-container>
+          </div>
+          <div id="p4" data-pane-frame data-split-pane="true">
+            <div id="p4-hdr" data-pane-header="true"><span>Browser</span></div>
+            <form id="p4-form"><input id="p4-url" /></form>
+          </div>
+          <div id="p5" data-pane-frame data-split-pane="true">
+            <div id="p5-hdr" data-pane-header="true"><span>README.md</span></div>
+            <header id="p5-file-hdr"><span>README.md</span></header>
+            <div id="p5-md" data-markdown-preview>
+              <img id="p5-logo" alt="Pig" />
+              <h1 id="p5-h1">Pig</h1>
+              <p id="p5-p1">Personal AI Agent desktop workbench.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-workspace-right-rail></div>
+    </div>
+  `
+  assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1200, height: 900 })
+  assignRect(document.querySelector('[data-app-header]')!, { x: 0, y: 0, width: 1200, height: 40 })
+  assignRect(document.querySelector('[data-workspace-left-rail]')!, { x: 0, y: 40, width: 248, height: 860 })
+  assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 936, height: 844 })
+  assignRect(document.querySelector('#p1')!, { x: 264, y: 56, width: 450, height: 400 })
+  assignRect(document.querySelector('#p1-hdr')!, { x: 264, y: 56, width: 450, height: 28 })
+  assignRect(document.querySelector('#p1-comp')!, { x: 284, y: 340, width: 410, height: 100 })
+  assignRect(document.querySelector('#p2')!, { x: 722, y: 56, width: 220, height: 400 })
+  assignRect(document.querySelector('#p2-hdr')!, { x: 722, y: 56, width: 220, height: 28 })
+  assignRect(document.querySelector('#p2-term')!, { x: 722, y: 84, width: 220, height: 372 })
+  assignRect(document.querySelector('#p3')!, { x: 950, y: 56, width: 234, height: 400 })
+  assignRect(document.querySelector('#p3-hdr')!, { x: 950, y: 56, width: 234, height: 28 })
+  assignRect(document.querySelector('#p4')!, { x: 264, y: 464, width: 450, height: 420 })
+  assignRect(document.querySelector('#p4-hdr')!, { x: 264, y: 464, width: 450, height: 28 })
+  assignRect(document.querySelector('#p4-form')!, { x: 264, y: 492, width: 450, height: 36 })
+  assignRect(document.querySelector('#p4-url')!, { x: 310, y: 496, width: 320, height: 28 })
+  assignRect(document.querySelector('#p5')!, { x: 722, y: 464, width: 462, height: 420 })
+  assignRect(document.querySelector('#p5-hdr')!, { x: 722, y: 464, width: 462, height: 28 })
+  assignRect(document.querySelector('#p5-file-hdr')!, { x: 722, y: 492, width: 462, height: 36 })
+  assignRect(document.querySelector('#p5-md')!, { x: 722, y: 528, width: 462, height: 356 })
+  assignRect(document.querySelector('#p5-logo')!, { x: 905, y: 550, width: 96, height: 96 })
+  assignRect(document.querySelector('#p5-h1')!, { x: 920, y: 662, width: 66, height: 26 })
+  assignRect(document.querySelector('#p5-p1')!, { x: 750, y: 704, width: 360, height: 18 })
+
+  const fivePaneBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })!
+  assert.ok(fivePaneBp)
+  const fifthPaneItems = fivePaneBp.items.filter((it) => it.region === 2 && it.a >= 0.48 && it.b >= 0.48)
+  assert.ok(
+    fifthPaneItems.some((it) => it.kind === 'capsule' && it.w > 0.4 && it.h > 0.4),
+    'captures the 5th split pane outer frame instead of slicing at 4 panes'
+  )
+  assert.ok(
+    fifthPaneItems.some((it) => it.kind === 'ghost'),
+    'captures square Markdown preview logo inside the 5th file pane'
+  )
+  assert.ok(
+    fifthPaneItems.filter((it) => it.kind === 'bar').length >= 3,
+    'captures Markdown file pane header and heading/body lines'
+  )
 }
 
 if (process.argv[2] === '--dom-fixture') {
