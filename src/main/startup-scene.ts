@@ -143,12 +143,23 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
     return [bx + sw * 0.5 + offset - pw * 0.5, pw]
   }
 
+  const computeRegionTcScale = (reg: number, sw: number): number => {
+    const avail = reg === 0 ? Math.max(80, sw - 512) : Math.max(80, sw - 32)
+    let span = 0
+    for (const item of items) {
+      if (item.region !== reg || item.anchor !== 'tc') continue
+      span = Math.max(span, item.w, 2 * (Math.abs(item.a) + item.w * 0.5))
+    }
+    return span > avail ? avail / Math.max(1, span) : 1
+  }
+
   const projectItem = (
     item: StartupBlueprintItem,
     bx: number,
     by: number,
     bw: number,
-    bh: number
+    bh: number,
+    tcScale: number
   ): [number, number, number, number] => {
     const sw = Math.max(1, bw)
     const sh = Math.max(1, bh)
@@ -158,10 +169,8 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
       case 'tr':
         return [bx + sw - item.a - item.w, by + item.b, item.w, item.h]
       case 'tc': {
-        const avail = item.region === 0 ? Math.max(80, sw - 512) : Math.max(80, sw - 32)
-        const sc = item.w > avail ? avail / Math.max(1, item.w) : 1
-        const pw = item.w * sc
-        return [bx + sw * 0.5 + item.a * sc - pw * 0.5, by + item.b, pw, item.h]
+        const pw = item.w * tcScale
+        return [bx + sw * 0.5 + item.a * tcScale - pw * 0.5, by + item.b, pw, item.h]
       }
       case 'bl':
         return [bx + item.a, by + sh - item.b - item.h, Math.min(item.w, Math.max(0, sw - item.a - 4)), item.h]
@@ -176,9 +185,19 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
         return [px, by + sh - item.b - item.h, pw, item.h]
       }
       case 'box': {
-        const rawH = item.h * sh
-        const ph = item.kind === 'bar' ? Math.min(14, Math.max(7, rawH)) : rawH
-        return [bx + item.a * sw, by + item.b * sh, item.w * sw, ph]
+        const rw = item.w * sw
+        const rh = item.h * sh
+        if (item.kind === 'orb') {
+          const target = item.r > 0 ? item.r * 2 : Math.min(rw, rh)
+          const d = Math.max(10, Math.min(target, Math.max(rw, rh), Math.max(10, sw - 8), Math.max(10, sh - 8)))
+          return [Math.max(bx, bx + item.a * sw + rw - d), by + item.b * sh + (rh - d) * 0.5, d, d]
+        }
+        if (item.kind === 'ghost') {
+          const d = Math.max(8, Math.min(rw, rh))
+          return [bx + item.a * sw + (rw - d) * 0.5, by + item.b * sh + (rh - d) * 0.5, d, d]
+        }
+        const ph = item.kind === 'bar' ? Math.min(14, Math.max(7, rh)) : rh
+        return [bx + item.a * sw, by + item.b * sh, rw, ph]
       }
     }
   }
@@ -341,9 +360,10 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
       else ctx.clip(roundRect(bx, by, bw, bh, 0))
 
       let idx = 0
+      const tcScale = computeRegionTcScale(reg, bw)
       for (const item of items) {
         if (item.region !== reg) continue
-        const [ix, iy, iw, ih] = projectItem(item, bx, by, bw, bh)
+        const [ix, iy, iw, ih] = projectItem(item, bx, by, bw, bh, tcScale)
         if (iw < 3 || ih < 3) continue
         const wave = reduced ? 0.9 : 0.78 + 0.22 * (0.5 + 0.5 * Math.sin((t / 1900) * Math.PI * 2 - idx * 0.28))
         idx++

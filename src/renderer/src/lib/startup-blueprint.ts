@@ -57,15 +57,19 @@ function measureTextLines(el: Element, clip: BlueprintBox, maxLines = 3): Bluepr
       if (r.width < 6 || r.height < 5) continue
       const clipped = clipBox(toBox(r), clip)
       if (!clipped) continue
+      const lineY = clipped.y + (clipped.h - 10) * 0.5
       const prev = lines.at(-1)
-      // Merge inline spans sitting on the same visual text line.
-      if (prev && Math.abs(prev.y - clipped.y) < 6) {
-        const right = Math.max(prev.x + prev.w, clipped.x + clipped.w)
-        prev.x = Math.min(prev.x, clipped.x)
-        prev.w = right - prev.x
+      // Merge adjacent inline spans (e.g. avatar + label) on the same visual line without bridging flex spacers.
+      if (prev && Math.abs(prev.y - lineY) < 8) {
+        const hGap = Math.max(clipped.x - (prev.x + prev.w), prev.x - (clipped.x + clipped.w))
+        if (hGap <= 24) {
+          const right = Math.max(prev.x + prev.w, clipped.x + clipped.w)
+          prev.x = Math.min(prev.x, clipped.x)
+          prev.w = right - prev.x
+        }
       } else {
-        lines.push({ x: clipped.x, y: clipped.y + (clipped.h - 10) * 0.5, w: clipped.w, h: 10 })
         if (lines.length >= maxLines) break
+        lines.push({ x: clipped.x, y: lineY, w: clipped.w, h: 10 })
       }
     }
     if (lines.length > 0) return lines
@@ -185,20 +189,23 @@ export function captureStartupBlueprint(
     if (tabStrip && !isHiddenElement(tabStrip)) {
       const stripRect = clipBox(toBox(tabStrip.getBoundingClientRect()), headerBox)
       if (stripRect && stripRect.w >= 36) {
-        push(stripRect, headerBox, 0, 'capsule', 'tc', 8)
+        push(stripRect, headerBox, 0, 'capsule', 'tc', Math.min(stripRect.h * 0.5, 16))
         const activeTab = tabStrip.querySelector('[data-tab-active]')
         if (activeTab && !isHiddenElement(activeTab)) {
           const ar = clipBox(toBox(activeTab.getBoundingClientRect()), stripRect)
-          push(ar, headerBox, 0, 'pill', 'tc', 6)
+          if (ar) push(ar, headerBox, 0, 'pill', 'tc', Math.min(ar.h * 0.5, 14))
         }
-        const inactiveTabs = Array.from(tabStrip.querySelectorAll('[role="tab"]:not([data-tab-active])'))
+        const inactiveTabs = Array.from(
+          tabStrip.querySelectorAll('[data-session-tab]:not([data-tab-active]), [role="tab"]:not([data-tab-active])')
+        )
           .filter((el) => !isHiddenElement(el))
           .slice(0, 4)
         for (const tab of inactiveTabs) {
           const tr = clipBox(toBox(tab.getBoundingClientRect()), stripRect)
           if (tr && tr.w >= 24) {
+            const barW = Math.min(96, Math.max(12, tr.w * 0.52))
             push(
-              { x: tr.x + 8, y: tr.y + (tr.h - 8) * 0.5, w: Math.max(12, tr.w - 16), h: 8 },
+              { x: tr.x + (tr.w - barW) * 0.5, y: tr.y + (tr.h - 8) * 0.5, w: barW, h: 8 },
               headerBox,
               0,
               'bar',
@@ -261,15 +268,17 @@ export function captureStartupBlueprint(
     const footerBtns = Array.from(leftRail.querySelectorAll('button')).filter((b) => {
       if (isHiddenElement(b)) return false
       const r = b.getBoundingClientRect()
-      return r.top >= footerClip.y - 4 && r.width >= 16 && r.height >= 16
+      return r.top >= footerClip.y - 4 && r.width >= 12 && r.height >= 16
     })
-    for (const btn of footerBtns.slice(0, 8)) {
+    for (const btn of footerBtns.slice(0, 10)) {
       const r = clipBox(toBox(btn.getBoundingClientRect()), footerClip)
       if (!r) continue
-      if (isGlassOrbBtn(btn)) {
+      if (btn.hasAttribute('data-space-compact-dot')) {
+        push(centeredGlyphBox(r, 6), leftBox, 1, 'ghost', 'bl', 3)
+      } else if (btn.hasAttribute('data-space-id') || btn.hasAttribute('data-space-create')) {
+        push(centeredGlyphBox(r, 10), leftBox, 1, 'ghost', 'bl', 3)
+      } else if (isGlassOrbBtn(btn)) {
         pushIconButton(btn, r, leftBox, 1, 'bl')
-      } else if (r.x > leftBox.x + 150) {
-        push(r, leftBox, 1, 'pill', 'bl', r.h * 0.5)
       } else {
         push(centeredGlyphBox(r, 15), leftBox, 1, 'ghost', 'bl', 4.5)
       }
@@ -279,30 +288,18 @@ export function captureStartupBlueprint(
   // 3. Center Content Card Inner (`region = 2`)
   const contentInner = shell.querySelector('[data-content-inner]')
   if (contentInner && !isHiddenElement(contentInner)) {
-    const composers = Array.from(contentInner.querySelectorAll('[data-tab-reference-target]')).filter(
-      (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
-    )
-    const multiPane = composers.length > 1 || contentInner.querySelectorAll('[data-panel]').length > 1
-
-    let primaryAnchor: StartupBlueprintAnchor = multiPane ? 'box' : 'cb'
-    for (const comp of composers.slice(0, 3)) {
-      const cr = clipBox(toBox(comp.getBoundingClientRect()), centerBox)
-      if (!cr) continue
-      const isCentered = !multiPane && cr.y + cr.h < centerBox.y + centerBox.h - 90
-      const compAnchor: StartupBlueprintAnchor = multiPane ? 'box' : isCentered ? 'cc' : 'cb'
-      if (comp === composers[0]) primaryAnchor = compAnchor
-
-      push(cr, centerBox, 2, 'capsule', compAnchor, 16)
-      // Editor input line
+    const captureComposer = (comp: Element, clip: BlueprintBox, anchor: StartupBlueprintAnchor): BlueprintBox | null => {
+      const cr = clipBox(toBox(comp.getBoundingClientRect()), clip)
+      if (!cr) return null
+      push(cr, centerBox, 2, 'capsule', anchor, 16)
       push(
         { x: cr.x + 14, y: cr.y + 14, w: Math.min(132, Math.max(48, cr.w * 0.24)), h: 10 },
         centerBox,
         2,
         'bar',
-        compAnchor,
+        anchor,
         5
       )
-
       const addon = comp.querySelector('[data-slot="input-group-addon"]')
       if (addon && !isHiddenElement(addon)) {
         const addonBtns = Array.from(addon.querySelectorAll('button')).filter(
@@ -318,199 +315,390 @@ export function captureStartupBlueprint(
               centerBox,
               2,
               'bar',
-              compAnchor,
+              anchor,
               4.5
             )
           }
         }
         if (sendBtn) {
           const sr = clipBox(toBox(sendBtn.getBoundingClientRect()), cr)
-          if (sr) push(sr, centerBox, 2, 'orb', compAnchor, Math.min(sr.w, sr.h) * 0.5)
+          if (sr) push(sr, centerBox, 2, 'orb', anchor, Math.min(sr.w, sr.h) * 0.5)
+        }
+      }
+      return cr
+    }
+
+    const captureGreeting = (container: Element, clip: BlueprintBox, anchor: StartupBlueprintAnchor): void => {
+      const emptyBox = container.querySelector('[data-slot="empty"]')
+      if (!emptyBox || isHiddenElement(emptyBox)) return
+      const emblem = emptyBox.querySelector('img, svg')
+      if (emblem && !isHiddenElement(emblem)) {
+        const sr = clipBox(toBox(emblem.getBoundingClientRect()), clip)
+        if (sr) push(sr, centerBox, 2, 'ghost', anchor, 10)
+      }
+      const quote = emptyBox.querySelector('p')
+      if (quote && !isHiddenElement(quote)) {
+        for (const line of measureTextLines(quote, clip, 3)) {
+          push({ ...line, h: 12 }, centerBox, 2, 'bar', anchor, 6)
         }
       }
     }
 
-    if (primaryAnchor === 'cc') {
-      // Home screen: capture greeting emblem + wrapped greeting quote lines + any recent session rows
-      const emptyBox = contentInner.querySelector('[data-slot="empty"]')
-      if (emptyBox && !isHiddenElement(emptyBox)) {
-        const svg = emptyBox.querySelector('svg')
-        if (svg && !isHiddenElement(svg)) {
-          const sr = clipBox(toBox(svg.getBoundingClientRect()), centerBox)
-          if (sr) push(sr, centerBox, 2, 'ghost', 'cc', 10)
-        }
-        const quote = emptyBox.querySelector('p')
-        if (quote && !isHiddenElement(quote)) {
-          for (const line of measureTextLines(quote, centerBox, 3)) {
-            push({ ...line, h: 12 }, centerBox, 2, 'bar', 'cc', 6)
-          }
-        }
-      }
-      const firstComp = composers[0]?.getBoundingClientRect()
-      if (firstComp) {
-        const belowClip: BlueprintBox = {
-          x: centerBox.x,
-          y: firstComp.bottom + 12,
-          w: centerBox.w,
-          h: Math.max(0, centerBox.y + centerBox.h - (firstComp.bottom + 16))
-        }
-        if (belowClip.h >= 28) {
-          for (const row of collectRowBars(contentInner, belowClip, 5)) {
-            push(row, centerBox, 2, 'bar', 'cc', 5)
-          }
-        }
-      }
-    } else {
-      // Active session transcript / split panes / kanban / code or diff view
-      const scrollers = Array.from(contentInner.querySelectorAll('[data-slot="message-scroller-viewport"]')).filter(
-        (el) => !isHiddenElement(el)
-      )
-      if (scrollers.length > 0) {
-        const transcriptShapes: Array<{ rect: BlueprintBox; kind: StartupBlueprintKind; r: number }> = []
-        for (const scroller of scrollers.slice(0, 2)) {
-          const sClip = clipBox(toBox(scroller.getBoundingClientRect()), centerBox)
-          if (!sClip) continue
-          const blocks = scroller.querySelectorAll(
-            '[data-slot="bubble-content"], [data-slot="message-content"] pre, [data-slot="message-content"] p'
-          )
-          for (const block of blocks) {
-            if (isHiddenElement(block)) continue
-            if (block.tagName === 'P' && block.closest('[data-slot="bubble-content"]')) continue
-            const br = clipBox(toBox(block.getBoundingClientRect()), sClip)
-            if (!br) continue
-            if (block.hasAttribute('data-slot') || block.tagName === 'PRE') {
-              transcriptShapes.push({ rect: br, kind: 'capsule', r: 12 })
-            } else {
-              for (const line of measureTextLines(block, sClip, 3)) {
-                transcriptShapes.push({ rect: line, kind: 'bar', r: 5 })
-              }
+    const captureTranscript = (
+      scrollers: Element[],
+      clip: BlueprintBox,
+      anchor: StartupBlueprintAnchor,
+      limit: number
+    ): void => {
+      const transcriptShapes: Array<{ rect: BlueprintBox; kind: StartupBlueprintKind; r: number }> = []
+      for (const scroller of scrollers) {
+        const sClip = clipBox(toBox(scroller.getBoundingClientRect()), clip)
+        if (!sClip) continue
+        const blocks = scroller.querySelectorAll(
+          '[data-slot="bubble-content"], [data-slot="message-content"] pre, [data-slot="message-content"] p'
+        )
+        for (const block of blocks) {
+          if (isHiddenElement(block)) continue
+          if (block.tagName === 'P' && block.closest('[data-slot="bubble-content"]')) continue
+          const br = clipBox(toBox(block.getBoundingClientRect()), sClip)
+          if (!br) continue
+          if (block.hasAttribute('data-slot') || block.tagName === 'PRE') {
+            transcriptShapes.push({ rect: br, kind: 'capsule', r: 12 })
+          } else {
+            for (const line of measureTextLines(block, sClip, 3)) {
+              transcriptShapes.push({ rect: line, kind: 'bar', r: 5 })
             }
           }
         }
-        for (const shape of transcriptShapes.slice(-14)) {
-          push(shape.rect, centerBox, 2, shape.kind, multiPane ? 'box' : 'cb', shape.r)
+      }
+      for (const shape of transcriptShapes.slice(-limit)) {
+        push(shape.rect, centerBox, 2, shape.kind, anchor, shape.r)
+      }
+    }
+
+    const captureEmptyState = (emptyBox: Element, clip: BlueprintBox, anchor: StartupBlueprintAnchor): void => {
+      const iconBox = emptyBox.querySelector('[data-slot="empty-media"], img, svg')
+      if (iconBox && !isHiddenElement(iconBox)) {
+        const ir = clipBox(toBox(iconBox.getBoundingClientRect()), clip)
+        if (ir) push(ir, centerBox, 2, 'ghost', anchor, 10)
+      }
+      const texts = Array.from(emptyBox.querySelectorAll('[data-slot="empty-title"], [data-slot="empty-description"], p'))
+      const seenTextEls = new Set<Element>()
+      for (const textEl of texts) {
+        if (seenTextEls.has(textEl) || isHiddenElement(textEl)) continue
+        seenTextEls.add(textEl)
+        for (const line of measureTextLines(textEl, clip, 2)) {
+          push({ ...line, h: 10 }, centerBox, 2, 'bar', anchor, 5)
         }
-      } else if (composers.length === 0) {
-        const kanbanColumns = Array.from(contentInner.querySelectorAll('[data-kanban-column]')).filter(
-          (el) => !isHiddenElement(el)
-        )
-        const kanbanListRows = Array.from(contentInner.querySelectorAll('[data-kanban-list-row]')).filter(
-          (el) => !isHiddenElement(el)
-        )
-        const emptyBox = contentInner.querySelector('[data-slot="empty"]')
+      }
+      const actionBtn = emptyBox.querySelector('button')
+      if (actionBtn && !isHiddenElement(actionBtn)) {
+        const br = clipBox(toBox(actionBtn.getBoundingClientRect()), clip)
+        if (br) push(br, centerBox, 2, 'pill', anchor, 8)
+      }
+    }
 
-        if (kanbanColumns.length > 0) {
-          // Kanban Board view: swimlane columns, column header bars, elevated issue cards, and collapsed rails
-          for (const col of kanbanColumns.slice(0, 6)) {
-            const colClip = clipBox(toBox(col.getBoundingClientRect()), centerBox)
-            if (!colClip || colClip.w < 48) continue
-            push(colClip, centerBox, 2, 'capsule', 'tl', 12)
+    const pushLineStubs = (
+      area: BlueprintBox,
+      ratios: readonly number[],
+      anchor: StartupBlueprintAnchor,
+      maxWidth: number
+    ): void => {
+      if (area.w < 80 || area.h < 48) return
+      const baseW = Math.min(area.w - 32, maxWidth)
+      for (let i = 0; i < ratios.length; i++) {
+        const y = area.y + 14 + i * 20
+        if (y + 9 > area.y + area.h - 10) break
+        const w = Math.max(28, baseW * ratios[i]!)
+        push({ x: area.x + 16, y, w, h: 9 }, centerBox, 2, 'bar', anchor, 4.5)
+      }
+    }
 
-            const headerTitle = col.firstElementChild?.querySelector('span')
-            const headerBar = headerTitle && !isHiddenElement(headerTitle)
-              ? measureTextLines(headerTitle, colClip, 1)[0]
-              : undefined
+    const captureNonChatPane = (
+      container: Element,
+      clip: BlueprintBox,
+      anchor: StartupBlueprintAnchor,
+      rowLimit: number
+    ): void => {
+      const browserForm = container.querySelector('form')
+      const addrInput = browserForm && !isHiddenElement(browserForm) ? browserForm.querySelector('input') : null
+      if (browserForm && addrInput && !isHiddenElement(addrInput)) {
+        const toolbarClip = clipBox(toBox(browserForm.getBoundingClientRect()), clip)
+        if (toolbarClip) {
+          const inputRect = clipBox(toBox(addrInput.getBoundingClientRect()), toolbarClip)
+          const navBtns = Array.from(browserForm.querySelectorAll('button')).filter((b) => !isHiddenElement(b))
+          let leading = 0
+          let trailing = 0
+          for (const btn of navBtns) {
+            const br = clipBox(toBox(btn.getBoundingClientRect()), toolbarClip)
+            if (!br) continue
+            if (inputRect && br.x + br.w <= inputRect.x + 2) {
+              if (leading < 3) {
+                push(centeredGlyphBox(br, 13), centerBox, 2, 'ghost', anchor, 4)
+                leading++
+              }
+            } else if (inputRect && br.x >= inputRect.x + inputRect.w - 2) {
+              if (trailing < 2) {
+                push(centeredGlyphBox(br, 13), centerBox, 2, 'ghost', anchor, 4)
+                trailing++
+              }
+            }
+          }
+          if (inputRect) {
+            push(inputRect, centerBox, 2, 'pill', anchor, Math.min(inputRect.h * 0.5, 8))
+          }
+        }
+        return
+      }
+
+      const termPanel = container.querySelector('[data-terminal-panel]')
+      if (termPanel && !isHiddenElement(termPanel)) {
+        const termClip = clipBox(toBox(termPanel.getBoundingClientRect()), clip)
+        if (termClip) pushLineStubs(termClip, [0.38, 0.62, 0.48, 0.26], anchor, 420)
+        return
+      }
+
+      const emptyBox = container.querySelector('[data-slot="empty"]')
+      if (emptyBox && !isHiddenElement(emptyBox)) {
+        captureEmptyState(emptyBox, clip, anchor === 'box' ? 'box' : 'cc')
+        return
+      }
+
+      let bodyClip = clip
+      const fileHeader = container.querySelector('header')
+      if (fileHeader && !isHiddenElement(fileHeader)) {
+        const hr = clipBox(toBox(fileHeader.getBoundingClientRect()), clip)
+        if (hr && hr.h <= 56) {
+          const headerTitle = fileHeader.querySelector('span')
+          const titleBar = headerTitle && !isHiddenElement(headerTitle)
+            ? measureTextLines(headerTitle, hr, 1)[0]
+            : undefined
+          push(
+            titleBar ?? { x: hr.x + 14, y: hr.y + (hr.h - 9) * 0.5, w: Math.min(160, Math.max(40, hr.w * 0.35)), h: 9 },
+            centerBox,
+            2,
+            'bar',
+            anchor,
+            4.5
+          )
+          bodyClip = {
+            x: clip.x,
+            y: hr.y + hr.h + 4,
+            w: clip.w,
+            h: Math.max(0, clip.y + clip.h - (hr.y + hr.h + 4))
+          }
+        }
+      }
+
+      const cards = Array.from(container.querySelectorAll('pre, [data-slot="card"], [role="region"]')).filter(
+        (el) => !isHiddenElement(el)
+      )
+      for (const card of cards.slice(0, 6)) {
+        const cr = clipBox(toBox(card.getBoundingClientRect()), bodyClip)
+        if (cr && cr.h >= 28 && cr.w < clip.w * 0.96) {
+          push(cr, centerBox, 2, 'capsule', anchor, 10)
+        }
+      }
+      const rows = collectRowBars(container, bodyClip, rowLimit)
+      for (const row of rows) {
+        push(row, centerBox, 2, 'bar', anchor, 5)
+      }
+      // Shadow-DOM code/diff editors (`<diffs-container>`) expose no light-DOM text lines.
+      if (rows.length === 0 && container.querySelector('diffs-container')) {
+        pushLineStubs(bodyClip, [0.42, 0.66, 0.54, 0.72, 0.36], anchor, 440)
+      }
+    }
+
+    const splitPanes = Array.from(contentInner.querySelectorAll('[data-split-pane="true"]')).filter(
+      (el) =>
+        !isHiddenElement(el) &&
+        !el.hasAttribute('data-pane-retained') &&
+        !el.hasAttribute('data-pane-collapsing') &&
+        el.getBoundingClientRect().width >= 40 &&
+        el.getBoundingClientRect().height >= 40
+    )
+
+    if (splitPanes.length > 1) {
+      const visibleSplitPanes = splitPanes.slice(0, 4)
+      const perPaneShapes = Math.max(3, Math.floor(10 / visibleSplitPanes.length))
+      for (const pane of visibleSplitPanes) {
+        const paneClip = clipBox(toBox(pane.getBoundingClientRect()), centerBox)
+        if (!paneClip) continue
+        push(paneClip, centerBox, 2, 'capsule', 'box', 8)
+
+        let paneBodyClip = paneClip
+        const paneHeader = pane.querySelector('[data-pane-header="true"]')
+        if (paneHeader && !isHiddenElement(paneHeader)) {
+          const hr = clipBox(toBox(paneHeader.getBoundingClientRect()), paneClip)
+          if (hr) {
+            const titleEl = paneHeader.querySelector('span')
+            const titleBar = titleEl && !isHiddenElement(titleEl) ? measureTextLines(titleEl, hr, 1)[0] : undefined
             push(
-              headerBar ?? { x: colClip.x + 12, y: colClip.y + 15, w: Math.min(72, colClip.w - 28), h: 10 },
+              titleBar
+                ? { ...titleBar, h: 8 }
+                : { x: hr.x + 14, y: hr.y + (hr.h - 8) * 0.5, w: Math.min(110, Math.max(28, hr.w * 0.32)), h: 8 },
               centerBox,
               2,
               'bar',
-              'tl',
-              5
+              'box',
+              4
             )
+            paneBodyClip = {
+              x: paneClip.x,
+              y: hr.y + hr.h + 2,
+              w: paneClip.w,
+              h: Math.max(0, paneClip.y + paneClip.h - (hr.y + hr.h + 2))
+            }
+          }
+        }
 
-            const cards = Array.from(col.querySelectorAll('[data-kanban-card]')).filter(
+        const paneComposer = Array.from(pane.querySelectorAll('[data-tab-reference-target]')).find(
+          (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
+        )
+        if (paneComposer) {
+          captureComposer(paneComposer, paneBodyClip, 'box')
+          const paneScrollers = Array.from(pane.querySelectorAll('[data-slot="message-scroller-viewport"]')).filter(
+            (el) => !isHiddenElement(el)
+          )
+          if (paneScrollers.length > 0) {
+            captureTranscript(paneScrollers.slice(0, 1), paneBodyClip, 'box', perPaneShapes)
+          } else {
+            captureGreeting(pane, paneBodyClip, 'box')
+          }
+        } else {
+          captureNonChatPane(pane, paneBodyClip, 'box', perPaneShapes)
+        }
+      }
+    } else {
+      const composers = Array.from(contentInner.querySelectorAll('[data-tab-reference-target]')).filter(
+        (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
+      )
+      const visiblePanels = Array.from(contentInner.querySelectorAll('[data-panel]')).filter(
+        (el) => !isHiddenElement(el)
+      )
+      const multiPane = composers.length > 1 || visiblePanels.length > 1
+
+      let primaryAnchor: StartupBlueprintAnchor = multiPane ? 'box' : 'cb'
+      for (const comp of composers.slice(0, 3)) {
+        const rawCr = clipBox(toBox(comp.getBoundingClientRect()), centerBox)
+        if (!rawCr) continue
+        const isCentered = !multiPane && rawCr.y + rawCr.h < centerBox.y + centerBox.h - 90
+        const compAnchor: StartupBlueprintAnchor = multiPane ? 'box' : isCentered ? 'cc' : 'cb'
+        if (comp === composers[0]) primaryAnchor = compAnchor
+        captureComposer(comp, centerBox, compAnchor)
+      }
+
+      if (primaryAnchor === 'cc') {
+        captureGreeting(contentInner, centerBox, 'cc')
+        const firstComp = composers[0]?.getBoundingClientRect()
+        if (firstComp) {
+          const belowClip: BlueprintBox = {
+            x: centerBox.x,
+            y: firstComp.bottom + 12,
+            w: centerBox.w,
+            h: Math.max(0, centerBox.y + centerBox.h - (firstComp.bottom + 16))
+          }
+          if (belowClip.h >= 28) {
+            for (const row of collectRowBars(contentInner, belowClip, 5)) {
+              push(row, centerBox, 2, 'bar', 'cc', 5)
+            }
+          }
+        }
+      } else {
+        // Active session transcript / kanban / code or diff view
+        const scrollers = Array.from(contentInner.querySelectorAll('[data-slot="message-scroller-viewport"]')).filter(
+          (el) => !isHiddenElement(el)
+        )
+        if (scrollers.length > 0) {
+          captureTranscript(scrollers.slice(0, 2), centerBox, multiPane ? 'box' : 'cb', 14)
+        } else if (composers.length === 0) {
+          const kanbanColumns = Array.from(contentInner.querySelectorAll('[data-kanban-column]')).filter(
+            (el) => !isHiddenElement(el)
+          )
+          const kanbanListRows = Array.from(contentInner.querySelectorAll('[data-kanban-list-row]')).filter(
+            (el) => !isHiddenElement(el)
+          )
+
+          if (kanbanColumns.length > 0) {
+            // Kanban Board view: swimlane columns, column header bars, elevated issue cards, and collapsed rails
+            for (const col of kanbanColumns.slice(0, 6)) {
+              const colClip = clipBox(toBox(col.getBoundingClientRect()), centerBox)
+              if (!colClip || colClip.w < 48) continue
+              push(colClip, centerBox, 2, 'capsule', 'tl', 12)
+
+              const headerTitle = col.firstElementChild?.querySelector('span')
+              const headerBar = headerTitle && !isHiddenElement(headerTitle)
+                ? measureTextLines(headerTitle, colClip, 1)[0]
+                : undefined
+              push(
+                headerBar ?? { x: colClip.x + 12, y: colClip.y + 15, w: Math.min(72, colClip.w - 28), h: 10 },
+                centerBox,
+                2,
+                'bar',
+                'tl',
+                5
+              )
+
+              const cards = Array.from(col.querySelectorAll('[data-kanban-card]')).filter(
+                (el) => !isHiddenElement(el)
+              )
+              for (const card of cards.slice(0, 4)) {
+                const cardClip = clipBox(toBox(card.getBoundingClientRect()), colClip)
+                if (!cardClip || cardClip.h < 28) continue
+                push(cardClip, centerBox, 2, 'pill', 'tl', 8)
+                push(
+                  {
+                    x: cardClip.x + 12,
+                    y: cardClip.y + Math.min(34, Math.max(12, cardClip.h * 0.36)),
+                    w: Math.max(36, Math.min(cardClip.w - 28, cardClip.w * 0.72)),
+                    h: 9
+                  },
+                  centerBox,
+                  2,
+                  'bar',
+                  'tl',
+                  4.5
+                )
+              }
+            }
+
+            const hiddenCols = Array.from(contentInner.querySelectorAll('[data-kanban-hidden-column]')).filter(
               (el) => !isHiddenElement(el)
             )
-            for (const card of cards.slice(0, 4)) {
-              const cardClip = clipBox(toBox(card.getBoundingClientRect()), colClip)
-              if (!cardClip || cardClip.h < 28) continue
-              push(cardClip, centerBox, 2, 'pill', 'tl', 8)
+            for (const pill of hiddenCols.slice(0, 4)) {
+              const pr = clipBox(toBox(pill.getBoundingClientRect()), centerBox)
+              if (pr && pr.w >= 40) push(pr, centerBox, 2, 'capsule', 'tl', 8)
+            }
+          } else if (kanbanListRows.length > 0) {
+            // Kanban List view: status group containers + issue title rows
+            const seenGroups = new Set<Element>()
+            for (const row of kanbanListRows) {
+              const group = row.parentElement
+              if (!group || seenGroups.has(group) || isHiddenElement(group)) continue
+              seenGroups.add(group)
+              const gr = clipBox(toBox(group.getBoundingClientRect()), centerBox)
+              if (gr && gr.h >= 28) push(gr, centerBox, 2, 'capsule', 'box', 12)
+              if (seenGroups.size >= 5) break
+            }
+            for (const row of kanbanListRows.slice(0, 12)) {
+              const rr = clipBox(toBox(row.getBoundingClientRect()), centerBox)
+              if (!rr) continue
               push(
                 {
-                  x: cardClip.x + 12,
-                  y: cardClip.y + Math.min(34, Math.max(12, cardClip.h * 0.36)),
-                  w: Math.max(36, Math.min(cardClip.w - 28, cardClip.w * 0.72)),
+                  x: rr.x + 14,
+                  y: rr.y + (rr.h - 9) * 0.5,
+                  w: Math.max(64, Math.min(320, rr.w * 0.45)),
                   h: 9
                 },
                 centerBox,
                 2,
                 'bar',
-                'tl',
+                'box',
                 4.5
               )
             }
-          }
-
-          const hiddenCols = Array.from(contentInner.querySelectorAll('[data-kanban-hidden-column]')).filter(
-            (el) => !isHiddenElement(el)
-          )
-          for (const pill of hiddenCols.slice(0, 4)) {
-            const pr = clipBox(toBox(pill.getBoundingClientRect()), centerBox)
-            if (pr && pr.w >= 40) push(pr, centerBox, 2, 'capsule', 'tl', 8)
-          }
-        } else if (kanbanListRows.length > 0) {
-          // Kanban List view: status group containers + issue title rows
-          const seenGroups = new Set<Element>()
-          for (const row of kanbanListRows) {
-            const group = row.parentElement
-            if (!group || seenGroups.has(group) || isHiddenElement(group)) continue
-            seenGroups.add(group)
-            const gr = clipBox(toBox(group.getBoundingClientRect()), centerBox)
-            if (gr && gr.h >= 28) push(gr, centerBox, 2, 'capsule', 'box', 12)
-            if (seenGroups.size >= 5) break
-          }
-          for (const row of kanbanListRows.slice(0, 12)) {
-            const rr = clipBox(toBox(row.getBoundingClientRect()), centerBox)
-            if (!rr) continue
-            push(
-              {
-                x: rr.x + 14,
-                y: rr.y + (rr.h - 9) * 0.5,
-                w: Math.max(64, Math.min(320, rr.w * 0.45)),
-                h: 9
-              },
-              centerBox,
-              2,
-              'bar',
-              'box',
-              4.5
-            )
-          }
-        } else if (emptyBox && !isHiddenElement(emptyBox)) {
-          // Centered Empty state without a composer (e.g. empty Kanban board)
-          const iconBox = emptyBox.querySelector('[data-slot="empty-media"], svg')
-          if (iconBox && !isHiddenElement(iconBox)) {
-            const ir = clipBox(toBox(iconBox.getBoundingClientRect()), centerBox)
-            if (ir) push(ir, centerBox, 2, 'ghost', 'cc', 10)
-          }
-          const texts = Array.from(emptyBox.querySelectorAll('[data-slot="empty-title"], [data-slot="empty-description"], p'))
-          const seenTextEls = new Set<Element>()
-          for (const textEl of texts) {
-            if (seenTextEls.has(textEl) || isHiddenElement(textEl)) continue
-            seenTextEls.add(textEl)
-            for (const line of measureTextLines(textEl, centerBox, 2)) {
-              push({ ...line, h: 10 }, centerBox, 2, 'bar', 'cc', 5)
-            }
-          }
-          const actionBtn = emptyBox.querySelector('button')
-          if (actionBtn && !isHiddenElement(actionBtn)) {
-            const br = clipBox(toBox(actionBtn.getBoundingClientRect()), centerBox)
-            if (br) push(br, centerBox, 2, 'pill', 'cc', 8)
-          }
-        } else {
-          // File / Changes / Terminal / Browser tab
-          const cards = Array.from(contentInner.querySelectorAll('pre, [data-slot="card"], [role="region"]')).filter(
-            (el) => !isHiddenElement(el)
-          )
-          for (const card of cards.slice(0, 8)) {
-            const cr = clipBox(toBox(card.getBoundingClientRect()), centerBox)
-            if (cr && cr.h >= 28 && cr.w < centerBox.w * 0.96) {
-              push(cr, centerBox, 2, 'capsule', 'box', 10)
-            }
-          }
-          for (const row of collectRowBars(contentInner, centerBox, 10)) {
-            push(row, centerBox, 2, 'bar', 'box', 5)
+          } else {
+            captureNonChatPane(contentInner, centerBox, 'box', 10)
           }
         }
       }

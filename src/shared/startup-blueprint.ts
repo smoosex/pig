@@ -157,10 +157,25 @@ function projectColumnHorizontal(
   return { x: boxX + bw * 0.5 + centerOffset - w * 0.5, w }
 }
 
+export function computeTcScale(
+  items: readonly StartupBlueprintItem[],
+  region: StartupBlueprintRegion,
+  boxW: number
+): number {
+  const avail = region === 0 ? Math.max(80, boxW - 512) : Math.max(80, boxW - 32)
+  let span = 0
+  for (const item of items) {
+    if (item.region !== region || item.anchor !== 'tc') continue
+    span = Math.max(span, item.w, 2 * (Math.abs(item.a) + item.w * 0.5))
+  }
+  return span > avail ? avail / Math.max(1, span) : 1
+}
+
 export function projectBlueprintItem(
   item: StartupBlueprintItem,
   box: BlueprintBox,
-  refCardW: number
+  refCardW: number,
+  tcScale?: number
 ): BlueprintBox {
   const bw = Math.max(1, box.w)
   const bh = Math.max(1, box.h)
@@ -171,7 +186,7 @@ export function projectBlueprintItem(
       return { x: box.x + bw - item.a - item.w, y: box.y + item.b, w: item.w, h: item.h }
     case 'tc': {
       const avail = item.region === 0 ? Math.max(80, bw - 512) : Math.max(80, bw - 32)
-      const scale = item.w > avail ? avail / Math.max(1, item.w) : 1
+      const scale = tcScale ?? (item.w > avail ? avail / Math.max(1, item.w) : 1)
       const w = item.w * scale
       return { x: box.x + bw * 0.5 + item.a * scale - w * 0.5, y: box.y + item.b, w, h: item.h }
     }
@@ -188,9 +203,30 @@ export function projectBlueprintItem(
       return { x, y: box.y + bh - item.b - item.h, w, h: item.h }
     }
     case 'box': {
-      const rawH = item.h * bh
-      const h = item.kind === 'bar' ? Math.min(14, Math.max(7, rawH)) : rawH
-      return { x: box.x + item.a * bw, y: box.y + item.b * bh, w: item.w * bw, h }
+      const rw = item.w * bw
+      const rh = item.h * bh
+      if (item.kind === 'orb') {
+        // Keep composer send orbs circular across aspect-ratio changes, right-aligned inside their slot.
+        const target = item.r > 0 ? item.r * 2 : Math.min(rw, rh)
+        const d = Math.max(10, Math.min(target, Math.max(rw, rh), Math.max(10, bw - 8), Math.max(10, bh - 8)))
+        return {
+          x: Math.max(box.x, box.x + item.a * bw + rw - d),
+          y: box.y + item.b * bh + (rh - d) * 0.5,
+          w: d,
+          h: d
+        }
+      }
+      if (item.kind === 'ghost') {
+        const d = Math.max(8, Math.min(rw, rh))
+        return {
+          x: box.x + item.a * bw + (rw - d) * 0.5,
+          y: box.y + item.b * bh + (rh - d) * 0.5,
+          w: d,
+          h: d
+        }
+      }
+      const h = item.kind === 'bar' ? Math.min(14, Math.max(7, rh)) : rh
+      return { x: box.x + item.a * bw, y: box.y + item.b * bh, w: rw, h }
     }
   }
 }

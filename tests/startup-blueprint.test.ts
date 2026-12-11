@@ -4,11 +4,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  computeTcScale,
   encodeBlueprintItem,
   parseStartupBlueprint,
   projectBlueprintItem,
   workspaceRegionBox
 } from '../src/shared/startup-blueprint'
+import { runStartupScene } from '../src/main/startup-scene'
 import { runSelf } from './helpers/subprocess.ts'
 
 function assignRect(
@@ -246,6 +248,234 @@ async function domFixture(): Promise<void> {
     kanbanBp.items.some((it) => it.region === 1 && it.kind === 'capsule'),
     'captures active selected sidebar row highlight'
   )
+
+  // 4. Greeting <img> (<PigIcon>), space switcher footer buttons, and inline-merged project row labels
+  document.documentElement.dataset.surfaceStyle = 'solid'
+  document.body.innerHTML = `
+    <div data-workspace-shell>
+      <header data-app-header>
+        <div data-header-leading></div>
+        <div data-header-tabs>
+          <div data-tab-strip="true">
+            <div data-session-tab-list>
+              <div id="tab-1" data-session-tab="true" data-tab-active="true">Chat</div>
+              <div id="tab-2" data-session-tab="true">Browser</div>
+            </div>
+          </div>
+        </div>
+        <div data-header-trailing></div>
+      </header>
+      <div data-workspace-left-rail>
+        <div data-slot="scroll-area-viewport">
+          <button id="proj-row"><span id="proj-avatar">P</span><span id="proj-name">raycast-extensions</span></button>
+        </div>
+        <div id="sidebar-footer">
+          <button id="footer-settings"></button>
+          <button id="footer-space" data-space-id="default"></button>
+          <button id="footer-space-create" data-space-create=""></button>
+          <button id="footer-surface" role="switch" class="bg-glass-orb-background"></button>
+        </div>
+      </div>
+      <div data-content-surface>
+        <div data-content-inner>
+          <div data-slot="empty">
+            <img id="greeting-img" alt="Pig" />
+            <p id="greeting-quote">Yesterday is history.</p>
+          </div>
+          <div data-tab-reference-target id="img-home-composer"></div>
+        </div>
+      </div>
+      <div data-workspace-right-rail></div>
+    </div>
+  `
+  assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1420, height: 936 })
+  assignRect(document.querySelector('[data-app-header]')!, { x: 0, y: 0, width: 1420, height: 40 })
+  assignRect(document.querySelector('[data-tab-strip="true"]')!, { x: 484, y: 4, width: 452, height: 32 })
+  assignRect(document.querySelector('#tab-1')!, { x: 486, y: 6, width: 224, height: 28 })
+  assignRect(document.querySelector('#tab-2')!, { x: 710, y: 6, width: 224, height: 28 })
+  assignRect(document.querySelector('[data-workspace-left-rail]')!, { x: 0, y: 40, width: 248, height: 896 })
+  assignRect(document.querySelector('[data-slot="scroll-area-viewport"]')!, { x: 0, y: 48, width: 248, height: 780 })
+  assignRect(document.querySelector('#proj-row')!, { x: 12, y: 50, width: 224, height: 28 })
+  // Simulate Chromium Range.getClientRects returning avatar + project name on the same visual line
+  const origCreateRange = document.createRange.bind(document)
+  document.createRange = () => {
+    const range = origCreateRange()
+    const origSelect = range.selectNodeContents.bind(range)
+    let selected: Node | null = null
+    range.selectNodeContents = (node: Node) => {
+      selected = node
+      origSelect(node)
+    }
+    range.getClientRects = () => {
+      if (selected === document.querySelector('#proj-row')) {
+        return [
+          { x: 17, y: 54, width: 20, height: 20, top: 54, left: 17, right: 37, bottom: 74, toJSON: () => ({}) },
+          { x: 43, y: 57, width: 108, height: 14, top: 57, left: 43, right: 151, bottom: 71, toJSON: () => ({}) }
+        ] as unknown as DOMRectList
+      }
+      return [] as unknown as DOMRectList
+    }
+    return range
+  }
+  assignRect(document.querySelector('#footer-settings')!, { x: 12, y: 900, width: 28, height: 28 })
+  assignRect(document.querySelector('#footer-space')!, { x: 85, y: 904, width: 20, height: 20 })
+  assignRect(document.querySelector('#footer-space-create')!, { x: 181, y: 904, width: 20, height: 20 })
+  assignRect(document.querySelector('#footer-surface')!, { x: 219, y: 903, width: 22, height: 22 })
+  assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 1156, height: 880 })
+  assignRect(document.querySelector('[data-slot="empty"]')!, { x: 256, y: 48, width: 1156, height: 340 })
+  assignRect(document.querySelector('#greeting-img')!, { x: 810, y: 200, width: 48, height: 48 })
+  assignRect(document.querySelector('#greeting-quote')!, { x: 640, y: 270, width: 380, height: 24 })
+  assignRect(document.querySelector('#img-home-composer')!, { x: 450, y: 420, width: 768, height: 128 })
+
+  const imgHomeBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })!
+  document.createRange = origCreateRange
+  assert.ok(imgHomeBp)
+  const tabItems = imgHomeBp.items.filter((it) => it.region === 0 && it.anchor === 'tc')
+  assert.equal(tabItems.some((it) => it.kind === 'capsule'), true, 'captures tab strip capsule')
+  assert.equal(tabItems.some((it) => it.kind === 'pill'), true, 'captures active tab pill')
+  assert.equal(tabItems.some((it) => it.kind === 'bar'), true, 'captures inactive data-session-tab as bar')
+  const projBars = imgHomeBp.items.filter((it) => it.region === 1 && it.kind === 'bar')
+  assert.equal(projBars.length, 1)
+  assert.ok(projBars[0]!.w >= 130, `expected merged avatar + label width >= 130, got ${projBars[0]!.w}`)
+  const footerPills = imgHomeBp.items.filter((it) => it.region === 1 && it.anchor === 'bl' && it.kind === 'pill')
+  assert.equal(footerPills.length, 1, 'only the surface switch renders as a bright pill, never space-create at x=181')
+  assert.ok(
+    imgHomeBp.items.some((it) => it.region === 2 && it.kind === 'ghost' && it.anchor === 'cc'),
+    'captures <img> PigIcon greeting emblem'
+  )
+
+  // 5. Split-pane layout (Chat left + Browser right, plus a hidden retained pane that must be ignored)
+  document.body.innerHTML = `
+    <div data-workspace-shell>
+      <header data-app-header>
+        <div data-header-leading></div>
+        <div data-header-tabs></div>
+        <div data-header-trailing></div>
+      </header>
+      <div data-workspace-left-rail></div>
+      <div data-content-surface>
+        <div data-content-inner>
+          <div id="pane-left" data-pane-frame data-split-pane="true">
+            <div id="pane-left-hdr" data-pane-header="true"><span id="pane-left-title">Chat</span></div>
+            <div id="pane-left-scroll" data-slot="message-scroller-viewport">
+              <div id="pane-left-bubble" data-slot="bubble-content">hello</div>
+            </div>
+            <div id="pane-left-composer" data-tab-reference-target>
+              <div id="pane-left-addon" data-slot="input-group-addon">
+                <button id="pane-left-model"></button>
+                <button id="pane-left-send"></button>
+              </div>
+            </div>
+          </div>
+          <div id="pane-right" data-pane-frame data-split-pane="true">
+            <div id="pane-right-hdr" data-pane-header="true"><span id="pane-right-title">Browser</span></div>
+            <section>
+              <form id="browser-toolbar">
+                <button id="browser-back"></button>
+                <button id="browser-fwd"></button>
+                <input id="browser-url" />
+                <button id="browser-inspect"></button>
+              </form>
+            </section>
+          </div>
+          <div id="pane-retained" data-pane-frame data-split-pane="true" data-pane-retained="true" class="hidden">
+            <div data-tab-reference-target id="retained-composer"></div>
+          </div>
+        </div>
+      </div>
+      <div data-workspace-right-rail></div>
+    </div>
+  `
+  assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1420, height: 936 })
+  assignRect(document.querySelector('[data-app-header]')!, { x: 0, y: 0, width: 1420, height: 40 })
+  assignRect(document.querySelector('[data-workspace-left-rail]')!, { x: 0, y: 40, width: 248, height: 896 })
+  assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 1156, height: 880 })
+  assignRect(document.querySelector('#pane-left')!, { x: 264, y: 56, width: 566, height: 864 })
+  assignRect(document.querySelector('#pane-left-hdr')!, { x: 264, y: 56, width: 566, height: 28 })
+  assignRect(document.querySelector('#pane-left-title')!, { x: 288, y: 63, width: 42, height: 14 })
+  assignRect(document.querySelector('#pane-left-scroll')!, { x: 264, y: 84, width: 566, height: 688 })
+  assignRect(document.querySelector('#pane-left-bubble')!, { x: 640, y: 120, width: 160, height: 42 })
+  assignRect(document.querySelector('#pane-left-composer')!, { x: 296, y: 778, width: 502, height: 128 })
+  assignRect(document.querySelector('#pane-left-addon')!, { x: 296, y: 866, width: 502, height: 36 })
+  assignRect(document.querySelector('#pane-left-model')!, { x: 308, y: 874, width: 120, height: 22 })
+  assignRect(document.querySelector('#pane-left-send')!, { x: 762, y: 872, width: 24, height: 24 })
+  assignRect(document.querySelector('#pane-right')!, { x: 838, y: 56, width: 566, height: 864 })
+  assignRect(document.querySelector('#pane-right-hdr')!, { x: 838, y: 56, width: 566, height: 28 })
+  assignRect(document.querySelector('#pane-right-title')!, { x: 862, y: 63, width: 56, height: 14 })
+  assignRect(document.querySelector('#browser-toolbar')!, { x: 838, y: 84, width: 566, height: 40 })
+  assignRect(document.querySelector('#browser-back')!, { x: 846, y: 90, width: 28, height: 28 })
+  assignRect(document.querySelector('#browser-fwd')!, { x: 876, y: 90, width: 28, height: 28 })
+  assignRect(document.querySelector('#browser-url')!, { x: 912, y: 90, width: 440, height: 28 })
+  assignRect(document.querySelector('#browser-inspect')!, { x: 1362, y: 90, width: 28, height: 28 })
+  assignRect(document.querySelector('#pane-retained')!, { x: 264, y: 56, width: 566, height: 864 })
+  assignRect(document.querySelector('#retained-composer')!, { x: 296, y: 778, width: 502, height: 128 })
+
+  const splitBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })!
+  assert.ok(splitBp)
+  const centerItems = splitBp.items.filter((it) => it.region === 2)
+  assert.ok(centerItems.every((it) => it.anchor === 'box'), 'all split-pane items use proportional box anchor')
+  const rightHalfItems = centerItems.filter((it) => it.a >= 0.49)
+  assert.ok(
+    rightHalfItems.some((it) => it.kind === 'capsule' && it.w > 0.4 && it.h > 0.8),
+    'captures right split pane outer frame'
+  )
+  assert.ok(
+    rightHalfItems.some((it) => it.kind === 'pill'),
+    'captures right Browser pane address pill instead of leaving the right half blank'
+  )
+  const splitOrbs = centerItems.filter((it) => it.kind === 'orb')
+  assert.equal(splitOrbs.length, 1, 'ignores hidden retained chat pane composer')
+
+  // 6. Vertical split (Chat top + Terminal bottom): captures Terminal pane frame + line stubs
+  document.body.innerHTML = `
+    <div data-workspace-shell>
+      <header data-app-header>
+        <div data-header-leading></div>
+        <div data-header-tabs></div>
+        <div data-header-trailing></div>
+      </header>
+      <div data-workspace-left-rail></div>
+      <div data-content-surface>
+        <div data-content-inner>
+          <div id="pane-top" data-pane-frame data-split-pane="true">
+            <div id="pane-top-hdr" data-pane-header="true"><span>Chat</span></div>
+            <div id="pane-top-empty" data-slot="empty">
+              <img id="pane-top-img" alt="Pig" />
+              <p id="pane-top-quote">Ready</p>
+            </div>
+            <div id="pane-top-comp" data-tab-reference-target></div>
+          </div>
+          <div id="pane-bot" data-pane-frame data-split-pane="true">
+            <div id="pane-bot-hdr" data-pane-header="true"><span>Terminal</span></div>
+            <div id="pane-bot-term" data-terminal-panel></div>
+          </div>
+        </div>
+      </div>
+      <div data-workspace-right-rail></div>
+    </div>
+  `
+  assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1420, height: 936 })
+  assignRect(document.querySelector('[data-app-header]')!, { x: 0, y: 0, width: 1420, height: 40 })
+  assignRect(document.querySelector('[data-workspace-left-rail]')!, { x: 0, y: 40, width: 248, height: 896 })
+  assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 1156, height: 880 })
+  assignRect(document.querySelector('#pane-top')!, { x: 264, y: 56, width: 1140, height: 640 })
+  assignRect(document.querySelector('#pane-top-hdr')!, { x: 264, y: 56, width: 1140, height: 28 })
+  assignRect(document.querySelector('#pane-top-empty')!, { x: 264, y: 84, width: 1140, height: 340 })
+  assignRect(document.querySelector('#pane-top-img')!, { x: 810, y: 200, width: 48, height: 48 })
+  assignRect(document.querySelector('#pane-top-quote')!, { x: 760, y: 270, width: 148, height: 20 })
+  assignRect(document.querySelector('#pane-top-comp')!, { x: 450, y: 550, width: 768, height: 128 })
+  assignRect(document.querySelector('#pane-bot')!, { x: 264, y: 704, width: 1140, height: 216 })
+  assignRect(document.querySelector('#pane-bot-hdr')!, { x: 264, y: 704, width: 1140, height: 28 })
+  assignRect(document.querySelector('#pane-bot-term')!, { x: 264, y: 732, width: 1140, height: 188 })
+
+  const vSplitBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })!
+  assert.ok(vSplitBp)
+  assert.ok(
+    vSplitBp.items.some((it) => it.region === 2 && it.kind === 'ghost' && it.b < 0.5),
+    'captures empty chat greeting emblem inside top split pane'
+  )
+  const bottomPaneBars = vSplitBp.items.filter((it) => it.region === 2 && it.kind === 'bar' && it.b > 0.78)
+  assert.ok(bottomPaneBars.length >= 3, 'captures Terminal line stubs inside bottom split pane')
 }
 
 if (process.argv[2] === '--dom-fixture') {
@@ -282,6 +512,134 @@ test('startup blueprint: anchor projection adapts cleanly when reopening at 1100
     14,
     'bottom composer stays pinned 14px above the bottom of the resized card'
   )
+})
+
+test('startup blueprint: narrow window scales header tab strip and active pill together without overflow', () => {
+  const header1420 = workspaceRegionBox(0, 1420, 936, true, false)
+  const stripCapsule = encodeBlueprintItem({ x: 484, y: 4, w: 452, h: 32 }, header1420, 0, 'capsule', 'tc', 16)
+  const activeTabPill = encodeBlueprintItem({ x: 486, y: 6, w: 224, h: 28 }, header1420, 0, 'pill', 'tc', 14)
+  const inactiveTabBar = encodeBlueprintItem({ x: 764, y: 16, w: 96, h: 8 }, header1420, 0, 'bar', 'tc', 4)
+  const headerItems = [stripCapsule, activeTabPill, inactiveTabBar]
+
+  const header847 = workspaceRegionBox(0, 847, 936, true, false)
+  const tcScale = computeTcScale(headerItems, 0, header847.w)
+  const projStrip = projectBlueprintItem(stripCapsule, header847, 1156, tcScale)
+  const projActive = projectBlueprintItem(activeTabPill, header847, 1156, tcScale)
+  const projInactive = projectBlueprintItem(inactiveTabBar, header847, 1156, tcScale)
+
+  assert.ok(projActive.x >= projStrip.x, `active tab (${projActive.x}) must not protrude left of strip (${projStrip.x})`)
+  assert.ok(
+    projActive.x + projActive.w <= projStrip.x + projStrip.w + 0.1,
+    'active tab must stay inside tab strip right edge'
+  )
+  assert.ok(projInactive.x >= projStrip.x && projInactive.x + projInactive.w <= projStrip.x + projStrip.w + 0.1)
+})
+
+test('startup blueprint: box-anchored orbs and emblems stay circular/square across aspect changes', () => {
+  const card1156 = workspaceRegionBox(2, 1420, 936, true, false)
+  const sendOrb = encodeBlueprintItem({ x: 762, y: 872, w: 24, h: 24 }, card1156, 2, 'orb', 'box', 12)
+  const emblem = encodeBlueprintItem({ x: 500, y: 200, w: 48, h: 48 }, card1156, 2, 'ghost', 'box', 10)
+
+  const card583 = workspaceRegionBox(2, 847, 936, true, false)
+  const projNarrowOrb = projectBlueprintItem(sendOrb, card583, card1156.w)
+  assert.equal(projNarrowOrb.w, projNarrowOrb.h, 'send orb stays circular on narrow window')
+  assert.equal(projNarrowOrb.w, 24, 'send orb keeps natural 24px size on narrow window')
+  const expectedRight = card583.x + (sendOrb.a + sendOrb.w) * card583.w
+  assert.ok(Math.abs((projNarrowOrb.x + projNarrowOrb.w) - expectedRight) <= 0.1, 'send orb stays right-aligned inside composer')
+
+  const card1800 = workspaceRegionBox(2, 2064, 936, true, false)
+  const projWideOrb = projectBlueprintItem(sendOrb, card1800, card1156.w)
+  assert.equal(projWideOrb.w, projWideOrb.h, 'send orb stays circular on wide window')
+  assert.equal(projWideOrb.w, 24, 'send orb does not bloat horizontally on wide window')
+
+  const projEmblem = projectBlueprintItem(emblem, card583, card1156.w)
+  assert.equal(projEmblem.w, projEmblem.h, 'greeting emblem stays square on narrow split pane')
+})
+
+test('startup scene: serialized runStartupScene projects narrow tab pill inside strip and circular orb', () => {
+  const header1420 = workspaceRegionBox(0, 1420, 936, true, false)
+  const card1156 = workspaceRegionBox(2, 1420, 936, true, false)
+  const drawnRects: Array<{ x: number; y: number; w: number; h: number }> = []
+
+  class FakePath2D {
+    rect?: { x: number; y: number; w: number; h: number }
+    roundRect(x: number, y: number, w: number, h: number) {
+      this.rect = { x, y, w, h }
+    }
+  }
+  const noop = () => {}
+  const fakeGrad = { addColorStop: noop }
+  const fakeCtx = {
+    setTransform: noop,
+    clearRect: noop,
+    save: noop,
+    restore: noop,
+    fillRect: noop,
+    clip: noop,
+    beginPath: noop,
+    arc: noop,
+    setLineDash: noop,
+    createLinearGradient: () => fakeGrad,
+    createRadialGradient: () => fakeGrad,
+    fill(path?: FakePath2D) {
+      if (path?.rect) drawnRects.push(path.rect)
+    },
+    stroke: noop
+  }
+  const fakeCanvas = { width: 0, height: 0, style: { opacity: '1' }, getContext: () => fakeCtx }
+  const fakeWindow = {
+    devicePixelRatio: 1,
+    innerWidth: 847,
+    innerHeight: 936,
+    addEventListener: noop
+  }
+  const runner = new Function(
+    'window',
+    'document',
+    'matchMedia',
+    'Path2D',
+    'performance',
+    'requestAnimationFrame',
+    'innerWidth',
+    'innerHeight',
+    'addEventListener',
+    `(${runStartupScene.toString()})(560, arguments[9])`
+  )
+  runner(
+    fakeWindow,
+    { querySelector: () => fakeCanvas },
+    () => ({ matches: false, addEventListener: noop }),
+    FakePath2D,
+    { now: () => 0 },
+    noop,
+    847,
+    936,
+    noop,
+    {
+      surfaceStyle: 'solid',
+      blueprint: {
+        version: 1,
+        leftOpen: true,
+        rightOpen: false,
+        refCardW: card1156.w,
+        items: [
+          encodeBlueprintItem({ x: 484, y: 4, w: 452, h: 32 }, header1420, 0, 'capsule', 'tc', 16),
+          encodeBlueprintItem({ x: 486, y: 6, w: 224, h: 28 }, header1420, 0, 'pill', 'tc', 14),
+          encodeBlueprintItem({ x: 762, y: 872, w: 24, h: 24 }, card1156, 2, 'orb', 'box', 12)
+        ]
+      }
+    }
+  )
+
+  const headerDraws = drawnRects.filter((r) => r.y >= 0 && r.y < 40)
+  assert.equal(headerDraws.length, 2, 'renders header tab strip capsule and active pill')
+  const [strip, pill] = headerDraws
+  assert.ok(pill!.x >= strip!.x, `scene active pill (${pill!.x}) stays inside strip (${strip!.x})`)
+  assert.ok(pill!.x + pill!.w <= strip!.x + strip!.w + 0.1, 'scene active pill stays inside strip right edge')
+
+  const orbDraw = drawnRects.find((r) => r.y > 400 && r.w <= 30)
+  assert.ok(orbDraw, 'renders box-anchored send orb')
+  assert.equal(orbDraw.w, orbDraw.h, 'scene renders send orb as a circle rather than a squished oval')
 })
 
 test('startup blueprint: atomic persistence validates schema and rejects malformed payloads', async () => {
