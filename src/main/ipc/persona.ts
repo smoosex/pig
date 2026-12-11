@@ -6,7 +6,7 @@ import { refreshConversationFeatures } from '../pi/session-registry'
 import {
   getPersona, savePersonaFile, setPersonaAutomatic, setPersonaMood, setPersonaObserver
 } from '../features/persona/service'
-import { onPersonaAgentFileSaved, onPersonaControlsChanged } from '../features/persona/controls'
+import { onPersonaAgentFileSaved, onPersonaControlsChanged, onPersonaMoodChanged } from '../features/persona/controls'
 import { clearObserverUsage, summarizeObserverUsage } from '../features/persona/usage'
 import type { PersonaDocument, PersonaMoodValues, PersonaObserverSettings, PersonaObserverUsageRange } from '../../shared/persona'
 
@@ -19,6 +19,14 @@ export function registerPersonaIpc(): void {
   onPersonaControlsChanged(() => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('persona:changed')
+    }
+  })
+  onPersonaMoodChanged((moodEvent) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('persona:mood-changed', moodEvent)
+        if (moodEvent.source === 'observer') win.webContents.send('persona:changed')
+      }
     }
   })
   onPersonaAgentFileSaved(() => {

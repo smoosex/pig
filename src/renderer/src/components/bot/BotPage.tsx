@@ -53,6 +53,8 @@ import { failureMessage } from '../../lib/ipc-error'
 import { markdownToPlainText } from '../../lib/markdown-plain-text'
 import { cn } from '../../lib/utils'
 import { useBotStore } from '../../stores/bot'
+import { usePersonaMoodStore } from '../../stores/persona-mood'
+import { moodToAvatarVisual } from '../../lib/persona-mood'
 import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
 import { ApprovalPrompt, useApprovalPrompt } from '../composer/ApprovalPrompt'
@@ -317,6 +319,13 @@ export const BotPage = memo(function BotPage({
 }) {
   const t = useT()
   const windowActive = useWindowActive()
+  const moodActive = usePersonaMoodStore((s) => s.active)
+  const mood = usePersonaMoodStore((s) => s.mood)
+  const moodReaction = usePersonaMoodStore((s) => s.reaction)
+  const heroMoodVisual = useMemo(
+    () => (moodActive && mood ? moodToAvatarVisual(mood, { reaction: moodReaction?.kind ?? null }) : null),
+    [moodActive, mood, moodReaction?.kind]
+  )
   const botOpen = useBotStore((s) => s.open)
   const visible = active && botOpen
   const rendered = visible || revealing
@@ -645,7 +654,16 @@ export const BotPage = memo(function BotPage({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
             <div className="flex w-full max-w-2xl flex-col items-center">
               <div className="mb-3 flex items-center justify-center">
-                <IsolatedBotAvatar type={avatar} size={96} paused={!windowActive || !visible} />
+                <IsolatedBotAvatar
+                  type={avatar}
+                  size={96}
+                  state={heroMoodVisual?.state}
+                  face={heroMoodVisual?.face}
+                  brightness={heroMoodVisual?.brightness}
+                  saturation={heroMoodVisual?.saturation}
+                  speed={heroMoodVisual?.speed}
+                  paused={!windowActive || !visible}
+                />
               </div>
               <h1 className="text-center text-lg font-semibold text-foreground">{t('bot.empty.greeting')}</h1>
               <p className="mt-1.5 max-w-md text-center text-sm text-muted-foreground">{t('bot.empty.subtitle')}</p>

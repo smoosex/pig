@@ -27,6 +27,14 @@ export interface PersonaMoodHistory extends PersonaMoodValues {
   trigger: string
   timestamp: number
 }
+export type PersonaMoodChangeSource = 'observer' | 'manual'
+export interface PersonaMoodChangeEvent {
+  source: PersonaMoodChangeSource
+  before: PersonaMoodValues
+  after: PersonaMoodValues
+  feeling: string
+  timestamp: number
+}
 export interface PersonaSnapshot {
   active: boolean
   files: PersonaDocument[]
@@ -78,4 +86,6 @@ export interface PersonaApi {
   clearObserverUsage(): Promise<void>
   /** Any persona file, mood or control write, from the settings page or a conversation. */
   onChanged(listener: () => void): () => void
+  /** Mood updates from background observation or manual adjustment. */
+  onMoodChanged(listener: (event: PersonaMoodChangeEvent) => void): () => void
 }

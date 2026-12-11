@@ -4,18 +4,20 @@
  * (matching `SurfaceStyleToggle` optics inside the 28px hit target) with priority status cues.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BotAvatar, type BotAvatarType } from 'bot-avatars'
+import { BotAvatar, type BotAvatarFace, type BotAvatarState, type BotAvatarType } from 'bot-avatars'
 
 import { DEFAULT_BOT_AVATAR, isBotTaskActive } from '../../../../shared/bot'
 import { useT } from '../../hooks/useT'
 import { useWindowActive } from '../../hooks/useWindowActive'
+import { moodToAvatarVisual, type MoodAvatarPose } from '../../lib/persona-mood'
 import { registerBotOrbAnchor, useBotStore } from '../../stores/bot'
+import { usePersonaMoodStore } from '../../stores/persona-mood'
 import { cn } from '../../lib/utils'
 import { instantPress } from '../../lib/instant-press'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ShortcutKbd } from '../ShortcutKbd'
 
-const IDLE_POSE = {} as const
+const IDLE_POSE: MoodAvatarPose = Object.freeze({})
 const SETTLE_MS = 1_500
 
 // `BotAvatar` runs a dependency-less `useLayoutEffect` that reads `clientWidth` and repaints the
@@ -23,10 +25,20 @@ const SETTLE_MS = 1_500
 const OrbAvatar = memo(function OrbAvatar({
   type,
   state,
+  face,
+  brightness,
+  saturation,
+  speed,
+  restPose,
   paused
 }: {
   type: BotAvatarType
-  state: 'default' | 'working'
+  state: BotAvatarState
+  face?: BotAvatarFace
+  brightness?: number
+  saturation?: number
+  speed?: number
+  restPose: MoodAvatarPose
   paused: boolean
 }) {
   return (
@@ -34,8 +46,12 @@ const OrbAvatar = memo(function OrbAvatar({
       type={type}
       size={16}
       state={state}
+      face={face}
+      brightness={brightness}
+      saturation={saturation}
+      speed={speed}
       paused={paused}
-      pose={paused ? IDLE_POSE : undefined}
+      pose={paused ? restPose : undefined}
       aria-hidden="true"
       className="pointer-events-none relative"
     />
@@ -61,12 +77,19 @@ export const BotOrbButton = memo(function BotOrbButton({
   const approvalPeekId = useBotStore((s) => (!s.open && s.peek?.message.kind === 'approval' ? s.peek.message.id : null))
   const toggleBot = useBotStore((s) => s.toggleBot)
 
+  const moodActive = usePersonaMoodStore((s) => s.active)
+  const mood = usePersonaMoodStore((s) => s.mood)
+  const moodReaction = usePersonaMoodStore((s) => s.reaction)
+  const moodNoticeOpen = usePersonaMoodStore((s) => s.notice !== null)
+
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const [bouncing, setBouncing] = useState(false)
+  const [moodMotion, setMoodMotion] = useState<'bounce' | 'settle' | null>(null)
   const [settling, setSettling] = useState(false)
   const [hovered, setHovered] = useState(false)
   const windowActive = useWindowActive()
   const prevUnreadRef = useRef(unreadCount)
+  const prevMoodReactionIdRef = useRef<number | null>(moodReaction?.id ?? null)
 
   useEffect(() => {
     const grew = unreadCount > prevUnreadRef.current && !open
@@ -76,6 +99,20 @@ export const BotOrbButton = memo(function BotOrbButton({
     const timer = window.setTimeout(() => setBouncing(false), 360)
     return () => window.clearTimeout(timer)
   }, [unreadCount, open])
+
+  useEffect(() => {
+    const reactionId = moodReaction?.id ?? null
+    if (reactionId === null || reactionId === prevMoodReactionIdRef.current) {
+      prevMoodReactionIdRef.current = reactionId
+      return
+    }
+    prevMoodReactionIdRef.current = reactionId
+    const nextMotion =
+      moodReaction!.kind === 'bright' || moodReaction!.kind === 'lively' ? 'bounce' : 'settle'
+    setMoodMotion(nextMotion)
+    const timer = window.setTimeout(() => setMoodMotion(null), nextMotion === 'bounce' ? 360 : 460)
+    return () => window.clearTimeout(timer)
+  }, [moodReaction])
 
   const setRef = useCallback((el: HTMLButtonElement | null) => {
     buttonRef.current = el
@@ -93,8 +130,15 @@ export const BotOrbButton = memo(function BotOrbButton({
           : unreadCount > 0 && !open ? 'unread'
             : 'idle'
 
-  const avatarState = statusKind === 'running' || streaming ? 'working' : 'default'
-  const liveDemand = registerAnchor && (avatarState === 'working' || hovered || bouncing || messagePeekOpen)
+  const isWorking = statusKind === 'running' || streaming
+  const moodVisual = useMemo(
+    () => (moodActive && mood ? moodToAvatarVisual(mood, { working: isWorking, reaction: moodReaction?.kind ?? null }) : null),
+    [moodActive, mood, isWorking, moodReaction?.kind]
+  )
+  const avatarState: BotAvatarState = moodVisual ? moodVisual.state : isWorking ? 'working' : 'default'
+  const moodTone = moodVisual?.tone ?? 'neutral'
+  const moodAwake = Boolean(moodReaction) || moodNoticeOpen
+  const liveDemand = registerAnchor && (avatarState === 'working' || hovered || bouncing || messagePeekOpen || moodAwake)
   const prevLiveDemandRef = useRef(liveDemand)
   const prevApprovalPeekRef = useRef(approvalPeekId)
   const settleTimerRef = useRef<number | null>(null)
@@ -171,6 +215,7 @@ export const BotOrbButton = memo(function BotOrbButton({
           ref={setRef}
           type="button"
           data-bot-orb-button
+          data-bot-mood-tone={moodTone}
           aria-expanded={open}
           aria-label={ariaLabel}
           {...instantPress(() => toggleBot(buttonRef.current))}
@@ -178,20 +223,27 @@ export const BotOrbButton = memo(function BotOrbButton({
           onPointerLeave={() => setHovered(false)}
           className={cn(
             'no-drag group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
-            bouncing && 'bot-orb-bounce motion-reduce:animate-none',
+            (bouncing || moodMotion === 'bounce') && 'bot-orb-bounce motion-reduce:animate-none',
+            !bouncing && moodMotion === 'settle' && 'bot-orb-settle motion-reduce:animate-none',
             className
           )}
         >
-          {/* Soft ambient glow radiating behind the crystal orb for priority status cues */}
+          {/* Soft ambient glow radiating behind the crystal orb for priority status and mood cues */}
           <span
             aria-hidden="true"
             data-bot-orb-aura={statusKind}
             className={cn(
-              'pointer-events-none absolute inset-0 rounded-full transition-[background-color,box-shadow] duration-200 motion-reduce:transition-none',
+              'pointer-events-none absolute inset-0 rounded-full transition-[background-color,box-shadow] duration-300 motion-reduce:transition-none',
               statusKind === 'approval' && 'bg-warning/16 shadow-[0_0_10px_2px_color-mix(in_srgb,var(--warning)_38%,transparent)] bot-orb-pulse motion-reduce:animate-none',
               statusKind === 'attention' && 'bg-destructive/14 shadow-[0_0_9px_1px_color-mix(in_srgb,var(--destructive)_36%,transparent)]',
               statusKind === 'unread' && 'bg-bot-orb-glow/40 shadow-[0_0_10px_var(--bot-orb-glow)]',
-              statusKind === 'idle' && 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
+              statusKind === 'idle' && (
+                (moodTone === 'warm' || moodTone === 'lively') && (moodAwake || moodTone === 'warm')
+                  ? 'bg-primary/14 shadow-[0_0_10px_color-mix(in_srgb,var(--primary)_36%,transparent)]'
+                  : (moodTone === 'subdued' || moodTone === 'tired') && moodAwake
+                    ? 'bg-muted-foreground/14 shadow-[0_0_9px_color-mix(in_srgb,var(--muted-foreground)_28%,transparent)]'
+                    : 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
+              )
             )}
           />
           {/* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */}
@@ -201,7 +253,16 @@ export const BotOrbButton = memo(function BotOrbButton({
             className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
           />
           {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the crystal orb */}
-          <OrbAvatar type={avatar} state={avatarState} paused={avatarPaused} />
+          <OrbAvatar
+            type={avatar}
+            state={avatarState}
+            face={moodVisual?.face}
+            brightness={moodVisual?.brightness}
+            saturation={moodVisual?.saturation}
+            speed={moodVisual?.speed}
+            restPose={moodVisual?.restPose ?? IDLE_POSE}
+            paused={avatarPaused}
+          />
           {/* Curved top glass lens reflection sweeping over the avatar (Glass only) */}
           <span
             aria-hidden="true"

@@ -191,6 +191,11 @@ const api: SessionApi = {
       const handler = () => listener()
       ipcRenderer.on('persona:changed', handler)
       return () => ipcRenderer.off('persona:changed', handler)
+    },
+    onMoodChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value)
+      ipcRenderer.on('persona:mood-changed', handler)
+      return () => ipcRenderer.off('persona:mood-changed', handler)
     }
   },
   permissions: {

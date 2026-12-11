@@ -34,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { Sidebar } from './components/Sidebar'
 import { useDreamStore } from './stores/dream'
 import { useBotStore } from './stores/bot'
+import { usePersonaMoodStore } from './stores/persona-mood'
 import { useWidgetStore } from './stores/widgets'
 import { useComposerDraftsStore } from './stores/composer-drafts'
 import { useKanbanStore } from './stores/kanban'
@@ -796,6 +797,9 @@ export default function App() {
   const modelCatalogLoading = useModelCatalogStore((s) => s.loading)
 
   useEffect(subscribeSettingsChanges, [])
+  useEffect(() => {
+    void usePersonaMoodStore.getState().init()
+  }, [])
 
   useEffect(() => api.onMcpChanged(() => {
     const store = useToolSettingsStore.getState()

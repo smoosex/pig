@@ -5,7 +5,8 @@ import { personaTransaction, readPersona, setActivity, type PersonaView } from '
 import { soulPreamble } from './preamble'
 import { completedMoodRounds } from './conversation'
 import { MoodObserver } from './observer'
-import { onPersonaControlsChanged } from './controls'
+import type { PersonaMoodChangeEvent } from '../../../shared/persona'
+import { notifyPersonaMoodChanged, onPersonaControlsChanged } from './controls'
 import { appendObserverUsage } from './usage'
 import { registerPersonaTools } from './tools'
 import type { PersonaPermissionOptions } from '../../permissions/persona'
@@ -74,14 +75,40 @@ export default function personaExtension(pi: ExtensionAPI, permissionOptions?: P
         const currentIds = new Set(rounds(context).map(round => round.id))
         // A navigation that removed any pending evidence invalidates this observer generation.
         if (roundIds.some(id => !currentIds.has(id))) { cancelObserver(); return }
+        let moodEvent: PersonaMoodChangeEvent | null = null
         await personaTransaction(transaction => {
           const { engine, active } = transaction
           const settings = engine.persistent.observer
           if (!live || generation !== epoch || !active || !engine.persistent.emotionUpdatesEnabled || !settings.enabled) return
           if (settings.provider !== options.provider || settings.modelId !== options.modelId || settings.thinking !== options.thinking) return
           if (engine.persistent.controlsRevision !== options.controlsRevision) return
-          if (engine.applyObservation(result, 'conversation_observation')) transaction.appendHistory()
+          const before = {
+            pleasantness: engine.state.pleasantness,
+            activation: engine.state.activation,
+            energy: engine.state.energy
+          }
+          if (engine.applyObservation(result, 'conversation_observation')) {
+            transaction.appendHistory()
+            const after = {
+              pleasantness: engine.state.pleasantness,
+              activation: engine.state.activation,
+              energy: engine.state.energy
+            }
+            const shifted =
+              Math.abs(after.pleasantness - before.pleasantness) > 1e-6 ||
+              Math.abs(after.activation - before.activation) > 1e-6
+            if (shifted || engine.state.feeling.trim().length > 0) {
+              moodEvent = {
+                source: 'observer',
+                before,
+                after,
+                feeling: engine.state.feeling,
+                timestamp: engine.persistent.lastInteraction
+              }
+            }
+          }
         })
+        if (moodEvent) notifyPersonaMoodChanged(moodEvent)
       }, () => {
         if (live && generation === epoch) console.warn('[Persona] Background mood observation failed; main task is unaffected.')
       },

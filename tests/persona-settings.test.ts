@@ -56,7 +56,8 @@ async function fixture() {
       outcomes: { changed: 0, unchanged: 0, invalid: 0, error: 0, timeout: 0, aborted: 0 },
     }),
     clearObserverUsage: async () => {},
-    onChanged: (listener) => { changed = listener; return () => { changed = undefined } }
+    onChanged: (listener) => { changed = listener; return () => { changed = undefined } },
+    onMoodChanged: () => () => {}
   }
   Object.assign(window, { api: { persona } })
   mock.module('../src/renderer/src/hooks/useT', () => ({ useT: () => (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate('en', key, params) }))

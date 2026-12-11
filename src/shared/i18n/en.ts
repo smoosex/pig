@@ -100,6 +100,14 @@ export const en: Messages = {
     userHint: 'Information about you, such as how to address you, preferences and habits, injected as user context. Optional.',
     unsaved: 'Unsaved changes', saved: 'No changes in this file', working: 'Working…', save: 'Save {file}',
     discardTitle: 'Discard unsaved persona changes?', discardHint: 'Unsaved changes in this editor will be lost.', keepEditing: 'Keep editing', discard: 'Discard changes',
+    moodWhisper: {
+      bright: 'Feeling noticeably lighter now.',
+      lively: 'Perked right up—ready to roll.',
+      calm: 'Things feel quieter and steadier now.',
+      subdued: 'Feeling a bit quieter—taking it easy for a moment.',
+      tired: 'Getting a little drowsy over here.',
+      shifted: 'My mood shifted a little just now.',
+    },
   },
   skills: {
     title: 'Skills', description: 'Manage skills',

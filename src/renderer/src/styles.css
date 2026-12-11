@@ -538,6 +538,22 @@ html[data-bot-reveal] [data-app-surface] > [data-workspace-shell] {
   animation: bot-orb-bounce 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes bot-orb-settle {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  42% {
+    transform: translateY(1.5px) scale(0.94);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bot-orb-settle {
+  animation: bot-orb-settle 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes step-icon-glow {
   0%, 100% {
     box-shadow:

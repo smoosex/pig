@@ -102,6 +102,14 @@ export const zh = {
     userHint: '关于你的信息，例如称呼、偏好和习惯，作为用户上下文注入。可留空。',
     unsaved: '有未保存的更改', saved: '当前文件无更改', working: '处理中…', save: '保存 {file}',
     discardTitle: '放弃未保存的人格更改？', discardHint: '当前编辑器中未保存的修改将丢失。', keepEditing: '继续编辑', discard: '放弃更改',
+    moodWhisper: {
+      bright: '心情一下轻快了不少。',
+      lively: '一下子来精神了，有点跃跃欲试。',
+      calm: '节奏慢下来了，心也跟着静了。',
+      subdued: '情绪微微沉了些，先慢慢来吧。',
+      tired: '有点犯困了，想眯一小会儿。',
+      shifted: '心境悄悄有了点变化。',
+    },
   },
   skills: {
     title: 'Skills', description: '管理 Skills',

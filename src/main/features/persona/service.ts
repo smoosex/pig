@@ -1,11 +1,11 @@
 /* Settings API for Pig's single global persona; no active Pi session is required. */
 import { createHash } from 'node:crypto'
 import {
-  PERSONA_FILES, type PersonaDocument, type PersonaMoodValues,
+  PERSONA_FILES, type PersonaDocument, type PersonaMoodChangeEvent, type PersonaMoodValues,
   type PersonaObserverSettings, type PersonaSnapshot,
 } from '../../../shared/persona'
 import { revision } from './documents'
-import { notifyPersonaControlsChanged } from './controls'
+import { notifyPersonaControlsChanged, notifyPersonaMoodChanged } from './controls'
 import { validateMood, validateObserver } from './mood-engine'
 import { personaTransaction, readPersona, snapshot, type PersonaView } from './kernel'
 
@@ -38,12 +38,35 @@ export async function savePersonaFile(document: PersonaDocument): Promise<Person
 
 export async function setPersonaMood(values: PersonaMoodValues): Promise<PersonaSnapshot> {
   validateMood(values)
-  return personaTransaction(transaction => {
-    transaction.engine.persistent.controlsRevision++
-    transaction.engine.setMood({ pleasantness: values.pleasantness, activation: values.activation, energy: values.energy }, 'manual_set')
+  let moodEvent: PersonaMoodChangeEvent | null = null
+  const result = await personaTransaction(transaction => {
+    const engine = transaction.engine
+    const before = {
+      pleasantness: engine.state.pleasantness,
+      activation: engine.state.activation,
+      energy: engine.state.energy
+    }
+    engine.persistent.controlsRevision++
+    engine.setMood({ pleasantness: values.pleasantness, activation: values.activation, energy: values.energy }, 'manual_set')
     transaction.appendHistory()
+    if (transaction.active) {
+      moodEvent = {
+        source: 'manual',
+        before,
+        after: {
+          pleasantness: engine.state.pleasantness,
+          activation: engine.state.activation,
+          energy: engine.state.energy
+        },
+        feeling: engine.state.feeling,
+        timestamp: engine.persistent.lastInteraction
+      }
+    }
     return snapshot(transaction)
-  }).then(controlsChanged)
+  })
+  notifyPersonaControlsChanged()
+  if (moodEvent) notifyPersonaMoodChanged(moodEvent)
+  return result
 }
 
 export async function setPersonaObserver(settings: PersonaObserverSettings): Promise<PersonaSnapshot> {
@@ -106,18 +129,36 @@ export function getPersonaControls(): Promise<PersonaControls> {
 /** Mood and automatic changes in one locked transaction; `expectedRevision` is checked under the lock. */
 export async function updatePersonaControls(patch: PersonaControlsPatch, expectedRevision?: string): Promise<PersonaControls> {
   if (patch.automatic !== undefined && typeof patch.automatic !== 'boolean') throw new Error('Persona automatic setting must be a boolean')
-  return personaTransaction(transaction => {
+  let moodEvent: PersonaMoodChangeEvent | null = null
+  const result = await personaTransaction(transaction => {
     if (expectedRevision !== undefined && controls(transaction).revision !== expectedRevision) {
       throw new Error('Persona revision conflict; read the settings again before saving')
     }
     const engine = transaction.engine
     engine.persistent.controlsRevision++
     if (patch.mood) {
-      const { pleasantness, activation, energy } = engine.state
-      const values = { pleasantness, activation, energy, ...patch.mood }
+      const before = {
+        pleasantness: engine.state.pleasantness,
+        activation: engine.state.activation,
+        energy: engine.state.energy
+      }
+      const values = { ...before, ...patch.mood }
       validateMood(values)
       engine.setMood(values, 'manual_set')
       transaction.appendHistory()
+      if (transaction.active) {
+        moodEvent = {
+          source: 'manual',
+          before,
+          after: {
+            pleasantness: engine.state.pleasantness,
+            activation: engine.state.activation,
+            energy: engine.state.energy
+          },
+          feeling: engine.state.feeling,
+          timestamp: engine.persistent.lastInteraction
+        }
+      }
     }
     if (patch.automatic !== undefined) {
       engine.persistent.emotionUpdatesEnabled = patch.automatic
@@ -125,8 +166,8 @@ export async function updatePersonaControls(patch: PersonaControlsPatch, expecte
     }
     transaction.markChanged()
     return controls(transaction)
-  }).then((result) => {
-    notifyPersonaControlsChanged()
-    return result
   })
+  notifyPersonaControlsChanged()
+  if (moodEvent) notifyPersonaMoodChanged(moodEvent)
+  return result
 }
