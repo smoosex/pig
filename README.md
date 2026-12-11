@@ -7,8 +7,6 @@
 
   <h1>Pig</h1>
 
-  <p><strong>A native desktop workspace for AI-assisted coding, powered by the Pi coding agent SDK.</strong></p>
-
   <p>
     <img src="https://img.shields.io/badge/platform-macOS%20(Win%2FLinux%20untested)-2f6f5e" alt="Platform: macOS (Windows and Linux untested)" />
     <img src="https://img.shields.io/badge/powered%20by-Pi%20SDK-3b82f6" alt="Powered by Pi SDK" />

@@ -7,8 +7,6 @@
 
   <h1>Pig</h1>
 
-  <p><strong>基于 Pi Coding Agent SDK 构建的原生桌面 AI 编程工作台。</strong></p>
-
   <p>
     <img src="https://img.shields.io/badge/platform-macOS%20(Win%2FLinux%20untested)-2f6f5e" alt="Platform: macOS (Windows 与 Linux 未测试)" />
     <img src="https://img.shields.io/badge/powered%20by-Pi%20SDK-3b82f6" alt="Powered by Pi SDK" />
