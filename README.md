@@ -211,11 +211,12 @@ For deeper references, see the bundled [Pig User Guide](resources/pig-guide.md) 
 
 ## Acknowledgments
 
-Pig builds on great open-source foundations:
+Pig builds on great open-source foundations and draws inspiration from projects we admire:
 - [Pi coding agent SDK](https://github.com/earendil-works/pi) (`@earendil-works/pi-coding-agent`)
 - [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)
 - [`@pierre/diffs`](https://diffs.com)
 - Embedded MIT-licensed modules adapted and modified for Pig: [pi-observational-memory](https://github.com/elpapi42/pi-observational-memory) (`src/main/features/memory/LICENSE`) and [pi-review](https://github.com/earendil-works/pi-review) (`src/main/features/review/LICENSE`)
+- Design & prompt references: frontend styling inspired by [super.engineering](https://super.engineering); portions of the prompt design inspired by [Alma](https://alma.now)
 
 ## License
 

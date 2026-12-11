@@ -211,11 +211,12 @@ bun run build:linux
 
 ## 致谢
 
-Pig 依托以下优秀的开源项目构建：
+Pig 依托以下优秀开源项目构建，并在设计与提示词方面参考了优秀项目：
 - [Pi coding agent SDK](https://github.com/earendil-works/pi)（`@earendil-works/pi-coding-agent`）
 - [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime)
 - [`@pierre/diffs`](https://diffs.com)
 - 基于以下 MIT 协议项目进行了深度改动与桌面端适配：[pi-observational-memory](https://github.com/elpapi42/pi-observational-memory)（`src/main/features/memory/LICENSE`）、[pi-review](https://github.com/earendil-works/pi-review)（`src/main/features/review/LICENSE`）
+- 设计与提示词参考：前端样式参考了 [super.engineering](https://super.engineering)，部分提示词设计参考了 [Alma](https://alma.now)
 
 ## 开源协议
 
