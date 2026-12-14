@@ -34,6 +34,7 @@ import { isBotTaskActive } from '../shared/bot'
 import { bookmarks } from './bookmarks'
 import { BotStore } from './bot/store'
 import { MemoryFiles, memoryRoot, projectMemoryKey } from './features/memory/long-term/files'
+import { isGitUnavailableError } from './git/exec'
 import { closeWorktreeWatch } from './git/watch'
 import { t } from './i18n'
 import { sendToAllWindows as broadcastToWindows } from './ipc/send'
@@ -664,12 +665,17 @@ export async function initializeManagedProjectDirectory(
     }
 
     if (options.initGit !== false) {
+      let gitReady = true
       try {
         await git(targetDir, ['init', '-b', 'main'])
-      } catch {
-        await git(targetDir, ['init'])
+      } catch (error) {
+        if (isGitUnavailableError(error)) {
+          gitReady = false
+        } else {
+          await git(targetDir, ['init'])
+        }
       }
-      if (copiedAny) {
+      if (gitReady && copiedAny) {
         await git(targetDir, ['add', '-A'])
         await git(targetDir, ['-c', 'user.name=Pig', '-c', 'user.email=pig@local', 'commit', '-m', 'chore: initial files'])
       }
@@ -705,7 +711,7 @@ export async function createManagedProjectDirectory(
     cwd: canonicalTarget,
     name: displayName || basename(canonicalTarget) || reserved.folderName,
     ...(displayName ? { customName: displayName } : {}),
-    hasGit: options.initGit !== false,
+    hasGit: options.initGit !== false && (await isGitProject(canonicalTarget)),
     sessions: []
   }
 }

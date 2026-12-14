@@ -21,6 +21,7 @@ import { ensureSandbox, policyEnvironment, realTarget, sandboxCommand, sessionWo
 import { executeFileTool } from '../sandbox/file-tool'
 import { sandboxEnvironment } from '../sandbox/environment'
 import { guardedShellOperations } from '../sandbox/shell'
+import { resolveDefaultToolNames } from '../windows-shell'
 import { approve, offerHosts } from './approval'
 import { approvalDelegation } from './delegation'
 import { SESSION_TOOLS_PATH, mcpArguments, mcpDecision } from './mcp'
@@ -314,7 +315,7 @@ export function permissionsExtension(options: PermissionOptions): ExtensionFacto
     }
 
     pi.on('session_start', () => {
-      const defaults = options.settingsManager.getDefaultTools() ?? ['read', 'bash', 'edit', 'write']
+      const defaults = resolveDefaultToolNames(options.settingsManager.getDefaultTools(), undefined, shellPath)
       pi.setActiveTools(pi.getActiveTools().filter((name) => !schemas.has(name) || defaults.includes(name)))
     })
     pi.on('before_agent_start', (event) => {

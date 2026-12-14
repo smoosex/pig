@@ -69,8 +69,9 @@ export async function loadWorktreeProject(cwd: string): Promise<WorktreeProject>
       sessions: groups.flatMap((group) => group.sessions)
     }
   }
-  const hasGit = await isGitProject(cwd)
+  let hasGit = false
   try {
+    hasGit = await isGitProject(cwd)
     const branches = await worktrees.discover(cwd, hasGit)
     void watchBranches(cwd, hasGit, branches)
     const groups = await Promise.all(branches.map(async (branch) => ({

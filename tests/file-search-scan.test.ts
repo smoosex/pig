@@ -38,6 +38,7 @@ async function fixture() {
   mock.module('../src/main/git/exec', () => ({
     GitExecError: class extends Error {},
     isNotARepoError: () => false,
+    isGitUnavailableError: () => false,
     execGit: async (_cwd: string, args: string[], options: GitExecOptions) => {
       batches.push({ count: args.length - 2, signal: options.signal })
       if (mode !== 'git') return ''
@@ -131,6 +132,7 @@ async function gitShortCircuitFixture() {
   mock.module('../src/main/git/exec', () => ({
     GitExecError: FakeGitExecError,
     isNotARepoError: (error: unknown) => error instanceof FakeGitExecError && error.code === 128,
+    isGitUnavailableError: () => false,
     execGit: async (cwd: string, args: string[]) => {
       gitCalls.push(cwd)
       if (!treatAsRepo && !cwd.endsWith('nested-repo')) {

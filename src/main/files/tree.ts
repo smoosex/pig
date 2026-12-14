@@ -8,8 +8,7 @@ import { opendir, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DirectoryListing, FileTreeEntry } from '../../shared/api'
 import { compareFileNames } from '../../shared/file-order'
-import { GitExecError, isNotARepoError } from '../git/exec'
-import { execGit } from '../git/exec'
+import { execGit, GitExecError, isGitUnavailableError, isNotARepoError } from '../git/exec'
 import { gitProcessLanes } from '../git/limit'
 import { resolveWorktreePath } from './paths'
 import { t } from '../i18n'
@@ -150,7 +149,7 @@ export async function ignoredPathsFromRoot(
   } catch (error) {
     signal?.throwIfAborted()
     if (error instanceof GitExecError) {
-      if (isNotARepoError(error)) return { ignored, notARepo: true }
+      if (isNotARepoError(error) || isGitUnavailableError(error)) return { ignored, notARepo: true }
       if (error.code === 1) return { ignored, notARepo: false }
     }
     throw error
@@ -205,7 +204,7 @@ async function ignoredPaths(
       // every row undimmed, which is what having no ignore rules amounts to, and neither means the level
       // is unreadable. Outside a repository, stop immediately rather than spawning doomed batches.
       if (error instanceof GitExecError) {
-        if (isNotARepoError(error)) {
+        if (isNotARepoError(error) || isGitUnavailableError(error)) {
           notARepo = true
           break
         }

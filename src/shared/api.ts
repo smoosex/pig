@@ -397,6 +397,7 @@ export type DiffScope = 'all' | 'staged' | 'unstaged'
 /** One row of the review panel: `staged` and `unstaged` keep their own lists, `all` is per path. */
 export interface WorktreeDiff {
   git: boolean
+  gitMissing?: boolean
   staged: DiffFileEntry[]
   unstaged: DiffFileEntry[]
   all: DiffFileEntry[]

@@ -29,7 +29,7 @@ async function retryWorktreeNaming(projectCwd: string, cwd: string): Promise<voi
 }
 
 async function createInfo(project: string): Promise<{ hasGit: boolean; hasHead: boolean }> {
-  const hasGit = await isGitProject(project)
+  const hasGit = await isGitProject(project, { requireGit: true })
   const hasHead = hasGit && (await resolveGitHead(project)) !== undefined
   return { hasGit, hasHead }
 }

@@ -35,14 +35,31 @@ export class GitExecError extends Error {
   }
 }
 
+function isXcodeSelectMissingGit(
+  code: string | number | null | undefined,
+  stderr: string | undefined
+): boolean {
+  return typeof code === 'number' && /xcode-select:\s*note:\s*no developer tools were found/i.test(stderr ?? '')
+}
+
 export function isNotARepoError(error: unknown): boolean {
   return error instanceof GitExecError
     && typeof error.code === 'number'
     && error.stderr?.includes('not a git repository') === true
 }
 
+/** True when the `git` binary itself is absent (PATH ENOENT or macOS's uninstalled Xcode CLT shim). */
+export function isGitUnavailableError(error: unknown): boolean {
+  return error instanceof GitExecError
+    && (error.code === 'ENOENT' || isXcodeSelectMissingGit(error.code, error.stderr))
+}
+
 export async function execGit(cwd: string, args: string[], options: GitExecOptions = {}): Promise<string> {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    ...(process.platform === 'darwin' ? { APPLE_SUPPRESS_DEVELOPER_TOOL_POPUP: '1' } : {})
+  }
   if (options.optionalLocks === false) env.GIT_OPTIONAL_LOCKS = '0'
   if (options.locale === 'C') env.LC_ALL = 'C'
   for (const key of Object.keys(env)) {
@@ -94,7 +111,7 @@ export async function execGit(cwd: string, args: string[], options: GitExecOptio
       killed?: boolean
       signal?: NodeJS.Signals | null
     }
-    const message = cause.code === 'ENOENT'
+    const message = cause.code === 'ENOENT' || isXcodeSelectMissingGit(cause.code, cause.stderr)
       ? t('error.gitMissing')
       : cause.stderr?.trim() || cause.message
     throw new GitExecError(message, cause)

@@ -9,6 +9,7 @@ import { pigPath } from '../pig-dir'
 import { privateJson, sdkFile } from '../mcp/sdk'
 import { copySessionPermission, removeSessionPermission } from '../permissions/store'
 import { isPermissionTool } from '../permissions/extension'
+import { resolveDefaultToolNames } from '../windows-shell'
 
 const empty = (): SessionCapabilityOverrides => ({ tools: {}, mcp: {}, skills: {} })
 function preferencePath(sessionId: string): string {
@@ -74,7 +75,7 @@ export async function defaultToolNames(agent: AgentSession): Promise<readonly st
   if (configured) return configured
   sdkDefaultTools ??= import(pathToFileURL(sdkFile('core/settings-manager.js')).href)
     .then((module: { DEFAULT_TOOL_NAMES: readonly string[] }) => module.DEFAULT_TOOL_NAMES)
-  return sdkDefaultTools
+  return resolveDefaultToolNames(undefined, await sdkDefaultTools, agent.settingsManager.getShellPath?.())
 }
 interface SessionToolOptions {
   /** Resolved names from {@link defaultToolNames}. */

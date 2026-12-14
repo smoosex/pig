@@ -432,7 +432,7 @@ export function ChangesView({ cwd }: { cwd: string }) {
     if (pending && !diffState.diff) return <Notice flush>{t('diff.reading')}</Notice>
     if (diffState.status === 'error') return <Notice flush>{diffState.error}</Notice>
     if (patchState?.status === 'error') return <Notice flush>{patchState.error}</Notice>
-    if (!diff?.git) return <Notice flush>{t('diff.notGit')}</Notice>
+    if (!diff?.git) return <Notice flush>{t(diff?.gitMissing ? 'error.gitMissing' : 'diff.notGit')}</Notice>
     if (!sections.length) return <Notice flush>{emptyText(scope, t)}</Notice>
     return (
       <>

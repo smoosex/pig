@@ -217,7 +217,7 @@ export function ChangesPanel({ cwd }: { cwd: string }) {
     if (state.watchError) return <Notice>{state.watchError}</Notice>
     if (state.status === 'loading' && !state.diff) return <Notice>{t('diff.reading')}</Notice>
     if (state.status === 'error') return <Notice>{state.error}</Notice>
-    if (!diff?.git) return <Notice>{t('diff.notGit')}</Notice>
+    if (!diff?.git) return <Notice>{t(diff?.gitMissing ? 'error.gitMissing' : 'diff.notGit')}</Notice>
     if (!diff.all.length) return (
       <Empty className="px-4">
         <EmptyHeader>

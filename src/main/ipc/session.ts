@@ -33,6 +33,8 @@ import { getDisplayTurns, getSessionFileChanges, getTurnFileChanges, getTurnMess
 import { removeSession } from '../pi/session-removal'
 import { forgetOpenProjectSession, rememberOpenProjectSession } from '../open-project-sessions'
 import { promptSession } from '../pi/session-prompt'
+import { guardedShellOperations } from '../sandbox/shell'
+import { isWindowsBashAvailable, POWERSHELL_UTF8_PREFIX, resolveWindowsFallbackShellConfig } from '../windows-shell'
 import { assertSessionControlAvailable } from '../pi/session-control-lock'
 import { stopSessionExecution } from '../pi/session-stop'
 import { windowForEvent } from './window'
@@ -150,7 +152,18 @@ export function registerSessionIpc(): void {
     const { agentSession } = (await activateSession(sessionId)).session
     assertSessionControlAvailable(sessionId)
     if (isNavigatingSessionBranch(sessionId) || agentSession.isStreaming || agentSession.isBashRunning) throw new Error('Session is busy')
-    return agentSession.executeBash(command, undefined, { id })
+    const shellPath = agentSession.settingsManager.getShellPath?.()
+    const operations = isWindowsBashAvailable(shellPath)
+      ? undefined
+      : (() => {
+          const resolved = resolveWindowsFallbackShellConfig()
+          const fallback = guardedShellOperations(undefined, { check() {}, dispose() {} }, () => resolved)
+          return {
+            exec: (cmd: string, cwd: string, execOptions: Parameters<typeof fallback.exec>[2]) =>
+              fallback.exec(resolved.kind === 'powershell' ? `${POWERSHELL_UTF8_PREFIX}${cmd}` : cmd, cwd, execOptions)
+          }
+        })()
+    return agentSession.executeBash(command, undefined, { id, ...(operations ? { operations } : {}) })
   })
 
   ipcMain.handle('session:abort-bash', async (_event, sessionId: string) => {

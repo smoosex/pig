@@ -1,4 +1,4 @@
-import { isNotARepoError } from '../git/exec'
+import { isGitUnavailableError, isNotARepoError } from '../git/exec'
 import { runGit } from '../git/run'
 import { baseName } from '../../shared/paths'
 import { compareFileNames } from '../../shared/file-order'
@@ -44,9 +44,9 @@ async function listFiles(root: string): Promise<string[] | null> {
     lists.set(root, { at: Date.now(), files })
     return files
   } catch (error) {
-    // Only "not a repository" degrades to the top level; anything else (timeout, output cap) is
-    // real and surfaces through the handler like every other file error.
-    if (!isNotARepoError(error)) throw error
+    // Only "not a repository" or a missing git binary degrades to the top level; other errors
+    // (timeout, output cap) are real and surface through the handler like every other file error.
+    if (!isNotARepoError(error) && !isGitUnavailableError(error)) throw error
     lists.delete(root)
     return null
   }

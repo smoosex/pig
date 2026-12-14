@@ -1,7 +1,7 @@
 import type { FSWatcher } from 'node:fs'
 import { resolve } from 'node:path'
 import type { DiffWatchError } from '../../shared/api'
-import { isNotARepoError } from './exec'
+import { isGitUnavailableError, isNotARepoError } from './exec'
 import { gitWatchTargets, isGitLockEvent, isIgnoredWatchPath } from './watch-path'
 import { t } from '../i18n'
 
@@ -166,7 +166,7 @@ export function createWorktreeWatchManager(options: WorktreeWatchManagerOptions)
         refsDir: resolve(cwd, commonDir.trim(), 'refs')
       })
     } catch (error) {
-      if (isNotARepoError(error)) return
+      if (isNotARepoError(error) || isGitUnavailableError(error)) return
       throw error
     }
 

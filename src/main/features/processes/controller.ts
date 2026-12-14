@@ -19,6 +19,7 @@ import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { fenced } from '../../../shared/browser-annotations'
 import { shellCandidates } from '../../shell-env'
+import { resolveWindowsBackgroundShell, resolveWindowsTaskkill } from '../../windows-shell'
 import { sandboxEnvironment } from '../../sandbox/environment'
 import type { BackgroundProcessInfo, BackgroundProcessStatus } from '../../../shared/processes'
 import type { ProcessAgentHost, ProcessDelivery, ProcessStartOptions, ProcessToolResult, ProcessWaitOptions } from './host'
@@ -95,7 +96,10 @@ function environment(): Record<string, string> {
 }
 
 function shell(command: string): { file: string; args: string[] } {
-  if (process.platform === 'win32') return { file: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command] }
+  if (process.platform === 'win32') {
+    const { file, args } = resolveWindowsBackgroundShell(command)
+    return { file, args }
+  }
   const [file] = shellCandidates()
   if (!file) throw new Error('No shell found')
   return { file, args: ['-c', command] }
@@ -105,7 +109,7 @@ function signalGroup(proc: Process, signal: NodeJS.Signals): void {
   if (process.platform === 'win32') {
     // child.kill would end only powershell; /T reaches what it started. Its forced kill has no second step.
     if (signal === 'SIGTERM') {
-      execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], (error) => {
+      execFile(resolveWindowsTaskkill(), ['/pid', String(proc.pid), '/T', '/F'], (error) => {
         if (error && proc.endedAt === undefined) console.error(`Background process ${proc.id} taskkill failed:`, error)
       })
     }

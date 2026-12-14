@@ -18,7 +18,7 @@ import type {
 } from '../../shared/api'
 import { resolveWorktreePath } from '../files/paths'
 import { isMissingError, readCapped, BINARY_PROBE_BYTES } from '../files/read'
-import { GitExecError, isNotARepoError } from './exec'
+import { GitExecError, isGitUnavailableError, isNotARepoError } from './exec'
 import { runGit } from './run'
 import { backgroundCountLanes, countLanes, readLanes } from './limit'
 
@@ -340,7 +340,7 @@ async function isWorktree(cwd: string): Promise<boolean> {
   try {
     return (await runGit(cwd, ['rev-parse', '--is-inside-work-tree'], { locale: 'C' })).trim() === 'true'
   } catch (error) {
-    if (isNotARepoError(error)) return false
+    if (isNotARepoError(error) || isGitUnavailableError(error)) return false
     throw error
   }
 }
@@ -427,6 +427,7 @@ async function readWorktreeDiffOnce(cwd: string): Promise<WorktreeDiff> {
   try {
     statusOutput = await runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no'], { locale: 'C' })
   } catch (error) {
+    if (isGitUnavailableError(error)) return { git: false, gitMissing: true, staged: [], unstaged: [], all: [] }
     if (isNotAWorktreeError(error)) return { git: false, staged: [], unstaged: [], all: [] }
     throw error
   }
@@ -524,7 +525,7 @@ async function readWorktreePatchOnce(cwd: string, scope: DiffScope): Promise<Wor
         ? await runGit(cwd, ['diff', '-M', '--no-color', '--no-ext-diff', '--unified=3'], { locale: 'C' })
         : await diffAgainstBase(cwd, ['-M', '--no-color', '--no-ext-diff', '--unified=3'])
   } catch (error) {
-    if (isNotAWorktreeError(error)) return { git: false, patch: '', truncated: false }
+    if (isNotAWorktreeError(error) || isGitUnavailableError(error)) return { git: false, patch: '', truncated: false }
     if (error instanceof GitExecError && error.code === 129 && !(await isWorktree(cwd))) {
       return { git: false, patch: '', truncated: false }
     }

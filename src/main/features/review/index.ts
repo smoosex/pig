@@ -1130,8 +1130,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			if (getReviewOriginId(ctx)) throw new Error("Already in a review. Finish the current review first.");
 
 			// Check if we're in a git repository
-			const { code } = await pi.exec("git", ["rev-parse", "--git-dir"]);
-			if (code !== 0) throw new Error("Not a git repository.");
+			const { code, stderr } = await pi.exec("git", ["rev-parse", "--git-dir"]);
+			if (code !== 0) {
+				if (/\bENOENT\b|xcode-select:\s*note:\s*no developer tools were found/i.test(stderr)) {
+					throw new Error("Git was not found. Install Git first.");
+				}
+				throw new Error("Not a git repository.");
+			}
 
 			// Try to parse direct arguments
 			let target: ReviewTarget | null = null;

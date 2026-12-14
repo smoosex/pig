@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { lstat, mkdir, readFile, realpath, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve as resolvePath } from 'node:path'
-import { execGit, GitExecError, isNotARepoError, type GitExecOptions } from './git/exec'
+import { execGit, GitExecError, isGitUnavailableError, isNotARepoError, type GitExecOptions } from './git/exec'
 import { t } from './i18n'
 import type { WorktreeDeletionJob, WorktreeOwner } from '../shared/api'
 import { writeFileAtomic } from './atomic-write'
@@ -152,12 +152,13 @@ export async function repositoryWorktrees(cwd: string): Promise<GitWorktree[]> {
   return result
 }
 
-export async function isGitProject(cwd: string): Promise<boolean> {
+export async function isGitProject(cwd: string, options: { requireGit?: boolean } = {}): Promise<boolean> {
   try {
     await git(cwd, ['rev-parse', '--git-dir'], { locale: 'C' })
     return true
   } catch (error) {
     if (isNotARepoError(error)) return false
+    if (!options.requireGit && isGitUnavailableError(error)) return false
     throw error
   }
 }
@@ -373,7 +374,7 @@ export class WorktreeService {
       this.assertAvailable(projectCwd)
       const project = await canonicalProject(projectCwd)
       if (project !== resolve(projectCwd)) throw new Error(t('error.worktreeFromProject'))
-      if (!(await isGitProject(project))) throw new Error(t('error.gitRequired'))
+      if (!(await isGitProject(project, { requireGit: true }))) throw new Error(t('error.gitRequired'))
       const name = basename(project).replace(/[^\p{L}\p{N}._-]/gu, '-').replace(/^\.+/, '') || 'project'
       const head = await resolveGitHead(project)
       const owner = options?.owner

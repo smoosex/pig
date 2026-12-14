@@ -4,6 +4,7 @@
  * Pig itself put there for its own use is removed so it cannot leak into the user's shell.
  */
 import { shellCandidates } from '../../shell-env'
+import { resolveWindowsInteractiveShell } from '../../windows-shell'
 
 // Identity of whatever terminal launched Pig (a dev instance started from Ghostty carries
 // TERM=xterm-ghostty, which the pane cannot honour) and colour opt-outs meant for Pig's own output.
@@ -25,7 +26,10 @@ export interface TerminalShell {
 }
 
 export function terminalShell(platform: NodeJS.Platform = process.platform): TerminalShell {
-  if (platform === 'win32') return { file: 'powershell.exe', args: ['-NoLogo'] }
+  if (platform === 'win32') {
+    const { file, args } = resolveWindowsInteractiveShell()
+    return { file, args }
+  }
   const [file] = shellCandidates()
   if (!file) throw new Error('No login shell found')
   // A login shell reads the profile files GUI launches skip, the way Terminal.app starts one.
