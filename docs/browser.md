@@ -78,29 +78,34 @@
 ## 控制租约与后台页面
 
 - 操作的就是用户可见的同一批浏览器标签：一个会话同时只控制本窗口、同 worktree 的一个标签；Agent 列表、接管及创建应答均校验 scope，不能只在 renderer 隐藏其他分支。
-- `browser_open` 不带 browserId 时由 main 发 `browser:agent-open-request`，renderer 在该会话所在 worktree 后台新建标签并经 `browser:agent-open-answer` 回答，main 只接受该窗口自己 `browser:create` 过的 id；带 browserId 则接管，另一存活会话持有的标签拒绝，已关闭会话的控制自动失效。
+- `browser_open` 不带 browserId 时由 main 发 `browser:agent-open-request`，renderer 在该会话所在 worktree 后台新建标签并经 `browser:agent-open-answer` 回答，main 只接受该窗口自己 `browser:create` 过的 id；带 browserId 则接管，另一存活会话仍在活动运行或处于用户接管暂停态时拒绝，空闲配对或已关闭会话的标签允许其他会话直接接管。
 - 控制记在 `BrowserHost` 的 `agents`（随 LRU 淘汰保留），接管被淘汰标签时立即按保留网址重建加载，不依赖用户切到该标签；受控标签按会话存活豁免淘汰并关闭后台节流，隐藏页默认 1280×800 视口；隐藏页截图走 CDP `Page.captureScreenshot`（先请求 Chromium 产帧，绕过 `capturePage` 对未显示过页面的 surface 前置检查），不切换标签或显示原生视图；同一页面的隐藏截图、交互与上传通过 `browser-debugger.ts` 共用串行队列，已有 debugger 连接复用不主动断开，仅释放自己临时建立的连接，可见页截图仍走 `capturePage`；
 
-## 控制权释放的用户界面
+## 控制权与页内覆盖层
 
-- `BrowserState.agentSessionId` 驱动工具栏 Bot 按钮，点击先弹二次确认，说明直接释放可能打断操作且 Agent 仍可能重新接管；运行中提供「直接释放 / 停止 Agent 并释放」，后者先等待 `abort` 成功再释放，停止失败保留控制并显示错误；未运行时改为简短说明与「取消 / 释放控制」，不调用 `abort`，弹窗文案随所属会话运行状态更新。
+- 工具栏不常驻独立的 Agent 按钮；`BrowserState.agentSessionId`、`agentControlMode`（`'agent' | 'user'`）与 `agentActive` 共同驱动网页内独立的 closed Shadow DOM 覆盖层（`browser:agent-overlay`，遵守 `prefers-reduced-motion` 且不用 `backdrop-filter`）：
+  - `'agent'` 态：四边动态流光呼吸光晕 + 底部渐变点阵、高对比虚拟指针与常驻动作气泡、目标框/点击波纹、底部可拖动深色控制舱（显示当前动作、「Agent 正在控制」、「接管」、「停止」）；交互工具支持可选 `label`，缺省按动作与元素可读名称生成本地化文案，不读表单值。当会话本轮运行结束（`agent_end` / `agent_settled`）且处于 `'agent'` 态时，自动卸载页内覆盖层并释放暖 CDP 租约（标签保留配对但不阻止其他会话接管，同会话下一轮再次调用浏览器工具时自动重新显示）。
+  - 点击页内「接管」经 `browser:agent-takeover` 校验主 frame、当前 `documentId` 和在途控制后，在 main 立刻切为 `'user'` 态（保留会话配对与独占锁定、释放暖 CDP 租约、中止在途交互与上传、归还网页焦点）；页内光晕转柔和并隐藏虚拟指针，控制舱切换为「你正在控制」、「交回 Agent」、「停止」。`'user'` 态期间该会话所有浏览器工具（含 `browser_switch` / `browser_open` 绕过尝试）一律以硬停错误拒绝，禁止模型私自重试或抢回控制。
+  - 点击「交回 Agent」立即在 main 切回 `'agent'` 态并通知所属 `BrowserPanel` 向配对会话发送续跑提示，使 Agent 基于用户操作后的当前页面无缝继续；点击「停止」通知 `BrowserPanel` 先中止运行中的会话（如有）再彻底释放控制。
+  - 当标签处于空白页、证书拦截页或加载失败页（无网页 DOM 可承载页内覆盖层）且 `agentActive` 为 true 时，`BrowserPanel` 在面板底部渲染同语义的宿主兜底控制条（同样提供「接管 / 交回 Agent」与「停止」）。截图前临时隐藏覆盖层，避免污染视觉模型与草稿图像。
 - 确认期间锁定目标会话，main 按 expectedSessionId 校验，避免迟到确认释放其他会话的控制；不改变原有控制生命周期。
 - 子 agent 不加载该插件（`subagentPluginPaths` 排除），没有窗口的会话调用直接报错。
 
 ## 快照、截图与工具取消
 
-- 快照由 `agent-snapshot.ts` 的自包含函数经 `toString` 在独立 isolated world（1207）执行，输出带 ref 的无障碍大纲，ref 存在 isolated world 供交互，密码值不输出，行内文本也逐层过滤隐藏节点和脚本；console 按文档缓存最近 200 条。
+- 快照由 `agent-snapshot.ts` 的自包含函数经 `toString` 在独立 isolated world（1207）执行，输出带 ref 的无障碍大纲并折叠空无名容器与单子无名 `group`；工具默认仅抓取当前视口（`scope="viewport"`）并提示视口外是否还有内容，可显式传 `scope="full"` 读整页，或传 `ref`/`selector` 只展开局部子树并将新 ref 合并进既有映射表而不清空其余 ref；密码值不输出，行内文本逐层过滤隐藏节点和脚本且避免 `innerText` 布局抖动；console 按文档缓存最近 200 条。
+- Agent 截图（可见页 `capturePage` 与隐藏页 CDP）均按 `1/dpr` 缩放到 1:1 CSS 视口像素，降低图像体积并使图像坐标与 CSS 视口对齐。
 - 实际快照求值与截图等待均响应工具取消，底层未完成的 Electron 操作仍接收迟到拒绝，但不阻塞已取消的工具调用。
 - 页面标题、文本、console 与标注页面字段都以不可信内容 fence 返回。
 - 导航最多等 30 秒后返回，之后的失败进浏览器状态与 main 日志。
 
 ## 页面交互与首次产帧
 
-- 交互由 `agent-interaction.ts` 在同一 isolated world 解析 ref、滚动并检查可见性/遮挡/禁用，再通过 CDP 发鼠标和键盘事件，不切标签或请求原生焦点；每个文档首次交互在同一 CDP 队列内准备，不论视图可见性都先用 `captureHiddenFrame` 强制产帧（视图可见不代表宿主窗口未隐藏／最小化或已存在合成帧），成功且视口稳定后才标记就绪，失败不缓存，导航／原生页面重建重新准备；Agent 首次截图也先准备再绑定截图 ID，避免首次产帧的视口落定使截图自行失效。
+- 交互由 `agent-interaction.ts` 在同一 isolated world 解析 ref、滚动并检查可见性/遮挡/禁用，同时以 fire-and-forget 将光标坐标、目标框和动作标签同步给页内覆盖层，再通过 CDP 发鼠标和键盘事件，不切标签或请求原生焦点；Agent 交互与截图期间在 `BrowserHost` 持有 5 秒空闲 TTL 的 CDP 复用租约（释放控制、换主或关页立即归还），避免连续动作反复 attach/detach；每个文档首次交互在同一 CDP 队列内准备，不论视图可见性都先以 1×1 JPEG `primeHiddenFrame` 触发产帧（避免编解码整屏 PNG），成功且视口稳定后才标记就绪，失败不缓存，导航／原生页面重建重新准备；Agent 首次截图也先准备再绑定截图 ID，避免首次产帧的视口落定使截图自行失效。交互返回紧凑动作回执，直接报告 URL／标题变化、期间新开的 popup `browserId` 及同文档新增 console error 数量（不回显输入值或未加 fence 的错误正文）。
 
 ## 滚动与坐标令牌
 
-- `browser-motion.ts` 在滚轮发送前监听容器滚动与视口变化，并采样命中元素的祖先滚动偏移（含开放 Shadow DOM），发送后以 50ms 间隔等待至少 150ms 稳定，最多 3 秒，超时明确报错、不宣称滚动完成；等待继续校验取消、文档及控制租约，不承诺任意网页布局动画都已结束。
+- `browser_scroll` 对小距离单步派发、大距离分段缓动派发 `mouseWheel`；`browser-motion.ts` 在滚轮发送前监听容器滚动与视口变化并采样命中元素的祖先滚动偏移（含开放 Shadow DOM），发生位移后等待 150ms 稳定（未发生位移则 60ms 提前结束），最多 3 秒，超时明确报错、不宣称滚动完成；等待继续校验取消、文档及控制租约，不承诺任意网页布局动画都已结束。
 - click 支持 left/right/middle（默认 left），hover 只移动鼠标，均优先用快照 ref，无可用 ref 才用新截图返回的 screenshotId 与 CSS 视口坐标（不是图片像素）。
 - 截图 ID 单次使用，导航、滚动、resize、控制权交接或任意工具交互使其失效；截图前后验证视口，交接与截图并发不得复活旧令牌；ID 不匹配与 ID 匹配但视口变化分别报告 stale screenshot 和 Screenshot viewport changed；绑定截图时递归监听当时存在的开放 Shadow Root 滚动，并保存内部元素滚动偏移以捕获尚未派发的 scroll，观察到变化后即使滚回原位也保持失效，换截图时解除旧监听，动态 DOM 变化不保证被识别。
 - 坐标命中仍拒绝 iframe；坐标与 ref 点击统一拒绝文件输入及其关联 label／后代（含实际命中点），要求使用 browser_upload，原生浏览器/OS 菜单不支持。

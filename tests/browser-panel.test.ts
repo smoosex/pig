@@ -1,7 +1,7 @@
 /** Real React/native-view lifecycle with an isolated happy-dom bridge; no browser automation. */
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import type { BrowserApi, BrowserBounds, BrowserSelection, BrowserState, BrowserScreenshot } from '../src/shared/browser'
+import type { BrowserAgentControlEvent, BrowserApi, BrowserBounds, BrowserSelection, BrowserState, BrowserScreenshot } from '../src/shared/browser'
 import { runSelf } from './helpers/subprocess.ts'
 
 async function fixture() {
@@ -9,7 +9,8 @@ async function fixture() {
   GlobalRegistrator.register({ url: 'http://localhost' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const { mock } = await import('bun:test')
-  mock.module('../src/renderer/src/hooks/useT', () => ({ useT: () => (key: string) => key }))
+  const translate = (key: string) => key
+  mock.module('../src/renderer/src/hooks/useT', () => ({ useT: () => translate }))
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
     observe() {} unobserve() {} disconnect() {}
   } })
@@ -35,6 +36,7 @@ async function fixture() {
   const controlActions: unknown[][] = []
   let finishAbort!: () => void
   let resizeDevtools: (browserId: string, clientY: number) => void = () => {}
+  let requestTakeover: (event: BrowserAgentControlEvent) => void = () => {}
   let failAbort = false
   const api: BrowserApi = {
     create: async (browserId) => { created++; return state(browserId) },
@@ -74,6 +76,9 @@ async function fixture() {
     setHistoryRecording: async () => {},
     onHistoryChanged: () => () => {},
     releaseAgent: async (id, expected) => { controlActions.push(['release', id, expected]) },
+    takeOverAgent: async (id, expected) => { controlActions.push(['takeover', id, expected]) },
+    returnAgent: async (id, expected) => { controlActions.push(['return', id, expected]) },
+    onAgentTakeoverRequested: (listener) => { requestTakeover = listener; return () => { requestTakeover = () => {} } },
     onPopupRequest: () => () => {},
     acceptPopup: async id => state(id),
     onAgentOpenRequest: () => () => {},
@@ -209,43 +214,56 @@ async function fixture() {
   await act(async () => { pushState({ ...state('a', 'fresh'), error: 'other failure' }) })
   assert.equal([...container.querySelectorAll('button')].find((button) => button.textContent === 'browser.certificateProceed'), undefined, 'other errors cannot be bypassed')
   await act(async () => { pushState(state('a', 'fresh')) })
-  const dialogButton = (key: string) => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === `browser.${key}`)
-    assert.ok(button)
-    return button
-  }
   await act(async () => {
     sessions.setState({ runtime: { controller: { ...emptyRuntime(), isStreaming: true } } })
-    pushState({ ...state('a', 'fresh'), agentSessionId: 'controller' })
+    pushState({ ...state('a', 'fresh'), agentSessionId: 'controller', agentControlMode: 'agent', agentActive: true })
   })
-  await click('releaseAgent')
-  assert.equal(controlActions.length, 0, 'opening confirmation does not release control')
-  assert.ok(document.querySelector('[role="alertdialog"]')?.textContent?.includes('browser.releaseAgentWarning'))
-  await act(async () => { dialogButton('releaseDirectly').click() })
-  assert.deepEqual(controlActions, [['release', 'a', 'controller']])
-  await click('releaseAgent')
+  // Toolbar stays clean with no redundant Agent button; normal loaded pages rely on the in-page guest HUD.
+  assert.equal(toolbar.querySelector('button[aria-label="browser.releaseAgent"]'), null)
+  assert.equal(container.querySelector('[data-agent-fallback-dock]'), null)
+  // In-page HUD "Stop" ignores unrelated tabs/sessions, surfaces abort failures without releasing, and waits for abort before releasing.
+  await act(async () => { requestTakeover({ browserId: 'other-browser', action: 'stop', sessionId: 'controller' }) })
+  await act(async () => { requestTakeover({ browserId: 'a', action: 'stop', sessionId: 'wrong-session' }) })
+  assert.equal(controlActions.length, 0)
   failAbort = true
-  await act(async () => { dialogButton('stopAndRelease').click() })
-  assert.ok(document.querySelector('[role="alertdialog"] [role="alert"]')?.textContent?.includes('stop failed'))
-  assert.equal(controlActions.filter(([action]) => action === 'release').length, 1, 'stop failure does not silently release')
+  await act(async () => { requestTakeover({ browserId: 'a', action: 'stop', sessionId: 'controller' }) })
+  await flush()
+  assert.ok(container.querySelector('[role="alert"]')?.textContent?.includes('stop failed'))
+  assert.equal(controlActions.filter(([action]) => action === 'release').length, 0, 'stop failure does not silently release')
   failAbort = false
-  await act(async () => { dialogButton('stopAndRelease').click() })
-  assert.equal(dialogButton('releaseDirectly').disabled, true)
-  assert.equal(controlActions.filter(([action]) => action === 'release').length, 1, 'release waits for abort completion')
+  await act(async () => { requestTakeover({ browserId: 'a', action: 'stop', sessionId: 'controller' }) })
+  assert.equal(controlActions.filter(([action]) => action === 'release').length, 0, 'release waits for abort completion')
   await act(async () => { finishAbort() })
+  await flush()
   assert.deepEqual(controlActions.at(-1), ['release', 'a', 'controller'])
-  assert.equal(document.querySelector('[role="alertdialog"]'), null)
-  await click('releaseAgent')
+  // Idle stop releases directly without calling abort.
   await act(async () => { sessions.setState({ runtime: { controller: emptyRuntime() } }) })
-  assert.ok(document.querySelector('[role="alertdialog"]')?.textContent?.includes('browser.releaseAgentIdle'))
-  assert.ok(!document.querySelector('[role="alertdialog"]')?.textContent?.includes('browser.stopAndRelease'))
-  const beforeCancel = controlActions.length
-  await act(async () => { dialogButton('cancel').click() })
-  assert.equal(controlActions.length, beforeCancel)
-  await click('releaseAgent')
-  await act(async () => { dialogButton('releaseControl').click() })
-  assert.equal(controlActions.length, beforeCancel + 1, 'idle release does not call abort')
+  const beforeIdleStop = controlActions.length
+  await act(async () => { requestTakeover({ browserId: 'a', action: 'stop', sessionId: 'controller' }) })
+  await flush()
+  assert.equal(controlActions.length, beforeIdleStop + 1, 'idle stop does not call abort')
   assert.deepEqual(controlActions.at(-1), ['release', 'a', 'controller'])
+  // Blank / certificate / error pages show the host-side fallback dock with Take over / Return / Stop.
+  const fallbackButton = (key: string) => {
+    const button = [...container.querySelectorAll<HTMLButtonElement>('[data-agent-fallback-dock] button')].find((button) => button.textContent === `browser.${key}`)
+    assert.ok(button, `expected fallback button ${key}`)
+    return button
+  }
+  await act(async () => { pushState({ ...state('a', 'fresh'), url: '', agentSessionId: 'controller', agentControlMode: 'agent', agentActive: true }) })
+  assert.ok(container.querySelector('[data-agent-fallback-dock]'))
+  await act(async () => { fallbackButton('agentOverlayTakeOver').click() })
+  await flush()
+  assert.deepEqual(controlActions.at(-1), ['takeover', 'a', 'controller'])
+  await act(async () => { pushState({ ...state('a', 'fresh'), url: '', agentSessionId: 'controller', agentControlMode: 'user', agentActive: true }) })
+  await act(async () => { fallbackButton('agentOverlayReturn').click() })
+  await flush()
+  assert.deepEqual(controlActions.at(-1), ['return', 'a', 'controller'])
+  await act(async () => { fallbackButton('agentOverlayStop').click() })
+  await flush()
+  assert.deepEqual(controlActions.at(-1), ['release', 'a', 'controller'])
+  // Once idle (agentActive false), the fallback dock disappears too.
+  await act(async () => { pushState({ ...state('a', 'fresh'), url: '', agentSessionId: 'controller', agentControlMode: 'agent', agentActive: false }) })
+  assert.equal(container.querySelector('[data-agent-fallback-dock]'), null)
   await act(async () => { pushState(state('a', 'fresh')) })
   await act(async () => {
     address.dispatchEvent(new Event('compositionstart', { bubbles: true }))

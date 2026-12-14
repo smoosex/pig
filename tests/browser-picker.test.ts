@@ -323,7 +323,7 @@ async function fixture(mainFrame: boolean): Promise<void> {
   const cachedHide = new Event('pagehide')
   Object.defineProperty(cachedHide, 'persisted', { value: true })
   window.dispatchEvent(cachedHide)
-  assert.equal(commands.size, 2, 'BFCache keeps both isolated command listeners')
+  assert.equal(commands.size, 3, 'BFCache keeps all isolated command listeners')
   assert.equal(currentShadow().host.isConnected, false)
   assert.equal(cachedEdge.isConnected, false)
   const cachedShow = new Event('pageshow')
@@ -333,6 +333,54 @@ async function fixture(mainFrame: boolean): Promise<void> {
   resizeEdge(0)
   command(true, 'doc-restored')
   assert.equal(currentShadow().host.isConnected, true)
+  // Agent control overlay mounts in its own closed Shadow DOM without backdrop-filter and reports takeover clicks.
+  let agentShadow: ShadowRoot | undefined
+  Element.prototype.attachShadow = function (init): ShadowRoot {
+    assert.equal(init.mode, 'closed')
+    agentShadow = attachShadow.call(this, init)
+    return agentShadow
+  }
+  commands.get('browser:agent-overlay')!({}, {
+    documentId: 'doc-restored', active: true, mode: 'agent', label: 'Clicking Sign in',
+    cursor: { x: 120, y: 80 }, target: { x: 100, y: 60, width: 80, height: 36 },
+    pulse: { seq: 1, kind: 'click' },
+    labels: {
+      controlling: 'Agent is in control', userControl: "You're in control",
+      takeOver: 'Take over', returnToAgent: 'Return to agent', stop: 'Stop', browsing: 'Browsing the web'
+    }, theme: options.theme
+  })
+  assert.ok(agentShadow)
+  const agentHost = agentShadow.host as HTMLElement
+  assert.equal(agentHost.shadowRoot, null)
+  assert.equal([...agentShadow.adoptedStyleSheets[0]!.cssRules].some(rule => rule.cssText.includes('backdrop-filter')), false)
+  assert.equal(agentShadow.querySelector('.title')!.textContent, 'Clicking Sign in')
+  assert.equal(agentShadow.querySelector('.subtitle')!.textContent, 'Agent is in control')
+  assert.equal(agentShadow.querySelector('.cursor-tag')!.textContent, 'Clicking Sign in')
+  assert.equal((agentShadow.querySelector('.cursor') as HTMLElement).style.transform, 'translate3d(120px, 80px, 0)')
+  const takeoverClicksBefore = pageClicks
+  click(agentShadow.querySelector('.toggle-btn')!)
+  assert.equal(pageClicks, takeoverClicksBefore, 'takeover button never activates webpage handlers')
+  assert.deepEqual(messages.at(-1), { channel: 'browser:agent-takeover', payload: { documentId: 'doc-restored', action: 'takeover' } })
+  // Switching to user mode hides the virtual cursor and flips the toggle button to "Return to agent".
+  commands.get('browser:agent-overlay')!({}, {
+    documentId: 'doc-restored', active: true, mode: 'user', label: 'Clicking Sign in',
+    labels: {
+      controlling: 'Agent is in control', userControl: "You're in control",
+      takeOver: 'Take over', returnToAgent: 'Return to agent', stop: 'Stop', browsing: 'Browsing the web'
+    }, theme: options.theme
+  })
+  assert.equal((agentShadow.querySelector('.stage') as HTMLElement).dataset.mode, 'user')
+  assert.equal(agentShadow.querySelector('.subtitle')!.textContent, "You're in control")
+  assert.equal(agentShadow.querySelector('.toggle-btn')!.textContent, 'Return to agent')
+  assert.equal(agentShadow.querySelector('.cursor')!.classList.contains('visible'), false)
+  click(agentShadow.querySelector('.toggle-btn')!)
+  assert.deepEqual(messages.at(-1), { channel: 'browser:agent-takeover', payload: { documentId: 'doc-restored', action: 'return' } })
+  click(agentShadow.querySelector('.stop-btn')!)
+  assert.deepEqual(messages.at(-1), { channel: 'browser:agent-takeover', payload: { documentId: 'doc-restored', action: 'stop' } })
+  commands.get('browser:agent-overlay')!({}, { documentId: 'doc-restored', active: true, mode: 'agent', hidden: true })
+  assert.equal(agentHost.style.display, 'none')
+  commands.get('browser:agent-overlay')!({}, { documentId: 'doc-restored', active: false })
+  assert.equal(agentHost.isConnected, false)
   command(true, 'doc-navigation')
   window.dispatchEvent(new Event('pagehide'))
   assert.deepEqual(messages.at(-1), { channel: 'browser:picker-cancelled', payload: { documentId: 'doc-navigation' } })

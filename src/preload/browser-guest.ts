@@ -3,7 +3,8 @@ import { ipcRenderer } from 'electron'
 import {
   BROWSER_PICKER_CHANNEL, BROWSER_SELECTION_CHANNEL, BROWSER_PICKER_CANCEL_CHANNEL, BROWSER_DEVTOOLS_PAGE_EDGE_CHANNEL, BROWSER_DEVTOOLS_PAGE_EDGE_STATE_CHANNEL,
   BROWSER_MARKER_REMOVE_CHANNEL, BROWSER_MARKER_UPDATE_CHANNEL,
-  type BrowserElement, type BrowserMarker, type BrowserPickerOptions
+  BROWSER_AGENT_OVERLAY_CHANNEL, BROWSER_AGENT_TAKEOVER_CHANNEL,
+  type BrowserAgentOverlayState, type BrowserElement, type BrowserMarker, type BrowserPickerOptions
 } from '../shared/browser'
 
 const MAX_SELECTOR = 1024
@@ -116,6 +117,22 @@ function installPicker(): void {
   let mutations: MutationObserver | null = null
   let resize: ResizeObserver | null = null
   let disposed = false
+  let agentHost: HTMLElement | null = null
+  let agentShadow: ShadowRoot | null = null
+  let agentStage: HTMLElement | null = null
+  let agentTargetBox: HTMLElement | null = null
+  let agentCursor: HTMLElement | null = null
+  let agentCursorTag: HTMLElement | null = null
+  let agentRipple: HTMLElement | null = null
+  let agentDock: HTMLElement | null = null
+  let agentDockTitle: HTMLElement | null = null
+  let agentDockSub: HTMLElement | null = null
+  let agentToggleBtn: HTMLButtonElement | null = null
+  let agentStopBtn: HTMLButtonElement | null = null
+  let agentState: BrowserAgentOverlayState | null = null
+  let agentLastPulseSeq = 0
+  let agentDockOffset = { x: 0, y: 0 }
+  let agentTargetTimer: ReturnType<typeof setTimeout> | null = null
   const pins = new Map<string, HTMLButtonElement>()
   const markerElements = new Map<string, Element | null>()
   const observed = new Set<Element>()
@@ -454,7 +471,8 @@ function installPicker(): void {
   }
 
   function ownEvent(event: Event): boolean {
-    return !!host && event.composedPath().includes(host)
+    const path = event.composedPath()
+    return (!!host && path.includes(host)) || (!!agentHost && path.includes(agentHost))
   }
 
   function target(event: Event): Element | null {
@@ -551,9 +569,456 @@ function installPicker(): void {
     syncResizeEdge()
   }
 
+  function applyAgentTheme(theme?: BrowserPickerOptions['theme']): void {
+    const resolved = theme ?? options?.theme
+    const fallback: BrowserPickerOptions['theme'] = {
+      background: 'Canvas', foreground: 'CanvasText', border: 'ButtonBorder', muted: 'GrayText',
+      primary: 'Highlight', primaryForeground: 'HighlightText', input: 'Canvas', inputBorder: 'ButtonBorder', inputPlaceholder: 'GrayText', ring: 'Highlight', shadow: '0 6px 24px color-mix(in srgb,CanvasText 22%,transparent)', destructive: 'crimson'
+    }
+    for (const key of Object.keys(fallback) as (keyof typeof fallback)[]) {
+      agentHost?.style.setProperty(`--pig-${key}`, resolved?.[key] ?? fallback[key])
+    }
+  }
+
+  function unmountAgentOverlay(): void {
+    if (agentTargetTimer) { clearTimeout(agentTargetTimer); agentTargetTimer = null }
+    document.removeEventListener('DOMContentLoaded', renderAgentOverlay)
+    agentHost?.remove()
+    agentHost = agentShadow = agentStage = agentTargetBox = agentCursor = agentCursorTag = agentRipple = agentDock = agentDockTitle = agentDockSub = agentToggleBtn = agentStopBtn = null
+    agentLastPulseSeq = 0
+    agentDockOffset = { x: 0, y: 0 }
+  }
+
+  function applyDockPosition(): void {
+    if (!agentDock) return
+    agentDock.style.transform = `translate3d(calc(-50% + ${agentDockOffset.x}px), ${agentDockOffset.y}px, 0)`
+  }
+
+  function mountAgentOverlay(): void {
+    if (agentHost || !document.documentElement) return
+    agentHost = document.createElement('div')
+    agentHost.dataset.pigAgentOverlay = ''
+    agentHost.setAttribute('aria-hidden', 'true')
+    agentHost.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483646!important;'
+    agentShadow = agentHost.attachShadow({ mode: 'closed' })
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(`
+      :host {
+        --pig-glow: color-mix(in srgb, var(--pig-primary) 58%, #3b82f6);
+        --pig-glow-bright: color-mix(in srgb, var(--pig-primary) 34%, #60a5fa);
+        font: 12px/1.4 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--pig-foreground);
+      }
+      * { box-sizing: border-box; }
+      @keyframes pig-aura-breathe {
+        0%, 100% { opacity: 0.82; }
+        50% { opacity: 1; }
+      }
+      @keyframes pig-aura-drift-a {
+        0% { transform: translate3d(-12%, -8%, 0) scale(1); opacity: 0.62; }
+        33% { transform: translate3d(14%, -4%, 0) scale(1.08); opacity: 0.88; }
+        66% { transform: translate3d(8%, 12%, 0) scale(0.96); opacity: 0.7; }
+        100% { transform: translate3d(-12%, -8%, 0) scale(1); opacity: 0.62; }
+      }
+      @keyframes pig-aura-drift-b {
+        0% { transform: translate3d(12%, 10%, 0) scale(1.04); opacity: 0.72; }
+        50% { transform: translate3d(-14%, 4%, 0) scale(0.95); opacity: 0.92; }
+        100% { transform: translate3d(12%, 10%, 0) scale(1.04); opacity: 0.72; }
+      }
+      @keyframes pig-dots-pulse {
+        0%, 100% { opacity: 0.55; }
+        50% { opacity: 0.92; }
+      }
+      @keyframes pig-cursor-idle {
+        0%, 100% { transform: translate3d(0, 0, 0); }
+        50% { transform: translate3d(0, -4px, 0); }
+      }
+      @keyframes pig-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes pig-agent-ripple {
+        0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.8; }
+        100% { transform: translate(-50%, -50%) scale(2.1); opacity: 0; }
+      }
+      .stage { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+      .frame {
+        position: fixed; inset: 0; pointer-events: none;
+        background:
+          linear-gradient(to right, color-mix(in srgb, var(--pig-glow) 56%, transparent) 0%, color-mix(in srgb, var(--pig-glow-bright) 18%, transparent) 28px, transparent 74px),
+          linear-gradient(to left, color-mix(in srgb, var(--pig-glow) 56%, transparent) 0%, color-mix(in srgb, var(--pig-glow-bright) 18%, transparent) 28px, transparent 74px),
+          linear-gradient(to top, color-mix(in srgb, var(--pig-glow) 60%, transparent) 0%, color-mix(in srgb, var(--pig-glow-bright) 22%, transparent) 34px, transparent 92px),
+          linear-gradient(to bottom, color-mix(in srgb, var(--pig-glow) 42%, transparent) 0%, color-mix(in srgb, var(--pig-glow-bright) 12%, transparent) 18px, transparent 48px);
+        box-shadow:
+          inset 0 0 0 2px color-mix(in srgb, var(--pig-glow-bright) 68%, transparent),
+          inset 0 0 26px color-mix(in srgb, var(--pig-glow) 46%, transparent),
+          inset 0 0 64px color-mix(in srgb, var(--pig-glow-bright) 24%, transparent);
+        animation: pig-aura-breathe 3.2s ease-in-out infinite;
+        transition: opacity 280ms ease, box-shadow 280ms ease;
+      }
+      .lobe {
+        position: fixed; pointer-events: none; border-radius: 9999px;
+        transition: opacity 280ms ease;
+      }
+      .lobe-a {
+        left: -140px; top: 8%; width: 220px; height: 62%;
+        background: radial-gradient(ellipse at center, color-mix(in srgb, var(--pig-glow-bright) 58%, transparent) 0%, transparent 72%);
+        animation: pig-aura-drift-a 5.4s ease-in-out infinite;
+      }
+      .lobe-b {
+        right: -140px; bottom: 4%; width: 230px; height: 64%;
+        background: radial-gradient(ellipse at center, color-mix(in srgb, var(--pig-glow) 56%, transparent) 0%, transparent 72%);
+        animation: pig-aura-drift-b 6.2s ease-in-out infinite;
+      }
+      .dots {
+        position: fixed; left: 0; right: 0; bottom: 0; height: min(260px, 30vh); pointer-events: none;
+        background-image: radial-gradient(color-mix(in srgb, var(--pig-glow-bright) 48%, #ffffff) 1.15px, transparent 1.15px);
+        background-size: 13px 13px;
+        -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.34) 46%, transparent 100%);
+        mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.34) 46%, transparent 100%);
+        animation: pig-dots-pulse 3.6s ease-in-out infinite;
+        transition: opacity 280ms ease;
+      }
+      .stage[data-mode="user"] .frame {
+        animation: none;
+        opacity: 0.48;
+        box-shadow:
+          inset 0 0 0 1.5px color-mix(in srgb, var(--pig-glow-bright) 42%, transparent),
+          inset 0 0 22px color-mix(in srgb, var(--pig-glow) 26%, transparent);
+      }
+      .stage[data-mode="user"] .lobe,
+      .stage[data-mode="user"] .dots {
+        opacity: 0;
+        animation: none;
+      }
+      .target {
+        position: fixed; pointer-events: none; border-radius: 8px;
+        border: 2px solid color-mix(in srgb, var(--pig-glow-bright) 88%, transparent);
+        background: color-mix(in srgb, var(--pig-glow-bright) 13%, transparent);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--pig-glow-bright) 14%, transparent);
+        transition: opacity 220ms ease, left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease;
+        opacity: 0;
+      }
+      .target.visible { opacity: 1; }
+      .cursor {
+        position: fixed; left: 0; top: 0; pointer-events: none; will-change: transform;
+        opacity: 0;
+        transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+      }
+      .cursor.visible { opacity: 1; }
+      .cursor-inner { position: relative; }
+      .cursor.idle .cursor-inner { animation: pig-cursor-idle 2.8s ease-in-out infinite; }
+      .cursor svg {
+        display: block; width: 22px; height: 22px;
+        filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.28));
+      }
+      .cursor-tag {
+        position: absolute; left: 16px; top: 18px;
+        padding: 5px 12px; border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        color: #18191e;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        font: 500 12.5px/1.35 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.08);
+      }
+      .cursor-tag.flip { left: auto; right: 12px; }
+      .ripple {
+        position: fixed; left: 0; top: 0; width: 30px; height: 30px; border-radius: 999px;
+        border: 2px solid var(--pig-glow-bright);
+        box-shadow: 0 0 12px color-mix(in srgb, var(--pig-glow-bright) 55%, transparent);
+        pointer-events: none; opacity: 0;
+      }
+      .ripple.run { animation: pig-agent-ripple 440ms ease-out forwards; }
+      .dock {
+        position: fixed; left: 50%; bottom: 16px;
+        transform: translate3d(-50%, 0, 0);
+        pointer-events: auto;
+        display: inline-flex; align-items: center; gap: 10px;
+        padding: 8px 10px 8px 10px;
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(28, 30, 36, 0.94);
+        color: #f4f5f7;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22);
+        max-width: min(460px, calc(100vw - 24px));
+        user-select: none;
+        font: 500 12.5px/1.35 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      .grip {
+        display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+        width: 12px; height: 28px; flex: none; cursor: grab; opacity: 0.45;
+      }
+      .grip:active { cursor: grabbing; opacity: 0.8; }
+      .grip::before, .grip::after {
+        content: ''; width: 1.5px; height: 14px; border-radius: 999px; background: currentColor;
+      }
+      .badge {
+        width: 24px; height: 24px; flex: none;
+        display: inline-flex; align-items: center; justify-content: center;
+        color: #f4f5f7;
+      }
+      .badge svg { width: 18px; height: 18px; display: block; }
+      .stage[data-mode="agent"] .badge svg { animation: pig-spin 4.2s linear infinite; }
+      .meta { display: flex; flex-direction: column; min-width: 0; padding-right: 4px; }
+      .title {
+        font-size: 12.5px; font-weight: 600; line-height: 1.25; color: #f6f7f9;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px;
+      }
+      .subtitle {
+        font-size: 11.5px; font-weight: 500; line-height: 1.25;
+        color: color-mix(in srgb, var(--pig-glow-bright) 78%, #93c5fd);
+        white-space: nowrap;
+      }
+      .actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+      .btn {
+        pointer-events: auto; cursor: pointer; flex: none;
+        border-radius: 10px; padding: 6px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        font: 500 12px/1.25 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        transition: background 140ms ease, border-color 140ms ease;
+        white-space: nowrap;
+      }
+      .btn:focus-visible { outline: 2px solid var(--pig-glow-bright); outline-offset: 2px; }
+      .toggle-btn { background: rgba(255, 255, 255, 0.11); color: #f4f5f7; }
+      .toggle-btn:hover { background: rgba(255, 255, 255, 0.18); }
+      .stage[data-mode="user"] .toggle-btn {
+        background: color-mix(in srgb, var(--pig-glow-bright) 24%, rgba(255, 255, 255, 0.08));
+        border-color: color-mix(in srgb, var(--pig-glow-bright) 48%, transparent);
+        color: #dbeafe;
+      }
+      .stage[data-mode="user"] .toggle-btn:hover {
+        background: color-mix(in srgb, var(--pig-glow-bright) 34%, rgba(255, 255, 255, 0.1));
+      }
+      .stop-btn {
+        background: rgba(239, 68, 68, 0.16);
+        border-color: rgba(239, 68, 68, 0.24);
+        color: #ff8282;
+      }
+      .stop-btn:hover { background: rgba(239, 68, 68, 0.26); color: #fca5a5; }
+      @media (prefers-reduced-motion: reduce) {
+        .frame, .lobe, .dots, .cursor.idle .cursor-inner, .badge svg, .ripple.run { animation: none !important; }
+        .frame, .lobe, .dots, .target, .cursor, .btn { transition: none !important; }
+      }
+    `)
+    agentShadow.adoptedStyleSheets = [sheet]
+    agentStage = document.createElement('div')
+    agentStage.className = 'stage'
+    agentStage.dataset.mode = 'agent'
+    const frameEl = document.createElement('div')
+    frameEl.className = 'frame'
+    const lobeA = document.createElement('div')
+    lobeA.className = 'lobe lobe-a'
+    const lobeB = document.createElement('div')
+    lobeB.className = 'lobe lobe-b'
+    const dotsEl = document.createElement('div')
+    dotsEl.className = 'dots'
+    agentTargetBox = document.createElement('div')
+    agentTargetBox.className = 'target'
+    agentRipple = document.createElement('div')
+    agentRipple.className = 'ripple'
+    agentCursor = document.createElement('div')
+    agentCursor.className = 'cursor'
+    const cursorInner = document.createElement('div')
+    cursorInner.className = 'cursor-inner'
+    const svgNS = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(svgNS, 'svg')
+    svg.setAttribute('viewBox', '0 0 22 22')
+    svg.setAttribute('fill', 'none')
+    const pointer = document.createElementNS(svgNS, 'path')
+    pointer.setAttribute('d', 'M3 2.5L18.2 10.6L11.4 12.4L8.5 19L3 2.5Z')
+    pointer.setAttribute('fill', '#18191e')
+    pointer.setAttribute('stroke', '#ffffff')
+    pointer.setAttribute('stroke-width', '1.7')
+    pointer.setAttribute('stroke-linejoin', 'round')
+    svg.append(pointer)
+    agentCursorTag = document.createElement('div')
+    agentCursorTag.className = 'cursor-tag'
+    cursorInner.append(svg, agentCursorTag)
+    agentCursor.append(cursorInner)
+
+    agentDock = document.createElement('div')
+    agentDock.className = 'dock'
+    const grip = document.createElement('div')
+    grip.className = 'grip'
+    let dragStart: { px: number; py: number; ox: number; oy: number } | null = null
+    grip.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !agentDock) return
+      event.preventDefault()
+      event.stopPropagation()
+      dragStart = { px: event.clientX, py: event.clientY, ox: agentDockOffset.x, oy: agentDockOffset.y }
+      grip.setPointerCapture?.(event.pointerId)
+    })
+    grip.addEventListener('pointermove', (event) => {
+      if (!dragStart || !agentDock) return
+      const rect = agentDock.getBoundingClientRect()
+      const maxX = Math.max(0, (innerWidth - rect.width) / 2 - 8)
+      const minY = Math.min(0, -(innerHeight - rect.height - 24))
+      agentDockOffset = {
+        x: Math.max(-maxX, Math.min(maxX, dragStart.ox + (event.clientX - dragStart.px))),
+        y: Math.max(minY, Math.min(0, dragStart.oy + (event.clientY - dragStart.py)))
+      }
+      applyDockPosition()
+    })
+    const endDrag = () => { dragStart = null }
+    grip.addEventListener('pointerup', endDrag)
+    grip.addEventListener('pointercancel', endDrag)
+
+    const badge = document.createElement('div')
+    badge.className = 'badge'
+    const burst = document.createElementNS(svgNS, 'svg')
+    burst.setAttribute('viewBox', '0 0 20 20')
+    burst.setAttribute('fill', 'none')
+    for (let index = 0; index < 8; index++) {
+      const angle = (index * Math.PI) / 4
+      const line = document.createElementNS(svgNS, 'line')
+      line.setAttribute('x1', String(10 + Math.cos(angle) * 4.2))
+      line.setAttribute('y1', String(10 + Math.sin(angle) * 4.2))
+      line.setAttribute('x2', String(10 + Math.cos(angle) * 7.6))
+      line.setAttribute('y2', String(10 + Math.sin(angle) * 7.6))
+      line.setAttribute('stroke', 'currentColor')
+      line.setAttribute('stroke-width', '1.8')
+      line.setAttribute('stroke-linecap', 'round')
+      line.setAttribute('opacity', String(0.35 + (index / 7) * 0.65))
+      burst.append(line)
+    }
+    badge.append(burst)
+
+    const meta = document.createElement('div')
+    meta.className = 'meta'
+    agentDockTitle = document.createElement('div')
+    agentDockTitle.className = 'title'
+    agentDockSub = document.createElement('div')
+    agentDockSub.className = 'subtitle'
+    meta.append(agentDockTitle, agentDockSub)
+
+    const actions = document.createElement('div')
+    actions.className = 'actions'
+    agentToggleBtn = document.createElement('button')
+    agentToggleBtn.type = 'button'
+    agentToggleBtn.className = 'btn toggle-btn'
+    agentToggleBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const currentDocId = agentState?.documentId
+      if (!currentDocId) return
+      const action = agentState?.mode === 'user' ? 'return' : 'takeover'
+      ipcRenderer.send(BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: currentDocId, action })
+    })
+    agentStopBtn = document.createElement('button')
+    agentStopBtn.type = 'button'
+    agentStopBtn.className = 'btn stop-btn'
+    agentStopBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const currentDocId = agentState?.documentId
+      if (!currentDocId) return
+      ipcRenderer.send(BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: currentDocId, action: 'stop' })
+    })
+    actions.append(agentToggleBtn, agentStopBtn)
+    agentDock.append(grip, badge, meta, actions)
+    agentStage.append(frameEl, lobeA, lobeB, dotsEl, agentTargetBox, agentRipple, agentCursor, agentDock)
+    agentShadow.append(agentStage)
+    for (const type of blockedEvents) {
+      agentShadow.addEventListener(type, (event) => event.stopPropagation())
+    }
+    document.documentElement.append(agentHost)
+  }
+
+  function renderAgentOverlay(): void {
+    if (disposed || !agentState?.active) {
+      unmountAgentOverlay()
+      return
+    }
+    if (!document.documentElement) {
+      document.addEventListener('DOMContentLoaded', renderAgentOverlay, { once: true })
+      return
+    }
+    mountAgentOverlay()
+    if (!agentHost || !agentShadow || !agentStage) return
+    const mode = agentState.mode === 'user' ? 'user' : 'agent'
+    agentStage.dataset.mode = mode
+    agentHost.style.setProperty('display', agentState.hidden ? 'none' : 'block', 'important')
+    applyAgentTheme(agentState.theme)
+    const browsing = agentState.labels?.browsing || 'Browsing the web'
+    const labelText = agentState.label || browsing
+    if (agentDockTitle) agentDockTitle.textContent = labelText
+    if (agentDockSub) {
+      agentDockSub.textContent = mode === 'user'
+        ? (agentState.labels?.userControl || "You're in control")
+        : (agentState.labels?.controlling || 'Agent is in control')
+    }
+    if (agentToggleBtn) {
+      agentToggleBtn.textContent = mode === 'user'
+        ? (agentState.labels?.returnToAgent || 'Return to agent')
+        : (agentState.labels?.takeOver || 'Take over')
+    }
+    if (agentStopBtn) agentStopBtn.textContent = agentState.labels?.stop || 'Stop'
+    applyDockPosition()
+
+    if (mode === 'user') {
+      agentTargetBox?.classList.remove('visible')
+      agentCursor?.classList.remove('visible', 'idle')
+      return
+    }
+
+    if (agentTargetBox) {
+      if (agentState.target && agentState.target.width > 0 && agentState.target.height > 0) {
+        Object.assign(agentTargetBox.style, {
+          left: `${agentState.target.x}px`,
+          top: `${agentState.target.y}px`,
+          width: `${agentState.target.width}px`,
+          height: `${agentState.target.height}px`
+        })
+        agentTargetBox.classList.add('visible')
+        if (agentTargetTimer) clearTimeout(agentTargetTimer)
+        agentTargetTimer = setTimeout(() => { agentTargetBox?.classList.remove('visible') }, 1200)
+      } else {
+        agentTargetBox.classList.remove('visible')
+      }
+    }
+
+    if (agentCursor) {
+      const hasExplicitCursor = !!agentState.cursor
+      const x = agentState.cursor?.x ?? Math.round((innerWidth || 1000) * 0.6)
+      const y = agentState.cursor?.y ?? Math.round((innerHeight || 700) * 0.56)
+      agentCursor.style.transform = `translate3d(${x}px, ${y}px, 0)`
+      agentCursor.classList.add('visible')
+      agentCursor.classList.toggle('idle', !hasExplicitCursor)
+      if (agentCursorTag) {
+        agentCursorTag.textContent = labelText
+        agentCursorTag.classList.toggle('flip', x > Math.max(240, (innerWidth || 1000) - 240))
+      }
+      if (hasExplicitCursor && agentRipple && agentState.pulse && agentState.pulse.seq !== agentLastPulseSeq) {
+        agentLastPulseSeq = agentState.pulse.seq
+        if (agentState.pulse.kind !== 'hover' && agentState.pulse.kind !== 'scroll') {
+          agentRipple.style.left = `${x}px`
+          agentRipple.style.top = `${y}px`
+          agentRipple.classList.remove('run')
+          // Force reflow so rapid consecutive clicks retrigger the ripple animation cleanly.
+          void agentRipple.offsetWidth
+          agentRipple.classList.add('run')
+        }
+      }
+    }
+  }
+
+  function onAgentOverlay(_event: Electron.IpcRendererEvent, payload: unknown): void {
+    if (disposed || !payload || typeof payload !== 'object') return
+    const next = payload as Partial<BrowserAgentOverlayState>
+    if (typeof next.active !== 'boolean' || typeof next.documentId !== 'string' || !next.documentId || next.documentId.length > 256) return
+    agentState = next.active ? (next as BrowserAgentOverlayState) : null
+    if (document.readyState === 'loading' && agentState?.active) {
+      document.addEventListener('DOMContentLoaded', renderAgentOverlay, { once: true })
+    } else {
+      renderAgentOverlay()
+    }
+  }
+
   function cleanup(): void {
     cancel()
     reset()
+    unmountAgentOverlay()
     resizeEdge?.remove()
     resizeEdge = null
     modalObserver?.disconnect()
@@ -564,8 +1029,10 @@ function installPicker(): void {
   function dispose(): void {
     cleanup()
     disposed = true
+    agentState = null
     ipcRenderer.removeListener(BROWSER_PICKER_CHANNEL, onCommand)
     ipcRenderer.removeListener(BROWSER_DEVTOOLS_PAGE_EDGE_CHANNEL, onResizeEdge)
+    ipcRenderer.removeListener(BROWSER_AGENT_OVERLAY_CHANNEL, onAgentOverlay)
     for (const type of blockedEvents) window.removeEventListener(type, onClick, true)
     window.removeEventListener('pointermove', onMove, true)
     window.removeEventListener('mousemove', onMove, true)
@@ -586,7 +1053,10 @@ function installPicker(): void {
   }
 
   function onPageShow(event: PageTransitionEvent): void {
-    if (event.persisted) syncResizeEdge()
+    if (event.persisted) {
+      syncResizeEdge()
+      if (agentState?.active) renderAgentOverlay()
+    }
   }
 
   for (const type of blockedEvents) window.addEventListener(type, onClick, { capture: true, passive: false })
@@ -599,6 +1069,7 @@ function installPicker(): void {
   window.visualViewport?.addEventListener('scroll', schedule)
   ipcRenderer.on(BROWSER_PICKER_CHANNEL, onCommand)
   ipcRenderer.on(BROWSER_DEVTOOLS_PAGE_EDGE_CHANNEL, onResizeEdge)
+  ipcRenderer.on(BROWSER_AGENT_OVERLAY_CHANNEL, onAgentOverlay)
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('pageshow', onPageShow)
   // beforeunload is cancellable; keep the resize surface until pagehide confirms departure.

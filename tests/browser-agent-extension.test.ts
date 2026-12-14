@@ -65,10 +65,14 @@ test('the jiti-loaded browser tools forward the session to the host registered b
     ])
     calls.length = 0
     await tool('browser_hover').execute('h1', { ref: 'e1' }, controller.signal, undefined, ctx as never)
-    await tool('browser_click').execute('h2', { x: 10, y: 20, screenshotId: 'shot', button: 'right' }, controller.signal, undefined, ctx as never)
+    await tool('browser_click').execute('h2', { x: 10, y: 20, screenshotId: 'shot', button: 'right', label: 'Open context menu' }, controller.signal, undefined, ctx as never)
+    await tool('browser_snapshot').execute('s1', { scope: 'full' }, controller.signal, undefined, ctx as never)
+    await tool('browser_snapshot').execute('s2', { selector: '#main' }, controller.signal, undefined, ctx as never)
     expect(calls).toEqual([
       ['interact', 'session-1', { action: 'hover', ref: 'e1' }, controller.signal],
-      ['interact', 'session-1', { action: 'click', x: 10, y: 20, screenshotId: 'shot', button: 'right' }, controller.signal]
+      ['interact', 'session-1', { action: 'click', x: 10, y: 20, screenshotId: 'shot', button: 'right', label: 'Open context menu' }, controller.signal],
+      ['snapshot', 'session-1', controller.signal, { scope: 'full', ref: undefined, selector: undefined }],
+      ['snapshot', 'session-1', controller.signal, { scope: undefined, ref: undefined, selector: '#main' }]
     ])
     await expect(tool('browser_hover').execute('h3', { ref: 'e1', x: 10, y: 20, screenshotId: 'shot' }, controller.signal, undefined, ctx as never)).rejects.toThrow('not both')
     await expect(tool('browser_click').execute('h4', { x: 10 }, controller.signal, undefined, ctx as never)).rejects.toThrow('Provide a ref')

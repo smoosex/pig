@@ -135,6 +135,13 @@ const api: SessionApi = {
       return () => ipcRenderer.off('browser:host-shortcut-requested', handler)
     },
     releaseAgent: (browserId, expectedSessionId) => ipcRenderer.invoke('browser:release-agent', browserId, expectedSessionId),
+    takeOverAgent: (browserId, expectedSessionId) => ipcRenderer.invoke('browser:take-over-agent', browserId, expectedSessionId),
+    returnAgent: (browserId, expectedSessionId) => ipcRenderer.invoke('browser:return-agent', browserId, expectedSessionId),
+    onAgentTakeoverRequested: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/browser').BrowserAgentControlEvent) => listener(event)
+      ipcRenderer.on('browser:agent-takeover', handler)
+      return () => ipcRenderer.off('browser:agent-takeover', handler)
+    },
     acceptPopup: (browserId, sourceBrowserId) => ipcRenderer.invoke('browser:accept-popup', browserId, sourceBrowserId),
     onPopupRequest: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, request: import('../shared/browser').BrowserPopupRequest) => listener(request)

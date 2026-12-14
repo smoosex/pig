@@ -227,6 +227,16 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
     if (expectedSessionId !== undefined && host.agentOf(win, id) !== expectedSessionId) throw new Error(t('browser.agentControlChanged'))
     host.setAgent(win, id, null)
   })
+  ipcMain.handle('browser:take-over-agent', (event, id: string, expectedSessionId?: string) => {
+    const win = owner(event, id)
+    if (expectedSessionId !== undefined && host.agentOf(win, id) !== expectedSessionId) throw new Error(t('browser.agentControlChanged'))
+    host.setAgentControlMode(win, id, 'user')
+  })
+  ipcMain.handle('browser:return-agent', (event, id: string, expectedSessionId?: string) => {
+    const win = owner(event, id)
+    if (expectedSessionId !== undefined && host.agentOf(win, id) !== expectedSessionId) throw new Error(t('browser.agentControlChanged'))
+    host.setAgentControlMode(win, id, 'agent')
+  })
   ipcMain.handle('browser:agent-open-answer', (event, requestId: string, result: { browserId: string } | { error: string }) => {
     const win = windowForEvent(event)
     assertBrowserSender(event, win)

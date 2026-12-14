@@ -1,7 +1,7 @@
 /** Native preview with guest-owned comments and explicit batch delivery to real Pi sessions. */
 import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowLeft, ArrowRight, Bot, Camera, Check, ChevronDown, Cookie, Copy, Crosshair, ExternalLink, History, LoaderCircle, MessageSquareShare, MousePointer2, RotateCw, Send, ShieldAlert, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Camera, Check, ChevronDown, Cookie, Copy, Crosshair, ExternalLink, History, LoaderCircle, MessageSquareShare, MousePointer2, RotateCw, Send, ShieldAlert, Trash2 } from 'lucide-react'
 import type { BrowserFrame, BrowserScreenshot, BrowserState } from '../../../../shared/browser'
 import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
@@ -13,9 +13,9 @@ import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { useSessionsStore } from '../../stores/sessions'
+import { sendWidgetReply } from '../../stores/widgets'
 import { addBrowserAnnotationsToDraft, browserPickerOptions } from './browser-annotations'
 import { Alert, AlertDescription } from '../ui/alert'
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter } from '../ui/alert-dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { appendBrowserScreenshotDraft } from './browser-draft'
 import { useWorkspaceVisible } from '../WorkspaceLayout'
@@ -74,14 +74,10 @@ function IndependentBrowserPanel({
   const [address, setAddress] = useState('')
   const [cookieOpen, setCookieOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [releaseTarget, setReleaseTarget] = useState<string | null>(null)
-  const [releasePending, setReleasePending] = useState(false)
-  const [releaseError, setReleaseError] = useState<string | null>(null)
+  const [controlPending, setControlPending] = useState(false)
+  const tRef = useRef(t)
+  tRef.current = t
   const releaseLock = useRef(false)
-  const agentRunning = useSessionsStore((store) => {
-    const id = releaseTarget ?? state?.agentSessionId
-    return id ? store.runtime[id]?.isStreaming ?? false : false
-  })
   const reloadCookies = useCallback(async () => {
     if (latest.current?.url) await api.browser.reload(browserId)
   }, [browserId])
@@ -124,6 +120,42 @@ function IndependentBrowserPanel({
   const invalidateCapture = useCallback(() => {
     generation.current++
   }, [])
+  const stopAgentControl = useCallback(async (sessionId: string) => {
+    if (releaseLock.current) return
+    releaseLock.current = true
+    if (alive.current) setControlPending(true)
+    try {
+      const running = useSessionsStore.getState().runtime[sessionId]?.isStreaming ?? false
+      if (running) await api.abort(sessionId)
+      if (latest.current?.agentSessionId !== sessionId) return
+      await api.browser.releaseAgent(browserId, sessionId)
+    } catch (reason) {
+      report(reason)
+    } finally {
+      releaseLock.current = false
+      if (alive.current) setControlPending(false)
+    }
+  }, [browserId, report])
+  const toggleFallbackControl = useCallback(async (sessionId: string, userControlled: boolean) => {
+    if (releaseLock.current) return
+    releaseLock.current = true
+    if (alive.current) setControlPending(true)
+    try {
+      if (userControlled) {
+        await api.browser.returnAgent?.(browserId, sessionId)
+        if (typeof api.prompt === 'function' && typeof api.prepareSession === 'function') {
+          void sendWidgetReply('session', sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
+        }
+      } else {
+        await api.browser.takeOverAgent?.(browserId, sessionId)
+      }
+    } catch (reason) {
+      report(reason)
+    } finally {
+      releaseLock.current = false
+      if (alive.current) setControlPending(false)
+    }
+  }, [browserId, report])
 
   useEffect(() => {
     alive.current = true
@@ -152,6 +184,20 @@ function IndependentBrowserPanel({
     const offClose = api.browser.onCloseRequested((id) => {
       if (!disposed && id === browserId) useSessionsStore.getState().closeTab(browserId)
     })
+    const offTakeover = api.browser.onAgentTakeoverRequested?.((event) => {
+      if (disposed || event.browserId !== browserId) return
+      const holder = latest.current?.agentSessionId
+      if (!holder || holder !== event.sessionId) return
+      if (event.action === 'return') {
+        if (typeof api.prompt === 'function' && typeof api.prepareSession === 'function') {
+          void sendWidgetReply('session', event.sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
+        }
+        return
+      }
+      if (event.action === 'stop') {
+        void stopAgentControl(event.sessionId)
+      }
+    })
     void api.browser.getState(browserId).then((next) => {
       if (!disposed && !pushed) accept(next)
     }).catch(report)
@@ -161,8 +207,9 @@ function IndependentBrowserPanel({
       generation.current++
       offState()
       offClose()
+      offTakeover?.()
     }
-  }, [browserId, invalidateCapture, report])
+  }, [browserId, invalidateCapture, report, stopAgentControl])
 
   useEffect(() => {
     if (!active) invalidateCapture()
@@ -255,25 +302,6 @@ function IndependentBrowserPanel({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [browserId, invalidateCapture, paneFocused, report, run])
-  const releaseControl = async (stop: boolean) => {
-    if (!releaseTarget || releaseLock.current) return
-    releaseLock.current = true
-    setReleasePending(true)
-    setReleaseError(null)
-    try {
-      if (latest.current?.agentSessionId !== releaseTarget) throw new Error(t('browser.agentControlChanged'))
-      if (stop) await api.abort(releaseTarget)
-      if (latest.current?.agentSessionId !== releaseTarget) throw new Error(t('browser.agentControlChanged'))
-      await api.browser.releaseAgent(browserId, releaseTarget)
-      if (alive.current) setReleaseTarget(null)
-    } catch (reason) {
-      if (alive.current) setReleaseError(failureMessage(reason))
-      else console.error('Browser release:', reason)
-    } finally {
-      releaseLock.current = false
-      if (alive.current) setReleasePending(false)
-    }
-  }
   const navigate = (operation: () => Promise<void>) => {
     invalidateCapture()
     run(operation)
@@ -442,7 +470,6 @@ function IndependentBrowserPanel({
             openUrl(url, { typed: true, focus: true })
           }} />
         <div className="flex shrink-0 items-center gap-1">
-          {state?.agentSessionId ? iconButton(t('browser.releaseAgent'), <Bot />, () => { setReleaseError(null); setReleaseTarget(state.agentSessionId) }, false, true, t('browser.agentControlled')) : null}
           {iconButton(t('browser.history'), <History />, () => setHistoryOpen(true))}
           {iconButton(t('browser.cookieImport'), <Cookie />, () => setCookieOpen(true))}
           {iconButton(t('browser.copyUrl'), <Copy />, () => run(() => api.browser.copyUrl(browserId)), !state?.url)}
@@ -451,21 +478,6 @@ function IndependentBrowserPanel({
         </div>
         <span className="sr-only" role="status">{busy || state?.loading || (!state && !error) ? t('browser.loading') : state?.title}</span>
       </form>
-      <AlertDialog open={releaseTarget !== null} onOpenChange={(open) => { if (!open && !releaseLock.current) setReleaseTarget(null) }}>
-        <AlertDialogContent onEscapeKeyDown={(event) => { if (releaseLock.current) event.preventDefault() }}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('browser.releaseAgent')}</AlertDialogTitle>
-            <AlertDialogDescription>{t(agentRunning ? 'browser.releaseAgentWarning' : 'browser.releaseAgentIdle')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          {releaseError ? <Alert variant="destructive"><AlertDescription>{releaseError}</AlertDescription></Alert> : null}
-          <AlertDialogFooter>
-            {agentRunning
-              ? <Button variant="outline" disabled={releasePending} onClick={() => void releaseControl(false)}>{t('browser.releaseDirectly')}</Button>
-              : <AlertDialogCancel disabled={releasePending}>{t('browser.cancel')}</AlertDialogCancel>}
-            <Button disabled={releasePending} onClick={() => void releaseControl(agentRunning)}>{releasePending ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : null}{t(agentRunning ? 'browser.stopAndRelease' : 'browser.releaseControl')}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <BrowserHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen}
         onOpenUrl={(url) => openUrl(url, { focus: true })} />
       <CookieImportDialog browserId={browserId} url={state?.url ?? ''} open={cookieOpen} onOpenChange={setCookieOpen} onChanged={reloadCookies} />
@@ -504,6 +516,25 @@ function IndependentBrowserPanel({
         {state?.url && state.devtools ? <div data-devtools-divider aria-hidden
           style={{ '--devtools-ratio': ratio, bottom: DOCK_BOTTOM } as CSSProperties} className="pointer-events-none absolute inset-x-0 h-0" /> : null}
       </div>
+      {/* Host-side control fallback when no webpage DOM exists to host the in-page guest overlay. */}
+      {state?.agentSessionId && state.agentActive && (!state.url || !!certificate || !!state.error) ? (
+        <div data-agent-fallback-dock className="flex shrink-0 items-center justify-center px-3 py-2">
+          <div className="inline-flex items-center gap-2.5 rounded-2xl border border-border bg-popover px-3.5 py-2 text-xs text-popover-foreground shadow-md">
+            <span className={cn('size-2 shrink-0 rounded-full bg-primary', state.agentControlMode !== 'user' && 'animate-pulse motion-reduce:animate-none')} aria-hidden />
+            <span className="font-medium text-primary">
+              {t(state.agentControlMode === 'user' ? 'browser.agentOverlayUserControl' : 'browser.agentOverlayControlling')}
+            </span>
+            <Button type="button" size="sm" variant="secondary" className="h-7 rounded-lg px-2.5 text-xs" disabled={controlPending}
+              onClick={() => void toggleFallbackControl(state.agentSessionId!, state.agentControlMode === 'user')}>
+              {t(state.agentControlMode === 'user' ? 'browser.agentOverlayReturn' : 'browser.agentOverlayTakeOver')}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={controlPending}
+              onClick={() => void stopAgentControl(state.agentSessionId!)}>
+              {t('browser.agentOverlayStop')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </section>
     </Activity>
   )

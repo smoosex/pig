@@ -46,6 +46,18 @@ export interface BrowserState {
   certificate: BrowserCertificateError | null
   /** The Pi session whose agent controls this page through the browser tools, if any. */
   agentSessionId: string | null
+  /** Who currently holds interactive control when an agent session is attached: 'agent' or paused for 'user'. */
+  agentControlMode?: BrowserAgentControlMode
+  /** True while the paired agent is actively running on this tab or paused in user-takeover mode. */
+  agentActive?: boolean
+}
+
+export type BrowserAgentControlMode = 'agent' | 'user'
+export type BrowserAgentOverlayAction = 'takeover' | 'return' | 'stop'
+export interface BrowserAgentControlEvent {
+  browserId: string
+  action: 'return' | 'stop'
+  sessionId: string
 }
 
 /** Agent tab changes round-trip through the owning UI, which holds tab-strip state. */
@@ -136,6 +148,37 @@ export interface BrowserPickerOptions {
   }
 }
 
+export interface BrowserAgentOverlayRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type BrowserAgentPulseKind = 'click' | 'hover' | 'type' | 'press' | 'scroll' | 'select'
+
+/** Main → page guest: visual-only overlay while an agent controls (or is paused on) the page. */
+export interface BrowserAgentOverlayState {
+  documentId: string
+  active: boolean
+  mode?: BrowserAgentControlMode
+  /** Temporarily hidden during screenshot capture so the overlay never leaks into images. */
+  hidden?: boolean
+  label?: string
+  cursor?: { x: number; y: number }
+  target?: BrowserAgentOverlayRect
+  pulse?: { seq: number; kind: BrowserAgentPulseKind }
+  labels?: {
+    controlling: string
+    userControl: string
+    takeOver: string
+    returnToAgent: string
+    stop: string
+    browsing: string
+  }
+  theme?: BrowserPickerOptions['theme']
+}
+
 export type BrowserCookieScope = 'site' | 'all'
 
 export interface BrowserCookieSource {
@@ -223,6 +266,12 @@ export interface BrowserApi {
   onShortcutRequested(listener: (action: BrowserHostShortcut) => void): () => void
   /** Ends agent control of the page; the agent must call browser_open again to resume. */
   releaseAgent(browserId: string, expectedSessionId?: string): Promise<void>
+  /** Pauses agent control and hands the page to the user without dropping the session pairing. */
+  takeOverAgent?(browserId: string, expectedSessionId?: string): Promise<void>
+  /** Hands a user-paused tab back to its paired agent session. */
+  returnAgent?(browserId: string, expectedSessionId?: string): Promise<void>
+  /** In-page Agent overlay Return/Stop button clicked; handled by the owning panel. */
+  onAgentTakeoverRequested?(listener: (event: BrowserAgentControlEvent) => void): () => void
   onPopupRequest(listener: (request: BrowserPopupRequest) => void): () => void
   acceptPopup(browserId: string, sourceBrowserId: string): Promise<BrowserState>
   onAgentOpenRequest(listener: (request: BrowserAgentOpenRequest) => void): () => void
@@ -245,3 +294,5 @@ export const BROWSER_SELECTION_CHANNEL = 'browser:element-selected'
 export const BROWSER_PICKER_CANCEL_CHANNEL = 'browser:picker-cancelled'
 export const BROWSER_MARKER_REMOVE_CHANNEL = 'browser:marker-remove'
 export const BROWSER_MARKER_UPDATE_CHANNEL = 'browser:marker-update'
+export const BROWSER_AGENT_OVERLAY_CHANNEL = 'browser:agent-overlay'
+export const BROWSER_AGENT_TAKEOVER_CHANNEL = 'browser:agent-takeover'

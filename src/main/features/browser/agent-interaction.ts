@@ -10,15 +10,30 @@ export type BrowserPointerTarget = { ref: string; x?: never; y?: never; screensh
   | { ref?: never; x: number; y: number; screenshotId: string }
 
 export type BrowserInteraction =
-  | ({ action: 'click'; button?: 'left' | 'right' | 'middle' } & BrowserPointerTarget)
-  | ({ action: 'hover' } & BrowserPointerTarget)
-  | { action: 'type'; ref: string; text: string; replace?: boolean }
-  | { action: 'press'; key: string; ref?: string }
-  | { action: 'scroll'; ref?: string; deltaX?: number; deltaY: number }
-  | { action: 'select'; ref: string; values: string[] }
+  | ({ action: 'click'; button?: 'left' | 'right' | 'middle'; label?: string } & BrowserPointerTarget)
+  | ({ action: 'hover'; label?: string } & BrowserPointerTarget)
+  | { action: 'type'; ref: string; text: string; replace?: boolean; label?: string }
+  | { action: 'press'; key: string; ref?: string; label?: string }
+  | { action: 'scroll'; ref?: string; deltaX?: number; deltaY: number; label?: string }
+  | { action: 'select'; ref: string; values: string[]; label?: string }
+
+export interface BrowserInteractionVisual {
+  x: number
+  y: number
+  target?: { x: number; y: number; width: number; height: number }
+  targetName?: string
+}
+
+export interface BrowserPinnedViewport {
+  width: number
+  height: number
+  scrollX: number
+  scrollY: number
+  dpr: number
+}
 
 /** Pins CSS viewport coordinates, not image pixels. Scroll/resize invalidates even if later undone. */
-export function pinBrowserScreenshot(id: string, validate = false): { width: number; height: number } {
+export function pinBrowserScreenshot(id: string, validate = false): BrowserPinnedViewport {
   const scope = globalThis as unknown as { __pigAgentScreenshot?: { id: string; valid(): boolean; dispose(): void } }
   const geometry = () => JSON.stringify([innerWidth, innerHeight, scrollX, scrollY, devicePixelRatio,
     window.visualViewport?.offsetLeft, window.visualViewport?.offsetTop, window.visualViewport?.scale])
@@ -55,11 +70,11 @@ export function pinBrowserScreenshot(id: string, validate = false): { width: num
       dispose: () => cancel.abort()
     }
   }
-  return { width: innerWidth, height: innerHeight }
+  return { width: innerWidth, height: innerHeight, scrollX, scrollY, dpr: devicePixelRatio || 1 }
 }
 
 /** Self-contained: evaluated in the same isolated world as snapshotPage. Never returns field values. */
-function prepareInteraction(request: BrowserInteraction, validateFocusOnly = false): { x: number; y: number } {
+function prepareInteraction(request: BrowserInteraction, validateFocusOnly = false): BrowserInteractionVisual {
   if (request.action === 'click' || request.action === 'hover') {
     if (request.ref !== undefined && (request.x !== undefined || request.y !== undefined || request.screenshotId !== undefined)) throw new Error('Use a ref or screenshot coordinates, not both')
   }
@@ -123,6 +138,8 @@ function prepareInteraction(request: BrowserInteraction, validateFocusOnly = fal
   if (element) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
   let x = innerWidth / 2
   let y = innerHeight / 2
+  let target: { x: number; y: number; width: number; height: number } | undefined
+  let targetName: string | undefined
   if (element) {
     const rect = element.getBoundingClientRect()
     const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
@@ -130,6 +147,21 @@ function prepareInteraction(request: BrowserInteraction, validateFocusOnly = fal
     if (right <= left || bottom <= top || getComputedStyle(element).visibility !== 'visible') throw new Error('Browser element is not visible')
     x = (left + right) / 2
     y = (top + bottom) / 2
+    target = { x: left, y: top, width: right - left, height: bottom - top }
+    const cleanName = (value: string | null | undefined) => {
+      const normalized = (value ?? '').replace(/\s+/g, ' ').trim()
+      return normalized.length > 40 ? `${normalized.slice(0, 40)}…` : normalized
+    }
+    const labelText = (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)
+      ? Array.from(element.labels ?? []).map((item) => item.textContent).join(' ')
+      : ''
+    const sensitive = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement || (element instanceof HTMLElement && element.isContentEditable)
+    targetName = cleanName(element.getAttribute('aria-label'))
+      || cleanName(labelText)
+      || cleanName(element.getAttribute('placeholder'))
+      || cleanName(element.getAttribute('title'))
+      || (sensitive ? '' : cleanName(element.textContent))
+      || undefined
     let hit = document.elementFromPoint(x, y)
     // Open shadow roots are outlined by snapshots too; descend without crossing an iframe.
     while (hit?.shadowRoot) {
@@ -196,7 +228,7 @@ function prepareInteraction(request: BrowserInteraction, validateFocusOnly = fal
     element.dispatchEvent(new Event('input', { bubbles: true }))
     element.dispatchEvent(new Event('change', { bubbles: true }))
   }
-  return { x, y }
+  return { x, y, ...(target ? { target } : {}), ...(targetName ? { targetName } : {}) }
 }
 
 export function browserKeyEvent(value: string, platform: NodeJS.Platform = process.platform): { key: string; code: string; windowsVirtualKeyCode: number; modifiers: number; text?: string; commands?: string[] } {
@@ -242,7 +274,8 @@ export function browserKeyEvent(value: string, platform: NodeJS.Platform = proce
 
 export async function interactWithPage(
   contents: WebContents, request: BrowserInteraction, signal: AbortSignal | undefined, assertCurrent: () => void,
-  preparePage?: (api: Debugger) => Promise<void>
+  preparePage?: (api: Debugger) => Promise<void>,
+  onVisual?: (visual: BrowserInteractionVisual) => void
 ): Promise<void> {
   const check = () => { signal?.throwIfAborted(); assertCurrent() }
   const checked = async <T>(start: () => Promise<T>): Promise<T> => {
@@ -259,14 +292,16 @@ export async function interactWithPage(
   if (request.action === 'scroll' && (!Number.isFinite(request.deltaY) || !Number.isFinite(request.deltaX ?? 0))) throw new Error('Scroll deltas must be finite')
   await checked(() => withBrowserDebugger(contents, async api => {
     if (preparePage) await checked(() => preparePage(api))
-    const point = await checked(() => executeBrowserScript<{ x: number; y: number }>(contents, AGENT_WORLD_ID,
+    const prepared = await checked(() => executeBrowserScript<BrowserInteractionVisual>(contents, AGENT_WORLD_ID,
       `(${prepareInteraction.toString()})(${JSON.stringify(request)})`))
+    const point = { x: prepared.x, y: prepared.y }
     if (request.action === 'type' || request.action === 'press') {
       // Focus handlers may redirect through microtasks after preparation's synchronous check.
       // Recheck in a separate page task without focusing again before dispatching native input.
       await checked(() => executeBrowserScript(contents, AGENT_WORLD_ID,
         `(${prepareInteraction.toString()})(${JSON.stringify(request)}, true)`))
     }
+    onVisual?.(prepared)
     const command = (method: string, params: Record<string, unknown>) => checked(() => api.sendCommand(method, params))
     if (request.action === 'click' || request.action === 'hover') {
       await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
@@ -296,8 +331,26 @@ export async function interactWithPage(
       }
       check()
     } else if (request.action === 'scroll') {
+      const totalX = request.deltaX ?? 0
+      const totalY = request.deltaY
+      if (totalX === 0 && totalY === 0) return
       await checked(() => readBrowserMotion(contents, point))
-      await command('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: request.deltaX ?? 0, deltaY: request.deltaY })
+      const distance = Math.max(Math.abs(totalX), Math.abs(totalY))
+      const steps = distance <= 120 ? 1 : Math.min(8, Math.ceil(distance / 90))
+      let emittedX = 0
+      let emittedY = 0
+      for (let step = 1; step <= steps; step++) {
+        const progress = step / steps
+        const eased = progress * progress * (3 - 2 * progress)
+        const nextX = step === steps ? totalX : totalX * eased
+        const nextY = step === steps ? totalY : totalY * eased
+        const deltaX = nextX - emittedX
+        const deltaY = nextY - emittedY
+        emittedX = nextX
+        emittedY = nextY
+        await command('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX, deltaY })
+        if (step < steps) await new Promise(resolve => setTimeout(resolve, 8))
+      }
       await waitForBrowserMotion(contents, check)
     }
   }, signal))

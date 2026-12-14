@@ -9,12 +9,24 @@ export interface BrowserToolResult {
   image?: { data: string; mimeType: string }
 }
 
+export const USER_CONTROL_STOP_MESSAGE = [
+  'Control of this browser tab was taken over by the user, so browser actions are paused.',
+  'This is a hard stop, not an obstacle to route around — do NOT retry, do NOT call browser_switch or browser_open to take control back or open a replacement tab on your own.',
+  'Stop immediately and tell the user they are in control and can click "Return to agent" in the browser bar when ready for you to resume.'
+].join('\n')
+
 export type BrowserHistoryAction = 'back' | 'forward' | 'reload'
 export interface BrowserWaitOptions {
   ref?: string
   selector?: string
   state?: 'visible' | 'hidden' | 'attached' | 'detached'
   timeout?: number
+}
+
+export interface BrowserSnapshotOptions {
+  scope?: 'viewport' | 'full'
+  ref?: string
+  selector?: string
 }
 
 export interface BrowserNetworkCaptureOptions {
@@ -34,7 +46,7 @@ export interface BrowserAgentHost {
   open(sessionId: string, options: { browserId?: string; url?: string }, signal?: AbortSignal): Promise<BrowserToolResult>
   navigate(sessionId: string, url: string, signal?: AbortSignal): Promise<BrowserToolResult>
   history(sessionId: string, action: BrowserHistoryAction, signal?: AbortSignal): Promise<BrowserToolResult>
-  snapshot(sessionId: string, signal?: AbortSignal): Promise<BrowserToolResult>
+  snapshot(sessionId: string, signal?: AbortSignal, options?: BrowserSnapshotOptions): Promise<BrowserToolResult>
   screenshot(sessionId: string, signal?: AbortSignal): Promise<BrowserToolResult>
   console(sessionId: string, errorsOnly: boolean): Promise<BrowserToolResult>
   annotations(sessionId: string): Promise<BrowserToolResult>
@@ -48,6 +60,8 @@ export interface BrowserAgentHost {
   networkRequests(sessionId: string, errorsOnly: boolean): Promise<BrowserToolResult>
   networkDetail(sessionId: string, requestId: string): Promise<BrowserToolResult>
   upload(sessionId: string, ref: string, files: readonly string[], context: BrowserUploadContext, signal?: AbortSignal): Promise<BrowserToolResult>
+  /** Called when a session's agent run finishes or settles, clearing active in-page overlay unless user-paused. */
+  onAgentEnd?(sessionId: string): void
 }
 
 // Session teardown must end opt-in capture even if the plugin is disabled or the tab stays open.

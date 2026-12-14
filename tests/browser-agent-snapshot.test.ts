@@ -90,6 +90,48 @@ async function fixture() {
   assert.equal(small.truncated, true)
   assert.ok(small.text.length <= 160)
   assert.ok(!(globalThis as unknown as { __pigAgentRefs: Map<string, Element> }).__pigAgentRefs.has('e7'), 'a new snapshot replaces old refs')
+
+  // Viewport scoping filters off-screen elements, drops empty unnamed containers, and unwraps single-child unnamed groups.
+  document.body.innerHTML = `
+    <main id="page">
+      <div role="group"><button id="in-view">Visible Action</button></div>
+      <section id="off-section"><button id="off-view">Offscreen Action</button></section>
+      <ul id="empty-list"><li><span id="off-item">Far away</span></li></ul>
+      <div id="drawer" role="region" aria-label="Details"><button id="drawer-btn">Expand</button></div>
+    </main>`
+  const setBox = (id: string, top: number, height = 40) => {
+    const el = document.getElementById(id)!
+    el.getBoundingClientRect = () => ({ x: 0, y: top, left: 0, top, right: 200, bottom: top + height, width: 200, height, toJSON() {} })
+  }
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 })
+  setBox('page', 0, 2000)
+  setBox('in-view', 50)
+  setBox('off-section', 1400)
+  setBox('off-view', 1410)
+  setBox('empty-list', 1600)
+  setBox('off-item', 1610)
+  setBox('drawer', 120, 80)
+  setBox('drawer-btn', 130)
+  const vp = snapshotPage(10_000, { scope: 'viewport' })
+  assert.equal(vp.scope, 'viewport')
+  assert.equal(vp.omittedOutsideViewport, true)
+  assert.ok(vp.text.includes('button "Visible Action" [ref=e1]'))
+  assert.ok(!vp.text.includes('group'), 'unnamed single-child group wrapper is unwrapped')
+  assert.ok(!vp.text.includes('Offscreen Action'), 'off-screen controls are omitted in viewport mode')
+  assert.ok(!vp.text.includes('- list'), 'empty unnamed containers are pruned')
+  const prevRefs = (globalThis as unknown as { __pigAgentRefs: Map<string, Element> }).__pigAgentRefs
+  assert.equal(prevRefs.get('e1'), document.getElementById('in-view'))
+  // Subtree snapshot expands off-screen selector without clobbering existing refs.
+  const sub = snapshotPage(10_000, { selector: '#off-section' })
+  assert.equal(sub.scope, 'subtree')
+  assert.ok(sub.text.includes('button "Offscreen Action" [ref=e3]'))
+  assert.equal(prevRefs.get('e1'), document.getElementById('in-view'), 'subtree snapshot preserves prior refs')
+  assert.equal(prevRefs.get('e3'), document.getElementById('off-view'))
+  const sameRefSub = snapshotPage(10_000, { ref: 'e2' })
+  assert.ok(sameRefSub.text.includes('button "Expand" [ref=e2]'), 'existing element keeps its ref ID')
+  assert.throws(() => snapshotPage(10_000, { ref: 'e1', selector: '#page' }), /not both/)
+  assert.throws(() => snapshotPage(10_000, { ref: 'e999' }), /stale/)
   await GlobalRegistrator.unregister()
 }
 

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { View, BrowserWindow, WebContentsView, IpcMainInvokeEvent } from 'electron'
 import { BrowserHost } from '../src/main/features/browser/host'
 import { assertBrowserSender, browserDipBounds, isBrowserElement, normalizeBrowserUrl, validateBounds } from '../src/main/features/browser/validation'
-import { BROWSER_SHORTCUT_CHANNEL, BROWSER_CLOSE_TAB_CHANNEL, BROWSER_MARKER_REMOVE_CHANNEL, BROWSER_MARKER_UPDATE_CHANNEL, BROWSER_SELECTION_CHANNEL } from '../src/shared/browser'
+import { BROWSER_SHORTCUT_CHANNEL, BROWSER_CLOSE_TAB_CHANNEL, BROWSER_MARKER_REMOVE_CHANNEL, BROWSER_MARKER_UPDATE_CHANNEL, BROWSER_SELECTION_CHANNEL, BROWSER_AGENT_OVERLAY_CHANNEL, BROWSER_AGENT_TAKEOVER_CHANNEL } from '../src/shared/browser'
 
 let nextContentsId = 0
 class FakeContents extends EventEmitter {
@@ -998,8 +998,9 @@ describe('browser host', () => {
       host.setAgent(owner, 'browser:a', null)
       return { x: 10, y: 10 }
     }
+    const primeCommand = ['Page.captureScreenshot', { format: 'jpeg', quality: 1, fromSurface: true, captureBeyondViewport: false, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }]
     await expect(host.interact(owner, 'browser:a', 'session-1', click)).rejects.toThrow('released')
-    expect(contents.debuggerCommands).toEqual([['Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }]])
+    expect(contents.debuggerCommands).toEqual([primeCommand])
     contents.debuggerCommands = []
     host.setAgent(owner, 'browser:a', 'session-1')
     contents.evaluation = async () => {
@@ -1007,18 +1008,99 @@ describe('browser host', () => {
       return { x: 10, y: 10 }
     }
     await expect(host.interact(owner, 'browser:a', 'session-1', click)).rejects.toThrow('page changed')
-    expect(contents.debuggerCommands).toEqual([['Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }]])
+    expect(contents.debuggerCommands).toEqual([primeCommand])
     contents.debuggerCommands = []
-    contents.evaluation = async () => contents.evaluated.at(-1)?.[1].includes('browserMotionState') ? 'stable' : { x: 10, y: 10 }
+    contents.evaluation = async () => contents.evaluated.at(-1)?.[1].includes('browserMotionState') ? 'stable' : { x: 10, y: 10, target: { x: 0, y: 0, width: 20, height: 20 }, targetName: 'Submit' }
     await host.interact(owner, 'browser:a', 'session-1', click)
     expect(contents.debuggerCommands).toEqual([
-      ['Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }],
+      primeCommand,
       ['Input.dispatchMouseEvent', { type: 'mouseMoved', x: 10, y: 10 }],
       ['Input.dispatchMouseEvent', { type: 'mousePressed', x: 10, y: 10, button: 'left', clickCount: 1 }],
       ['Input.dispatchMouseEvent', { type: 'mouseReleased', x: 10, y: 10, button: 'left', clickCount: 1 }]
     ])
     expect(views[0]!.visible).toBe(false)
+    // Warm CDP lease stays attached between rapid agent actions and detaches cleanly on control release.
+    expect(contents.debuggerAttached).toBe(true)
+    const overlayPush = contents.sent.findLast(([channel]) => channel === BROWSER_AGENT_OVERLAY_CHANNEL)
+    expect(overlayPush?.[1]).toMatchObject({ active: true, cursor: { x: 10, y: 10 }, target: { x: 0, y: 0, width: 20, height: 20 } })
+    host.setAgent(owner, 'browser:a', null)
     expect(contents.debuggerAttached).toBe(false)
+    expect(contents.sent.at(-1)).toEqual([BROWSER_AGENT_OVERLAY_CHANNEL, expect.objectContaining({ active: false })])
+  })
+
+  test('agent overlay tracks activity, hides during screenshots, scales retina captures and validates guest takeover', async () => {
+    const { host, owner, win, views } = fixture()
+    host.setAgent(owner, 'browser:a', 's1')
+    await host.navigate(owner, 'browser:a', 'https://example.test/')
+    const contents = views[0]!.webContents
+    const docId = host.getState(owner, 'browser:a').documentId
+    host.setAgentActivity(owner, 'browser:a', 's1', 'Reading page…')
+    expect(contents.sent.at(-1)).toEqual([BROWSER_AGENT_OVERLAY_CHANNEL, expect.objectContaining({ active: true, label: 'Reading page…' })])
+    // Guest takeover validates frame, documentId and active control; takeover pauses immediately and return/stop notify the host window.
+    contents.emit('ipc-message', { sender: contents, senderFrame: {} }, BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: docId, action: 'takeover' })
+    contents.emit('ipc-message', { sender: contents, senderFrame: contents.mainFrame }, BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: 'stale', action: 'takeover' })
+    expect(host.agentControlMode(owner, 'browser:a')).toBe('agent')
+    expect(win.webContents.sent.filter(([channel]) => channel === BROWSER_AGENT_TAKEOVER_CHANNEL)).toEqual([])
+    contents.emit('ipc-message', { sender: contents, senderFrame: contents.mainFrame }, BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: docId, action: 'takeover' })
+    expect(host.agentControlMode(owner, 'browser:a')).toBe('user')
+    expect(host.getState(owner, 'browser:a').agentControlMode).toBe('user')
+    expect(contents.sent.findLast(([c]) => c === BROWSER_AGENT_OVERLAY_CHANNEL)?.[1]).toMatchObject({ active: true, mode: 'user' })
+    await expect(host.interact(owner, 'browser:a', 's1', { action: 'click', ref: 'e1' })).rejects.toThrow('hard stop')
+    contents.emit('ipc-message', { sender: contents, senderFrame: contents.mainFrame }, BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: docId, action: 'return' })
+    expect(host.agentControlMode(owner, 'browser:a')).toBe('agent')
+    expect(win.webContents.sent.filter(([channel]) => channel === BROWSER_AGENT_TAKEOVER_CHANNEL)).toEqual([
+      [BROWSER_AGENT_TAKEOVER_CHANNEL, { browserId: 'browser:a', action: 'return', sessionId: 's1' }]
+    ])
+    contents.emit('ipc-message', { sender: contents, senderFrame: contents.mainFrame }, BROWSER_AGENT_TAKEOVER_CHANNEL, { documentId: docId, action: 'stop' })
+    expect(win.webContents.sent.filter(([channel]) => channel === BROWSER_AGENT_TAKEOVER_CHANNEL).at(-1)).toEqual(
+      [BROWSER_AGENT_TAKEOVER_CHANNEL, { browserId: 'browser:a', action: 'stop', sessionId: 's1' }]
+    )
+    // Hidden retina agent screenshot scales to CSS pixels via clip.scale = 1/dpr and hides overlay during capture.
+    contents.evaluation = async () => {
+      const code = contents.evaluated.at(-1)?.[1] ?? ''
+      if (code.includes('browserMotionState')) return 'stable'
+      if (code.includes('pinBrowserScreenshot')) return { width: 1280, height: 800, scrollX: 0, scrollY: 120, dpr: 2 }
+      return true
+    }
+    const overlayBefore = contents.sent.filter(([c]) => c === BROWSER_AGENT_OVERLAY_CHANNEL).length
+    await host.capture(owner, 'browser:a', 's1')
+    expect(contents.debuggerCommands.at(-1)).toEqual(['Page.captureScreenshot', {
+      format: 'png', fromSurface: true, captureBeyondViewport: false,
+      clip: { x: 0, y: 120, width: 1280, height: 800, scale: 0.5 }
+    }])
+    const overlayAfter = contents.sent.filter(([c]) => c === BROWSER_AGENT_OVERLAY_CHANNEL).slice(overlayBefore)
+    expect(overlayAfter.map(([, p]) => (p as { hidden?: boolean }).hidden)).toEqual([true, undefined])
+    // Visible retina agent screenshot resizes to CSS viewport pixels.
+    let resizedTo: unknown
+    contents.capturePage = async () => ({
+      isEmpty: () => false,
+      getSize: () => ({ width: 2560, height: 1600 }),
+      resize: (opts: unknown) => { resizedTo = opts; return { isEmpty: () => false, toPNG: () => Buffer.from('scaled'), toJPEG: () => Buffer.from('jpg') } },
+      toPNG: () => Buffer.from('raw'),
+      toJPEG: () => Buffer.from('jpg')
+    })
+    host.setBounds(owner, 'browser:a', bounds)
+    const visibleShot = await host.capture(owner, 'browser:a', 's1')
+    expect(resizedTo).toEqual({ width: 1280, height: 800, quality: 'good' })
+    expect(visibleShot.data).toBe(Buffer.from('scaled').toString('base64'))
+    // Ending an agent run hides the in-page overlay and releases the warm CDP lease while keeping the tab paired.
+    expect(contents.debuggerAttached).toBe(true)
+    expect(host.isAgentBusy(owner, 'browser:a')).toBe(true)
+    expect(host.getState(owner, 'browser:a').agentActive).toBe(true)
+    host.setAgentIdle(owner, 'browser:a', 's1')
+    expect(contents.debuggerAttached).toBe(false)
+    expect(host.isAgentBusy(owner, 'browser:a')).toBe(false)
+    expect(host.getState(owner, 'browser:a').agentActive).toBeUndefined()
+    expect(contents.sent.at(-1)).toEqual([BROWSER_AGENT_OVERLAY_CHANNEL, expect.objectContaining({ active: false })])
+    expect(host.agentOf(owner, 'browser:a')).toBe('s1')
+    // User-paused control keeps the overlay visible and tab busy when the agent run finishes after hard-stopping.
+    host.setAgentControlMode(owner, 'browser:a', 'user')
+    expect(host.isAgentBusy(owner, 'browser:a')).toBe(true)
+    const beforeIdleInUserMode = contents.sent.length
+    host.setAgentIdle(owner, 'browser:a', 's1')
+    expect(contents.sent.length).toBe(beforeIdleInUserMode)
+    expect(host.isAgentBusy(owner, 'browser:a')).toBe(true)
+    host.closeWindow(owner)
   })
 
   test('pending upload approval is cancelled on navigation, release/reacquire, transfer, destruction and close', async () => {

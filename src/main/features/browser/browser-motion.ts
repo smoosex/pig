@@ -41,9 +41,28 @@ export function readBrowserMotion(contents: WebContents, point?: { x: number; y:
   return executeBrowserScript<string>(contents, AGENT_WORLD_ID, `(${browserMotionState.toString()})(${JSON.stringify(point) ?? ''})`)
 }
 
-export async function waitForBrowserMotion(contents: WebContents, check: () => void): Promise<void> {
-  const deadline = performance.now() + 3000
+export interface BrowserMotionOptions {
+  /** Quiet duration required after motion is observed (default 150 ms). */
+  quietMs?: number
+  /** Quiet duration required when no motion occurred at all (default 60 ms). */
+  initialQuietMs?: number
+  /** Polling interval between samples (default 30 ms). */
+  intervalMs?: number
+  /** Overall deadline before rejecting (default 3000 ms). */
+  timeoutMs?: number
+}
+
+export async function waitForBrowserMotion(
+  contents: WebContents,
+  check: () => void,
+  options?: BrowserMotionOptions
+): Promise<void> {
+  const quietMs = options?.quietMs ?? 150
+  const initialQuietMs = options?.initialQuietMs ?? 60
+  const intervalMs = options?.intervalMs ?? 30
+  const deadline = performance.now() + (options?.timeoutMs ?? 3000)
   let previous: string | undefined
+  let moved = false
   let quietSince = performance.now()
   while (true) {
     check()
@@ -51,9 +70,10 @@ export async function waitForBrowserMotion(contents: WebContents, check: () => v
     check()
     if (typeof state !== 'string') throw new Error('Invalid browser motion state')
     const now = performance.now()
-    if (state !== previous) { previous = state; quietSince = now }
-    else if (now - quietSince >= 150) return
+    if (previous === undefined) { previous = state; quietSince = now }
+    else if (state !== previous) { previous = state; moved = true; quietSince = now }
+    else if (now - quietSince >= (moved ? quietMs : initialQuietMs)) return
     if (now >= deadline) throw new Error('Browser viewport or scroll did not settle; inspect the page before retrying')
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await new Promise(resolve => setTimeout(resolve, intervalMs))
   }
 }

@@ -7,20 +7,21 @@ import { t } from '../../i18n'
 import type { Debugger, View, WebContentsView, BrowserWindow, IpcMainEvent, Session } from 'electron'
 import {
   BROWSER_SHORTCUT_CHANNEL, BROWSER_CLOSE_TAB_CHANNEL, BROWSER_DEVTOOLS_RESIZE_CHANNEL, BROWSER_DEVTOOLS_PAGE_EDGE_CHANNEL, BROWSER_DEVTOOLS_PAGE_EDGE_STATE_CHANNEL, BROWSER_PICKER_CHANNEL, BROWSER_SELECTION_CHANNEL, BROWSER_PICKER_CANCEL_CHANNEL, BROWSER_MARKER_REMOVE_CHANNEL, BROWSER_MARKER_UPDATE_CHANNEL,
-  type BrowserBounds, type BrowserState, type BrowserFrame, type BrowserScreenshot, type BrowserAnnotation, type BrowserPickerOptions
+  BROWSER_AGENT_OVERLAY_CHANNEL, BROWSER_AGENT_TAKEOVER_CHANNEL,
+  type BrowserBounds, type BrowserState, type BrowserFrame, type BrowserScreenshot, type BrowserAnnotation, type BrowserPickerOptions, type BrowserAgentControlMode, type BrowserAgentOverlayState, type BrowserAgentPulseKind
 } from '../../../shared/browser'
-import { captureHiddenFrame, captureHiddenPage } from './hidden-screenshot'
+import { captureHiddenPage, primeHiddenFrame } from './hidden-screenshot'
 import { hostShortcutBindings } from '../../shortcuts'
 import { findShortcut, HOST_SHORTCUT_ACTIONS, strokeToAccelerator } from '../../../shared/shortcuts'
 import { executeBrowserScript } from './browser-script'
 import { attachBrowserNetwork, type BrowserNetworkLog, type BrowserNetworkEntry } from './network-log'
 import { uploadBrowserFiles, type BrowserUploadFile } from './agent-upload'
-import { waitForBrowserOperation, withBrowserDebugger } from './browser-debugger'
+import { acquireBrowserDebugger, waitForBrowserOperation, withBrowserDebugger, type BrowserDebuggerLease } from './browser-debugger'
 import { attachBrowserNetworkCapture, type BrowserNetworkCapture } from './network-capture'
-import type { BrowserNetworkCaptureAction, BrowserNetworkCaptureOptions } from './agent-host'
+import { USER_CONTROL_STOP_MESSAGE, type BrowserNetworkCaptureAction, type BrowserNetworkCaptureOptions } from './agent-host'
 import { AGENT_WORLD_ID } from './agent-snapshot'
 import { waitForBrowserMotion } from './browser-motion'
-import { interactWithPage, pinBrowserScreenshot, type BrowserInteraction } from './agent-interaction'
+import { interactWithPage, pinBrowserScreenshot, type BrowserInteraction, type BrowserInteractionVisual, type BrowserPinnedViewport } from './agent-interaction'
 import { browserDipBounds, isBrowserElement, isBrowserUrl, normalizeBrowserUrl, validateBounds, validatePickerOptions } from './validation'
 
 /** Page lifecycle the host reports outward; browser history listens here. */
@@ -70,6 +71,24 @@ interface Page {
   agentScreenshotId?: string
   agentRevision?: number
   inputReadyDocument?: string
+  agentDebugger?: BrowserDebuggerLease
+  agentDebuggerTimer?: ReturnType<typeof setTimeout>
+  agentOverlay?: {
+    label?: string
+    cursor?: { x: number; y: number }
+    target?: { x: number; y: number; width: number; height: number }
+    pulse?: { seq: number; kind: BrowserAgentPulseKind }
+  }
+  agentOverlaySeq?: number
+  agentOverlayHidden?: number
+  agentOverlayVisible?: boolean
+  popups: BrowserPopupRecord[]
+}
+
+export interface BrowserPopupRecord {
+  seq: number
+  browserId: string
+  url: string
 }
 
 export interface BrowserUploadOptions {
@@ -100,6 +119,12 @@ const BROWSER_SCROLLBAR_CSS = [
 ].join('\n')
 // A hidden page that was never laid out has no size; agent snapshots and captures need a viewport.
 const AGENT_VIEWPORT = { x: 0, y: 0, width: 1280, height: 800 }
+/** Keep a warm CDP session between rapid agent actions; detach cleanly once idle. */
+const AGENT_DEBUGGER_IDLE_MS = 5_000
+const WAIT_FOR_PAINT_SCRIPT = `(() => new Promise((resolve) => {
+  if (typeof requestAnimationFrame !== 'function') { resolve(true); return }
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))
+}))()`
 
 function cancelUploads(page: Page, reason: string): void {
   for (const controller of page.pendingUploads) controller.abort(new Error(reason))
@@ -114,6 +139,8 @@ interface WindowPages {
   ordinals: Map<string, number>
   /** browserId → controlling Pi session; survives LRU eviction like the retained URL. */
   agents: Map<string, string>
+  /** browserId → whether the paired session actively controls the tab or is paused for the user. */
+  agentModes: Map<string, BrowserAgentControlMode>
   disposed: boolean
 }
 const securedSessions = new WeakSet<Session>()
@@ -144,6 +171,7 @@ export class BrowserHost {
   /** host + fingerprint pairs the user allowed; shared by every tab in the one partition, never persisted. */
   private trustedCertificates = new Set<string>()
   private clock = 0
+  private popupSeq = 0
 
   /**
    * `isAgentLive` lets a closed session's control lapse: its page is no longer pinned against eviction.
@@ -162,7 +190,7 @@ export class BrowserHost {
     if (win.isDestroyed() || win.webContents.isDestroyed()) throw new Error('Browser window is closed')
     let owner = this.windows.get(win)
     if (!owner) {
-      owner = { focus: new BrowserFocusGuard(win), win, pages: new Map(), urls: new Map(), annotations: new Map(), ordinals: new Map(), agents: new Map(), disposed: false }
+      owner = { focus: new BrowserFocusGuard(win), win, pages: new Map(), urls: new Map(), annotations: new Map(), ordinals: new Map(), agents: new Map(), agentModes: new Map(), disposed: false }
       this.windows.set(win, owner)
       if (!this.watched.has(win)) {
         this.watched.add(win)
@@ -193,6 +221,7 @@ export class BrowserHost {
     owner.annotations.clear()
     owner.ordinals.clear()
     owner.agents.clear()
+    owner.agentModes.clear()
   }
 
   private alive(owner: WindowPages, page: Page): boolean {
@@ -366,6 +395,7 @@ export class BrowserHost {
   private dispose(owner: WindowPages, page: Page): void {
     if (page.disposed) return
     page.disposed = true
+    this.releaseAgentDebugger(page)
     page.disposeDownloads?.()
     cancelUploads(page, 'Browser page closed; upload approval cancelled')
     // Removing a focused native view does not return keyboard input to the host renderer.
@@ -397,10 +427,12 @@ export class BrowserHost {
       }
       const view = this.createView('page', popup?.contents)
       const agentSessionId = owner.agents.get(browserId) ?? null
+      const agentControlMode = agentSessionId ? (owner.agentModes.get(browserId) ?? 'agent') : undefined
       page = {
-        view, state: { ...emptyBrowserState(browserId), url: owner.urls.get(browserId) ?? '', documentId: randomUUID(), agentSessionId },
+        view, state: { ...emptyBrowserState(browserId), url: owner.urls.get(browserId) ?? '', documentId: randomUUID(), agentSessionId, ...(agentControlMode ? { agentControlMode } : {}), ...(agentSessionId ? { agentActive: true } : {}) },
         popup: !!popup, awaitingPopup: !!popup,
-        bounds: null, used: ++this.clock, disposed: false, console: [], network: attachBrowserNetwork(view.webContents), pendingUploads: new Set()
+        agentOverlayVisible: !!agentSessionId,
+        bounds: null, used: ++this.clock, disposed: false, console: [], network: attachBrowserNetwork(view.webContents), pendingUploads: new Set(), popups: []
       }
       owner.pages.set(browserId, page)
       secureSession(view.webContents.session)
@@ -531,6 +563,8 @@ export class BrowserHost {
             this.close(owner.win, id)
             throw error
           }
+          page.popups.push({ seq: ++this.popupSeq, browserId: id, url: details.url })
+          if (page.popups.length > 20) page.popups.splice(0, page.popups.length - 20)
           return popup.view.webContents
         }
       }
@@ -551,6 +585,7 @@ export class BrowserHost {
       }
       this.picker(owner, page, page.state.selecting)
       this.syncDevtoolsPageEdge(owner, page, true)
+      if (this.isAgentOverlayActive(owner, page)) this.pushAgentOverlay(owner, page)
     })
     const allowedNavigation = (url: string) => isBrowserUrl(url) || (page.popup && url === 'about:blank')
     wc.on('will-frame-navigate', event => {
@@ -576,6 +611,9 @@ export class BrowserHost {
         page.devtoolsPageEdgeBlocked = false
         page.console = []
         page.network.clear()
+        page.agentOverlay = this.isAgentOverlayActive(owner, page)
+          ? { label: owner.agentModes.get(page.state.browserId) === 'user' ? t('browser.agentOverlayBrowsing') : t('browser.agentActionNavigating') }
+          : undefined
       }
       this.picker(owner, page, false)
       page.state.documentId = randomUUID()
@@ -602,7 +640,14 @@ export class BrowserHost {
       this.push(owner, page)
     })
     wc.on('did-start-loading', () => { page.state.loading = true; this.push(owner, page) })
-    wc.on('did-stop-loading', () => { page.state.loading = false; this.push(owner, page) })
+    wc.on('did-stop-loading', () => {
+      page.state.loading = false
+      if (this.isAgentOverlayActive(owner, page) && page.agentOverlay?.label === t('browser.agentActionNavigating')) {
+        page.agentOverlay = { ...page.agentOverlay, label: t('browser.agentOverlayBrowsing') }
+        this.pushAgentOverlay(owner, page)
+      }
+      this.push(owner, page)
+    })
     wc.on('did-navigate', (_event, url, status) => {
       cancelUploads(page, 'Browser page changed; upload approval cancelled')
       page.state.url = url
@@ -650,6 +695,7 @@ export class BrowserHost {
       this.push(owner, page)
     })
     wc.on('render-process-gone', (_event, details) => {
+      this.releaseAgentDebugger(page)
       cancelUploads(page, 'Browser page closed; upload approval cancelled')
       page.state.loading = false
       page.annotationLimitReached = false
@@ -678,6 +724,20 @@ export class BrowserHost {
   private guestMessage(owner: WindowPages, page: Page, event: IpcMainEvent, channel: string, payload: unknown): void {
     if (!this.alive(owner, page) || event.sender !== page.view.webContents || event.senderFrame !== page.view.webContents.mainFrame) return
     if (!payload || typeof payload !== 'object' || (payload as { documentId?: unknown }).documentId !== page.state.documentId) return
+    if (channel === BROWSER_AGENT_TAKEOVER_CHANNEL) {
+      const sessionId = page.state.agentSessionId
+      if (!sessionId) return
+      const action = (payload as { action?: unknown }).action ?? 'takeover'
+      if (action === 'takeover') {
+        this.setAgentControlMode(owner.win, page.state.browserId, 'user')
+      } else if (action === 'return') {
+        this.setAgentControlMode(owner.win, page.state.browserId, 'agent')
+        owner.win.webContents.send(BROWSER_AGENT_TAKEOVER_CHANNEL, { browserId: page.state.browserId, action: 'return', sessionId })
+      } else if (action === 'stop') {
+        owner.win.webContents.send(BROWSER_AGENT_TAKEOVER_CHANNEL, { browserId: page.state.browserId, action: 'stop', sessionId })
+      }
+      return
+    }
     if (channel === BROWSER_DEVTOOLS_PAGE_EDGE_STATE_CHANNEL) {
       const { blocked } = payload as { blocked?: unknown }
       if (typeof blocked !== 'boolean') return
@@ -734,7 +794,13 @@ export class BrowserHost {
 
   getState(win: BrowserWindow, id: string): BrowserState {
     const { owner, page } = this.page(win, id, false)
-    return { ...(page?.state ?? { ...emptyBrowserState(id), url: owner.urls.get(id) ?? '', agentSessionId: owner.agents.get(id) ?? null }), annotations: [...(owner.annotations.get(id) ?? [])] }
+    const agentSessionId = owner.agents.get(id) ?? null
+    const agentControlMode = agentSessionId ? (owner.agentModes.get(id) ?? 'agent') : undefined
+    const agentActive = page ? this.isAgentOverlayActive(owner, page) : !!agentSessionId
+    return {
+      ...(page?.state ?? { ...emptyBrowserState(id), url: owner.urls.get(id) ?? '', agentSessionId, ...(agentControlMode ? { agentControlMode } : {}), ...(agentActive ? { agentActive: true } : {}) }),
+      annotations: [...(owner.annotations.get(id) ?? [])]
+    }
   }
 
   async navigate(win: BrowserWindow, id: string, input: unknown, background = false): Promise<void> {
@@ -815,6 +881,7 @@ export class BrowserHost {
     if (selecting && (!page.bounds || page.bounds.occluded || page.state.loading || page.state.error || !isBrowserUrl(page.state.url))) throw new Error('Browser page is not ready')
     if (options) page.pickerOptions = options
     this.picker(owner, page, selecting)
+    if (options && this.isAgentOverlayActive(owner, page)) this.pushAgentOverlay(owner, page)
     this.push(owner, page)
   }
 
@@ -845,27 +912,39 @@ export class BrowserHost {
       assertCurrent()
       if (screenshotId !== page.agentScreenshotId) throw new Error('Screenshot invalidated during capture; take a new browser_screenshot')
     }
+    let pinned: BrowserPinnedViewport | undefined
     if (screenshotId) {
       page.agentScreenshotId = screenshotId
+      this.keepAgentDebugger(page)
       await withBrowserDebugger(page.view.webContents, api => this.prepareAgentPage(page, api, check))
       check()
-      await executeBrowserScript(page.view.webContents, AGENT_WORLD_ID, `(${pinBrowserScreenshot.toString()})(${JSON.stringify(screenshotId)})`)
+      pinned = await executeBrowserScript<BrowserPinnedViewport>(page.view.webContents, AGENT_WORLD_ID, `(${pinBrowserScreenshot.toString()})(${JSON.stringify(screenshotId)})`)
       check()
     }
-    let data: string
-    if (page.view.getVisible()) {
-      const image = await page.view.webContents.capturePage()
-      if (image.isEmpty()) throw new Error('Browser screenshot is empty')
-      data = image.toPNG().toString('base64')
-    } else {
-      data = await captureHiddenPage(page.view.webContents)
-    }
+    const data = await this.withoutAgentOverlay(owner, page, async () => {
+      if (page.view.getVisible()) {
+        const image = await page.view.webContents.capturePage()
+        if (image.isEmpty()) throw new Error('Browser screenshot is empty')
+        const width = Math.round(pinned?.width ?? 0)
+        const height = Math.round(pinned?.height ?? 0)
+        const dpr = pinned?.dpr ?? 1
+        const scaled = screenshotId && width > 0 && height > 0 && typeof image.resize === 'function' &&
+          (dpr > 1 || (typeof image.getSize === 'function' && (image.getSize().width !== width || image.getSize().height !== height)))
+          ? image.resize({ width, height, quality: 'good' })
+          : image
+        return scaled.toPNG().toString('base64')
+      }
+      const clip = screenshotId && pinned && pinned.width > 0 && pinned.height > 0 && (pinned.dpr ?? 1) > 1
+        ? { x: pinned.scrollX ?? 0, y: pinned.scrollY ?? 0, width: pinned.width, height: pinned.height, scale: 1 / pinned.dpr }
+        : undefined
+      return captureHiddenPage(page.view.webContents, clip)
+    })
     if (!this.alive(owner, page) || documentId !== page.state.documentId || page.state.loading) throw new Error('Browser page changed during capture')
     if (screenshotId) {
-      const viewport = await executeBrowserScript<{ width: number; height: number }>(page.view.webContents, AGENT_WORLD_ID,
+      const viewport = await executeBrowserScript<BrowserPinnedViewport>(page.view.webContents, AGENT_WORLD_ID,
         `(${pinBrowserScreenshot.toString()})(${JSON.stringify(screenshotId)}, true)`)
       check()
-      return { mimeType: 'image/png', data, screenshotId, viewport }
+      return { mimeType: 'image/png', data, screenshotId, viewport: { width: viewport.width, height: viewport.height } }
     }
     return { mimeType: 'image/png', data }
   }
@@ -958,25 +1037,195 @@ export class BrowserHost {
     return this.owner(win).agents.get(id) ?? null
   }
 
+  agentControlMode(win: BrowserWindow, id: string): BrowserAgentControlMode | null {
+    const owner = this.owner(win)
+    if (!owner.agents.has(id)) return null
+    return owner.agentModes.get(id) ?? 'agent'
+  }
+
+  /** True when the paired session is actively using this tab or paused in user-takeover mode (not idle). */
+  isAgentBusy(win: BrowserWindow, id: string): boolean {
+    const { owner, page } = this.page(win, id, false)
+    if (!owner.agents.has(id)) return false
+    if (!page) return true
+    return this.isAgentOverlayActive(owner, page)
+  }
+
+  /** Switches a paired tab between active agent control and paused user takeover without dropping the session link. */
+  setAgentControlMode(win: BrowserWindow, id: string, mode: BrowserAgentControlMode): void {
+    const { owner, page } = this.page(win, id, false)
+    if (!owner.agents.has(id)) return
+    const previous = owner.agentModes.get(id) ?? 'agent'
+    if (previous === mode) return
+    owner.agentModes.set(id, mode)
+    if (!page) return
+    page.agentScreenshotId = undefined
+    page.agentRevision = (page.agentRevision ?? 0) + 1
+    page.state.agentControlMode = mode
+    page.state.agentActive = true
+    page.agentOverlayVisible = true
+    if (mode === 'user') {
+      this.releaseAgentDebugger(page)
+      cancelUploads(page, USER_CONTROL_STOP_MESSAGE)
+      page.agentOverlay = { label: page.agentOverlay?.label }
+      owner.focus.userIntent(page.view.webContents)
+    } else {
+      page.agentOverlay = { label: t('browser.agentOverlayBrowsing') }
+    }
+    this.pushAgentOverlay(owner, page)
+    this.push(owner, page)
+  }
+
   /** Grants or ends agent control. A controlled page exists even while hidden and keeps running at full speed. */
   setAgent(win: BrowserWindow, id: string, sessionId: string | null): void {
     const retained = this.page(win, id, false)
     const restoreUrl = !retained.page && sessionId !== null ? retained.owner.urls.get(id) : undefined
     const { owner, page } = sessionId === null ? retained : this.page(win, id)
-    if (page && owner.agents.get(id) !== (sessionId ?? undefined)) {
+    const previous = owner.agents.get(id) ?? null
+    const previousMode = owner.agentModes.get(id)
+    if (page && (previous !== sessionId || (sessionId !== null && previousMode !== 'agent'))) {
       page.agentScreenshotId = undefined
       page.agentRevision = (page.agentRevision ?? 0) + 1
+      this.releaseAgentDebugger(page)
       cancelUploads(page, 'Browser control was released or transferred; upload approval cancelled')
       page.networkCapture?.dispose()
       page.networkCapture = undefined
+      page.agentOverlay = undefined
     }
-    if (sessionId) owner.agents.set(id, sessionId)
-    else owner.agents.delete(id)
+    if (sessionId) {
+      owner.agents.set(id, sessionId)
+      owner.agentModes.set(id, 'agent')
+    } else {
+      owner.agents.delete(id)
+      owner.agentModes.delete(id)
+    }
     if (!page) return
+    const wasActive = !!page.agentOverlayVisible
     page.state.agentSessionId = sessionId
+    page.agentOverlayVisible = !!sessionId
+    if (sessionId) {
+      page.state.agentControlMode = 'agent'
+      page.state.agentActive = true
+    } else {
+      delete page.state.agentControlMode
+      delete page.state.agentActive
+    }
     page.view.webContents.setBackgroundThrottling(!sessionId)
+    if (previous !== sessionId || (sessionId !== null && (previousMode !== 'agent' || !wasActive))) this.pushAgentOverlay(owner, page)
     this.push(owner, page)
     if (restoreUrl) this.restorePage(win, id, restoreUrl)
+  }
+
+  /** Ends active in-page overlay and warm CDP lease once the session's run finishes, unless paused in user mode. */
+  setAgentIdle(win: BrowserWindow, id: string, sessionId: string): void {
+    const { owner, page } = this.page(win, id, false)
+    if (!page || owner.agents.get(id) !== sessionId) return
+    if (owner.agentModes.get(id) === 'user') return
+    this.releaseAgentDebugger(page)
+    if (!page.agentOverlayVisible && !page.agentOverlay && !page.state.agentActive) return
+    page.agentOverlayVisible = false
+    page.agentOverlay = undefined
+    delete page.state.agentActive
+    this.pushAgentOverlay(owner, page)
+    this.push(owner, page)
+  }
+
+  /** Updates the in-page status pill text while the agent performs non-pointer work (navigate/snapshot/wait). */
+  setAgentActivity(win: BrowserWindow, id: string, sessionId: string, label: string): void {
+    const { owner, page } = this.page(win, id, false)
+    if (!page || owner.agents.get(id) !== sessionId || owner.agentModes.get(id) === 'user' || !this.alive(owner, page)) return
+    const text = label.trim().slice(0, 80)
+    if (!text) return
+    const becameActive = !page.agentOverlayVisible
+    page.agentOverlayVisible = true
+    page.state.agentActive = true
+    page.agentOverlay = { ...page.agentOverlay, label: text }
+    this.pushAgentOverlay(owner, page)
+    if (becameActive) this.push(owner, page)
+  }
+
+  popupEntries(win: BrowserWindow, id: string): BrowserPopupRecord[] {
+    return [...(this.page(win, id, false).page?.popups ?? [])]
+  }
+
+  private releaseAgentDebugger(page: Page): void {
+    if (page.agentDebuggerTimer) {
+      clearTimeout(page.agentDebuggerTimer)
+      page.agentDebuggerTimer = undefined
+    }
+    if (page.agentDebugger) {
+      const lease = page.agentDebugger
+      page.agentDebugger = undefined
+      lease.release()
+    }
+  }
+
+  private keepAgentDebugger(page: Page): void {
+    const contents = liveContents(page.view)
+    if (page.disposed || !contents) return
+    if (page.agentDebugger && !contents.debugger.isAttached()) this.releaseAgentDebugger(page)
+    if (!page.agentDebugger) page.agentDebugger = acquireBrowserDebugger(contents)
+    if (page.agentDebuggerTimer) clearTimeout(page.agentDebuggerTimer)
+    page.agentDebuggerTimer = setTimeout(() => this.releaseAgentDebugger(page), AGENT_DEBUGGER_IDLE_MS)
+    page.agentDebuggerTimer.unref?.()
+  }
+
+  private formatAgentActionLabel(request: BrowserInteraction, targetName?: string): string {
+    const custom = request.label?.trim()
+    if (custom) return custom.slice(0, 80)
+    if (request.action === 'click') return targetName ? t('browser.agentActionClickTarget', { target: targetName }) : t('browser.agentActionClick')
+    if (request.action === 'hover') return targetName ? t('browser.agentActionHoverTarget', { target: targetName }) : t('browser.agentActionHover')
+    if (request.action === 'type') return targetName ? t('browser.agentActionTypeTarget', { target: targetName }) : t('browser.agentActionType')
+    if (request.action === 'press') return t('browser.agentActionPress', { key: request.key })
+    if (request.action === 'scroll') return t('browser.agentActionScroll')
+    return targetName ? t('browser.agentActionSelectTarget', { target: targetName }) : t('browser.agentActionSelect')
+  }
+
+  private isAgentOverlayActive(owner: WindowPages, page: Page): boolean {
+    if (!page.state.agentSessionId) return false
+    const mode = owner.agentModes.get(page.state.browserId) ?? 'agent'
+    return mode === 'user' || page.agentOverlayVisible === true
+  }
+
+  private pushAgentOverlay(owner: WindowPages, page: Page): void {
+    if (!this.alive(owner, page)) return
+    const active = this.isAgentOverlayActive(owner, page)
+    const mode = active ? (owner.agentModes.get(page.state.browserId) ?? 'agent') : undefined
+    const overlay = page.agentOverlay
+    const payload: BrowserAgentOverlayState = active ? {
+      documentId: page.state.documentId,
+      active: true,
+      mode,
+      ...((page.agentOverlayHidden ?? 0) > 0 ? { hidden: true } : {}),
+      label: overlay?.label || t('browser.agentOverlayBrowsing'),
+      ...(mode === 'agent' && overlay?.cursor ? { cursor: overlay.cursor } : {}),
+      ...(mode === 'agent' && overlay?.target ? { target: overlay.target } : {}),
+      ...(mode === 'agent' && overlay?.pulse ? { pulse: overlay.pulse } : {}),
+      labels: {
+        controlling: t('browser.agentOverlayControlling'),
+        userControl: t('browser.agentOverlayUserControl'),
+        takeOver: t('browser.agentOverlayTakeOver'),
+        returnToAgent: t('browser.agentOverlayReturn'),
+        stop: t('browser.agentOverlayStop'),
+        browsing: t('browser.agentOverlayBrowsing')
+      },
+      ...(page.pickerOptions?.theme ? { theme: page.pickerOptions.theme } : {})
+    } : { documentId: page.state.documentId, active: false }
+    page.view.webContents.send(BROWSER_AGENT_OVERLAY_CHANNEL, payload)
+  }
+
+  private async withoutAgentOverlay<T>(owner: WindowPages, page: Page, work: () => Promise<T>): Promise<T> {
+    if (!this.isAgentOverlayActive(owner, page)) return work()
+    page.agentOverlayHidden = (page.agentOverlayHidden ?? 0) + 1
+    this.pushAgentOverlay(owner, page)
+    if (page.view.getVisible() && this.alive(owner, page)) {
+      await executeBrowserScript(page.view.webContents, AGENT_WORLD_ID, WAIT_FOR_PAINT_SCRIPT).catch(() => {})
+    }
+    try { return await work() }
+    finally {
+      page.agentOverlayHidden = Math.max(0, (page.agentOverlayHidden ?? 1) - 1)
+      if (this.alive(owner, page) && this.isAgentOverlayActive(owner, page)) this.pushAgentOverlay(owner, page)
+    }
   }
 
   private agentPage(win: BrowserWindow, id: string, sessionId: string, signal?: AbortSignal) {
@@ -987,11 +1236,12 @@ export class BrowserHost {
     const assertCurrent = () => {
       signal?.throwIfAborted()
       if (!this.alive(owner, page) || documentId !== page.state.documentId) throw new Error('Browser page changed during interaction')
+      if (owner.agents.get(id) === sessionId && owner.agentModes.get(id) === 'user') throw new Error(USER_CONTROL_STOP_MESSAGE)
       if (owner.agents.get(id) !== sessionId || page.agentRevision !== revision) throw new Error('Browser control was released or transferred')
       if (!isBrowserUrl(page.state.url) || page.state.error) throw new Error('Browser page is not ready')
     }
     assertCurrent()
-    return { page, assertCurrent }
+    return { owner, page, assertCurrent }
   }
 
   private async prepareAgentPage(page: Page, api: Debugger, check: () => void): Promise<void> {
@@ -999,21 +1249,39 @@ export class BrowserHost {
     const documentId = page.state.documentId
     if (page.inputReadyDocument === documentId) return
     // View visibility does not guarantee a compositor frame (e.g. a minimized owner window).
-    await captureHiddenFrame(api)
+    // A 1×1 clipped JPEG kicks Chromium's compositor without encoding a full-viewport PNG.
+    await primeHiddenFrame(api)
     check()
-    await waitForBrowserMotion(page.view.webContents, check)
+    await waitForBrowserMotion(page.view.webContents, check, { quietMs: 100, initialQuietMs: 35, intervalMs: 25 })
     check()
     page.inputReadyDocument = documentId
   }
 
   async interact(win: BrowserWindow, id: string, sessionId: string, request: BrowserInteraction, signal?: AbortSignal): Promise<void> {
-    const { page, assertCurrent } = this.agentPage(win, id, sessionId, signal)
+    const { owner, page, assertCurrent } = this.agentPage(win, id, sessionId, signal)
     const coordinate = (request.action === 'click' || request.action === 'hover') && request.ref === undefined
     if (coordinate && (!request.screenshotId || request.screenshotId !== page.agentScreenshotId)) throw new Error('Missing or stale screenshot; take a new browser_screenshot')
     // Consume on any interaction: a click, key or scroll can change the screenshot's target.
     page.agentScreenshotId = undefined
+    this.keepAgentDebugger(page)
+    const onVisual = (visual: BrowserInteractionVisual) => {
+      if (!this.alive(owner, page) || owner.agents.get(id) !== sessionId) return
+      const seq = (page.agentOverlaySeq ?? 0) + 1
+      page.agentOverlaySeq = seq
+      const becameActive = !page.agentOverlayVisible
+      page.agentOverlayVisible = true
+      page.state.agentActive = true
+      page.agentOverlay = {
+        label: this.formatAgentActionLabel(request, visual.targetName),
+        cursor: { x: visual.x, y: visual.y },
+        target: visual.target,
+        pulse: { seq, kind: request.action }
+      }
+      this.pushAgentOverlay(owner, page)
+      if (becameActive) this.push(owner, page)
+    }
     await interactWithPage(page.view.webContents, request, signal, assertCurrent,
-      api => this.prepareAgentPage(page, api, assertCurrent))
+      api => this.prepareAgentPage(page, api, assertCurrent), onVisual)
   }
 
   async upload(win: BrowserWindow, id: string, sessionId: string, ref: string, files: readonly string[], options: BrowserUploadOptions): Promise<void> {
@@ -1094,6 +1362,7 @@ export class BrowserHost {
     const { owner, page } = this.page(win, id, false)
     if (page) this.dispose(owner, page)
     owner.agents.delete(id)
+    owner.agentModes.delete(id)
     owner.pages.delete(id)
     owner.urls.delete(id)
     owner.annotations.delete(id)
