@@ -11,6 +11,22 @@ directories:
 files:
   - out/**/*
   - package.json
+  # Strip source maps, TypeScript declarations, docs, and native build sources from packaged node_modules.
+  - '!**/*.map'
+  - '!**/*.d.ts'
+  - '!**/*.d.cts'
+  - '!**/*.d.mts'
+  - '!**/node_modules/**/README*'
+  - '!**/node_modules/**/CHANGELOG*'
+  - '!**/node_modules/**/docs/**'
+  - '!**/node_modules/node-pty/deps/**'
+  - '!**/node_modules/node-pty/third_party/**'
+  - '!**/node_modules/node-pty/src/**'
+  - '!**/node_modules/node-pty/scripts/**'
+  - '!**/node_modules/node-pty/typings/**'
+  - '!**/node_modules/node-pty/binding.gyp'
+  # Pig currently marks the Windows sandbox backend unsupported (src/main/sandbox/service.ts).
+  - '!**/node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/**'
 extraResources:
   - from: build/icon.png
     to: icon.png
@@ -26,15 +42,37 @@ asarUnpack:
   - resources/**
   # The PTY host loads node-pty's native module and execs its spawn-helper from disk.
   - node_modules/node-pty/**
-  # The sandbox runtime execs its Linux seccomp helpers and Windows srt-win from disk.
+  # The sandbox runtime execs its Linux seccomp helpers and Java proxy agent from disk.
   - node_modules/@anthropic-ai/sandbox-runtime/vendor/**
 win:
   icon: build/icon.ico
   executableName: Pig
+  files:
+    - out/**/*
+    - package.json
+    - '!**/node_modules/node-pty/prebuilds/!(win32-${arch}){,/**}'
+    - '!**/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/**'
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Pig
+  installerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  # Use zip instead of single-threaded 7z LZMA for significantly faster Windows extraction.
+  differentialPackage: false
+  useZip: true
 mac:
   icon: build/icon.icns
   extendInfo:
     CFBundleIconName: Icon
+  files:
+    - out/**/*
+    - package.json
+    - '!**/node_modules/node-pty/prebuilds/!(darwin-${arch}){,/**}'
+    - '!**/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/**'
   extraResources:
     - from: build/Assets.car
       to: Assets.car
@@ -44,6 +82,12 @@ mac:
   identity: pig
 linux:
   icon: build/icon.png
+  files:
+    - out/**/*
+    - package.json
+    - '!**/node_modules/node-pty/prebuilds/darwin-*/**'
+    - '!**/node_modules/node-pty/prebuilds/win32-*/**'
+    - '!**/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/!(${arch}){,/**}'
   target:
     - AppImage
     - deb
