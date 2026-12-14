@@ -39,7 +39,7 @@ export function windowSurfaceOptions(): Pick<BrowserWindowConstructorOptions, 'b
     // Solid is painted by the document; changing this native backing can expose a black frame.
     backgroundColor: supportsGlass ? '#00000000' : '#1a1a1a',
     vibrancy: glass && process.platform === 'darwin' ? 'under-window' : undefined,
-    backgroundMaterial: supportsGlass && process.platform === 'win32' ? glass ? 'acrylic' : 'none' : undefined
+    backgroundMaterial: supportsGlass && process.platform === 'win32' ? glass ? 'tabbed' : 'none' : undefined
   }
 }
 
@@ -51,7 +51,7 @@ export function applyWindowSurfaceStyle(next: SurfaceStyle): void {
     if (window.isDestroyed()) continue
     // Native fade-out removes its view asynchronously and can race a rapid re-enable; CSS owns the fade.
     if (process.platform === 'darwin') window.setVibrancy(next === 'glass' ? 'under-window' : null)
-    else if (process.platform === 'win32') window.setBackgroundMaterial(next === 'glass' ? 'acrylic' : 'none')
+    else if (process.platform === 'win32') window.setBackgroundMaterial(next === 'glass' ? 'tabbed' : 'none')
   }
   syncWindowTitleBarOverlay()
 }

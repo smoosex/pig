@@ -568,11 +568,11 @@ async function fixture(name: string): Promise<void> {
       assert.equal(materials.length, supported ? 1 : 0)
       const glass = await setTheme({}, { surfaceStyle: 'glass' }) as import('../src/main/pig-settings').PigSettings
       assert.equal(glass.surfaceStyle, supported ? 'glass' : 'solid')
-      assert.deepEqual(materials.slice(1), supported ? [[osPlatform === 'darwin' ? 'vibrancy' : 'backgroundMaterial', osPlatform === 'darwin' ? 'under-window' : 'acrylic']] : [])
+      assert.deepEqual(materials.slice(1), supported ? [[osPlatform === 'darwin' ? 'vibrancy' : 'backgroundMaterial', osPlatform === 'darwin' ? 'under-window' : 'tabbed']] : [])
       const glassOptions = {
         backgroundColor: supported ? '#00000000' : '#1a1a1a',
         vibrancy: supported && osPlatform === 'darwin' ? 'under-window' : undefined,
-        backgroundMaterial: supported && osPlatform === 'win32' ? 'acrylic' : undefined
+        backgroundMaterial: supported && osPlatform === 'win32' ? 'tabbed' : undefined
       }
       assert.deepEqual(windowSurfaceOptions(), glassOptions)
       const invalid = join(root, 'file')
@@ -710,7 +710,7 @@ if (process.argv[2] === '--main-settings-fixture') {
     'auth-device-id-write-failure': 'device ID write failures propagate before login and cannot be bypassed by retry',
     'auth-refresh': 'post-login refresh stays cancellable and never starts an unbounded full refresh',
     'native-theme': 'native macOS appearance and vibrancy follow saved choices',
-    'native-theme-windows': 'Windows 11 22H2 uses acrylic and supports switching to solid',
+    'native-theme-windows': 'Windows 11 22H2 uses tabbed (Mica Alt) and supports switching to solid',
     'native-theme-windows10': 'Windows 10 stays solid even with copied glass preferences',
     'native-theme-windows11-old': 'Windows 11 before 22H2 stays solid without unsupported material calls',
     'native-theme-linux': 'Linux stays solid even with copied glass preferences',

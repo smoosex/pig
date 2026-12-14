@@ -13,7 +13,7 @@ import { cn } from '../../lib/utils'
 import { IS_MAC, TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from '../../lib/platform'
 import { Button } from '../ui/button'
 import { FadeSwap } from './demo-primitives'
-import { glassRaisedTab, glassRecessedRail, glassStageSurface } from './glass-surfaces'
+import { glassStageSurface } from './glass-surfaces'
 import { WelcomeStep } from './WelcomeStep'
 import { ModelStep } from './ModelStep'
 import { ProjectStep } from './ProjectStep'
@@ -52,11 +52,18 @@ export function OnboardingPage({
       data-onboarding-page
       className="flex min-h-0 flex-1 flex-col overflow-hidden select-none"
     >
-      <header className={cn('drag relative flex h-10 shrink-0 items-center justify-between', TITLEBAR_LEADING_INSET, IS_MAC ? 'pr-4' : TITLEBAR_TRAILING_INSET)}>
-        <div className="w-20 shrink-0" />
+      <header
+        data-onboarding-header
+        className={cn(
+          'drag relative flex h-10 shrink-0 items-center justify-end',
+          TITLEBAR_LEADING_INSET,
+          IS_MAC ? 'pr-4' : TITLEBAR_TRAILING_INSET
+        )}
+      >
         <nav
+          data-onboarding-steps
           aria-label={t('onboarding.progressLabel')}
-          className={cn('no-drag flex items-center gap-1 rounded-full p-1', glassRecessedRail)}
+          className="no-drag absolute top-1 left-1/2 flex h-8 -translate-x-1/2 items-center gap-0.5 rounded-full bg-glass-tab-bar-background p-0.5 solid:bg-tab-bar-background"
         >
           {STEPS.map((item, idx) => {
             const active = idx === step
@@ -68,20 +75,20 @@ export function OnboardingPage({
                 aria-current={active ? 'step' : undefined}
                 onClick={() => setStep(idx)}
                 className={cn(
-                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,box-shadow,color] duration-150 outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
+                  'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,box-shadow,color] duration-150 outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
                   active
-                    ? cn(glassRaisedTab, 'text-glass-prompt-foreground solid:text-foreground')
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
+                    ? 'bg-glass-tab-active-background bg-(image:--glass-tab-active-sheen) text-glass-prompt-foreground shadow-glass-tab-active inset-ring-1 inset-ring-glass-tab-active-border solid:bg-tab-active-background solid:bg-none solid:text-foreground solid:shadow-xs solid:inset-ring-border'
+                    : 'text-glass-prompt-foreground/75 hover:bg-glass-prompt-foreground/8 hover:text-glass-prompt-foreground solid:text-muted-foreground solid:hover:bg-tab-hover-background solid:hover:text-foreground'
                 )}
               >
                 <span
                   className={cn(
-                    'flex size-4 items-center justify-center rounded-full text-[10px]',
+                    'flex size-4 shrink-0 items-center justify-center rounded-full text-[10px]',
                     active
                       ? 'bg-primary text-primary-foreground shadow-glass-badge solid:shadow-none'
                       : done
                         ? 'bg-success/20 text-success'
-                        : 'bg-glass-prompt-foreground/10 text-muted-foreground solid:bg-muted'
+                        : 'bg-glass-prompt-foreground/12 text-glass-prompt-foreground/80 solid:bg-muted solid:text-muted-foreground'
                   )}
                 >
                   {done ? <Check className="size-2.5" aria-hidden="true" /> : idx + 1}
@@ -91,8 +98,14 @@ export function OnboardingPage({
             )
           })}
         </nav>
-        <div className="no-drag flex w-20 shrink-0 justify-end">
-          <Button type="button" variant="ghost" size="xs" onClick={onFinish}>
+        <div className="no-drag flex h-10 shrink-0 items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="text-glass-prompt-foreground/80 hover:text-glass-prompt-foreground solid:text-muted-foreground solid:hover:text-foreground"
+            onClick={onFinish}
+          >
             {reopened ? t('common.close') : t('onboarding.skip')}
           </Button>
         </div>

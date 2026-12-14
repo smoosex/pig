@@ -6,14 +6,14 @@
 
 /** Elevated outer crystal glass frame (main onboarding stage, interactive demo showcase). */
 export const glassStageSurface =
-  'border border-glass-card-border bg-glass-pane-background bg-[image:var(--glass-pane-sheen)] shadow-glass-pane solid:border-border solid:bg-chat-background solid:bg-none solid:shadow-md'
+  'border border-glass-card-border bg-glass-content-background bg-[image:var(--glass-pane-sheen)] shadow-glass-pane solid:border-border solid:bg-chat-background solid:bg-none solid:shadow-md'
 
 /** Elevated interactive 3D glass card (option tiles, provider cards, feature tabs, guide blocks). */
 export const glassCardSurface =
-  'border border-glass-card-border bg-glass-pane-background bg-[image:var(--glass-pane-sheen)] shadow-glass-pane solid:border-border solid:bg-muted/50 solid:bg-none solid:shadow-2xs'
+  'border border-glass-card-border bg-glass-button-background/45 bg-[image:var(--glass-pane-sheen)] shadow-glass-pane solid:border-border solid:bg-muted/50 solid:bg-none solid:shadow-2xs'
 
 export const glassCardInteractive =
-  'border border-glass-card-border bg-glass-pane-background bg-[image:var(--glass-pane-sheen)] shadow-glass-pane transition-[background-color,border-color,box-shadow,color,transform] duration-150 ease-out hover:border-glass-button-border hover:bg-glass-prompt-foreground/7 hover:shadow-glass-button-hover active:translate-y-px motion-reduce:transition-none solid:border-border solid:bg-muted/50 solid:bg-none solid:shadow-2xs solid:hover:bg-muted solid:hover:shadow-2xs'
+  'border border-glass-card-border bg-glass-button-background/45 bg-[image:var(--glass-pane-sheen)] shadow-glass-pane transition-[background-color,border-color,box-shadow,color,transform] duration-150 ease-out hover:border-glass-button-border hover:bg-glass-button-background/75 hover:shadow-glass-button-hover active:translate-y-px motion-reduce:transition-none solid:border-border solid:bg-muted/50 solid:bg-none solid:shadow-2xs solid:hover:bg-muted solid:hover:shadow-2xs'
 
 /** Active/selected 3D primary-tinted crystal card with top rim highlight and subtle primary lift. */
 export const glassCardSelected =
