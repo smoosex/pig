@@ -478,13 +478,20 @@ async function fixture(name: string): Promise<void> {
     Object.defineProperty(process, 'platform', { ...platform, value: osPlatform })
     const os = await import('node:os')
     mock.module('node:os', () => ({ ...os, release: () => version }))
-    const nativeTheme = { themeSource: 'system' }
+    const nativeTheme = {
+      themeSource: 'system',
+      get shouldUseDarkColors() {
+        return this.themeSource === 'dark'
+      }
+    }
     const materials: Array<[string, string | null]> = []
+    const overlays: Array<import('electron').TitleBarOverlay> = []
     const window = {
       isDestroyed: () => false,
       setBackgroundColor: (value: string) => materials.push(['background', value]),
       setVibrancy: (value: string | null) => materials.push(['vibrancy', value]),
-      setBackgroundMaterial: (value: string) => materials.push(['backgroundMaterial', value])
+      setBackgroundMaterial: (value: string) => materials.push(['backgroundMaterial', value]),
+      setTitleBarOverlay: (value: import('electron').TitleBarOverlay) => overlays.push(value)
     }
     const handlers = new Map<string, (...args: any[]) => Promise<unknown>>()
     const noop = () => {}
@@ -515,8 +522,13 @@ async function fixture(name: string): Promise<void> {
       process.env.PIG_DIR = join(root, 'settings')
       const { registerSettingsIpc } = await import('../src/main/ipc/settings')
       const { supportsGlass } = await import('../src/main/surface-support')
-      const { windowSurfaceOptions } = await import('../src/main/window-surface')
+      const { windowSurfaceOptions, windowTitleBarOverlayOptions } = await import('../src/main/window-surface')
       assert.equal(supportsGlass, supported)
+      if (osPlatform === 'darwin') {
+        assert.equal(windowTitleBarOverlayOptions(), undefined, 'macOS uses native traffic lights instead of titleBarOverlay')
+      } else {
+        assert.deepEqual(windowTitleBarOverlayOptions(), { color: '#00000000', symbolColor: '#1f2328', height: 40 })
+      }
       registerSettingsIpc()
       assert.equal((await handlers.get('settings:get')!({}) as import('../src/shared/api').AppSettings).surfaceStyle, supported ? 'glass' : 'solid')
       const setTheme = handlers.get('settings:set-theme')!
@@ -530,6 +542,15 @@ async function fixture(name: string): Promise<void> {
         const next = await setTheme({}, { appearance }) as import('../src/main/pig-settings').PigSettings
         assert.equal(next.appearance, appearance)
         assert.equal(nativeTheme.themeSource, appearance)
+      }
+      if (osPlatform === 'darwin') {
+        assert.deepEqual(overlays, [], 'macOS never invokes setTitleBarOverlay')
+      } else {
+        assert.deepEqual(
+          overlays.slice(-3).map((overlay) => overlay.symbolColor),
+          ['#f3f4f6', '#1f2328', '#1f2328'],
+          'non-macOS caption button symbols track dark and light appearance changes'
+        )
       }
       await setTheme({}, { appearance: 'dark' })
       await setTheme({}, { darkTheme: 'everforest' })

@@ -25,7 +25,7 @@ async function fixture(failure: Failure): Promise<void> {
   let menuInstalls = 0
   let workspacePrunes = 0
   let chatPrunes = 0
-  const nativeTheme = { themeSource: 'system' }
+  const nativeTheme = { themeSource: 'system', on: () => {} }
   const failures: unknown[] = []
   const log = spyOn(console, 'error').mockImplementation((_message: unknown, error: unknown) => { failures.push(error) })
   const noop = () => {}

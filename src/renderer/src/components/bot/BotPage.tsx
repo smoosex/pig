@@ -52,6 +52,7 @@ import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { markdownToPlainText } from '../../lib/markdown-plain-text'
 import { cn } from '../../lib/utils'
+import { TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from '../../lib/platform'
 import { useBotStore } from '../../stores/bot'
 import { usePersonaMoodStore } from '../../stores/persona-mood'
 import { moodToAvatarVisual } from '../../lib/persona-mood'
@@ -543,7 +544,7 @@ export const BotPage = memo(function BotPage({
       className={cn('h-full min-h-0 flex-1 flex-col', rendered ? 'flex' : 'hidden', revealing && 'absolute inset-0')}
     >
       {/* Minimal h-10 draggable top bar */}
-      <header data-bot-header className="drag relative flex h-10 shrink-0 items-center justify-between pr-3 pl-20">
+      <header data-bot-header className={cn('drag relative flex h-10 shrink-0 items-center justify-between', TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET)}>
         {/* Mirror Workspace's [SidebarToggle, KanbanToggleButton, divider, BotOrbButton] slots so BotOrbButton stays pixel-aligned */}
         <div className="flex h-full shrink-0 items-center gap-1">
           <div className={glassOrbSlot}>

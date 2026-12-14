@@ -10,6 +10,7 @@ import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
 import type { MessageKey } from '../../../../shared/i18n'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
+import { IS_MAC, TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from '../../lib/platform'
 import { Button } from '../ui/button'
 import { FadeSwap } from './demo-primitives'
 import { glassRaisedTab, glassRecessedRail, glassStageSurface } from './glass-surfaces'
@@ -51,7 +52,7 @@ export function OnboardingPage({
       data-onboarding-page
       className="flex min-h-0 flex-1 flex-col overflow-hidden select-none"
     >
-      <header className="drag relative flex h-10 shrink-0 items-center justify-between px-4 pl-20">
+      <header className={cn('drag relative flex h-10 shrink-0 items-center justify-between', TITLEBAR_LEADING_INSET, IS_MAC ? 'pr-4' : TITLEBAR_TRAILING_INSET)}>
         <div className="w-20 shrink-0" />
         <nav
           aria-label={t('onboarding.progressLabel')}

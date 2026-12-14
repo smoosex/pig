@@ -5,7 +5,7 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { createMainWindow, createStartupMainWindow } from './window'
 import { attachStartupScreen } from './startup-window'
 import { installTabCloseMenu } from './tab-close-menu'
-import { applyWindowSurfaceStyle } from './window-surface'
+import { applyWindowSurfaceStyle, syncWindowTitleBarOverlay } from './window-surface'
 import { shutdownDream } from './features/memory/dream/lifecycle'
 import { shutdownBotService } from './bot/lifecycle'
 import { exitAfterCleanup } from './shutdown'
@@ -133,10 +133,12 @@ app.whenReady().then(async () => {
   startup.window.show()
 
   const [loaded] = await duringStartup(Promise.all([deferredReady, shellEnvironment]))
+  nativeTheme.on('updated', () => syncWindowTitleBarOverlay())
   const settings = await duringStartup(loadPigSettings())
   nativeTheme.themeSource = settings.appearance
   applyShortcutOverrides(settings.shortcuts)
   applyWindowSurfaceStyle(settings.surfaceStyle)
+  syncWindowTitleBarOverlay()
   startupScreen.setSurfaceStyle?.(settings.surfaceStyle)
 
   const [deletions] = await duringStartup(

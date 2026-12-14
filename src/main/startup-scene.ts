@@ -25,6 +25,8 @@ export interface StartupSceneConfig {
   blueprint?: StartupBlueprint | null
   /** True on a brand-new install so the cold-boot skeleton aligns 1:1 with the centered onboarding stage. */
   onboarding?: boolean
+  /** False on Windows/Linux where traffic lights are absent on the left and caption controls sit on the right. */
+  isMac?: boolean
 }
 
 export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfig = {}): void {
@@ -60,6 +62,9 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
   // leading [sidebar, kanban | bot orb], trailing [new, bookmarks, right-panel], left space header +
   // empty-projects hint + bottom sidebar controls, centered greeting emblem + quote, and 768x128
   // (`max-w-3.5xl px-8`) centered composer.
+  const isMac = initialConfig.isMac !== false
+  const leadShift = isMac ? 0 : 68
+  const trailShift = isMac ? 0 : 136
   const makeFallbackItems = (isGlass: boolean): StartupBlueprintItem[] => {
     const icon = (
       region: StartupBlueprintItem['region'],
@@ -71,14 +76,14 @@ export function runStartupScene(exitMs: number, initialConfig: StartupSceneConfi
         ? { region, kind: 'pill', anchor, a: centerA - 11, b: centerB - 11, w: 22, h: 22, r: 11 }
         : { region, kind: 'ghost', anchor, a: centerA - 7.5, b: centerB - 7.5, w: 15, h: 15, r: 4.5 }
     return [
-      icon(0, 'tl', 94, 20),
-      icon(0, 'tl', 126, 20),
+      icon(0, 'tl', 94 - leadShift, 20),
+      icon(0, 'tl', 126 - leadShift, 20),
       isGlass
-        ? { region: 0, kind: 'orb', anchor: 'tl', a: 159, b: 8, w: 24, h: 24, r: 12 }
-        : { region: 0, kind: 'orb', anchor: 'tl', a: 162, b: 11, w: 18, h: 18, r: 9 },
-      icon(0, 'tr', 90, 20),
-      icon(0, 'tr', 58, 20),
-      icon(0, 'tr', 26, 20),
+        ? { region: 0, kind: 'orb', anchor: 'tl', a: 159 - leadShift, b: 8, w: 24, h: 24, r: 12 }
+        : { region: 0, kind: 'orb', anchor: 'tl', a: 162 - leadShift, b: 11, w: 18, h: 18, r: 9 },
+      icon(0, 'tr', 90 + trailShift, 20),
+      icon(0, 'tr', 58 + trailShift, 20),
+      icon(0, 'tr', 26 + trailShift, 20),
       { region: 1, kind: 'bar', anchor: 'tl', a: 16, b: 14, w: 72, h: 10, r: 5 },
       { region: 1, kind: 'bar', anchor: 'tl', a: 16, b: 40, w: 150.6, h: 10, r: 5 },
       icon(1, 'bl', 26, 22),

@@ -5,7 +5,7 @@ import type { SettingsAgentUpdatedEvent, SettingsGroup, SettingsGroupSnapshot } 
 import { registerSettingsAgentHost } from './host'
 import { applyLocaleSetting } from '../i18n'
 import { applyShortcutOverrides } from '../shortcuts'
-import { applyWindowSurfaceStyle } from '../window-surface'
+import { applyWindowSurfaceStyle, syncWindowTitleBarOverlay } from '../window-surface'
 import { refreshToolSessions } from '../pi/session-registry'
 import { emitToolSettingsChanged } from '../mcp/events'
 import { shutdownDream } from '../features/memory/dream/lifecycle'
@@ -74,7 +74,11 @@ export function createSettingsRuntime(sessions?: SettingsSessions) {
 
   const service = new SettingsService({
     prepareSolid: (signal) => surface.prepare(signal),
-    applyTheme: (theme) => { nativeTheme.themeSource = theme.appearance; applyWindowSurfaceStyle(theme.surfaceStyle) },
+    applyTheme: (theme) => {
+      nativeTheme.themeSource = theme.appearance
+      applyWindowSurfaceStyle(theme.surfaceStyle)
+      syncWindowTitleBarOverlay()
+    },
     applyLocale: applyLocaleSetting,
     applyShortcuts: applyShortcutOverrides,
     isDark: () => nativeTheme.shouldUseDarkColors,

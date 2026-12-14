@@ -47,8 +47,9 @@ function readJsonHint(dir: string, file: string): Record<string, unknown> | null
  */
 function readInitialSceneConfig(): StartupSceneConfig {
   const defaultSurface = parseSurfaceStyle(undefined, supportsGlass)
+  const isMac = process.platform === 'darwin'
   const dir = process.env.PIG_DIR
-  if (!dir) return { surfaceStyle: defaultSurface }
+  if (!dir) return { surfaceStyle: defaultSurface, isMac }
 
   const settings = readJsonHint(dir, 'settings.json')
   const sidebar = readJsonHint(dir, 'sidebar.json')
@@ -96,7 +97,7 @@ function readInitialSceneConfig(): StartupSceneConfig {
     Boolean(customProviders && typeof customProviders === 'object' && !Array.isArray(customProviders) && Object.keys(customProviders).length > 0)
   const onboarding = !onboardingCompleted && !hasOpenedProjects && !hasStoredAuth && !hasCustomModels && !blueprint
 
-  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, lightColors, darkColors, blueprint, onboarding }
+  return { surfaceStyle, leftOpen, rightOpen, lightTheme, darkTheme, lightColors, darkColors, blueprint, onboarding, isMac }
 }
 
 export function attachStartupScreen(window: BrowserWindow): StartupScreen {

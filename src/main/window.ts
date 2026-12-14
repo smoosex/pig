@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import { createAppUrlCheck, installNavigationGuard } from './app-url'
 import { supportsGlass } from './surface-support'
-import { windowSurfaceOptions } from './window-surface'
+import { windowSurfaceOptions, windowTitleBarOverlayOptions } from './window-surface'
 import { GLASS_SURFACE_ARGUMENT } from '../shared/surface-style'
 
 const mainDirectory = dirname(fileURLToPath(import.meta.url))
@@ -47,7 +47,8 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
       ? is.dev ? join(mainDirectory, '../../build/icon.png') : join(process.resourcesPath, 'icon.png')
       : undefined,
     titleBarStyle: 'hidden',
-    trafficLightPosition: { x: 16, y: 14 },
+    titleBarOverlay: windowTitleBarOverlayOptions(),
+    trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 14 } : undefined,
     ...windowSurfaceOptions(),
     webPreferences: {
       preload: resolvePreload(),

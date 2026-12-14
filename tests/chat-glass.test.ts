@@ -639,5 +639,11 @@ else {
     assert.match(transition, /\bflex-basis\b/)
     assert.match(transition, /\bflex-grow\b/)
     assert.match(transition, /var\(--tab-drag-transition,/)
+
+    const { titlebarInsets } = await import('../src/renderer/src/lib/platform')
+    assert.deepEqual(titlebarInsets(true), { leading: 'pl-20', trailing: 'pr-3' })
+    const nonMac = titlebarInsets(false)
+    assert.equal(nonMac.leading, 'pl-3', 'Windows and Linux drop the macOS traffic-light gutter on the left')
+    assert.match(nonMac.trailing, /env\(titlebar-area-width/, 'Windows and Linux reserve dynamic trailing room for native caption buttons')
   })
 }

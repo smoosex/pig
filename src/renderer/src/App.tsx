@@ -67,6 +67,7 @@ import { cancelBotRadialReveal, hasRunningBotRadialReveal, syncBotRadialReveal, 
 import { prewarmHighlighter } from './lib/highlight'
 import { captureStartupBlueprint } from './lib/startup-blueprint'
 import { cn } from './lib/utils'
+import { TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from './lib/platform'
 import { instantPress } from './lib/instant-press'
 import { eventAccelerator, isComposingKey, isShortcutRecording, isTerminalShellChord, shortcutBindings } from './lib/shortcuts'
 import { findShortcut, HOST_SHORTCUT_ACTIONS, TAB_SELECT_ACTIONS, type HostShortcutAction } from '../../shared/shortcuts'
@@ -1359,7 +1360,7 @@ export default function App() {
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
-          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 pl-20 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
+          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', TITLEBAR_LEADING_INSET, !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
             {settingsOpen ? null : (
               <>
                 <SidebarToggle onClick={toggleLeftSidebar} />
@@ -1376,7 +1377,7 @@ export default function App() {
             ) : null}
           </div>
           {!settingsOpen ? (
-            <div data-header-trailing className="flex h-full shrink-0 items-center gap-1 pl-2 pr-3">
+            <div data-header-trailing className={cn('flex h-full shrink-0 items-center gap-1 pl-2', TITLEBAR_TRAILING_INSET)}>
               {sidebarTab === 'kanban' ? (
                 <KanbanHeader />
               ) : (
