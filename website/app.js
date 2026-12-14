@@ -12,7 +12,38 @@
   const REPO = 'smoosex/pig';
   const RELEASES_LATEST_URL = `https://github.com/${REPO}/releases/latest`;
   const RELEASES_API_URL = `https://api.github.com/${REPO}/releases/latest`;
-  const IS_WIN = /win/i.test(navigator.platform || navigator.userAgent || '');
+
+  function detectBrowserLang() {
+    const primary = (Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages[0] : navigator.language) || '';
+    return /^zh(?:[-_]|$)/i.test(String(primary).trim()) ? 'zh' : 'en';
+  }
+
+  function detectMacArchFromWebGL() {
+    try {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      if (!gl || typeof gl.getParameter !== 'function') return null;
+      const ext = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+      const renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+      if (/apple\s*(gpu|m\d)/i.test(renderer)) return 'arm64';
+      if (/intel|amd|radeon|nvidia/i.test(renderer)) return 'x64';
+    } catch {}
+    return null;
+  }
+
+  function detectClientEnvSync() {
+    const uadPlatform = (navigator.userAgentData && navigator.userAgentData.platform) || '';
+    const platform = uadPlatform || navigator.platform || '';
+    const ua = navigator.userAgent || '';
+    const combined = `${platform} ${ua}`;
+    const os = /win/i.test(combined) ? 'win' : (/mac/i.test(combined) && !/iphone|ipad|ipod/i.test(ua)) ? 'mac' : 'other';
+    let arch = null;
+    if (/\b(arm64|aarch64|woa|arm)\b/i.test(combined)) arch = 'arm64';
+    else if (os === 'win' && /\b(win64|x64|x86_64|amd64|wow64)\b/i.test(combined)) arch = 'x64';
+    else if (os === 'mac') arch = detectMacArchFromWebGL() || 'arm64';
+    if (!arch) arch = os === 'win' ? 'x64' : 'arm64';
+    return { os, arch };
+  }
 
   const PALETTES = [
     { id: 'pig', name: 'Pig', bgLight: '#e5eaf0', bgDark: '#282f32', accentLight: '#386750', accentDark: '#83c092' },
@@ -143,11 +174,12 @@
       dlWarn: '平台支持说明：Pig 主力开发与日常使用环境为 macOS，现已支持并提供 Windows（x64 / ARM64，采用审批门控模式，无系统级进程/网络沙箱）安装包；Linux 版本尚未测试，欢迎反馈或提交 PR。',
       dlMacSection: 'macOS（macOS 13+）',
       dlWinSection: 'Windows（Windows 10 / 11）',
-      dlArmTitle: 'Apple Silicon（推荐）',
+      dlRecommended: '推荐',
+      dlArmTitle: 'Apple Silicon',
       dlArmDesc: '适用于 M1 / M2 / M3 / M4 系列 Mac',
       dlX64Title: 'Intel Mac',
       dlX64Desc: '适用于 x86_64 架构 Mac',
-      dlWinX64Title: 'Windows x64（推荐）',
+      dlWinX64Title: 'Windows x64',
       dlWinX64Desc: '适用于常规 64 位 Windows PC（向导安装）',
       dlWinArmTitle: 'Windows ARM64',
       dlWinArmDesc: '适用于骁龙 X / ARM64 设备及 Apple Silicon 虚拟机',
@@ -256,11 +288,12 @@
       dlWarn: 'Platform notice: Pig is primarily developed on macOS and now supports Windows (x64 & ARM64, using approval-gated permissions without an OS sandbox). Linux builds are untested—feedback and PRs are welcome.',
       dlMacSection: 'macOS (macOS 13+)',
       dlWinSection: 'Windows (Windows 10 / 11)',
-      dlArmTitle: 'Apple Silicon (Recommended)',
+      dlRecommended: 'Recommended',
+      dlArmTitle: 'Apple Silicon',
       dlArmDesc: 'For M1 / M2 / M3 / M4 Macs (arm64)',
       dlX64Title: 'Intel Mac',
       dlX64Desc: 'For x86_64 Macs',
-      dlWinX64Title: 'Windows x64 (Recommended)',
+      dlWinX64Title: 'Windows x64',
       dlWinX64Desc: 'Standard 64-bit Windows PC (guided NSIS setup)',
       dlWinArmTitle: 'Windows ARM64',
       dlWinArmDesc: 'For Snapdragon X / ARM64 PCs & Apple Silicon VMs',
@@ -305,8 +338,9 @@
         const saved = localStorage.getItem('pig-web-lang');
         if (saved === 'zh' || saved === 'en') return saved;
       } catch {}
-      return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+      return detectBrowserLang();
     })(),
+    client: detectClientEnvSync(),
     dark: document.documentElement.classList.contains('dark'),
     palette: document.documentElement.dataset.palette || 'pig',
     surface: document.documentElement.dataset.surface || 'glass',
@@ -396,7 +430,6 @@
     document.documentElement.dataset.palette = state.palette;
     document.documentElement.dataset.surface = state.surface;
     try {
-      localStorage.setItem('pig-web-lang', state.lang);
       localStorage.setItem('pig-web-dark', state.dark ? '1' : '0');
       localStorage.setItem('pig-web-palette', state.palette);
       localStorage.setItem('pig-web-surface', state.surface);
@@ -407,6 +440,22 @@
     if (langBtn) langBtn.textContent = state.lang === 'zh' ? 'EN' : '中';
     const dlLabel = $('header-download-label');
     if (dlLabel) dlLabel.textContent = t().download;
+  }
+
+  async function refineClientEnv() {
+    try {
+      if (!navigator.userAgentData || typeof navigator.userAgentData.getHighEntropyValues !== 'function') return;
+      const hints = await navigator.userAgentData.getHighEntropyValues(['architecture', 'platform']);
+      const nextOs = /win/i.test(hints.platform || '') ? 'win' : /mac/i.test(hints.platform || '') ? 'mac' : state.client.os;
+      let nextArch = state.client.arch;
+      const rawArch = String(hints.architecture || '').toLowerCase();
+      if (rawArch.includes('arm')) nextArch = 'arm64';
+      else if (rawArch.includes('x86') || rawArch.includes('x64')) nextArch = 'x64';
+      if (nextOs !== state.client.os || nextArch !== state.client.arch) {
+        state.client = { os: nextOs, arch: nextArch };
+        render();
+      }
+    } catch {}
   }
 
   function iconPath() {
@@ -1495,60 +1544,65 @@
   function renderDownloadTab(center) {
     const tr = t();
     const rel = state.release;
+    const isWin = state.client.os === 'win';
+    const isMac = state.client.os === 'mac';
     const xattrCmd = 'xattr -cr /Applications/Pig.app';
-    const devCmd = IS_WIN
+    const devCmd = isWin
       ? `git clone https://github.com/${REPO}.git; cd pig; bun install; Remove-Item Env:PIG_DIR -ErrorAction SilentlyContinue; bun run dev`
       : `git clone https://github.com/${REPO}.git && cd pig && bun install && env -u PIG_DIR bun run dev`;
 
+    const macArmCard = { os: 'mac', arch: 'arm64', title: tr.dlArmTitle, desc: tr.dlArmDesc, url: rel.armUrl, btn: tr.dlBtn, name: rel.armName };
+    const macX64Card = { os: 'mac', arch: 'x64', title: tr.dlX64Title, desc: tr.dlX64Desc, url: rel.x64Url, btn: tr.dlBtn, name: rel.x64Name };
+    const winX64Card = { os: 'win', arch: 'x64', title: tr.dlWinX64Title, desc: tr.dlWinX64Desc, url: rel.winX64Url, btn: tr.dlWinBtn, name: rel.winX64Name };
+    const winArmCard = { os: 'win', arch: 'arm64', title: tr.dlWinArmTitle, desc: tr.dlWinArmDesc, url: rel.winArmUrl, btn: tr.dlWinBtn, name: rel.winArmName };
+
+    const macCards = isMac && state.client.arch === 'x64' ? [macX64Card, macArmCard] : [macArmCard, macX64Card];
+    const winCards = isWin && state.client.arch === 'arm64' ? [winArmCard, winX64Card] : [winX64Card, winArmCard];
+
+    const renderCard = (card) => {
+      const isRec = card.os === state.client.os && card.arch === state.client.arch;
+      return `
+        <div class="download-card ${isRec ? 'recommended' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:14px;">${escapeHtml(card.title)}</strong>
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${isRec ? `<span class="rec-pill">${escapeHtml(tr.dlRecommended)}</span>` : ''}
+              <span class="version-pill">${escapeHtml(card.arch)}</span>
+            </div>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(card.desc)}</p>
+          <a class="btn ${isRec ? 'btn-primary' : ''}" href="${escapeHtml(card.url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
+            ${ICONS.download}<span>${escapeHtml(card.btn)} · ${escapeHtml(card.name)}</span>
+          </a>
+        </div>
+      `;
+    };
+
     const macSection = `
       <div class="download-group-label"><span>${escapeHtml(tr.dlMacSection)}</span></div>
-      <div class="download-grid">
-        <div class="download-card ${!IS_WIN ? 'recommended' : ''}">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <strong style="font-size:14px;">${escapeHtml(tr.dlArmTitle)}</strong>
-            <span class="version-pill">arm64</span>
-          </div>
-          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlArmDesc)}</p>
-          <a class="btn ${!IS_WIN ? 'btn-primary' : ''}" href="${escapeHtml(rel.armUrl)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-            ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · ${escapeHtml(rel.armName)}</span>
-          </a>
-        </div>
-        <div class="download-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <strong style="font-size:14px;">${escapeHtml(tr.dlX64Title)}</strong>
-            <span class="version-pill">x64</span>
-          </div>
-          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlX64Desc)}</p>
-          <a class="btn" href="${escapeHtml(rel.x64Url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-            ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · ${escapeHtml(rel.x64Name)}</span>
-          </a>
-        </div>
-      </div>
+      <div class="download-grid">${macCards.map(renderCard).join('')}</div>
     `;
 
     const winSection = `
       <div class="download-group-label"><span>${escapeHtml(tr.dlWinSection)}</span></div>
-      <div class="download-grid">
-        <div class="download-card ${IS_WIN ? 'recommended' : ''}">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <strong style="font-size:14px;">${escapeHtml(tr.dlWinX64Title)}</strong>
-            <span class="version-pill">x64</span>
-          </div>
-          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlWinX64Desc)}</p>
-          <a class="btn ${IS_WIN ? 'btn-primary' : ''}" href="${escapeHtml(rel.winX64Url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-            ${ICONS.download}<span>${escapeHtml(tr.dlWinBtn)} · ${escapeHtml(rel.winX64Name)}</span>
-          </a>
+      <div class="download-grid">${winCards.map(renderCard).join('')}</div>
+    `;
+
+    const macFirstLaunch = `
+      <div class="settings-card">
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlFirstLaunchTitle)}</div>
+        <p style="margin:0 0 8px;font-size:12.5px;line-height:1.55;color:var(--muted-foreground);">${escapeHtml(tr.dlFirstLaunchDesc)}</p>
+        <div class="code-copy-box">
+          <code>${escapeHtml(xattrCmd)}</code>
+          <button class="btn btn-sm" id="btn-copy-xattr">${ICONS.copy}<span>${state.lang === 'zh' ? '复制' : 'Copy'}</span></button>
         </div>
-        <div class="download-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <strong style="font-size:14px;">${escapeHtml(tr.dlWinArmTitle)}</strong>
-            <span class="version-pill">arm64</span>
-          </div>
-          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlWinArmDesc)}</p>
-          <a class="btn" href="${escapeHtml(rel.winArmUrl)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-            ${ICONS.download}<span>${escapeHtml(tr.dlWinBtn)} · ${escapeHtml(rel.winArmName)}</span>
-          </a>
-        </div>
+      </div>
+    `;
+
+    const winFirstLaunch = `
+      <div class="settings-card">
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlWinFirstLaunchTitle)}</div>
+        <p style="margin:0;font-size:12.5px;line-height:1.55;color:var(--muted-foreground);">${escapeHtml(tr.dlWinFirstLaunchDesc)}</p>
       </div>
     `;
 
@@ -1573,26 +1627,14 @@
             <span>${escapeHtml(tr.dlWarn)}</span>
           </div>
 
-          ${IS_WIN ? winSection + macSection : macSection + winSection}
+          ${isWin ? winSection + macSection : macSection + winSection}
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
             <a class="btn btn-sm" href="${escapeHtml(rel.sumsUrl)}" target="_blank" rel="noreferrer">${escapeHtml(tr.dlChecksums)}</a>
             <a class="btn btn-sm" href="${escapeHtml(rel.htmlUrl)}" target="_blank" rel="noreferrer">${escapeHtml(tr.dlAllReleases)}</a>
           </div>
 
-          <div class="settings-card">
-            <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlFirstLaunchTitle)}</div>
-            <p style="margin:0 0 8px;font-size:12.5px;line-height:1.55;color:var(--muted-foreground);">${escapeHtml(tr.dlFirstLaunchDesc)}</p>
-            <div class="code-copy-box">
-              <code>${escapeHtml(xattrCmd)}</code>
-              <button class="btn btn-sm" id="btn-copy-xattr">${ICONS.copy}<span>${state.lang === 'zh' ? '复制' : 'Copy'}</span></button>
-            </div>
-          </div>
-
-          <div class="settings-card">
-            <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlWinFirstLaunchTitle)}</div>
-            <p style="margin:0;font-size:12.5px;line-height:1.55;color:var(--muted-foreground);">${escapeHtml(tr.dlWinFirstLaunchDesc)}</p>
-          </div>
+          ${isWin ? winFirstLaunch + macFirstLaunch : macFirstLaunch + winFirstLaunch}
 
           <div class="settings-card">
             <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlDevTitle)}</div>
@@ -1915,6 +1957,7 @@
   $('btn-download-cta').addEventListener('click', openDownloadTab);
   $('btn-lang').addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    try { localStorage.setItem('pig-web-lang', state.lang); } catch {}
     render();
   });
   $('btn-theme-mode').addEventListener('click', () => {
@@ -1992,5 +2035,6 @@
   );
 
   render();
+  refineClientEnv();
   fetchLatestRelease();
 })();

@@ -2253,6 +2253,14 @@ html[data-surface='solid'] .settings-card {
 .download-card.recommended {
   border-color: color-mix(in srgb, var(--primary) 50%, transparent);
 }
+.rec-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
 html[data-surface='solid'] .download-card {
   background: var(--card);
   border-color: var(--border);

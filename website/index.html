@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-palette="pig" data-surface="glass">
+<html lang="en" data-palette="pig" data-surface="glass">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -23,6 +23,10 @@
         if (palette) document.documentElement.dataset.palette = palette;
         var surface = localStorage.getItem('pig-web-surface');
         if (surface === 'solid' || surface === 'glass') document.documentElement.dataset.surface = surface;
+        var savedLang = localStorage.getItem('pig-web-lang');
+        var primary = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+        var lang = savedLang === 'zh' || savedLang === 'en' ? savedLang : (/^zh(?:[-_]|$)/i.test(primary) ? 'zh' : 'en');
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
       } catch (e) {}
     })();
   </script>
@@ -75,9 +79,9 @@
         <div class="header-trailing">
           <button id="btn-download-cta" class="header-cta" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-            <span id="header-download-label">下载</span>
+            <span id="header-download-label">Download</span>
           </button>
-          <button id="btn-lang" class="header-chip" type="button" aria-label="Switch language">EN</button>
+          <button id="btn-lang" class="header-chip" type="button" aria-label="Switch language">中</button>
           <button id="btn-theme-mode" class="orb-btn" type="button" aria-label="Toggle dark mode">
             <svg id="icon-theme-mode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
           </button>
