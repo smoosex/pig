@@ -16,8 +16,9 @@
 ## 沙箱启动、文件和 Git 边界
 
 - 沙箱固定使用 `@anthropic-ai/sandbox-runtime@0.0.83`（srt）。
-- macOS Seatbelt，Linux 需 bwrap/socat/rg；Windows 无沙箱。
-- 初始化失败明确显示原因，默认模式下逐次确认无沙箱运行，只读模式拒绝；坏配置不能当成依赖缺失而降级。
+- macOS Seatbelt，Linux 需 bwrap/socat/rg；Windows 无 OS 沙箱（`unsupported`），采用审批门控模式。
+- 平台不支持沙箱（`unsupported`）时：内置文件工具由主进程 `fileVerdict` 做路径门控（不再弹额外 `no-sandbox` 确认，且只读模式下放行非敏感读/搜索、拒绝写入与敏感路径），Shell（`bash`／`powershell`）和后台进程在默认模式下按完整命令文本独立审批、只读模式拒绝；并额外覆盖 Windows 常见凭据目录与大小写不敏感的 `.git`／启动脚本（含 PowerShell profile）检查。
+- 沙箱初始化失败或依赖缺失（`unavailable`）时明确显示原因：默认模式下文件工具（`no-sandbox:file`）与 Shell／后台进程（按完整命令文本）分开确认且互不放行，只读模式全部拒绝；坏配置不能当成依赖缺失而降级。
 - 普通 bash 和 pig-process 都由可信 `/bin/sh` 启动包装命令，项目自定义 shell 只能在沙箱内运行；沙箱子进程只继承工具链环境白名单，不继承任意服务凭据或隐式 loader。
 - 默认可写当前目录、仓库 Git common dir、独立临时目录和包管理缓存；`TMPDIR`/`TMP`/`TEMP` 指向沙箱自己的 scratch，退出清理，不开放整个系统临时目录。
 - 缓存的逻辑或真实路径若是 Pig 数据目录的祖先，不授予该缓存写权限；srt 隐式写目录若覆盖 Pig，则额外禁止写入（宁可拒绝该特殊布局的工作区写入）。
@@ -56,7 +57,7 @@
 
 ## 会话级授权
 
-- 文件越界、沙箱外命令和无沙箱运行的选项是「本次允许 / 本会话允许 / 拒绝」：会话授权只在内存（`permissions/grants.ts`），关闭会话即清除，按授权内容精确匹配——文件按真实路径与访问方式（写覆盖读，搜索覆盖普通读），沙箱外命令按完整命令文本，无沙箱运行按整个会话；子 agent 用父会话 id，共享这些授权。
+- 文件越界、沙箱外命令和无沙箱运行的选项是「本次允许 / 本会话允许 / 拒绝」：会话授权只在内存（`permissions/grants.ts`），关闭会话即清除，按授权内容精确匹配——文件按真实路径与访问方式（写覆盖读，搜索覆盖普通读），沙箱外与无沙箱命令均按解释器类别与完整命令文本（`unsandboxed:<cmd>`、`unsandboxed:powershell:<cmd>`、`unsandboxed:process:<cmd>`），沙箱不可用时的无沙箱文件工具单独记 `no-sandbox:file`（不解锁任何 Shell 命令）；子 agent 用父会话 id，共享这些授权。
 - 取消（无作答）与明确拒绝分别报告。
 - 域名询问仍是「本会话 / 本项目 / 不放行」。
 - 权限系统章节说明当前模式，模式变化用 Pi 的章节补丁，不返回强制 systemPrompt。

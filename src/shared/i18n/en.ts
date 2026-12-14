@@ -1226,14 +1226,21 @@ export const en: Messages = {
     limitations: 'The sandbox protects agent commands, background processes and built-in file tools. MCP calls, application settings updates, browser uploads and terminal input are subject to the permission mode. MCP server processes, the browser and interactive terminal themselves are not in this sandbox; other browser actions, terminal creation and reading, and manual ! commands are not covered by these approvals. Mode changes do not alter processes already running.',
     sandbox: 'Sandbox',
     sandboxDescription: 'Agent commands and background processes run in the OS sandbox: they can write only the workspace, private temporary folders and package caches. Listed common credential paths are protected, not every application credential. Network access covers common package registries, allowed hosts and local services.',
+    sandboxUnsupportedDescription: 'No OS process or network sandbox is available on this platform. In default mode, built-in file tools enforce path approval (asking before writing outside the workspace or reading listed credentials), and shell or background commands ask per command. In read-only mode, non-secret file reading works while file writes and shell commands are refused.',
     sandboxState: { pending: 'Checking', ready: 'Sandbox available', unavailable: 'Sandbox unavailable', unsupported: 'Sandbox not supported on this platform' },
     sandboxOn: 'On', sandboxOff: 'Not sandboxed',
     sandboxMissing: 'Sandbox unavailable ({detail}): default mode asks per operation; read-only refuses execution.',
+    sandboxUnsupportedNotice: 'Approval-gated mode (no OS sandbox): file tools check paths; shell and background commands ask per command and are refused in read-only mode.',
     modes: 'Modes', defaultMode: 'Default mode for sessions', defaultModeDescription: 'Sessions without their own mode follow it; changes apply immediately.',
     mode: { 'read-only': 'Read-only', default: 'Default', 'full-access': 'Full access' },
     modeHint: {
       'read-only': 'Commands run sandboxed without network and can write only temporary folders; file tools cannot write',
       default: 'Commands run sandboxed; asks before writing outside the workspace or reading credentials',
+      'full-access': 'No sandbox and no questions'
+    },
+    modeHintUnsupported: {
+      'read-only': 'Non-secret file reading only; file writes and shell commands are refused',
+      default: 'File tools enforce path approval; shell and background commands ask per command',
       'full-access': 'No sandbox and no questions'
     },
     followDefault: 'Follow the default mode',
@@ -1250,6 +1257,8 @@ export const en: Messages = {
     mcpApproval: 'MCP approval', mcpApprovalDescription: 'Whether calls to this server\'s tools ask in the default mode. Read-only mode allows only tools the server marks read-only; with Always ask it cannot ask and refuses every call.',
     mcpApprovals: { auto: 'By annotations', prompt: 'Always ask', approve: 'Never ask' },
     unsandboxedTitle: 'Run this command outside the sandbox?', unsandboxedMessage: 'Command: {command}\nReason: {reason}\n\nIt will run with Pig\'s full permissions.',
+    commandApprovalTitle: 'Allow running this command?', commandApprovalMessage: 'Command: {command}\n\nThis command runs without an OS sandbox and has Pig\'s full permissions. "Allow this command (this session)" covers only this exact command until the session ends.',
+    allowCommandSession: 'Allow this command (this session)', allowFileToolsSession: 'Allow unsandboxed file tools (this session)',
     noSandboxTitle: 'Sandbox unavailable. Run anyway?', noSandboxMessage: 'Command: {command}\nReason: {detail}\n\nIt will run with Pig\'s full permissions.',
     unsupported: 'The sandbox is not supported on this platform',
     denyWithReason: 'Deny with a reason…', denialReason: 'Reason for denying (optional)',

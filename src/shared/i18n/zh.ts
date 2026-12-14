@@ -1223,14 +1223,21 @@ export const zh = {
     limitations: '沙箱保护 Agent 命令、后台进程和内置文件工具；MCP 调用、应用设置修改、浏览器上传和终端输入按权限模式审批。MCP 服务进程、浏览器和交互终端本身不在此沙箱中；浏览器的其他操作、终端创建与读取、手工 ! 命令不受这些审批限制。切换模式不改变已经启动的进程。',
     sandbox: '沙箱',
     sandboxDescription: 'Agent 的命令和后台进程在系统沙箱里运行：只能写当前工作区、独立临时目录和包管理缓存，禁止读取已列入保护的常见凭据路径（并非所有应用凭据），只能访问常用包管理源、已放行域名及本地服务。',
+    sandboxUnsupportedDescription: '当前平台不支持系统级进程和网络沙箱。默认模式下，内置文件工具通过路径审批保护（在工作区外写文件或读取已列入保护的凭据时询问），Shell 和后台命令按命令审批；只读模式下可读取非敏感文件，禁止写入和运行 Shell 命令。',
     sandboxState: { pending: '正在检测', ready: '沙箱可用', unavailable: '沙箱不可用', unsupported: '当前平台不支持沙箱' },
     sandboxOn: '已启用', sandboxOff: '未受沙箱保护',
     sandboxMissing: '沙箱不可用（{detail}）：默认模式逐次询问，只读模式拒绝执行。',
+    sandboxUnsupportedNotice: '当前为审批门控模式（无系统沙箱）：文件工具按路径校验，Shell 和后台命令按命令审批，只读模式下禁止写入与运行命令。',
     modes: '模式', defaultMode: '新会话的默认模式', defaultModeDescription: '没有单独设置模式的会话都跟随它，修改后立即生效。',
     mode: { 'read-only': '只读', default: '默认', 'full-access': '完全访问' },
     modeHint: {
       'read-only': '命令在沙箱里运行，不能联网；只能写临时目录，文件工具不能写入',
       default: '命令在沙箱里运行；在工作区外写文件、读凭据时询问',
+      'full-access': '不使用沙箱，也不询问'
+    },
+    modeHintUnsupported: {
+      'read-only': '仅允许读取非敏感文件；禁止写入文件和运行 Shell 命令',
+      default: '文件工具按路径审批；Shell 和后台命令按命令审批',
       'full-access': '不使用沙箱，也不询问'
     },
     followDefault: '跟随默认模式',
@@ -1247,6 +1254,8 @@ export const zh = {
     mcpApproval: 'MCP 审批', mcpApprovalDescription: '默认模式下调用该服务的工具时是否询问。只读模式只放行服务标为只读的工具；设为「全部询问」时只读模式无法询问，会全部拒绝。',
     mcpApprovals: { auto: '按注解', prompt: '全部询问', approve: '从不询问' },
     unsandboxedTitle: '在沙箱外运行命令？', unsandboxedMessage: '命令：{command}\n理由：{reason}\n\n这条命令会以 Pig 的完整权限运行。',
+    commandApprovalTitle: '允许运行这条命令？', commandApprovalMessage: '命令：{command}\n\n这条命令不在系统沙箱中运行，会拥有 Pig 的完整权限。「本会话允许此命令」仅对这条完全相同的命令生效，直到会话结束。',
+    allowCommandSession: '本会话允许此命令', allowFileToolsSession: '本会话允许无沙箱文件工具',
     noSandboxTitle: '沙箱不可用，直接运行？', noSandboxMessage: '命令：{command}\n原因：{detail}\n\n这条命令会以 Pig 的完整权限运行。',
     unsupported: '当前平台不支持沙箱',
     denyWithReason: '拒绝并说明原因…', denialReason: '拒绝理由（可选）',

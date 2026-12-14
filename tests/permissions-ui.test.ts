@@ -174,6 +174,13 @@ async function fixture(scenario: Scenario) {
       assert.equal(trigger().getAttribute('aria-label'), `Default · ${t('permissions.sandboxOff')}`)
       await open(trigger())
       assert.ok(document.querySelector('[role="menu"]')!.textContent!.includes('Sandbox helper missing'))
+      snapshot = { ...snapshot, sandbox: { state: 'unsupported' } }
+      await changed()
+      await open(trigger())
+      const unsupportedMenu = document.querySelector('[role="menu"]')!.textContent!
+      assert.ok(unsupportedMenu.includes(t('permissions.sandboxUnsupportedNotice')))
+      assert.ok(unsupportedMenu.includes(t('permissions.modeHintUnsupported.read-only')))
+      assert.ok(unsupportedMenu.includes(t('permissions.modeHintUnsupported.default')))
     } else if (scenario === 'button-errors') {
       readPermission = async () => { throw new Error('Cannot read session permissions') }
       await render()
@@ -217,6 +224,9 @@ async function fixture(scenario: Scenario) {
       assert.ok(host.textContent!.includes(t('permissions.sandboxState.unsupported')))
       assert.ok(host.textContent!.includes(t('permissions.sandboxOff')))
       assert.match(host.textContent!, /Sandbox helper is not available here/)
+      snapshot = { ...snapshot, sandbox: { state: 'unsupported' } }
+      await changed()
+      assert.ok(host.textContent!.includes(t('permissions.sandboxUnsupportedDescription')))
       assert.equal(select().textContent, 'Full access')
       assert.ok(remove('global.example').parentElement!.textContent!.includes(t('permissions.allProjects')))
       const projectRow = remove('project.example').parentElement!.textContent!

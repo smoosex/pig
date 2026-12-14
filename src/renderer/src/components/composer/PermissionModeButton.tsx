@@ -98,6 +98,7 @@ export function PermissionModeButton({ sessionId }: { sessionId: string | null }
 
   const mode = permission?.mode
   const Icon = mode ? ICONS[mode] : CircleHelp
+  const unsupported = sandbox?.state === 'unsupported'
   const unprotected = mode !== 'full-access' && sandbox !== null && sandbox.state !== 'ready' && sandbox.state !== 'pending'
   const unknown = t('permissions.sandboxState.pending')
   const modeLabel = mode ? t(`permissions.mode.${mode}`) : `${t('permissions.title')} · ${permissionError ? t('file.readFailed', { error: permissionError }) : unknown}`
@@ -130,7 +131,7 @@ export function PermissionModeButton({ sessionId }: { sessionId: string | null }
                 <ItemIcon className="mt-0.5" />
                 <span className="flex min-w-0 flex-col">
                   <span>{t(`permissions.mode.${item}`)}</span>
-                  <span className="text-xs text-muted-foreground">{t(`permissions.modeHint.${item}`)}</span>
+                  <span className="text-xs text-muted-foreground">{t(unsupported ? `permissions.modeHintUnsupported.${item}` : `permissions.modeHint.${item}`)}</span>
                 </span>
               </DropdownMenuRadioItem>
             )
@@ -145,7 +146,13 @@ export function PermissionModeButton({ sessionId }: { sessionId: string | null }
         </DropdownMenuGroup>
         <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('permissions.limitations')}</p>
         {sandboxLabel ? <p className="px-2 py-1.5 text-xs text-warning">{t('permissions.sandbox')}: {sandboxLabel}</p> : null}
-        {unprotected ? <p className="px-2 py-1.5 text-xs text-warning">{t('permissions.sandboxMissing', { detail: sandbox?.detail ?? t(`permissions.sandboxState.${sandbox!.state}`) })}</p> : null}
+        {unprotected ? (
+          <p className="px-2 py-1.5 text-xs text-warning">
+            {unsupported && !sandbox?.detail
+              ? t('permissions.sandboxUnsupportedNotice')
+              : t('permissions.sandboxMissing', { detail: sandbox?.detail ?? t(`permissions.sandboxState.${sandbox!.state}`) })}
+          </p>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

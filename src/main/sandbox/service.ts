@@ -67,6 +67,12 @@ function globalConfig(): SandboxRuntimeConfig {
 }
 
 
+/** Synchronous view of platform support / initialized sandbox status without starting the proxy. */
+export function sandboxStatus(): SandboxStatus {
+  if (process.platform === 'win32' || !SandboxManager.isSupportedPlatform()) return { state: 'unsupported' }
+  return status
+}
+
 /**
  * Starts the proxy once. A failure becomes a visible `unavailable` state rather than an exception: the
  * permission layer then confirms every command, which is the only safe way to keep working without

@@ -42,7 +42,11 @@ export function registerProcessIpc(): void {
         if (mode === 'read-only') throw new Error('Read-only mode needs the sandbox, which is unavailable')
         if (!live.win || live.win.isDestroyed()) throw new Error('No window is available to approve this process')
         const ui = await createExtensionUI(live.win, sessionId)
-        await approve(ui, sessionId, ['no-sandbox'], t('permissions.noSandboxTitle'), t('permissions.noSandboxMessage', { command, detail: sandbox.detail ?? t('permissions.unsupported') }), signal)
+        const title = sandbox.state === 'unsupported' ? t('permissions.commandApprovalTitle') : t('permissions.noSandboxTitle')
+        const message = sandbox.state === 'unsupported'
+          ? t('permissions.commandApprovalMessage', { command })
+          : t('permissions.noSandboxMessage', { command, detail: sandbox.detail ?? t('permissions.unsupported') })
+        await approve(ui, sessionId, [`unsandboxed:process:${command}`], title, message, signal, t('permissions.allowCommandSession'))
         return null
       }
       return sandboxCommand(command, { shell, mode, workspace: await sessionWorkspace(live.cwd), sessionId, signal })

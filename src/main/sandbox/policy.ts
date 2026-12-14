@@ -18,6 +18,8 @@ export interface PolicyEnvironment {
   temporary: string[]
   /** Logical protected paths mapped to their physical location, including symlinked credential dirs. */
   canonical?: Record<string, string>
+  /** Override host platform for policy checks (tests only). */
+  platform?: NodeJS.Platform
 }
 
 /** The session's working directory and its repository's Git common directory, as real paths. */
@@ -40,16 +42,23 @@ export const DEFAULT_DOMAINS = [
 
 // Shell startup and Git configuration run code; writes to them are always confirmed.
 const STARTUP_FILES = ['.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.zshenv', '.profile', '.gitconfig', '.gitmodules']
+const WINDOWS_STARTUP_FILES = ['profile.ps1', 'microsoft.powershell_profile.ps1', 'microsoft.vscode_profile.ps1']
 
 /** Credentials and Pig's own configuration: unreadable in the sandbox, confirmed for file tools. */
 export function secretPaths(env: PolicyEnvironment): string[] {
   const home = (...parts: string[]) => join(env.home, ...parts)
+  const win = (env.platform ?? process.platform) === 'win32'
   const paths = [
     home('.ssh'), home('.aws'), home('.gnupg'), home('.netrc'), home('.npmrc'), home('.pypirc'),
     home('.docker'), home('.kube'), home('.config', 'gcloud'), home('.azure'), home('.config', 'gh'),
     home('.git-credentials'), home('.config', 'git', 'credentials'),
     home('Library', 'Keychains'), home('Library', 'Application Support', 'Google', 'Chrome'),
     home('.local', 'share', 'keyrings'), home('.config', 'google-chrome'), home('.config', 'chromium'),
+    ...(win ? [
+      home('_netrc'),
+      home('AppData', 'Roaming', 'gcloud'), home('AppData', 'Roaming', 'GitHub CLI'), home('AppData', 'Roaming', 'gnupg'),
+      home('AppData', 'Local', 'Google', 'Chrome', 'User Data'), home('AppData', 'Local', 'Microsoft', 'Edge', 'User Data')
+    ] : []),
     home('.pi', 'agent', 'auth.json'), home('.pi', 'agent', 'models.json'),
     join(env.agentDir ?? join(env.pigDir, 'agent'), 'auth.json'),
     join(env.agentDir ?? join(env.pigDir, 'agent'), 'models.json'), ...(env.credentials ?? []), env.pigDir
@@ -132,8 +141,15 @@ export function fileVerdict(mode: PermissionMode, access: PathAccess, target: st
   // of that ancestor explicitly covers that whole search. ls reads only the supplied directory.
   const secret = (secretPaths(env).some((path) => within(path, target)) && !reopened) ||
     (recursive && secretPaths(env).some((path) => within(target, path)))
+  const win = (env.platform ?? process.platform) === 'win32'
+  const fileName = basename(target)
+  const isStartup = win
+    ? STARTUP_FILES.includes(fileName.toLowerCase()) || WINDOWS_STARTUP_FILES.includes(fileName.toLowerCase())
+    : STARTUP_FILES.includes(fileName)
+  const segments = win ? target.split(/[/\\]/) : target.split(sep)
+  const inGitDir = win ? segments.some((part) => part.toLowerCase() === '.git') : segments.includes('.git')
   const sensitiveWrite = access === 'write' && (
-    secret || STARTUP_FILES.includes(basename(target)) || target.split(sep).includes('.git') || within(join(env.home, '.pi'), target) ||
+    secret || isStartup || inGitDir || within(join(env.home, '.pi'), target) ||
     (env.agentDir !== undefined && within(env.agentDir, target)) ||
     (workspace.gitCommonDir !== null && within(workspace.gitCommonDir, target))
   )

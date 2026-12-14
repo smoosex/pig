@@ -62,3 +62,15 @@ test('an ungranted Git layout keeps its .git entry and pointed hooks read-only w
   expect(filesystem.allowWrite).not.toContain(sub.gitDir)
   expect(filesystem.denyWrite).toEqual(expect.arrayContaining([sub.gitMetadata, `${sub.gitDir}/hooks`, `${sub.gitDir}/config`]))
 })
+
+test('Windows policy protects AppData credentials, PowerShell profiles and case-insensitive git/startup paths', () => {
+  const winEnv: PolicyEnvironment = { ...env, platform: 'win32' }
+  expect(fileVerdict('default', 'read', '/Users/me/AppData/Roaming/GitHub CLI/hosts.yml', project, winEnv)).toBe('ask')
+  expect(fileVerdict('read-only', 'read', '/Users/me/AppData/Local/Google/Chrome/User Data/Default/Cookies', project, winEnv)).toBe('deny')
+  expect(fileVerdict('read-only', 'read', '/Users/me/AppData/Local/Microsoft/Edge/User Data/Default/Cookies', project, winEnv)).toBe('deny')
+  expect(fileVerdict('default', 'read', '/Users/me/_netrc', project, winEnv)).toBe('ask')
+  expect(fileVerdict('default', 'write', '/Users/me/code/app/Microsoft.PowerShell_profile.ps1', project, winEnv)).toBe('ask')
+  expect(fileVerdict('default', 'write', '/Users/me/code/app/PROFILE.PS1', project, winEnv)).toBe('ask')
+  expect(fileVerdict('default', 'write', '/Users/me/code/app/.GITCONFIG', project, winEnv)).toBe('ask')
+  expect(fileVerdict('default', 'write', '/Users/me/code/app/.GIT/hooks/pre-commit', project, winEnv)).toBe('ask')
+})

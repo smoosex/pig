@@ -34,7 +34,7 @@ Each session runs in one of three permission modes (default set globally, overri
 - **`read-only`**: Denies all file writes, credential/Pig-data reads, network access, and non-read-only MCP tools with no escalation prompts.
 - **`full-access`**: Runs without sandbox or routine approval gates (safety guards such as confirming dirty/unmerged worktree cleanup in Bot still apply).
 
-Shell commands and file tools execute inside `@anthropic-ai/sandbox-runtime` (macOS Seatbelt; Linux requires `bwrap`, `socat`, `rg`; Windows has no OS sandbox). Pig's data directory and common credential stores are protected from reading and writing. Browser, terminal, and MCP server processes run outside the full-session sandbox.
+Shell commands and file tools execute inside `@anthropic-ai/sandbox-runtime` on macOS (Seatbelt) and Linux (`bwrap`, `socat`, `rg`). Windows has no OS process or network sandbox and runs in approval-gated mode: built-in file tools enforce path approval (non-secret reading works in `read-only`, writes outside the workspace and credential paths prompt in `default`), while shell and background commands prompt per exact command in `default` and are refused in `read-only`. Pig's data directory and common credential stores are protected from reading and writing. Browser, terminal, and MCP server processes run outside the full-session sandbox.
 
 ## 5. Persona & Two-Layer Memory (`Settings → Persona & Memory`)
 

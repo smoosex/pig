@@ -87,7 +87,10 @@ export function PermissionsPane() {
       <div>
         <Heading>{t('permissions.sandbox')}</Heading>
         <SettingsCard>
-          <SettingsRow title={t(`permissions.sandboxState.${sandbox.state}`)} description={sandbox.detail ?? t('permissions.sandboxDescription')}>
+          <SettingsRow
+            title={t(`permissions.sandboxState.${sandbox.state}`)}
+            description={sandbox.detail ?? t(sandbox.state === 'unsupported' ? 'permissions.sandboxUnsupportedDescription' : 'permissions.sandboxDescription')}
+          >
             <span className={cn('text-xs', sandbox.state === 'ready' ? 'text-success' : 'text-warning')}>
               {t(sandbox.state === 'ready' ? 'permissions.sandboxOn' : 'permissions.sandboxOff')}
             </span>
