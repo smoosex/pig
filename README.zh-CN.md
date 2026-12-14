@@ -8,7 +8,7 @@
   <h1>Pig</h1>
 
   <p>
-    <img src="https://img.shields.io/badge/platform-macOS%20(Win%2FLinux%20untested)-2f6f5e" alt="Platform: macOS (Windows 与 Linux 未测试)" />
+    <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20(Linux%20untested)-2f6f5e" alt="Platform: macOS 与 Windows (Linux 未测试)" />
     <img src="https://img.shields.io/badge/powered%20by-Pi%20SDK-3b82f6" alt="Powered by Pi SDK" />
     <img src="https://img.shields.io/badge/license-MIT-64748b" alt="License: MIT" />
   </p>
@@ -18,8 +18,8 @@
   </p>
 </div>
 
-> [!WARNING]
-> **平台支持说明**：作者目前仅在 **macOS** 上测试并日常使用 Pig。**Windows 与 Linux 版本尚未经过测试**，可能存在平台相关问题，欢迎反馈或提交 PR。
+> [!NOTE]
+> **平台支持说明**：Pig 主力开发与日常使用环境为 **macOS**，现已支持并提供 **Windows**（Windows 10/11，x64 与 ARM64）安装包（权限采用路径与命令审批门控，无系统级进程/网络沙箱）。**Linux 版本尚未经过测试**，欢迎反馈或提交 PR。
 
 Pig 是一个底层基于 Pi SDK 开发的个人 Agent 桌面应用，支持类似 Pi 的可回顾会话树，同时添加了个人 Bot 模式、人格、心情、双层记忆、多 Worktree、Interactive UI、沙箱、看板等功能，并内置了 Agent 可交互的终端和浏览器。
 
@@ -86,7 +86,7 @@ Pig 是一个底层基于 Pi SDK 开发的个人 Agent 桌面应用，支持类�
 命令执行与文件工具运行在 [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime) 沙箱内：
 - **macOS**：原生 Seatbelt 沙箱。
 - **Linux**：依赖 Bubblewrap（`bwrap`）、`socat` 与 `ripgrep`（`rg`）。
-- **Windows**：暂不提供系统级沙箱隔离。
+- **Windows**：暂不提供系统级进程与网络沙箱，采用审批门控模式——内置文件工具按路径审批（`read-only` 可读取非敏感文件，`default` 在工作区外写入或读取常见凭据时询问），Shell（`powershell` / `bash`）与后台命令在 `default` 模式下按完整命令独立审批，在 `read-only` 模式下拒绝。
 
 > 说明：内置浏览器标签页、交互式 PTY 终端及外部 MCP 服务进程运行在全会话沙箱之外。
 
@@ -114,7 +114,7 @@ Pig 是一个底层基于 Pi SDK 开发的个人 Agent 桌面应用，支持类�
 - **内置功能模块**：代码 Review、子 Agent（继承父会话权限上限）、网页搜索与抓取、托管非交互后台进程，以及会话内嵌交互式 Widgets。
 
 ### Liquid Glass、主题系统与双语界面
-- **原生窗口材质**：支持原生 **Liquid Glass**（macOS 原生磨砂／透光）与 **Solid（实色）** 切换，适配浅色、深色与跟随系统。
+- **原生窗口材质**：支持原生 **Liquid Glass**（macOS 原生磨砂／Windows 11 Mica Alt）与 **Solid（实色）** 切换，适配浅色、深色与跟随系统。
 - **8 套内置配色 + 自定义主题 JSON**：内置 `Pig`（默认）、`Everforest`、`Catppuccin`、`Tokyo Night`、`Gruvbox`、`Nord`、`Rosé Pine`、`One`（浅色与深色可分别挑选），并支持导入自定义 JSON 主题。
 - **中英双语与新手引导**：完整支持简体中文与英文（`zh-CN` / `en`），内置首次安装引导向导与侧栏快速上手清单。
 
@@ -125,7 +125,7 @@ Pig 是一个底层基于 Pi SDK 开发的个人 Agent 桌面应用，支持类�
 ### 环境要求
 - [Bun](https://bun.sh/)（包管理与测试运行器）
 - [Node.js](https://nodejs.org/) 22+（Electron `postinstall` 脚本需要）
-- Git
+- Git（可选：无 Git 时可正常打开普通目录并自动降级；使用变更 Diff、Worktree 或 Windows Git Bash 时需要）
 - **Linux（可选，用于开启系统级沙箱）**：`bubblewrap`（`bwrap`）、`socat`、`ripgrep`（`rg`）
 
 ### 本地开发运行
@@ -134,7 +134,12 @@ Pig 是一个底层基于 Pi SDK 开发的个人 Agent 桌面应用，支持类�
 git clone https://github.com/smoosex/pig.git
 cd pig
 bun install
+
+# macOS / Linux
 env -u PIG_DIR bun run dev
+
+# Windows (PowerShell)
+Remove-Item Env:PIG_DIR -ErrorAction SilentlyContinue; bun run dev
 ```
 
 > **关于 `PIG_DIR`**：开发模式默认将数据写入 `<repo>/.pig`，打包安装版默认写入 `~/.pig`。启动前摘掉继承的 `PIG_DIR`（`env -u PIG_DIR`）可避免与安装版共用并互相覆盖数据；显式传入 `PIG_DIR` 时优先级最高。
@@ -157,8 +162,9 @@ bun run build:win
 bun run build:linux
 ```
 
-### macOS 安装与打包说明
+### 各平台安装与打包说明
 
+#### macOS
 - **首次打开未公证安装包**：目前发行的 `.dmg` 安装包未经过 Apple 公证。将 `Pig.app` 拖入 `/Applications` 后，如遇 macOS 提示“已损坏”或“无法验证开发者”，在终端执行一次以下命令清除隔离属性即可打开：
 
   ```bash
@@ -167,6 +173,11 @@ bun run build:linux
 
   （也可前往 **系统设置 → 隐私与安全性** 手动点击“仍要打开”。）
 - **从源码打包**：`electron-builder.yml` 中 `mac.identity` 当前指向本地签名证书名 `pig`。本地无此证书构建时，可传入 `-c.mac.identity=null`（`bun run build:mac -- -c.mac.identity=null`）跳过签名，或按需修改 `electron-builder.yml`。
+
+#### Windows
+- **首次运行未签名安装包**：目前发行的 `.exe` 安装包（`Pig-<version>-win-x64-setup.exe`、`Pig-<version>-win-arm64-setup.exe`）尚未购买代码签名证书。如遇 Windows SmartScreen 提示“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可正常安装。
+- **Shell 与 Git**：未安装 Git 或 Git Bash 时默认自动使用内置 PowerShell；如需 Git 变更对比、Worktree 或 Bash，安装 [Git for Windows](https://git-scm.com/downloads/win) 即可。
+- **从源码打包**：运行 `bun run build:win`（也可附加 `--x64` 或 `--arm64` 指定架构）。
 
 ---
 

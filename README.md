@@ -8,7 +8,7 @@
   <h1>Pig</h1>
 
   <p>
-    <img src="https://img.shields.io/badge/platform-macOS%20(Win%2FLinux%20untested)-2f6f5e" alt="Platform: macOS (Windows and Linux untested)" />
+    <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20(Linux%20untested)-2f6f5e" alt="Platform: macOS and Windows (Linux untested)" />
     <img src="https://img.shields.io/badge/powered%20by-Pi%20SDK-3b82f6" alt="Powered by Pi SDK" />
     <img src="https://img.shields.io/badge/license-MIT-64748b" alt="License: MIT" />
   </p>
@@ -18,8 +18,8 @@
   </p>
 </div>
 
-> [!WARNING]
-> **Platform Support Notice**: Pig has only been developed, tested, and daily-driven on **macOS**. **Windows and Linux builds have not been tested** and may have platform-specific issues—feedback and PRs are welcome.
+> [!NOTE]
+> **Platform Support**: Pig is primarily developed and daily-driven on **macOS**, and now supports **Windows** (Windows 10/11, x64 & ARM64) with tested installers and approval-gated permissions (no OS process/network sandbox on Windows). **Linux builds have not been tested yet**—feedback and PRs are welcome.
 
 Pig is a personal agent desktop app built on the Pi SDK. It supports Pi-style traversable session trees while adding a personal Bot mode, persona, mood, two-layer memory, multi-worktree workflows, Interactive UI, sandboxing, and a Kanban board—along with a built-in terminal and browser that agents can interact with directly.
 
@@ -86,7 +86,7 @@ Every session runs in one of three permission modes (configurable globally and p
 Shell commands and file tools run inside [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime):
 - **macOS**: Native Seatbelt sandbox.
 - **Linux**: Bubblewrap (`bwrap`), `socat`, and `ripgrep` (`rg`).
-- **Windows**: Runs without OS-level sandboxing.
+- **Windows**: Runs in approval-gated mode without an OS process or network sandbox—built-in file tools enforce path approval (non-secret reads work in `read-only`, writes outside the workspace and listed credential paths prompt in `default`), while shell (`powershell` / `bash`) and background commands prompt per exact command in `default` and are refused in `read-only`.
 
 > Browser tabs, interactive PTY terminals, and external MCP server processes run outside the full-session sandbox.
 
@@ -114,7 +114,7 @@ Shell commands and file tools run inside [`@anthropic-ai/sandbox-runtime`](https
 - **Built-in Workbench Features**: Code Review, Subagents (with inherited permission ceilings), Web Search & Fetch, managed Background Processes, and inline Interactive Widgets.
 
 ### Liquid Glass, Themes & Localization
-- **Native Surface Materials**: Switch between native **Liquid Glass** (macOS vibrancy / translucency) and **Solid** mode across Light, Dark, and System appearances.
+- **Native Surface Materials**: Switch between native **Liquid Glass** (macOS vibrancy / Windows 11 Mica Alt) and **Solid** mode across Light, Dark, and System appearances.
 - **8 Built-in Palettes + Custom Theme JSON**: Includes `Pig` (Default), `Everforest`, `Catppuccin`, `Tokyo Night`, `Gruvbox`, `Nord`, `Rosé Pine`, and `One` (independently selectable for Light and Dark), plus JSON custom theme import.
 - **Bilingual UI**: Full English and Simplified Chinese (`en` / `zh-CN`) support, plus a first-run onboarding wizard and Quick Start checklist.
 
@@ -125,7 +125,7 @@ Shell commands and file tools run inside [`@anthropic-ai/sandbox-runtime`](https
 ### Prerequisites
 - [Bun](https://bun.sh/) (package manager and test runner)
 - [Node.js](https://nodejs.org/) 22+ (used by Electron's `postinstall` script)
-- Git
+- Git (optional — Pig opens non-Git folders and degrades gracefully; required for diffs, worktrees, and Git Bash on Windows)
 - **Linux (optional, for OS sandboxing)**: `bubblewrap` (`bwrap`), `socat`, and `ripgrep` (`rg`)
 
 ### Run in Development
@@ -134,7 +134,12 @@ Shell commands and file tools run inside [`@anthropic-ai/sandbox-runtime`](https
 git clone https://github.com/smoosex/pig.git
 cd pig
 bun install
+
+# macOS / Linux
 env -u PIG_DIR bun run dev
+
+# Windows (PowerShell)
+Remove-Item Env:PIG_DIR -ErrorAction SilentlyContinue; bun run dev
 ```
 
 > **Note on `PIG_DIR`**: Development builds default to `<repo>/.pig`, while packaged builds use `~/.pig`. Unsetting `PIG_DIR` (`env -u PIG_DIR`) prevents a dev session from sharing or overwriting an installed copy's data. Setting `PIG_DIR` explicitly overrides both.
@@ -157,8 +162,9 @@ bun run build:win
 bun run build:linux
 ```
 
-### macOS Notes
+### Platform Installation & Packaging Notes
 
+#### macOS
 - **First launch (unnotarized builds)**: Release `.dmg` builds are not Apple-notarized yet. After dragging `Pig.app` to `/Applications`, if macOS blocks opening it ("damaged" or "unidentified developer"), remove the quarantine attribute once and launch again:
 
   ```bash
@@ -167,6 +173,11 @@ bun run build:linux
 
   (Alternatively, allow it under **System Settings → Privacy & Security**.)
 - **Building from source**: `electron-builder.yml` currently sets `mac.identity: pig` for a local signing certificate. To build unsigned without that certificate, pass `-c.mac.identity=null` (`bun run build:mac -- -c.mac.identity=null`) or update `electron-builder.yml`.
+
+#### Windows
+- **First launch (unsigned installer)**: Release `.exe` installers (`Pig-<version>-win-x64-setup.exe` and `Pig-<version>-win-arm64-setup.exe`) are not signed with an EV/OV code-signing certificate yet. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info → Run anyway** to proceed.
+- **Shell & Git**: Works out of the box using built-in PowerShell even without Git or Git Bash installed; install [Git for Windows](https://git-scm.com/downloads/win) if you want Git diffs, worktrees, or Bash.
+- **Building from source**: Run `bun run build:win` (or pass `--x64` / `--arm64` for a specific architecture).
 
 ---
 

@@ -4,7 +4,7 @@
  * - Liquid Glass / Solid material toggle, Light / Dark mode, and all 8 Pig palettes
  * - Interactive canvas Widget (Iron-Flower fireworks), Split Browser + Terminal + Sandbox approval
  * - Dedicated Bot stage with live replies, Kanban board with movable cards, Settings + 3-axis Mood sliders
- * - Live GitHub Releases macOS DMG download links + one-click xattr copy
+ * - Live GitHub Releases macOS DMG & Windows NSIS download links + one-click xattr copy
  */
 (function () {
   'use strict';
@@ -12,6 +12,7 @@
   const REPO = 'smoosex/pig';
   const RELEASES_LATEST_URL = `https://github.com/${REPO}/releases/latest`;
   const RELEASES_API_URL = `https://api.github.com/${REPO}/releases/latest`;
+  const IS_WIN = /win/i.test(navigator.platform || navigator.userAgent || '');
 
   const PALETTES = [
     { id: 'pig', name: 'Pig', bgLight: '#e5eaf0', bgDark: '#282f32', accentLight: '#386750', accentDark: '#83c092' },
@@ -53,8 +54,8 @@
   const COPY = {
     zh: {
       download: '下载',
-      downloadMac: '下载 macOS 版',
-      downloadSub: '当前仅测试 macOS（Win/Linux 未测）',
+      downloadMac: '下载桌面版',
+      downloadSub: '支持 macOS · Windows（Linux 未测）',
       github: 'GitHub 源码',
       spaceDefault: '默认空间',
       spaceLab: '灵感实验室',
@@ -82,7 +83,7 @@
       widgetFired: '铁花漫天！Agent 可以随时把图谱、表单、仪表盘或小工具直接嵌进对话里。',
       widgetOutro: '欢迎直接把整个网页当成 Pig 桌面端来点：切换左侧项目与空间、点左上角蓝色球进 Bot、点看板切四列任务流、点左下角水滴实时切换 Liquid Glass 与 Solid，或在设置里试玩 8 套配色与三轴心情。',
       composerPlaceholder: '⌘L 试着问点什么，或点击下方快捷问题体验对话…',
-      quickChips: ['如何安装 macOS 版？', '分屏和沙箱怎么用？', '切换 8 套内置主题'],
+      quickChips: ['如何安装 macOS / Windows？', '分屏和沙箱怎么用？', '切换 8 套内置主题'],
       features: [
         { id: 'split', icon: 'split', title: '分屏终端 & 浏览器', desc: '用 @ 引用已打开的浏览器和 PTY 终端，让 Agent 边聊边操作页面和跑命令。' },
         { id: 'bot', icon: 'spark', title: '常驻个人 Bot', desc: '独立跨项目时间线，@项目 即可在隔离 Worktree 委派异步后台任务。' },
@@ -107,7 +108,7 @@
       botIntro1: '你好！这里是 Pig 的独立 <strong>Bot 模式</strong>（快捷键 <code class="kbd">⌘⇧B</code>）。在任何项目或标签页里都可以随时呼出我，用 <span class="mention-chip">@pig</span> 跨项目派活，写代码任务默认会在隔离的 <code>bot/*</code> Git Worktree 里跑。',
       botIntro2: '你可以直接在下面输入问题，或者点快捷卡片问我关于下载、沙箱、分屏或架构的细节。',
       botPlaceholder: '向 Bot 提问，例如：如何安装、支持 Windows 吗、如何切换主题…',
-      botQuick: ['下载最新 macOS 安装包', '为什么需要 xattr -cr？', '和 Pi CLI 共用配置吗？', '带我去试 8 套主题'],
+      botQuick: ['下载最新 macOS / Windows 安装包', '为什么需要 xattr -cr？', '和 Pi CLI 共用配置吗？', '带我去试 8 套主题'],
       kanbanCols: [
         { id: 'backlog', label: '待规划' },
         { id: 'todo', label: '待处理' },
@@ -124,7 +125,7 @@
       ],
       backToWorkspace: '返回工作区',
       surfaceTitle: '窗口材质与明暗',
-      surfaceDesc: '支持 macOS 原生 Liquid Glass 液态玻璃与 Solid 清爽实色，点击立即实时预览整个窗口的变化。',
+      surfaceDesc: '支持 macOS 原生 Liquid Glass 液态玻璃、Windows 11 Mica Alt 与 Solid 清爽实色，点击立即实时预览整个窗口的变化。',
       paletteTitle: '8 套内置配色方案',
       paletteDesc: 'Pig 浅色与深色模式可分别挑选配色，也支持导入自定义 JSON 主题。',
       moodTitle: '三轴心情动态（可拖动试玩）',
@@ -134,21 +135,30 @@
       energy: '精力',
       permTitle: '三种权限模式（可按会话独立切换）',
       permModes: [
-        { id: 'default', name: 'default（默认沙箱）', desc: '在 Seatbelt / Bubblewrap 沙箱内放行非敏感读取与当前工作区写入；涉及工作区外写入、凭据、未知域名、无沙箱命令或非只读 MCP 工具时弹窗审批。' },
-        { id: 'read-only', name: 'read-only（只读审查）', desc: '彻底阻止文件写入、凭据读取、网络请求及非只读 MCP 工具，不提供提权确认，适合放心审阅代码。' },
+        { id: 'default', name: 'default（默认模式）', desc: 'macOS / Linux 在 Seatbelt / Bubblewrap 沙箱内放行非敏感读取与当前工作区写入；Windows 采用路径与按命令审批门控（无系统级进程/网络沙箱）。' },
+        { id: 'read-only', name: 'read-only（只读审查）', desc: '禁止所有文件写入、凭据读取与非只读 MCP 工具；macOS / Linux 同步禁网，Windows 放行非敏感文件读取并禁止写入与运行 Shell 命令。' },
         { id: 'full-access', name: 'full-access（完全访问）', desc: '关闭常规沙箱与审批门控；仍保留破坏性清理（如含未合并改动的 Worktree 删除）前的安全确认。' }
       ],
       dlTitle: '下载 Pig 桌面版',
-      dlWarn: '平台支持说明：作者目前仅在 macOS 上测试并日常使用 Pig，Windows 与 Linux 版本尚未测试。欢迎在 GitHub 反馈或提交 PR。',
+      dlWarn: '平台支持说明：Pig 主力开发与日常使用环境为 macOS，现已支持并提供 Windows（x64 / ARM64，采用审批门控模式，无系统级进程/网络沙箱）安装包；Linux 版本尚未测试，欢迎反馈或提交 PR。',
+      dlMacSection: 'macOS（macOS 13+）',
+      dlWinSection: 'Windows（Windows 10 / 11）',
       dlArmTitle: 'Apple Silicon（推荐）',
       dlArmDesc: '适用于 M1 / M2 / M3 / M4 系列 Mac',
       dlX64Title: 'Intel Mac',
       dlX64Desc: '适用于 x86_64 架构 Mac',
+      dlWinX64Title: 'Windows x64（推荐）',
+      dlWinX64Desc: '适用于常规 64 位 Windows PC（向导安装）',
+      dlWinArmTitle: 'Windows ARM64',
+      dlWinArmDesc: '适用于骁龙 X / ARM64 设备及 Apple Silicon 虚拟机',
       dlBtn: '下载 DMG',
+      dlWinBtn: '下载 EXE',
       dlChecksums: '查看 SHA256SUMS.txt',
       dlAllReleases: '查看全部 GitHub Releases',
-      dlFirstLaunchTitle: '首次打开未公证包说明',
+      dlFirstLaunchTitle: 'macOS 首次打开未公证包说明',
       dlFirstLaunchDesc: '当前自动构建的 DMG 采用 ad-hoc 签名，尚未经过 Apple 公证。将 Pig.app 拖入「应用程序」后，如遇 macOS 提示“已损坏”或“无法验证开发者”，在终端执行一次以下命令即可正常打开：',
+      dlWinFirstLaunchTitle: 'Windows 首次安装与环境说明',
+      dlWinFirstLaunchDesc: '当前 Windows 安装包尚未购买代码签名证书，如遇 SmartScreen 提示“Windows 已保护你的电脑”，点击「更多信息 → 仍要运行」即可。无需预先安装 Git 或 Git Bash，默认自动使用内置 PowerShell；需要 Diff / Worktree 时再安装 Git for Windows。',
       dlDevTitle: '从源码本地运行',
       copied: '已复制到剪贴板',
       toastGlass: '已切换为 Liquid Glass 液态玻璃材质',
@@ -157,8 +167,8 @@
     },
     en: {
       download: 'Download',
-      downloadMac: 'Download for macOS',
-      downloadSub: 'macOS tested · Win/Linux untested',
+      downloadMac: 'Download Pig',
+      downloadSub: 'macOS & Windows · Linux untested',
       github: 'GitHub',
       spaceDefault: 'Default',
       spaceLab: 'Workbench Lab',
@@ -186,7 +196,7 @@
       widgetFired: 'Sparks flying! Agents can render interactive diagrams, forms, mini-dashboards, or previews inline.',
       widgetOutro: 'Explore this page just like the real Pig app: switch sidebar spaces & worktrees, click the blue Bot orb (⌘⇧B), open the 4-column Kanban board (⌘⇧K), click the bottom-left droplet to swap Liquid Glass vs Solid, or try all 8 color palettes & 3-axis mood sliders in Settings.',
       composerPlaceholder: '⌘L Ask anything here, or click a quick prompt below…',
-      quickChips: ['How to install on macOS?', 'Try Split & Sandbox', 'Try all 8 themes'],
+      quickChips: ['How to install on macOS / Win?', 'Try Split & Sandbox', 'Try all 8 themes'],
       features: [
         { id: 'split', icon: 'split', title: 'Split Browser & Terminal', desc: 'Reference open Browser & PTY Terminal tabs with @ so agents can inspect pages and run commands.' },
         { id: 'bot', icon: 'spark', title: 'Persistent Personal Bot', desc: 'Single cross-project timeline: @project to dispatch async tasks in isolated Git worktrees.' },
@@ -210,8 +220,8 @@
       botBack: 'Back to Workspace',
       botIntro1: 'Hey! This is Pig’s dedicated <strong>Bot stage</strong> (<code class="kbd">⌘⇧B</code>). Summon me from anywhere, mention <span class="mention-chip">@pig</span> to delegate background work, and Git writes run safely in isolated <code>bot/*</code> worktrees by default.',
       botIntro2: 'Type a question below or pick a quick chip to explore downloads, sandboxing, themes, or Pi SDK isolation.',
-      botPlaceholder: 'Ask Bot about macOS download, xattr, themes, Pi CLI isolation…',
-      botQuick: ['Download latest macOS DMG', 'Why is xattr -cr needed?', 'Isolated from ~/.pi/agent?', 'Open 8 built-in themes'],
+      botPlaceholder: 'Ask Bot about macOS / Windows downloads, xattr, themes, Pi CLI isolation…',
+      botQuick: ['Download latest macOS / Win installer', 'Why is xattr -cr needed?', 'Isolated from ~/.pi/agent?', 'Open 8 built-in themes'],
       kanbanCols: [
         { id: 'backlog', label: 'Backlog' },
         { id: 'todo', label: 'Todo' },
@@ -228,7 +238,7 @@
       ],
       backToWorkspace: 'Back',
       surfaceTitle: 'Surface Material & Appearance',
-      surfaceDesc: 'Switch between native macOS Liquid Glass translucency and crisp Solid surfaces—updates the entire live window immediately.',
+      surfaceDesc: 'Switch between native Liquid Glass (macOS vibrancy / Windows 11 Mica Alt) and crisp Solid surfaces—updates the entire live window immediately.',
       paletteTitle: '8 Built-in Color Palettes',
       paletteDesc: 'Choose independent Light and Dark palettes in Pig, or import your own custom theme JSON.',
       moodTitle: '3-Axis Mood Dynamics (Interactive)',
@@ -238,21 +248,30 @@
       energy: 'Energy',
       permTitle: 'Three Permission Modes (Global or Per-Session)',
       permModes: [
-        { id: 'default', name: 'default (Sandboxed)', desc: 'Allows non-secret reads and in-workspace writes inside Seatbelt / Bubblewrap. Prompts Once / This session / Deny for external writes, credentials, unknown domains, unsandboxed commands, and non-read-only MCP tools.' },
-        { id: 'read-only', name: 'read-only', desc: 'Blocks all file writes, credential reads, network access, and mutating MCP tools with zero escalation prompts.' },
+        { id: 'default', name: 'default (Sandboxed / Gated)', desc: 'On macOS / Linux, runs inside Seatbelt / Bubblewrap allowing non-secret reads and workspace writes. On Windows, enforces path approval for file tools and per-command approval for shell & background commands.' },
+        { id: 'read-only', name: 'read-only', desc: 'Blocks all file writes, credential reads, and mutating MCP tools with zero escalation prompts; blocks network on macOS / Linux and allows non-secret file reading while refusing shells on Windows.' },
         { id: 'full-access', name: 'full-access', desc: 'Disables routine sandbox and approval gates while retaining safety guards for dirty/unmerged worktree deletion.' }
       ],
-      dlTitle: 'Download Pig for macOS',
-      dlWarn: 'Platform notice: Pig has only been developed, tested, and daily-driven on macOS. Windows and Linux builds are untested—feedback and PRs are welcome.',
+      dlTitle: 'Download Pig Desktop',
+      dlWarn: 'Platform notice: Pig is primarily developed on macOS and now supports Windows (x64 & ARM64, using approval-gated permissions without an OS sandbox). Linux builds are untested—feedback and PRs are welcome.',
+      dlMacSection: 'macOS (macOS 13+)',
+      dlWinSection: 'Windows (Windows 10 / 11)',
       dlArmTitle: 'Apple Silicon (Recommended)',
       dlArmDesc: 'For M1 / M2 / M3 / M4 Macs (arm64)',
       dlX64Title: 'Intel Mac',
       dlX64Desc: 'For x86_64 Macs',
+      dlWinX64Title: 'Windows x64 (Recommended)',
+      dlWinX64Desc: 'Standard 64-bit Windows PC (guided NSIS setup)',
+      dlWinArmTitle: 'Windows ARM64',
+      dlWinArmDesc: 'For Snapdragon X / ARM64 PCs & Apple Silicon VMs',
       dlBtn: 'Download DMG',
+      dlWinBtn: 'Download EXE',
       dlChecksums: 'SHA256SUMS.txt',
       dlAllReleases: 'All GitHub Releases',
-      dlFirstLaunchTitle: 'First Launch (Unnotarized Build)',
+      dlFirstLaunchTitle: 'macOS First Launch (Unnotarized Build)',
       dlFirstLaunchDesc: 'CI releases are ad-hoc signed and not Apple-notarized yet. After dragging Pig.app to /Applications, if macOS reports it is damaged or unidentified, clear quarantine once:',
+      dlWinFirstLaunchTitle: 'Windows First Launch & Environment',
+      dlWinFirstLaunchDesc: 'Windows installers are currently unsigned—if SmartScreen shows “Windows protected your PC”, click More info → Run anyway. Works out of the box with built-in PowerShell even without Git or Git Bash; install Git for Windows when you want diffs or worktrees.',
       dlDevTitle: 'Run from Source',
       copied: 'Copied to clipboard',
       toastGlass: 'Switched to Liquid Glass material',
@@ -272,11 +291,11 @@
     },
     'electron-builder.yml': {
       lang: 'yaml',
-      content: `appId: dev.pig.desktop\nproductName: Pig\nmac:\n  icon: build/icon.icns\n  extendInfo:\n    CFBundleIconName: Icon\n  target:\n    - dmg\n  category: public.app-category.developer-tools\nasarUnpack:\n  - resources/**\n  - node_modules/node-pty/**`
+      content: `appId: dev.pig.desktop\nproductName: Pig\nwin:\n  icon: build/icon.ico\n  executableName: Pig\nnsis:\n  oneClick: false\n  allowToChangeInstallationDirectory: true\n  useZip: true\nmac:\n  icon: build/icon.icns\n  extendInfo:\n    CFBundleIconName: Icon\n  target:\n    - dmg\nasarUnpack:\n  - resources/**\n  - node_modules/node-pty/**`
     },
-    '.github/workflows/release-mac.yml': {
+    '.github/workflows/release.yml': {
       lang: 'yaml',
-      content: `name: Release macOS\non:\n  push:\n    tags:\n      - 'v*'\njobs:\n  release-mac:\n    runs-on: macos-15\n    # Builds arm64 + x64 DMGs, generates SHA256SUMS.txt,\n    # and publishes directly to GitHub Releases.`
+      content: `name: Release\non:\n  push:\n    tags:\n      - 'v*'\njobs:\n  build-mac:\n    runs-on: macos-15 # arm64 + x64 DMGs\n  build-win:\n    runs-on: windows-latest # x64 + arm64 NSIS installers\n  publish:\n    needs: [prepare, build-mac, build-win]\n    # Generates unified SHA256SUMS.txt & publishes GitHub Release.`
     }
   };
 
@@ -314,12 +333,12 @@
     kanbanCards: [
       { id: 'k1', status: 'done', project: 'pig', titleZh: '原生 Liquid Glass 与 8 套内置配色', titleEn: 'Native Liquid Glass & 8 built-in palettes' },
       { id: 'k2', status: 'done', project: 'pig', titleZh: '分屏内嵌浏览器 + PTY 终端互动', titleEn: 'Split-pane embedded Browser + PTY Terminal' },
-      { id: 'k3', status: 'done', project: 'pig', titleZh: 'Tag 推送自动编译发布 macOS DMG', titleEn: 'Tag-triggered macOS DMG GitHub Release CI' },
+      { id: 'k3', status: 'done', project: 'pig', titleZh: 'Tag 推送自动编译发布 macOS & Windows 安装包', titleEn: 'Tag-triggered macOS & Windows GitHub Release CI' },
       { id: 'k4', status: 'doing', project: 'pig', titleZh: '交互式桌面主页（GitHub Pages）', titleEn: 'Interactive desktop landing page (GitHub Pages)' },
       { id: 'k5', status: 'todo', project: 'bot-tasks', titleZh: 'Bot 跨项目隔离 Worktree 并行任务', titleEn: 'Bot parallel tasks in isolated worktrees' },
       { id: 'k6', status: 'todo', project: 'pig', titleZh: '长期记忆 Dream 定期归类与体检', titleEn: 'Long-term memory Dream audit & consolidation' },
-      { id: 'k7', status: 'backlog', project: 'pig', titleZh: 'Apple Developer 公证与自动更新', titleEn: 'Apple notarization & auto-updater' },
-      { id: 'k8', status: 'backlog', project: 'pig', titleZh: 'Windows / Linux 社区适配与测试', titleEn: 'Windows & Linux community testing' }
+      { id: 'k7', status: 'backlog', project: 'pig', titleZh: '代码签名公证与自动更新', titleEn: 'Code signing, notarization & auto-updater' },
+      { id: 'k8', status: 'backlog', project: 'pig', titleZh: 'Linux 社区适配与测试', titleEn: 'Linux community adaptation & testing' }
     ],
     botMessages: [],
     release: {
@@ -328,6 +347,12 @@
       publishedAt: '',
       armUrl: `${RELEASES_LATEST_URL}`,
       x64Url: `${RELEASES_LATEST_URL}`,
+      winX64Url: `${RELEASES_LATEST_URL}`,
+      winArmUrl: `${RELEASES_LATEST_URL}`,
+      armName: 'Pig-0.0.2-arm64.dmg',
+      x64Name: 'Pig-0.0.2-x64.dmg',
+      winX64Name: 'Pig-0.0.2-win-x64-setup.exe',
+      winArmName: 'Pig-0.0.2-win-arm64-setup.exe',
       sumsUrl: `${RELEASES_LATEST_URL}`,
       htmlUrl: RELEASES_LATEST_URL,
       loaded: false
@@ -396,15 +421,24 @@
       const data = await res.json();
       if (!data || typeof data.tag_name !== 'string') return;
       const assets = Array.isArray(data.assets) ? data.assets : [];
+      const version = data.tag_name.replace(/^v/, '');
       const arm = assets.find((a) => /arm64.*\.dmg$/i.test(a.name));
       const x64 = assets.find((a) => /x64.*\.dmg$/i.test(a.name)) || assets.find((a) => /\.dmg$/i.test(a.name) && a !== arm);
+      const winArm = assets.find((a) => /arm64.*\.exe$/i.test(a.name));
+      const winX64 = assets.find((a) => /x64.*\.exe$/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name) && a !== winArm);
       const sums = assets.find((a) => /SHA256SUMS/i.test(a.name));
       state.release = {
         tag: data.tag_name,
-        version: data.tag_name.replace(/^v/, ''),
+        version,
         publishedAt: data.published_at ? data.published_at.slice(0, 10) : '',
         armUrl: arm?.browser_download_url || data.html_url || RELEASES_LATEST_URL,
         x64Url: x64?.browser_download_url || data.html_url || RELEASES_LATEST_URL,
+        winX64Url: winX64?.browser_download_url || data.html_url || RELEASES_LATEST_URL,
+        winArmUrl: winArm?.browser_download_url || data.html_url || RELEASES_LATEST_URL,
+        armName: arm?.name || `Pig-${version}-arm64.dmg`,
+        x64Name: x64?.name || `Pig-${version}-x64.dmg`,
+        winX64Name: winX64?.name || `Pig-${version}-win-x64-setup.exe`,
+        winArmName: winArm?.name || `Pig-${version}-win-arm64-setup.exe`,
         sumsUrl: sums?.browser_download_url || data.html_url || RELEASES_LATEST_URL,
         htmlUrl: data.html_url || RELEASES_LATEST_URL,
         loaded: true
@@ -592,7 +626,7 @@
                 <button class="session-item ${state.activeTab === 'download' ? 'active' : ''}" data-goto="download">
                   ${ICONS.download}
                   <span>${escapeHtml(t().tabs.download)}</span>
-                  <span class="sidebar-badge">macOS</span>
+                  <span class="sidebar-badge">macOS · Win</span>
                 </button>
               </div>
             </div>
@@ -629,7 +663,7 @@
           { name: 'bot-worktrees', letter: 'B', color: 'var(--chart-6)', sub: state.lang === 'zh' ? '隔离分支派活' : 'Isolated Bot worktrees', action: () => { state.botOpen = true; render(); } },
           { name: 'mood-observer', letter: 'M', color: 'var(--chart-2)', sub: state.lang === 'zh' ? '三轴心情与记忆' : '3-axis mood & memory', action: () => { state.mode = 'settings'; state.settingsTab = 'persona'; render(); } },
           { name: 'kanban-board', letter: 'K', color: 'var(--chart-3)', sub: state.lang === 'zh' ? '跨项目任务流' : 'Cross-project Kanban', action: () => { state.mode = 'kanban'; render(); } },
-          { name: 'release-ci', letter: 'R', color: 'var(--chart-4)', sub: 'release-mac.yml', action: () => openFileTab('.github/workflows/release-mac.yml') }
+          { name: 'release-ci', letter: 'R', color: 'var(--chart-4)', sub: 'release.yml', action: () => openFileTab('.github/workflows/release.yml') }
         ];
         scroll.innerHTML = `
           <div class="${slideCls}">
@@ -747,7 +781,7 @@
       const activeFile = state.activeTab.startsWith('file:') ? state.activeTab.slice(5) : state.activeTab === 'readme' ? 'README.md' : '';
       body.innerHTML = `
         <div class="tree-row" style="color:var(--muted-foreground);cursor:default;">${ICONS.folder}<span>.github/workflows</span></div>
-        <button class="tree-row tree-indent ${activeFile === '.github/workflows/release-mac.yml' ? 'active' : ''}" data-open-file=".github/workflows/release-mac.yml">${ICONS.file}<span>release-mac.yml</span></button>
+        <button class="tree-row tree-indent ${activeFile === '.github/workflows/release.yml' ? 'active' : ''}" data-open-file=".github/workflows/release.yml">${ICONS.file}<span>release.yml</span></button>
         <div class="tree-row" style="color:var(--muted-foreground);cursor:default;">${ICONS.folder}<span>src/main/features</span></div>
         <button class="tree-row tree-indent" data-jump-split>${ICONS.globe}<span>browser/ · terminal/</span></button>
         <button class="tree-row tree-indent" data-jump-settings="persona">${ICONS.brain}<span>persona/ · memory/</span></button>
@@ -776,9 +810,9 @@
         <div style="font-size:11.5px;color:var(--muted-foreground);padding:4px 8px 8px;">
           ${state.lang === 'zh' ? '工作树实时变更（点击查看）' : 'Working tree diff (click to view)'}
         </div>
-        <button class="tree-row" data-open-file=".github/workflows/release-mac.yml">
-          ${ICONS.file}<span>release-mac.yml</span>
-          <span class="diff-stat-add">+152</span>
+        <button class="tree-row" data-open-file=".github/workflows/release.yml">
+          ${ICONS.file}<span>release.yml</span>
+          <span class="diff-stat-add">+250</span>
         </button>
         <button class="tree-row" data-open-file="package.json">
           ${ICONS.file}<span>package.json</span>
@@ -1374,7 +1408,7 @@
       bodyHtml = `
         <div class="settings-header">
           <h2>${escapeHtml(tr.permTitle)}</h2>
-          <p>Powered by <code>@anthropic-ai/sandbox-runtime</code> (macOS Seatbelt / Linux Bubblewrap)</p>
+          <p>Powered by <code>@anthropic-ai/sandbox-runtime</code> (macOS Seatbelt / Linux Bubblewrap · Windows approval-gated)</p>
         </div>
         ${tr.permModes
           .map(
@@ -1462,7 +1496,61 @@
     const tr = t();
     const rel = state.release;
     const xattrCmd = 'xattr -cr /Applications/Pig.app';
-    const devCmd = `git clone https://github.com/${REPO}.git && cd pig && bun install && env -u PIG_DIR bun run dev`;
+    const devCmd = IS_WIN
+      ? `git clone https://github.com/${REPO}.git; cd pig; bun install; Remove-Item Env:PIG_DIR -ErrorAction SilentlyContinue; bun run dev`
+      : `git clone https://github.com/${REPO}.git && cd pig && bun install && env -u PIG_DIR bun run dev`;
+
+    const macSection = `
+      <div class="download-group-label"><span>${escapeHtml(tr.dlMacSection)}</span></div>
+      <div class="download-grid">
+        <div class="download-card ${!IS_WIN ? 'recommended' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:14px;">${escapeHtml(tr.dlArmTitle)}</strong>
+            <span class="version-pill">arm64</span>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlArmDesc)}</p>
+          <a class="btn ${!IS_WIN ? 'btn-primary' : ''}" href="${escapeHtml(rel.armUrl)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
+            ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · ${escapeHtml(rel.armName)}</span>
+          </a>
+        </div>
+        <div class="download-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:14px;">${escapeHtml(tr.dlX64Title)}</strong>
+            <span class="version-pill">x64</span>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlX64Desc)}</p>
+          <a class="btn" href="${escapeHtml(rel.x64Url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
+            ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · ${escapeHtml(rel.x64Name)}</span>
+          </a>
+        </div>
+      </div>
+    `;
+
+    const winSection = `
+      <div class="download-group-label"><span>${escapeHtml(tr.dlWinSection)}</span></div>
+      <div class="download-grid">
+        <div class="download-card ${IS_WIN ? 'recommended' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:14px;">${escapeHtml(tr.dlWinX64Title)}</strong>
+            <span class="version-pill">x64</span>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlWinX64Desc)}</p>
+          <a class="btn ${IS_WIN ? 'btn-primary' : ''}" href="${escapeHtml(rel.winX64Url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
+            ${ICONS.download}<span>${escapeHtml(tr.dlWinBtn)} · ${escapeHtml(rel.winX64Name)}</span>
+          </a>
+        </div>
+        <div class="download-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:14px;">${escapeHtml(tr.dlWinArmTitle)}</strong>
+            <span class="version-pill">arm64</span>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlWinArmDesc)}</p>
+          <a class="btn" href="${escapeHtml(rel.winArmUrl)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
+            ${ICONS.download}<span>${escapeHtml(tr.dlWinBtn)} · ${escapeHtml(rel.winArmName)}</span>
+          </a>
+        </div>
+      </div>
+    `;
 
     center.innerHTML = `
       <div class="center-scroll">
@@ -1477,7 +1565,7 @@
                 <span class="version-pill">${escapeHtml(rel.tag)}</span>
                 ${rel.publishedAt ? `<span style="font-size:11.5px;color:var(--muted-foreground);">${escapeHtml(rel.publishedAt)}</span>` : ''}
               </div>
-              <p style="margin:3px 0 0;font-size:12.5px;color:var(--muted-foreground);">MIT License · macOS 13+ · Pi Coding Agent SDK</p>
+              <p style="margin:3px 0 0;font-size:12.5px;color:var(--muted-foreground);">MIT License · macOS 13+ / Windows 10+ · Pi Coding Agent SDK</p>
             </div>
           </div>
 
@@ -1485,28 +1573,7 @@
             <span>${escapeHtml(tr.dlWarn)}</span>
           </div>
 
-          <div class="download-grid">
-            <div class="download-card recommended">
-              <div style="display:flex;align-items:center;justify-content:space-between;">
-                <strong style="font-size:14px;">${escapeHtml(tr.dlArmTitle)}</strong>
-                <span class="version-pill">arm64</span>
-              </div>
-              <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlArmDesc)}</p>
-              <a class="btn btn-primary" href="${escapeHtml(rel.armUrl)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-                ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · Pig-${escapeHtml(rel.version)}-arm64.dmg</span>
-              </a>
-            </div>
-            <div class="download-card">
-              <div style="display:flex;align-items:center;justify-content:space-between;">
-                <strong style="font-size:14px;">${escapeHtml(tr.dlX64Title)}</strong>
-                <span class="version-pill">x64</span>
-              </div>
-              <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${escapeHtml(tr.dlX64Desc)}</p>
-              <a class="btn" href="${escapeHtml(rel.x64Url)}" target="_blank" rel="noreferrer" style="margin-top:6px;">
-                ${ICONS.download}<span>${escapeHtml(tr.dlBtn)} · Pig-${escapeHtml(rel.version)}-x64.dmg</span>
-              </a>
-            </div>
-          </div>
+          ${IS_WIN ? winSection + macSection : macSection + winSection}
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
             <a class="btn btn-sm" href="${escapeHtml(rel.sumsUrl)}" target="_blank" rel="noreferrer">${escapeHtml(tr.dlChecksums)}</a>
@@ -1520,6 +1587,11 @@
               <code>${escapeHtml(xattrCmd)}</code>
               <button class="btn btn-sm" id="btn-copy-xattr">${ICONS.copy}<span>${state.lang === 'zh' ? '复制' : 'Copy'}</span></button>
             </div>
+          </div>
+
+          <div class="settings-card">
+            <div style="font-size:13px;font-weight:600;margin-bottom:6px;">${escapeHtml(tr.dlWinFirstLaunchTitle)}</div>
+            <p style="margin:0;font-size:12.5px;line-height:1.55;color:var(--muted-foreground);">${escapeHtml(tr.dlWinFirstLaunchDesc)}</p>
           </div>
 
           <div class="settings-card">
@@ -1592,11 +1664,11 @@
   function buildBotReply(prompt) {
     const q = prompt.toLowerCase();
     const zh = state.lang === 'zh';
-    if (q.includes('下载') || q.includes('download') || q.includes('安装') || q.includes('install') || q.includes('dmg')) {
+    if (q.includes('下载') || q.includes('download') || q.includes('安装') || q.includes('install') || q.includes('dmg') || q.includes('exe')) {
       return {
         text: zh
-          ? `最新 macOS 安装包是 <strong>${escapeHtml(state.release.tag)}</strong>（同时提供 Apple Silicon <code>arm64</code> 和 Intel <code>x64</code> 两个 DMG）。点下方按钮可直接前往下载页并复制首次打开命令。`
-          : `The latest macOS build is <strong>${escapeHtml(state.release.tag)}</strong> (both Apple Silicon <code>arm64</code> and Intel <code>x64</code> DMGs). Jump to the Download tab below.`,
+          ? `最新版本是 <strong>${escapeHtml(state.release.tag)}</strong>，同时提供 macOS（Apple Silicon <code>arm64</code> / Intel <code>x64</code> DMG）与 Windows（<code>x64</code> / <code>arm64</code> NSIS 安装包）。点下方按钮即可前往下载页查看安装说明。`
+          : `The latest release is <strong>${escapeHtml(state.release.tag)}</strong>, shipping macOS (Apple Silicon <code>arm64</code> / Intel <code>x64</code> DMGs) and Windows (<code>x64</code> / <code>arm64</code> NSIS setups). Jump to the Download tab below.`,
         cta: { label: t().downloadMac, action: 'download' }
       };
     }
@@ -1624,17 +1696,25 @@
         cta: { label: zh ? '去外观设置实时切换' : 'Open Appearance Settings', action: 'appearance' }
       };
     }
-    if (q.includes('windows') || q.includes('linux')) {
+    if (q.includes('windows')) {
       return {
         text: zh
-          ? '坦诚说明：作者目前只在 macOS 上测试并日常使用 Pig，Windows 和 Linux 版本虽然在配置里保留了打包目标，但<strong>尚未实机测试</strong>，欢迎提 Issue 或 PR 一起完善。'
-          : 'Honest heads-up: Pig is only tested and daily-driven on macOS right now. Windows and Linux build targets exist in electron-builder, but are untested—PRs welcome!',
+          ? 'Pig 现已支持 <strong>Windows 10 / 11</strong>（提供 <code>x64</code> 与 <code>arm64</code> 向导安装包），支持原生标题栏与 Windows 11 Mica Alt 玻璃材质，无 Git / Git Bash 时自动使用内置 PowerShell，权限采用路径与按命令审批门控模式。'
+          : 'Pig now supports <strong>Windows 10 / 11</strong> (<code>x64</code> and <code>arm64</code> guided NSIS installers) with native titlebar overlay, Windows 11 Mica Alt glass, built-in PowerShell fallback when Git Bash is absent, and approval-gated permissions.',
+        cta: { label: t().downloadMac, action: 'download' }
+      };
+    }
+    if (q.includes('linux')) {
+      return {
+        text: zh
+          ? '坦诚说明：目前 macOS 与 Windows 已支持并提供安装包，但 Linux 版本虽然在配置里保留了 AppImage / deb 打包目标，仍<strong>尚未实机测试</strong>，欢迎提 Issue 或 PR 一起完善。'
+          : 'Honest heads-up: macOS and Windows are supported with CI installers, while Linux AppImage / deb targets remain untested—issues and PRs are welcome!',
         cta: { label: t().github, action: 'github' }
       };
     }
     return {
       text: zh
-        ? '在真实 Pig 里，Bot 可以直接通过 <span class="mention-chip">@项目</span> 在隔离的 Git Worktree 里后台写代码、发完活推送通知，还能对话调整应用设置。你可以试试分屏沙箱演示，或者直接下载 macOS 版体验！'
+        ? '在真实 Pig 里，Bot 可以直接通过 <span class="mention-chip">@项目</span> 在隔离的 Git Worktree 里后台写代码、发完活推送通知，还能对话调整应用设置。你可以试试分屏沙箱演示，或者直接下载 macOS / Windows 桌面版体验！'
         : 'In the real Pig desktop app, Bot dispatches async tasks across projects in isolated Git worktrees, notifies you on completion, and can even adjust app settings via conversation.',
       cta: { label: t().trySplit, action: 'split' }
     };

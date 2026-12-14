@@ -2221,11 +2221,21 @@ html[data-surface='solid'] .settings-card {
   margin: 0 auto;
   width: 100%;
 }
+.download-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  letter-spacing: 0.02em;
+  margin: 16px 0 8px;
+}
 .download-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin: 16px 0;
+  margin: 0 0 14px;
 }
 .download-card {
   padding: 16px;
