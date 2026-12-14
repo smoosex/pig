@@ -287,7 +287,7 @@
     },
     'package.json': {
       lang: 'json',
-      content: `{\n  "name": "pig",\n  "version": "0.0.2",\n  "description": "Desktop GUI for the pi coding agent",\n  "license": "MIT",\n  "dependencies": {\n    "@anthropic-ai/sandbox-runtime": "0.0.83",\n    "@earendil-works/pi-coding-agent": "1.9.0",\n    "@xterm/headless": "^6.0.0",\n    "node-pty": "^1.1.0"\n  }\n}`
+      content: `{\n  "name": "pig",\n  "version": "0.0.3",\n  "description": "Desktop GUI for the pi coding agent",\n  "license": "MIT",\n  "dependencies": {\n    "@anthropic-ai/sandbox-runtime": "0.0.83",\n    "@earendil-works/pi-coding-agent": "1.9.0",\n    "@xterm/headless": "^6.0.0",\n    "node-pty": "^1.1.0"\n  }\n}`
     },
     'electron-builder.yml': {
       lang: 'yaml',
@@ -342,17 +342,17 @@
     ],
     botMessages: [],
     release: {
-      tag: 'v0.0.2',
-      version: '0.0.2',
+      tag: 'v0.0.3',
+      version: '0.0.3',
       publishedAt: '',
       armUrl: `${RELEASES_LATEST_URL}`,
       x64Url: `${RELEASES_LATEST_URL}`,
       winX64Url: `${RELEASES_LATEST_URL}`,
       winArmUrl: `${RELEASES_LATEST_URL}`,
-      armName: 'Pig-0.0.2-arm64.dmg',
-      x64Name: 'Pig-0.0.2-x64.dmg',
-      winX64Name: 'Pig-0.0.2-win-x64-setup.exe',
-      winArmName: 'Pig-0.0.2-win-arm64-setup.exe',
+      armName: 'Pig-0.0.3-arm64.dmg',
+      x64Name: 'Pig-0.0.3-x64.dmg',
+      winX64Name: 'Pig-0.0.3-win-x64-setup.exe',
+      winArmName: 'Pig-0.0.3-win-arm64-setup.exe',
       sumsUrl: `${RELEASES_LATEST_URL}`,
       htmlUrl: RELEASES_LATEST_URL,
       loaded: false
