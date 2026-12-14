@@ -1,6 +1,5 @@
 /**
- * The sidebar shows one list at a time: Projects in the normal workspace view, and KanbanSidebar
- * when the Kanban board is toggled open.
+ * The workspace sidebar renders the Projects list, surface style switcher, and quick settings menu.
  */
 import { afterEach, describe, mock, test } from 'bun:test'
 import assert from 'node:assert/strict'
@@ -8,7 +7,6 @@ import { createElement, useState } from 'react'
 import type { SurfaceStyle } from '../src/shared/api'
 
 let projectListInstances = 0
-let kanbanListInstances = 0
 
 mock.module('../src/renderer/src/ipc/api', () => ({
   api: { supportsGlass: true }
@@ -17,12 +15,6 @@ mock.module('../src/renderer/src/components/sidebar/ProjectList', () => ({
   ProjectList: () => {
     const [instance] = useState(() => ++projectListInstances)
     return createElement('div', { 'data-stub': 'project-list', 'data-instance': String(instance) })
-  }
-}))
-mock.module('../src/renderer/src/components/kanban/KanbanSidebar', () => ({
-  KanbanSidebar: () => {
-    const [instance] = useState(() => ++kanbanListInstances)
-    return createElement('div', { 'data-stub': 'kanban-list', 'data-instance': String(instance) })
   }
 }))
 mock.module('../src/renderer/src/components/diff/ChangesPanel', () => ({
@@ -67,7 +59,7 @@ describe('sidebar list per view', () => {
     try {
       for (const floating of [false, true]) {
         await act(async () => root.render(h(TooltipProvider, null,
-          h(Sidebar, { hidden: true, floating, onOpenSettings: () => {}, tab: 'projects', preferencesError: null }),
+          h(Sidebar, { hidden: true, floating, onOpenSettings: () => {}, preferencesError: null }),
           h(WorkspacePanel, { cwd: '/sidebar-transition-test', hidden: true, floating })
         )))
         const rails = container.querySelectorAll('aside')
@@ -85,7 +77,7 @@ describe('sidebar list per view', () => {
     }
   })
 
-  test('each view renders only its own list without a top mode capsule', async () => {
+  test('renders the project list and glass material switcher without a top mode capsule', async () => {
     await ensureDom()
     const { act, createElement: h } = await import('react')
     const { createRoot } = await import('react-dom/client')
@@ -103,13 +95,13 @@ describe('sidebar list per view', () => {
     const { Sidebar } = await import('../src/renderer/src/components/Sidebar')
     const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
 
-    for (const tab of ['projects', 'kanban'] as const) {
-      const container = document.createElement('div')
-      document.body.append(container)
-      const root = createRoot(container)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
       await act(async () => {
         root.render(
-          h(TooltipProvider, null, h(Sidebar, { onOpenSettings: () => {}, tab, preferencesError: null }))
+          h(TooltipProvider, null, h(Sidebar, { onOpenSettings: () => {}, preferencesError: null }))
         )
       })
       assert.equal(container.querySelector('[data-sidebar-mode-pill]'), null, 'top mode switch is removed')
@@ -140,64 +132,15 @@ describe('sidebar list per view', () => {
         assert.ok(button.classList.contains('rounded-full'))
         assert.ok(!button.className.includes('backdrop-blur'))
       }
-      assert.equal(
-        container.querySelector('[data-stub="project-list"]') !== null,
-        tab === 'projects',
-        `${tab} tab project list`
-      )
-      assert.equal(
-        container.querySelector('[data-stub="kanban-list"]') !== null,
-        tab === 'kanban',
-        `${tab} tab kanban list`
-      )
+      assert.ok(container.querySelector('[data-stub="project-list"]'), 'renders project list directly')
+    } finally {
       await act(async () => { root.unmount() })
       container.remove()
-    }
-    useSettingsStore.setState({
-      setTheme: originalSettings.setTheme,
-      supportsGlass: originalSettings.supportsGlass,
-      surfaceStyle: originalSettings.surfaceStyle
-    })
-  })
-
-  test('switching between projects and kanban lazily mounts once and retains both lists via Activity', async () => {
-    await ensureDom()
-    const { act, createElement: h } = await import('react')
-    const { createRoot } = await import('react-dom/client')
-    const { Sidebar } = await import('../src/renderer/src/components/Sidebar')
-    const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const startProjectInstances = projectListInstances
-    const startKanbanInstances = kanbanListInstances
-    try {
-      await act(async () => {
-        root.render(h(TooltipProvider, null, h(Sidebar, { onOpenSettings: () => {}, tab: 'projects', preferencesError: null })))
+      useSettingsStore.setState({
+        setTheme: originalSettings.setTheme,
+        supportsGlass: originalSettings.supportsGlass,
+        surfaceStyle: originalSettings.surfaceStyle
       })
-      assert.equal(projectListInstances, startProjectInstances + 1)
-      assert.equal(kanbanListInstances, startKanbanInstances, 'kanban list stays unmounted until first visit')
-
-      await act(async () => {
-        root.render(h(TooltipProvider, null, h(Sidebar, { onOpenSettings: () => {}, tab: 'kanban', preferencesError: null })))
-      })
-      assert.equal(projectListInstances, startProjectInstances + 1, 'projects list stays retained when switching to kanban')
-      assert.equal(kanbanListInstances, startKanbanInstances + 1, 'kanban list mounts lazily on first visit')
-      const projectNode = container.querySelector<HTMLElement>('[data-stub="project-list"]')!
-      const kanbanNode = container.querySelector<HTMLElement>('[data-stub="kanban-list"]')!
-      assert.equal(projectNode.style.display, 'none', 'inactive projects list is hidden by Activity')
-      assert.notEqual(kanbanNode.style.display, 'none', 'active kanban list is visible')
-
-      await act(async () => {
-        root.render(h(TooltipProvider, null, h(Sidebar, { onOpenSettings: () => {}, tab: 'projects', preferencesError: null })))
-      })
-      assert.equal(projectListInstances, startProjectInstances + 1, 'returning to projects reuses the mounted instance')
-      assert.equal(kanbanListInstances, startKanbanInstances + 1, 'leaving kanban retains its mounted instance')
-      assert.notEqual(projectNode.style.display, 'none')
-      assert.equal(kanbanNode.style.display, 'none')
-    } finally {
-      await act(async () => root.unmount())
-      container.remove()
     }
   })
 
@@ -255,7 +198,6 @@ describe('sidebar list per view', () => {
           h(TooltipProvider, null, h(Sidebar, {
             onOpenSettings: () => { openedSettings++ },
             onPreloadSettings: () => { preloadedSettings++ },
-            tab: 'projects',
             preferencesError: null
           }))
         )

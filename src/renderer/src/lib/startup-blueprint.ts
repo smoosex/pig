@@ -1,9 +1,9 @@
 /**
- * Scans the live workspace DOM into a compact, privacy-free `StartupBlueprint`.
+ * Scans the live workspace or Kanban DOM into a compact, privacy-free `StartupBlueprint`.
  *
- * Only `[data-workspace-shell]` is captured (never transient Settings or Bot overlays, since cold
- * launches always open into the workspace). Text elements are measured via `Range.getClientRects()`
- * so skeleton bars match actual glyph line lengths rather than full-width block containers.
+ * Captures whichever of `[data-workspace-shell]` or `[data-kanban-page]` is active (never transient
+ * Settings or Bot overlays). Text elements are measured via `Range.getClientRects()` so skeleton bars
+ * match actual glyph line lengths rather than full-width block containers.
  */
 import {
   encodeBlueprintItem,
@@ -120,15 +120,18 @@ export function captureStartupBlueprint(
   root: ParentNode,
   options: { leftOpen: boolean; rightOpen: boolean }
 ): StartupBlueprint | null {
-  const shell = root.querySelector<HTMLElement>('[data-workspace-shell]')
+  const wsShell = root.querySelector<HTMLElement>('[data-workspace-shell]')
+  const kanbanShell = root.querySelector<HTMLElement>('[data-kanban-page]')
+  const isKanban = !(wsShell && !isHiddenElement(wsShell)) && Boolean(kanbanShell && !isHiddenElement(kanbanShell))
+  const shell = isKanban ? kanbanShell : wsShell
   if (!shell || isHiddenElement(shell)) return null
   const shellRect = shell.getBoundingClientRect()
   const winW = Math.round(shellRect.width)
   const winH = Math.round(shellRect.height)
   if (winW < 320 || winH < 240) return null
 
-  const leftOpen = options.leftOpen && winW >= 648
-  const rightOpen = options.rightOpen && winW >= (leftOpen ? 896 : 648)
+  const leftOpen = !isKanban && options.leftOpen && winW >= 648
+  const rightOpen = !isKanban && options.rightOpen && winW >= (leftOpen ? 896 : 648)
   const headerBox = workspaceRegionBox(0, winW, winH, leftOpen, rightOpen)
   const leftBox = workspaceRegionBox(1, winW, winH, leftOpen, rightOpen)
   const centerBox = workspaceRegionBox(2, winW, winH, leftOpen, rightOpen)
@@ -169,7 +172,7 @@ export function captureStartupBlueprint(
   }
 
   // 1. Header (`region = 0`)
-  const header = shell.querySelector('[data-app-header]')
+  const header = shell.querySelector('[data-app-header], [data-kanban-header]')
   if (header && !isHiddenElement(header)) {
     const leadingBtns = Array.from(header.querySelectorAll('[data-header-leading] button')).filter(
       (b) => !isHiddenElement(b)

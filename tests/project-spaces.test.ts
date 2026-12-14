@@ -177,7 +177,7 @@ async function runUiFixture(): Promise<void> {
   try {
     await act(async () => {
       root.render(
-        h(TooltipProvider, null, h(Sidebar, { tab: 'projects', preferencesError: null, onOpenSettings: () => {} }))
+        h(TooltipProvider, null, h(Sidebar, { preferencesError: null, onOpenSettings: () => {} }))
       )
     })
     await flush()

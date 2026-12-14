@@ -43,7 +43,7 @@ if (process.argv.includes('--dream-ui-fixture')) {
   }
   try {
     await act(async () => root.render(h(TooltipProvider, null,
-      h(Sidebar, { tab: 'projects', preferencesError: null, onOpenSettings: () => {} }),
+      h(Sidebar, { preferencesError: null, onOpenSettings: () => {} }),
       h(DreamSettings, { enabled: true }), h(DreamDialogHost))))
     await act(async () => button('做梦…').click()); await flush()
     assert.equal(reads, 1, 'the sidebar and dialog share one pending status read')

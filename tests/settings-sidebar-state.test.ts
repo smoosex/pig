@@ -1038,21 +1038,31 @@ async function runFixture(name: string): Promise<void> {
           useSessionsStore.setState({ currentProjectCwd: cwd })
         }
       })
-      const renderHalf = async (half: 'projects' | 'kanban', select?: () => void) => {
+      const { Activity } = await import('react')
+      const renderSidebar = async (hidden: boolean, select?: () => void) => {
         await act(async () => {
           select?.()
           root.render(
-            createElement(TooltipProvider, null, createElement(Sidebar, {
-              tab: half,
-              preferencesError: null,
-              onOpenSettings: () => {}
-            }))
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(
+                Activity,
+                {
+                  mode: hidden ? 'hidden' : 'visible',
+                  children: createElement(Sidebar, {
+                    preferencesError: null,
+                    onOpenSettings: () => {}
+                  })
+                }
+              )
+            )
           )
         })
       }
       const shown = (text: string) =>
         [...container.querySelectorAll<HTMLElement>('*')].some(
-          (el) => el.childElementCount === 0 && el.textContent?.includes(text) && !el.closest('[style*="display: none"]')
+          (el) => el.childElementCount === 0 && el.textContent?.includes(text) && !el.closest('[inert], [style*="display: none"]')
         )
       const projectButton = () => {
         const button = container.querySelector('[title="/project"]')?.closest('button')
@@ -1066,16 +1076,15 @@ async function runFixture(name: string): Promise<void> {
       }
       const roundTrip = async () => {
         const { activeTabId, currentProjectCwd } = useSessionsStore.getState()
-        await renderHalf('kanban', () => {
+        await renderSidebar(true, () => {
           useSessionsStore.setState({ activeTabId: null, currentProjectCwd: null })
         })
-        assert.ok(container.querySelector<HTMLElement>('[title="/project"]')?.closest('[style*="display: none"]'))
         assert.equal(shown('First session'), false)
-        await renderHalf('projects', () => {
+        await renderSidebar(false, () => {
           useSessionsStore.setState({ activeTabId, currentProjectCwd })
         })
       }
-      await renderHalf('projects')
+      await renderSidebar(false)
       assert.equal(shown('First session'), false)
 
       if (name === 'reveal-active-session') {

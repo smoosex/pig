@@ -11,10 +11,11 @@ export function visibleNotificationSessions(
   activeTabId: string | null,
   paneTabIds: string[],
   settingsOpen: boolean,
-  bot?: { open: boolean; sessionId: string | null }
+  bot?: { open: boolean; sessionId: string | null },
+  kanbanOpen = false
 ): string[] {
   if (settingsOpen) return []
-  if (bot?.open) return bot.sessionId ? [bot.sessionId] : []
+  if (bot?.open || kanbanOpen) return bot?.sessionId ? [bot.sessionId] : []
   const splitVisible = paneTabIds.length > 1 && activeTabId !== null && paneTabIds.includes(activeTabId)
   const visibleIds = new Set(splitVisible ? paneTabIds : activeTabId ? [activeTabId] : [])
   const sessionIds = tabs.filter((tab) => visibleIds.has(tab.id) && tab.loadState === 'ready' &&

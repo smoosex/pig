@@ -379,6 +379,39 @@ if (process.argv.includes('--kanban-agent-fixture')) {
       // Cross-column below last card
       expect(computeDropSortOrder(col, { number: 9, status: 'backlog' }, 'todo', null)).toBe(4000)
     })
+
+    test('filter store toggles project, priority, status, labels and resets cleanly', async () => {
+      const hadWindow = 'window' in globalThis
+      if (!hadWindow) Object.assign(globalThis, { window: { api: {} } })
+      try {
+        const { countActiveKanbanFilters, useKanbanStore } = await import('../src/renderer/src/stores/kanban')
+        const store = useKanbanStore.getState()
+        store.clearFilters()
+        store.setFilterDrawerOpen(false)
+        expect(countActiveKanbanFilters(useKanbanStore.getState())).toBe(0)
+
+        store.setProjectScope('/repo/a')
+        store.togglePriorityFilter('urgent')
+        store.toggleStatusFilter('todo')
+        store.toggleLabelFilter('Bug')
+        expect(countActiveKanbanFilters(useKanbanStore.getState())).toBe(4)
+
+        // Toggling existing entries removes them (labels match case-insensitively)
+        store.toggleLabelFilter('bug')
+        store.togglePriorityFilter('urgent')
+        expect(countActiveKanbanFilters(useKanbanStore.getState())).toBe(2)
+
+        store.toggleFilterDrawer()
+        expect(useKanbanStore.getState().filterDrawerOpen).toBe(true)
+
+        store.clearFilters()
+        expect(countActiveKanbanFilters(useKanbanStore.getState())).toBe(0)
+        expect(useKanbanStore.getState().projectScope).toBe('all')
+        store.setFilterDrawerOpen(false)
+      } finally {
+        if (!hadWindow) Reflect.deleteProperty(globalThis, 'window')
+      }
+    })
   })
 
   test('Kanban store persistence, corruption safety, and agent host authorization', async () => {

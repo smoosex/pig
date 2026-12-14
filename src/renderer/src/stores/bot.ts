@@ -29,7 +29,12 @@ import {
 import type { FileMention } from '../../../shared/file-mentions'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
-import { elementCenterOrigin, requestBotRadialReveal } from '../lib/radial-reveal'
+import {
+  elementCenterOrigin,
+  getStageAnchor,
+  registerStageAnchor,
+  requestStageReveal
+} from '../lib/radial-reveal'
 
 export interface BotPeekState {
   message: BotPeekMessage
@@ -93,7 +98,7 @@ export interface BotStoreState {
   applySnapshot: (snapshot: BotSnapshot, restoreSurface?: boolean) => void
   applyEvent: (event: BotEvent) => void
   openBot: (originEl?: Element | null) => void
-  closeBot: (originEl?: Element | null) => void
+  closeBot: (originEl?: Element | null, options?: { silent?: boolean }) => void
   toggleBot: (originEl?: Element | null) => void
   setDrawerOpen: (open: boolean, focusTaskId?: string | null) => void
   toggleDrawer: () => void
@@ -127,19 +132,25 @@ export interface BotStoreState {
   cleanupWorktree: (taskId: string, confirmation?: string) => Promise<void>
 }
 
-let orbAnchorElement: HTMLElement | null = null
 let unsubscribeBotEvents: (() => void) | null = null
 let initPromise: Promise<void> | null = null
 let initializingEvents: BotEvent[] | null = null
 let surfaceRevision = 0
 let timelineEpoch = 0
+let kanbanStageBridge: { isOpen: () => boolean; closeSilent: () => void } | null = null
 
 export function registerBotOrbAnchor(element: HTMLElement | null): void {
-  orbAnchorElement = element
+  registerStageAnchor('bot', element)
 }
 
 export function getBotOrbAnchor(): HTMLElement | null {
-  return orbAnchorElement
+  return getStageAnchor('bot')
+}
+
+export function registerKanbanStageBridge(
+  bridge: { isOpen: () => boolean; closeSilent: () => void } | null
+): void {
+  kanbanStageBridge = bridge
 }
 
 function upsertTimeline(list: BotTimelineItem[], item: BotTimelineItem): BotTimelineItem[] {
@@ -404,21 +415,23 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
   openBot: (originEl) => {
     if (get().open) return
     surfaceRevision += 1
-    const origin = elementCenterOrigin(originEl ?? orbAnchorElement)
+    const fromKanban = kanbanStageBridge?.isOpen() ?? false
+    const origin = elementCenterOrigin(originEl ?? getStageAnchor('bot'))
+    if (fromKanban) kanbanStageBridge?.closeSilent()
     set({ open: true, unreadCount: 0, peek: null })
-    requestBotRadialReveal('expand', origin)
+    requestStageReveal(fromKanban ? 'kanban' : 'workspace', 'bot', origin)
     if (!get().loaded) void get().init({ restoreSurface: false })
     void api.bot.setSurface('bot').catch((error) => {
       console.error('Could not persist bot surface:', error)
     })
   },
 
-  closeBot: (originEl) => {
+  closeBot: (originEl, options) => {
     if (!get().open) return
     surfaceRevision += 1
-    const origin = elementCenterOrigin(originEl ?? orbAnchorElement)
+    const origin = elementCenterOrigin(originEl ?? getStageAnchor('bot'))
     set({ open: false, drawerOpen: false, focusedTaskId: null })
-    requestBotRadialReveal('collapse', origin)
+    if (!options?.silent) requestStageReveal('bot', 'workspace', origin)
     void api.bot.setSurface('workspace').catch((error) => {
       console.error('Could not persist workspace surface:', error)
     })

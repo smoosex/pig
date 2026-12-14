@@ -82,7 +82,7 @@ function readInitialSceneConfig(): StartupSceneConfig {
   const currentCwd = typeof sessions?.currentCwd === 'string' ? sessions.currentCwd : null
   const hasWorkspace = sidebarTab === 'projects' && Boolean(currentCwd && existsSync(currentCwd))
   const rightOpen = blueprint ? blueprint.rightOpen : Boolean(sidebar?.reviewOpen && hasWorkspace)
-  const leftOpen = blueprint ? blueprint.leftOpen : true
+  const leftOpen = blueprint ? blueprint.leftOpen : sidebarTab !== 'kanban'
 
   const onboardingCompleted =
     (settings?.onboarding as Record<string, unknown> | undefined)?.completed === true

@@ -15,7 +15,7 @@ import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
 import { inputPlaceholder, inputSurface } from '../ui/input-surface'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
-export function KanbanHeader() {
+export function KanbanHeader({ active = true }: { active?: boolean }) {
   const t = useT()
   const viewMode = useKanbanStore((s) => s.viewMode)
   const setViewMode = useKanbanStore((s) => s.setViewMode)
@@ -29,6 +29,7 @@ export function KanbanHeader() {
   const expanded = searchOpen || Boolean(searchQuery)
 
   useEffect(() => {
+    if (!active) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialogOpen || isShortcutRecording() || isComposingKey(event)) return
       if (matchesShortcut(event, 'kanban.search')) {
@@ -42,7 +43,7 @@ export function KanbanHeader() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [dialogOpen])
+  }, [active, dialogOpen])
 
   const openSearch = () => {
     setSearchOpen(true)

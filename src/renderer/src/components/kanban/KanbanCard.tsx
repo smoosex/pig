@@ -1,26 +1,23 @@
 /**
  * Linear-inspired Kanban issue card:
- * - Subtle top identifier + hover quick actions ("Work in session" / "Send to Bot")
- * - Inline status icon paired with crisp 2-line title
- * - Optional pasted-screenshot thumbnail strip
- * - Pill metadata row (`[---]` priority box, `[📦 Project]`, `[● Label]` colored-dot pills) + creation date
+ * - Subtle top identifier + hover quick actions ("Copy" / "Work in session" / "Send to Bot")
+ * - Inline status icon paired with crisp 2-line title + optional pasted-screenshot thumbnails
+ * - Pill metadata row + cached short creation date + backlink count
+ * - Memoized with cached `Intl.DateTimeFormat` and CSS `content-visibility: auto` for large boards.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Bot, Box, Check, Copy, Link2, LoaderCircle, MessageSquarePlus } from 'lucide-react'
 import { toast } from 'sonner'
-import { isBotTaskActive } from '../../../../shared/bot'
 import { kanbanImageUrl, type KanbanIssue } from '../../../../shared/kanban'
 import { baseName } from '../../../../shared/paths'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
 import { cn } from '../../lib/utils'
-import { useBotStore } from '../../stores/bot'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSettingsStore } from '../../stores/settings'
 import { Button } from '../ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { KanbanLabelDot, KanbanPriorityIcon, KanbanStatusIcon } from './kanban-icons'
 import { KanbanIssueContextMenu } from './KanbanIssueContextMenu'
 
@@ -32,10 +29,22 @@ export interface KanbanCardCallbacks {
 const cardPillClass =
   'inline-flex h-5 items-center gap-1 rounded-full border border-glass-border bg-glass-prompt-foreground/4 px-2 text-[11px] text-muted-foreground solid:border-border/80 solid:bg-muted/40'
 
-export function KanbanCardView({
+const shortDateFormatters = new Map<string, Intl.DateTimeFormat>()
+function formatShortDate(locale: string, timestamp: number): string {
+  let formatter = shortDateFormatters.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
+    shortDateFormatters.set(locale, formatter)
+  }
+  return formatter.format(timestamp)
+}
+
+export const KanbanCardView = memo(function KanbanCardView({
   issue,
   projectName,
   showProjectBadge,
+  hasRunningBotTask = false,
+  linkedBotCount = 0,
   overlay = false,
   dragging = false,
   callbacks,
@@ -48,6 +57,8 @@ export function KanbanCardView({
   issue: KanbanIssue
   projectName: string | null
   showProjectBadge: boolean
+  hasRunningBotTask?: boolean
+  linkedBotCount?: number
   overlay?: boolean
   dragging?: boolean
   callbacks: KanbanCardCallbacks
@@ -74,21 +85,9 @@ export function KanbanCardView({
         (err) => toast.error(failureMessage(err))
       )
   }
-  const botTasks = useBotStore((s) => s.tasks)
-  const linkedBotTasks = issue.linkedBotTaskIds
-    .map((id) => botTasks.find((task) => task.taskId === id))
-    .filter((task): task is NonNullable<typeof task> => Boolean(task))
-  const hasRunningBotTask = linkedBotTasks.some((task) => isBotTaskActive(task.status))
-  const linkCount = issue.linkedSessions.length + linkedBotTasks.length
 
-  const shortDate = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        month: 'short',
-        day: 'numeric'
-      }).format(issue.createdAt),
-    [locale, issue.createdAt]
-  )
+  const linkCount = issue.linkedSessions.length + linkedBotCount
+  const shortDate = formatShortDate(locale, issue.createdAt)
 
   return (
     <div
@@ -104,6 +103,7 @@ export function KanbanCardView({
       }}
       className={cn(
         'group/kanban-card relative flex cursor-pointer flex-col gap-2 rounded-lg border border-glass-card-border bg-glass-button-background/65 p-3 text-left shadow-2xs transition-[background-color,border-color,opacity,box-shadow] duration-150 select-none hover:bg-glass-button-background/90 data-[state=open]:bg-glass-button-background/90 solid:border-border/80 solid:bg-card solid:shadow-none solid:hover:border-border solid:hover:bg-accent/25 solid:data-[state=open]:border-border solid:data-[state=open]:bg-accent/25',
+        !overlay && !dragging && '[content-visibility:auto] [contain-intrinsic-size:auto_116px]',
         dragging && 'opacity-35',
         overlay && 'cursor-grabbing shadow-lg ring-1 ring-primary/30',
         className
@@ -124,51 +124,39 @@ export function KanbanCardView({
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('kanban.copyIssue')}
-                  onClick={handleCopy}
-                  className="size-5 rounded text-muted-foreground hover:text-foreground"
-                >
-                  {copied ? <Check className="size-3 text-primary" /> : <Copy className="size-3" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('kanban.copyIssue')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('kanban.startInSession')}
-                  onClick={() => callbacks.onStartInSession(issue)}
-                  className="size-5 rounded text-muted-foreground hover:text-foreground"
-                >
-                  <MessageSquarePlus className="size-3" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('kanban.startInSession')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('kanban.sendToBot')}
-                  onClick={() => callbacks.onSendToBot(issue)}
-                  className="size-5 rounded text-muted-foreground hover:text-foreground"
-                >
-                  <Bot className="size-3" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('kanban.sendToBot')}</TooltipContent>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('kanban.copyIssue')}
+              title={t('kanban.copyIssue')}
+              onClick={handleCopy}
+              className="size-5 rounded text-muted-foreground hover:text-foreground"
+            >
+              {copied ? <Check className="size-3 text-primary" /> : <Copy className="size-3" />}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('kanban.startInSession')}
+              title={t('kanban.startInSession')}
+              onClick={() => callbacks.onStartInSession(issue)}
+              className="size-5 rounded text-muted-foreground hover:text-foreground"
+            >
+              <MessageSquarePlus className="size-3" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('kanban.sendToBot')}
+              title={t('kanban.sendToBot')}
+              onClick={() => callbacks.onSendToBot(issue)}
+              className="size-5 rounded text-muted-foreground hover:text-foreground"
+            >
+              <Bot className="size-3" />
+            </Button>
           </div>
         </div>
       </div>
@@ -243,17 +231,21 @@ export function KanbanCardView({
       </div>
     </div>
   )
-}
+})
 
-export function SortableKanbanCard({
+export const SortableKanbanCard = memo(function SortableKanbanCard({
   issue,
   projectName,
   showProjectBadge,
+  hasRunningBotTask,
+  linkedBotCount,
   callbacks
 }: {
   issue: KanbanIssue
   projectName: string | null
   showProjectBadge: boolean
+  hasRunningBotTask: boolean
+  linkedBotCount: number
   callbacks: KanbanCardCallbacks
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -273,6 +265,8 @@ export function SortableKanbanCard({
         issue={issue}
         projectName={projectName}
         showProjectBadge={showProjectBadge}
+        hasRunningBotTask={hasRunningBotTask}
+        linkedBotCount={linkedBotCount}
         dragging={isDragging}
         callbacks={callbacks}
         style={style}
@@ -281,4 +275,4 @@ export function SortableKanbanCard({
       />
     </KanbanIssueContextMenu>
   )
-}
+})

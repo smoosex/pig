@@ -316,7 +316,7 @@ export const BotPage = memo(function BotPage({
   active?: boolean
   revealing?: boolean
   onJumpToWorkspace: (options: BotWorkspaceJumpOptions) => void
-  onOpenKanban?: () => void
+  onOpenKanban?: (originEl?: HTMLElement | null) => void
 }) {
   const t = useT()
   const windowActive = useWindowActive()
@@ -539,6 +539,7 @@ export const BotPage = memo(function BotPage({
     <div
       data-bot-page
       data-bot-overlay={visible ? '' : undefined}
+      data-stage-overlay={visible ? '' : undefined}
       inert={!visible && !revealing}
       aria-hidden={!visible}
       className={cn('h-full min-h-0 flex-1 flex-col', rendered ? 'flex' : 'hidden', revealing && 'absolute inset-0')}
@@ -600,7 +601,7 @@ export const BotPage = memo(function BotPage({
             </Tooltip>
           </div>
           {onOpenKanban ? (
-            <KanbanToggleButton active={false} onClick={onOpenKanban} data-bot-open-kanban />
+            <KanbanToggleButton registerAnchor={visible} onClick={onOpenKanban} data-bot-open-kanban />
           ) : (
             <span aria-hidden="true" className="size-7 shrink-0" />
           )}

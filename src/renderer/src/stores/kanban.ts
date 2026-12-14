@@ -9,6 +9,7 @@ import {
   KANBAN_STATUSES,
   type KanbanCreateInput,
   type KanbanIssue,
+  type KanbanPriority,
   type KanbanSnapshot,
   type KanbanStatus,
   type KanbanUpdateInput
@@ -67,6 +68,10 @@ export interface KanbanStoreState {
 
   viewMode: KanbanViewMode
   projectScope: KanbanProjectScope
+  priorityFilter: KanbanPriority[]
+  labelFilter: string[]
+  statusFilter: KanbanStatus[]
+  filterDrawerOpen: boolean
   searchQuery: string
   hiddenStatuses: KanbanStatus[]
   dialog: KanbanDialogState
@@ -76,6 +81,12 @@ export interface KanbanStoreState {
   applySnapshot: (snapshot: KanbanSnapshot) => void
   setViewMode: (mode: KanbanViewMode) => void
   setProjectScope: (scope: KanbanProjectScope) => void
+  togglePriorityFilter: (priority: KanbanPriority) => void
+  toggleLabelFilter: (label: string) => void
+  toggleStatusFilter: (status: KanbanStatus) => void
+  clearFilters: () => void
+  setFilterDrawerOpen: (open: boolean) => void
+  toggleFilterDrawer: () => void
   setSearchQuery: (query: string) => void
   setColumnHidden: (status: KanbanStatus, hidden: boolean) => void
   openCreateDialog: (options?: { projectCwd?: string | null; status?: KanbanStatus }) => void
@@ -93,6 +104,25 @@ export interface KanbanStoreState {
 let unsubscribeKanban: (() => void) | null = null
 let initPromise: Promise<void> | null = null
 
+export function countActiveKanbanFilters(
+  state: Pick<KanbanStoreState, 'projectScope' | 'priorityFilter' | 'labelFilter' | 'statusFilter'>
+): number {
+  return (
+    (state.projectScope !== 'all' ? 1 : 0) +
+    state.priorityFilter.length +
+    state.labelFilter.length +
+    state.statusFilter.length
+  )
+}
+
+function toggleInList<T>(list: readonly T[], value: T, normalize?: (item: T) => string): T[] {
+  const key = normalize ? normalize(value) : value
+  const exists = list.some((item) => (normalize ? normalize(item) : item) === key)
+  return exists
+    ? list.filter((item) => (normalize ? normalize(item) : item) !== key)
+    : [...list, value]
+}
+
 export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   loaded: false,
   loading: false,
@@ -103,6 +133,10 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
 
   viewMode: 'board',
   projectScope: 'all',
+  priorityFilter: [],
+  labelFilter: [],
+  statusFilter: [],
+  filterDrawerOpen: false,
   searchQuery: '',
   hiddenStatuses: readStoredHiddenStatuses(),
   dialog: null,
@@ -151,6 +185,16 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
 
   setViewMode: (viewMode) => set({ viewMode }),
   setProjectScope: (projectScope) => set({ projectScope }),
+  togglePriorityFilter: (priority) =>
+    set((s) => ({ priorityFilter: toggleInList(s.priorityFilter, priority) })),
+  toggleLabelFilter: (label) =>
+    set((s) => ({ labelFilter: toggleInList(s.labelFilter, label, (v) => v.toLowerCase()) })),
+  toggleStatusFilter: (status) =>
+    set((s) => ({ statusFilter: toggleInList(s.statusFilter, status) })),
+  clearFilters: () =>
+    set({ projectScope: 'all', priorityFilter: [], labelFilter: [], statusFilter: [] }),
+  setFilterDrawerOpen: (filterDrawerOpen) => set({ filterDrawerOpen }),
+  toggleFilterDrawer: () => set((s) => ({ filterDrawerOpen: !s.filterDrawerOpen })),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setColumnHidden: (status, hidden) => {
     set((state) => {

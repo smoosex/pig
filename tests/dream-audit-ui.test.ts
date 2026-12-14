@@ -72,7 +72,7 @@ if (process.argv.includes('--dream-audit-ui-fixture')) {
 
   try {
     await act(async () => root.render(h(TooltipProvider, null,
-      h(Sidebar, { tab: 'projects', preferencesError: null, onOpenSettings: () => {} }),
+      h(Sidebar, { preferencesError: null, onOpenSettings: () => {} }),
       h(DreamSettings, { enabled: true }),
       h(DreamAuditSettings, { enabled: true }),
       h(DreamDialogHost)

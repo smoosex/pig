@@ -479,31 +479,30 @@ html[data-surface-reveal='glass']::view-transition-new(root) {
   mask-image: radial-gradient(circle at var(--surface-reveal-x) var(--surface-reveal-y), transparent var(--surface-reveal-radius), #000 calc(var(--surface-reveal-radius) + 1px));
 }
 
-@property --bot-reveal-radius {
+@property --stage-reveal-radius {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
 }
 
-/* Live two-layer radial wipe: BotPage owns the inner circle (z-index 2) and Workspace owns the
-   complementary outer mask (z-index 1), so translucent glass never double-exposes and mid-flight
-   clicks reverse smoothly from the exact current radius without ViewTransition GPU snapshots. */
-html[data-bot-reveal] [data-app-surface] > [data-workspace-shell],
-html[data-bot-reveal] [data-app-surface] > [data-bot-page] {
+/* Live two-layer radial wipe shared by Workspace / Kanban / Bot switches: the inner stage owns
+   the clip circle (z-index 2) and the outer stage owns the complementary mask (z-index 1), so
+   translucent glass never double-exposes and mid-flight clicks reverse smoothly without GPU snapshots. */
+html[data-stage-reveal] [data-app-surface] > [data-reveal-role] {
   position: absolute;
   inset: 0;
   contain: layout style paint;
 }
 
-html[data-bot-reveal] [data-app-surface] > [data-bot-page] {
+html[data-stage-reveal] [data-app-surface] > [data-reveal-role='inner'] {
   z-index: 2;
-  clip-path: circle(var(--bot-reveal-radius) at var(--bot-reveal-x) var(--bot-reveal-y));
+  clip-path: circle(var(--stage-reveal-radius) at var(--stage-reveal-x) var(--stage-reveal-y));
   will-change: clip-path;
 }
 
-html[data-bot-reveal] [data-app-surface] > [data-workspace-shell] {
+html[data-stage-reveal] [data-app-surface] > [data-reveal-role='outer'] {
   z-index: 1;
-  mask-image: radial-gradient(circle at var(--bot-reveal-x) var(--bot-reveal-y), transparent var(--bot-reveal-radius), #000 calc(var(--bot-reveal-radius) + 1px));
+  mask-image: radial-gradient(circle at var(--stage-reveal-x) var(--stage-reveal-y), transparent var(--stage-reveal-radius), #000 calc(var(--stage-reveal-radius) + 1px));
   will-change: mask-image;
 }
 
@@ -631,11 +630,12 @@ html[data-surface-style='glass'] > body:has(> [data-slot='dialog-overlay'][data-
   filter: blur(8px);
 }
 
-/* Full-height floating Glass side panels (hover sidebars & Bot task drawer) clip the covered edge
+/* Full-height floating Glass side panels (hover sidebars & slide-over drawers) clip the covered edge
    of the underlying stage in lockstep with their reveal so native vibrancy glows cleanly through
    translucent glass without sharp underlying text bleeding through or blurring the uncovered view. */
 html[data-surface-style='glass'] [data-content-inner],
-html[data-surface-style='glass'] [data-bot-stage] {
+html[data-surface-style='glass'] [data-bot-stage],
+html[data-surface-style='glass'] [data-kanban-stage] {
   clip-path: inset(0 0 0 0);
 }
 
@@ -649,7 +649,8 @@ html[data-surface-style='glass'] [data-content-inner][data-overlay-clip='right']
   transition: clip-path 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-html[data-surface-style='glass'] [data-bot-stage] {
+html[data-surface-style='glass'] [data-bot-stage],
+html[data-surface-style='glass'] [data-kanban-stage] {
   transition: clip-path 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -657,9 +658,15 @@ html[data-surface-style='glass'] [data-bot-stage][data-overlay-clip='left'] {
   clip-path: inset(0 0 0 min(22.5rem, 100%));
 }
 
+html[data-surface-style='glass'] [data-kanban-stage][data-overlay-clip='left'] {
+  clip-path: inset(0 0 0 min(18rem, 100%));
+  transition: clip-path 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html[data-surface-style='glass'] [data-content-inner][data-overlay-clip],
-  html[data-surface-style='glass'] [data-bot-stage] {
+  html[data-surface-style='glass'] [data-bot-stage],
+  html[data-surface-style='glass'] [data-kanban-stage] {
     transition: none;
   }
 }

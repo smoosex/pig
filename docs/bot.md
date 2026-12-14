@@ -69,14 +69,14 @@ $PIG_DIR/bot/
 
 ## 页面布局、入口与转场
 
-- **全局顶栏入口（`BotOrbButton`）**：固定在 `header[data-app-header]` 左侧 `[侧栏/任务] [看板] | [BotOrbButton]`，工作区、看板与 Bot 三端保持相同屏幕坐标，独立于左侧栏折叠；`size-7` 命中区不裁切，Glass 下以 `24px` 透明水晶球（`--glass-orb-*`、`--bot-orb-*` 均位于 `themes/glass.css`，适配全部 8 套内置与自定义主题）包裹 `<BotAvatar size={16} />`（Solid 无外壳），运行/思考态切 `working`、`prefers-reduced-motion` 或隐藏时暂停。状态优先级：`blocked_approval`（`warning` 柔光+微点）> `attention`（`destructive` 柔光+微点）> `running`（`working` 动效无角标）> `unread`（`--bot-orb-glow`+`primary` 微点）> `idle`。设置页「Bot」分区提供头像款式与默认执行模型配置。
+- **全局顶栏入口（`BotOrbButton`）**：固定在顶栏左侧 `[侧栏/返回/任务] [看板/筛选] | [BotOrbButton]`，工作区、看板与 Bot 三端保持相同屏幕坐标，独立于左侧栏折叠；`size-7` 命中区不裁切，Glass 下以 `24px` 透明水晶球（`--glass-orb-*`、`--bot-orb-*` 均位于 `themes/glass.css`，适配全部 8 套内置与自定义主题）包裹 `<BotAvatar size={16} />`（Solid 无外壳），运行/思考态切 `working`、`prefers-reduced-motion` 或隐藏时暂停。状态优先级：`blocked_approval`（`warning` 柔光+微点）> `attention`（`destructive` 柔光+微点）> `running`（`working` 动效无角标）> `unread`（`--bot-orb-glow`+`primary` 微点）> `idle`。设置页「Bot」分区提供头像款式与默认执行模型配置。
 - **非 Bot 页弹出气泡（`BotPeekBubble`）**：仅不在 Bot 页收到新 `send_message` 或审批阻塞时，经 Portal 锚定圆珠下方，固定 `w-76`、正文 `line-clamp-2` 严格截断、单气泡原地更新并显示 `+N 条未读`；普通消息 6s 自动收起（悬停/聚焦暂停），审批气泡不自动消失；Glass 下禁止 `backdrop-filter`，与原生浏览器区域相交时走 [浏览器](browser.md) 截帧交接协议。Bot 托管期间抑制受控 Session 自身完成通知：聚焦工作区弹 `BotPeekBubble`，窗口失焦或设置页遮挡时发系统通知直达 Bot 页。
-- **圆心扩散转场（`radial-reveal.ts`）**：复用 `document.startViewTransition` 与互补 `clip-path` + `mask-image` 防止 Glass 透明底重影（进入 `380ms`、退出 `300ms`）；转场前调用 `dropNonEditableSelection()` 防 Chromium `SIGTRAP`，原生浏览器先截帧隐藏、退出完成后恢复；底层工作区仅设 `hidden`/`inert` 保活不卸载；`prefers-reduced-motion` 或不可见时直接切态。
+- **圆心扩散转场（`radial-reveal.ts`）**：工作区、看板与 Bot 三端切换统一使用双层实时 CSS/WAAPI 径向擦除（`html[data-stage-reveal]`、`[data-reveal-role='inner'|'outer']`、`--stage-reveal-radius` 互补 `clip-path` + `mask-image`），防止 Glass 透明底重影与 GPU 快照崩溃并支持中途逆转（进入 `380ms`、返回工作区 `300ms`）；原生浏览器监听 `data-stage-reveal` 与 `[data-stage-overlay]` 先截帧隐藏、退出后恢复；非活动舞台以 `Activity` + `hidden`/`inert` 保活不卸载；`prefers-reduced-motion` 或不可见时直接切态。
 - **Bot 对话剧场（`BotPage`）**：
   - 极简顶栏左侧依次为圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环）、`KanbanToggleButton`、分隔线与 `BotOrbButton`，右侧为导出会话按钮（HTML/JSONL）。
   - 顶部 `BotLiveTaskBar` 仅在有活跃或待汇报任务时展开，居中对齐 `max-w-3xl`，按 `blocked_approval > running/starting > stopping` 最多显示 3 张胶囊（超出折叠 `+M 个任务`），提供实时阶段、跳转现场与精确停止。
   - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `show_widget` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
   - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持 `@` 项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、模型/思考与权限切换器，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
-  - 左侧按需浮动抽屉 `BotTaskDrawer`（Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
+  - 左侧按需浮动抽屉 `BotTaskDrawer`（与看板筛选抽屉共用 `SlideOverDrawer`，Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
 - **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Session 顶部显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。
 - **快捷键**：`bot.toggle`（`⌘⇧B` / `Ctrl+Shift+B`）、`bot.toggleTasks`（`⌘⇧T` / `Ctrl+Shift+T`），均接入 [工作区快捷键](workspace.md)；Bot 页内无弹窗/抽屉且未编辑时 `Esc` 返回工作区。

@@ -3,13 +3,14 @@
  * Encases the animated `bot-avatars` creature inside a 24px translucent glass orb shell
  * (matching `SurfaceStyleToggle` optics inside the 28px hit target) with priority status cues.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BotAvatar, type BotAvatarFace, type BotAvatarState, type BotAvatarType } from 'bot-avatars'
 
 import { DEFAULT_BOT_AVATAR, isBotTaskActive } from '../../../../shared/bot'
 import { useT } from '../../hooks/useT'
 import { useWindowActive } from '../../hooks/useWindowActive'
 import { moodToAvatarVisual, type MoodAvatarPose } from '../../lib/persona-mood'
+import { clearStageAnchor } from '../../lib/radial-reveal'
 import { registerBotOrbAnchor, useBotStore } from '../../stores/bot'
 import { usePersonaMoodStore } from '../../stores/persona-mood'
 import { cn } from '../../lib/utils'
@@ -114,9 +115,11 @@ export const BotOrbButton = memo(function BotOrbButton({
     return () => window.clearTimeout(timer)
   }, [moodReaction])
 
-  const setRef = useCallback((el: HTMLButtonElement | null) => {
-    buttonRef.current = el
-    if (registerAnchor) registerBotOrbAnchor(el)
+  useLayoutEffect(() => {
+    if (!registerAnchor) return
+    const el = buttonRef.current
+    registerBotOrbAnchor(el)
+    return () => clearStageAnchor('bot', el)
   }, [registerAnchor])
 
   const activeCount = useMemo(() => tasks.filter((item) => isBotTaskActive(item.status)).length, [tasks])
@@ -212,7 +215,7 @@ export const BotOrbButton = memo(function BotOrbButton({
     <Tooltip>
       <TooltipTrigger asChild>
         <button
-          ref={setRef}
+          ref={buttonRef}
           type="button"
           data-bot-orb-button
           data-bot-mood-tone={moodTone}

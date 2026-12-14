@@ -1,15 +1,13 @@
-import { Activity, memo, useState } from 'react'
+import { memo } from 'react'
 import { FolderPlus } from 'lucide-react'
 import { useSessionsStore } from '../stores/sessions'
 import { useDiffStore } from '../stores/diff'
 import { useSettingsStore } from '../stores/settings'
-import type { SidebarTab } from '../../../shared/api'
 import { ShortcutKbd } from './ShortcutKbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { ScrollArea } from './ui/scroll-area'
 import { cn } from '../lib/utils'
 import { useT } from '../hooks/useT'
-import { KanbanSidebar } from './kanban/KanbanSidebar'
 import { useProjectSpacesStore } from '../stores/project-spaces'
 import { ProjectList } from './sidebar/ProjectList'
 import { ProjectSpaceDialog } from './sidebar/ProjectSpaceDialog'
@@ -28,8 +26,6 @@ export const Sidebar = memo(function Sidebar({
   onPreloadSettings,
   hidden = false,
   floating = false,
-  tab,
-  onSwitchTab = () => {},
   preferencesError,
   workspaceRestoreReady = true
 }: {
@@ -37,8 +33,6 @@ export const Sidebar = memo(function Sidebar({
   onPreloadSettings?: () => void
   hidden?: boolean
   floating?: boolean
-  tab: SidebarTab
-  onSwitchTab?: (next: SidebarTab) => void
   preferencesError: string | null
   workspaceRestoreReady?: boolean
 }) {
@@ -59,15 +53,6 @@ export const Sidebar = memo(function Sidebar({
   const reviewPrefsError = useDiffStore((s) => s.prefsError)
   const spacesError = useProjectSpacesStore((s) => (s.dialog ? null : s.error))
   const error = projectError ?? preferencesError ?? reviewPrefsError ?? spacesError ?? settingsError
-  // Mount each sidebar list lazily on first visit, then retain it via Activity so switching
-  // between Projects and Kanban does not tear down and rebuild Radix/dnd-kit trees every time.
-  const [mountedTabs, setMountedTabs] = useState<{ projects: boolean; kanban: boolean }>(() => ({
-    projects: tab === 'projects',
-    kanban: tab === 'kanban'
-  }))
-  if (!mountedTabs[tab]) {
-    setMountedTabs((previous) => (previous[tab] ? previous : { ...previous, [tab]: true }))
-  }
 
   return (
     <aside
@@ -81,20 +66,11 @@ export const Sidebar = memo(function Sidebar({
     >
       <div className={cn('flex w-62 shrink-0 flex-col', floating ? 'px-2' : 'pl-2')}>
         <ScrollArea
-          onWheel={tab === 'projects' ? handleSpaceSwipe : undefined}
+          onWheel={handleSpaceSwipe}
           className={cn('min-h-0 flex-1', floating && '-mr-2')}
         >
           <SidebarHoverHighlight className={cn('pt-2', floating ? 'pr-2' : 'pr-1')}>
-            {mountedTabs.projects ? (
-              <Activity mode={tab === 'projects' ? 'visible' : 'hidden'}>
-                <ProjectList />
-              </Activity>
-            ) : null}
-            {mountedTabs.kanban ? (
-              <Activity mode={tab === 'kanban' ? 'visible' : 'hidden'}>
-                <KanbanSidebar />
-              </Activity>
-            ) : null}
+            <ProjectList />
           </SidebarHoverHighlight>
         </ScrollArea>
         {error && (
@@ -119,12 +95,7 @@ export const Sidebar = memo(function Sidebar({
                   aria-label={t('app.openProject')}
                   disabled={projectPending !== null}
                   aria-busy={projectPending !== null}
-                  onClick={() =>
-                    void runProjectAction('open-project', async () => {
-                      await openProject()
-                      if (tab !== 'projects') onSwitchTab('projects')
-                    })
-                  }
+                  onClick={() => void runProjectAction('open-project', openProject)}
                 >
                   <FolderPlus />
                 </button>
@@ -134,12 +105,7 @@ export const Sidebar = memo(function Sidebar({
               </TooltipContent>
             </Tooltip>
           </div>
-          {mountedTabs.projects ? (
-            <Activity mode={tab === 'projects' ? 'visible' : 'hidden'}>
-              <ProjectSpaceSwitcher />
-            </Activity>
-          ) : null}
-          {tab !== 'projects' ? <span className="flex-1" /> : null}
+          <ProjectSpaceSwitcher />
           <DreamStatusButton />
           {supportsGlass ? (
             <div className={glassOrbSlot}>

@@ -1,15 +1,18 @@
 /**
- * Shared radial reveal helpers for Pig's surface style switch and Bot page transition.
+ * Shared live two-layer CSS/WAAPI radial wipe for all top-level stage switches
+ * (Workspace <-> Kanban <-> Bot).
  *
- * Workspace <-> Bot uses a live two-layer CSS/WAAPI radial wipe on the already-mounted
- * `[data-workspace-shell]` and `[data-bot-page]` siblings instead of `document.startViewTransition`:
- * - Eliminates Chromium Viz/Skia SharedImage mailbox crashes under rapid mid-flight toggles.
- * - Supports seamless mid-flight reversal directly from the exact current interpolated radius.
+ * Uses complementary `clip-path: circle(...)` (inner, z-index 2) and `mask-image: radial-gradient(...)`
+ * (outer, z-index 1) on already-mounted siblings instead of `document.startViewTransition`:
+ * - Prevents translucent glass double-exposure and Chromium Viz/Skia SharedImage mailbox crashes.
+ * - Supports seamless mid-flight reversal from the exact interpolated radius on rapid toggles.
  */
 import { useSyncExternalStore } from 'react'
 
-const BOT_EXPAND_MS = 380
-const BOT_COLLAPSE_MS = 300
+export type AppStage = 'workspace' | 'kanban' | 'bot'
+
+const STAGE_EXPAND_MS = 380
+const STAGE_COLLAPSE_MS = 300
 const MIN_REVERSAL_MS = 100
 const EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const COLLAPSE_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
@@ -19,17 +22,25 @@ export interface RadialOrigin {
   y: number
 }
 
-export interface BotRevealState {
+export interface StageRevealState {
   active: boolean
+  from: AppStage
+  to: AppStage
+  inner: AppStage
+  outer: AppStage
   direction: 'expand' | 'collapse'
   origin: RadialOrigin
   revision: number
 }
 
-interface RunningBotReveal {
+interface RunningStageReveal {
   token: number
-  botAnim: Animation
-  wsAnim: Animation
+  innerStage: AppStage
+  outerStage: AppStage
+  innerEl: HTMLElement
+  outerEl: HTMLElement
+  innerAnim: Animation
+  outerAnim: Animation
   from: number
   to: number
   startTime: number
@@ -38,38 +49,55 @@ interface RunningBotReveal {
 
 const DEFAULT_ORIGIN: RadialOrigin = { x: 112, y: 20 }
 
-let revealState: BotRevealState = {
+let revealState: StageRevealState = {
   active: false,
+  from: 'workspace',
+  to: 'workspace',
+  inner: 'bot',
+  outer: 'workspace',
   direction: 'collapse',
   origin: DEFAULT_ORIGIN,
   revision: 0
 }
-let runningReveal: RunningBotReveal | null = null
+let runningReveal: RunningStageReveal | null = null
 let runToken = 0
 let visibilityCleanup: (() => void) | null = null
 const listeners = new Set<() => void>()
+const stageAnchors: Partial<Record<'bot' | 'kanban', HTMLElement | null>> = {}
 
-function emitRevealState(next: BotRevealState): void {
+export function registerStageAnchor(kind: 'bot' | 'kanban', element: HTMLElement | null): void {
+  stageAnchors[kind] = element
+}
+
+export function clearStageAnchor(kind: 'bot' | 'kanban', element: HTMLElement | null): void {
+  if (element && stageAnchors[kind] === element) stageAnchors[kind] = null
+}
+
+export function getStageAnchor(kind: 'bot' | 'kanban'): HTMLElement | null {
+  return stageAnchors[kind] ?? null
+}
+
+function emitRevealState(next: StageRevealState): void {
   revealState = next
   for (const listener of listeners) listener()
 }
 
-function subscribeBotReveal(listener: () => void): () => void {
+function subscribeStageReveal(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
   }
 }
 
-export function getBotRevealState(): BotRevealState {
+export function getStageRevealState(): StageRevealState {
   return revealState
 }
 
-export function useBotRevealState(): BotRevealState {
-  return useSyncExternalStore(subscribeBotReveal, getBotRevealState, getBotRevealState)
+export function useStageRevealState(): StageRevealState {
+  return useSyncExternalStore(subscribeStageReveal, getStageRevealState, getStageRevealState)
 }
 
-export function hasRunningBotRadialReveal(): boolean {
+export function hasRunningStageRadialReveal(): boolean {
   return runningReveal !== null
 }
 
@@ -104,8 +132,8 @@ function cornerRadius(origin: RadialOrigin): number {
   )
 }
 
-function sampleCurrentRadius(running: RunningBotReveal): number {
-  const progress = running.botAnim.effect?.getComputedTiming?.().progress
+function sampleCurrentRadius(running: RunningStageReveal): number {
+  const progress = running.innerAnim.effect?.getComputedTiming?.().progress
   if (typeof progress === 'number' && Number.isFinite(progress)) {
     return running.from + (running.to - running.from) * progress
   }
@@ -120,14 +148,16 @@ function clearRunningAnimations(): void {
     visibilityCleanup = null
   }
   if (!runningReveal) return
-  const { botAnim, wsAnim } = runningReveal
+  const { innerEl, outerEl, innerAnim, outerAnim } = runningReveal
   runningReveal = null
-  botAnim.onfinish = null
-  botAnim.oncancel = null
-  wsAnim.onfinish = null
-  wsAnim.oncancel = null
-  botAnim.cancel?.()
-  wsAnim.cancel?.()
+  delete innerEl.dataset.revealRole
+  delete outerEl.dataset.revealRole
+  innerAnim.onfinish = null
+  innerAnim.oncancel = null
+  outerAnim.onfinish = null
+  outerAnim.oncancel = null
+  innerAnim.cancel?.()
+  outerAnim.cancel?.()
 }
 
 function canAnimateRadialReveal(): boolean {
@@ -142,12 +172,12 @@ function canAnimateRadialReveal(): boolean {
   )
 }
 
-/** Immediately terminates any active Bot reveal and restores the idle DOM state. */
-export function cancelBotRadialReveal(): void {
+/** Immediately terminates any active stage reveal and restores the idle DOM state. */
+export function cancelStageRadialReveal(): void {
   runToken += 1
   clearRunningAnimations()
   if (typeof document !== 'undefined') {
-    delete document.documentElement.dataset.botReveal
+    delete document.documentElement.dataset.stageReveal
   }
   if (revealState.active) {
     emitRevealState({ ...revealState, active: false })
@@ -155,17 +185,38 @@ export function cancelBotRadialReveal(): void {
 }
 
 /**
- * Request a Workspace <-> Bot radial reveal. State transitions still apply immediately in Zustand;
- * `App`'s layout effect calls `syncBotRadialReveal` right after commit so mid-flight clicks reverse
- * smoothly from the exact current radius without `startViewTransition`.
+ * Request a radial reveal between any two top-level stages (`workspace`, `kanban`, `bot`).
+ * Returning to `workspace` collapses the leaving stage into the button; entering `kanban` or `bot`
+ * expands the incoming stage outward. Reversing an in-flight pair preserves its inner/outer layers.
  */
-export function requestBotRadialReveal(direction: 'expand' | 'collapse', origin: RadialOrigin): void {
-  if (!canAnimateRadialReveal()) {
-    cancelBotRadialReveal()
+export function requestStageReveal(from: AppStage, to: AppStage, origin: RadialOrigin): void {
+  if (from === to || !canAnimateRadialReveal()) {
+    cancelStageRadialReveal()
     return
   }
+  const samePair =
+    runningReveal !== null &&
+    ((from === runningReveal.innerStage && to === runningReveal.outerStage) ||
+      (from === runningReveal.outerStage && to === runningReveal.innerStage))
+
+  const inner: AppStage = samePair
+    ? runningReveal!.innerStage
+    : to === 'workspace'
+      ? from
+      : to
+  const outer: AppStage = samePair
+    ? runningReveal!.outerStage
+    : to === 'workspace'
+      ? 'workspace'
+      : from
+  const direction: 'expand' | 'collapse' = to === inner ? 'expand' : 'collapse'
+
   emitRevealState({
     active: true,
+    from,
+    to,
+    inner,
+    outer,
     direction,
     origin,
     revision: revealState.revision + 1
@@ -173,24 +224,28 @@ export function requestBotRadialReveal(direction: 'expand' | 'collapse', origin:
 }
 
 /**
- * Starts or reverses the phase-locked WAAPI `--bot-reveal-radius` animations on `[data-bot-page]`
- * and `[data-workspace-shell]` inside `useLayoutEffect` right before browser paint.
+ * Starts or reverses the phase-locked WAAPI `--stage-reveal-radius` animations on the inner and
+ * outer stage elements inside `useLayoutEffect` right before browser paint.
  */
-export function syncBotRadialReveal(
-  workspaceEl: HTMLElement | null,
-  botEl: HTMLElement | null,
-  state: BotRevealState
+export function syncStageRadialReveal(
+  elements: Record<AppStage, HTMLElement | null>,
+  state: StageRevealState
 ): void {
-  if (!state.active || !workspaceEl || !botEl || !canAnimateRadialReveal()) {
-    cancelBotRadialReveal()
+  const innerEl = elements[state.inner]
+  const outerEl = elements[state.outer]
+  if (!state.active || !innerEl || !outerEl || innerEl === outerEl || !canAnimateRadialReveal()) {
+    cancelStageRadialReveal()
     return
   }
 
   const root = document.documentElement
   const maxRadius = cornerRadius(state.origin)
-  const reversing = runningReveal !== null
-  const currentRadius = runningReveal
-    ? Math.min(maxRadius, Math.max(0, sampleCurrentRadius(runningReveal)))
+  const reversing =
+    runningReveal !== null &&
+    runningReveal.innerStage === state.inner &&
+    runningReveal.outerStage === state.outer
+  const currentRadius = reversing
+    ? Math.min(maxRadius, Math.max(0, sampleCurrentRadius(runningReveal!)))
     : state.direction === 'expand'
       ? 0
       : maxRadius
@@ -199,23 +254,25 @@ export function syncBotRadialReveal(
   clearRunningAnimations()
 
   if (Math.abs(targetRadius - currentRadius) < 1) {
-    delete root.dataset.botReveal
+    delete root.dataset.stageReveal
     emitRevealState({ ...revealState, active: false })
     return
   }
 
-  root.style.setProperty('--bot-reveal-x', `${state.origin.x}px`)
-  root.style.setProperty('--bot-reveal-y', `${state.origin.y}px`)
-  root.dataset.botReveal = state.direction
+  innerEl.dataset.revealRole = 'inner'
+  outerEl.dataset.revealRole = 'outer'
+  root.style.setProperty('--stage-reveal-x', `${state.origin.x}px`)
+  root.style.setProperty('--stage-reveal-y', `${state.origin.y}px`)
+  root.dataset.stageReveal = state.direction
 
-  const baseDuration = state.direction === 'expand' ? BOT_EXPAND_MS : BOT_COLLAPSE_MS
+  const baseDuration = state.direction === 'expand' ? STAGE_EXPAND_MS : STAGE_COLLAPSE_MS
   const fraction = maxRadius > 0 ? Math.abs(targetRadius - currentRadius) / maxRadius : 1
   const duration = reversing
     ? Math.max(MIN_REVERSAL_MS, Math.round(baseDuration * (0.35 + 0.65 * fraction)))
     : baseDuration
   const easing = reversing || state.direction === 'expand' ? EXPAND_EASING : COLLAPSE_EASING
   const keyframes: PropertyIndexedKeyframes = {
-    '--bot-reveal-radius': [`${currentRadius}px`, `${targetRadius}px`]
+    '--stage-reveal-radius': [`${currentRadius}px`, `${targetRadius}px`]
   }
   const options: KeyframeAnimationOptions = {
     duration,
@@ -223,11 +280,11 @@ export function syncBotRadialReveal(
     fill: 'forwards'
   }
 
-  const botAnim = botEl.animate(keyframes, options)
-  const wsAnim = workspaceEl.animate(keyframes, options)
-  if (botAnim.startTime != null && wsAnim.startTime !== botAnim.startTime) {
+  const innerAnim = innerEl.animate(keyframes, options)
+  const outerAnim = outerEl.animate(keyframes, options)
+  if (innerAnim.startTime != null && outerAnim.startTime !== innerAnim.startTime) {
     try {
-      wsAnim.startTime = botAnim.startTime
+      outerAnim.startTime = innerAnim.startTime
     } catch {
       // Stubbed Animation objects in tests may not allow assigning startTime.
     }
@@ -236,8 +293,12 @@ export function syncBotRadialReveal(
   const token = ++runToken
   runningReveal = {
     token,
-    botAnim,
-    wsAnim,
+    innerStage: state.inner,
+    outerStage: state.outer,
+    innerEl,
+    outerEl,
+    innerAnim,
+    outerAnim,
     from: currentRadius,
     to: targetRadius,
     startTime: performance.now(),
@@ -246,7 +307,7 @@ export function syncBotRadialReveal(
 
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden' && runningReveal?.token === token) {
-      cancelBotRadialReveal()
+      cancelStageRadialReveal()
     }
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -255,8 +316,8 @@ export function syncBotRadialReveal(
   const settle = () => {
     if (runningReveal?.token !== token) return
     clearRunningAnimations()
-    delete root.dataset.botReveal
+    delete root.dataset.stageReveal
     emitRevealState({ ...revealState, active: false })
   }
-  botAnim.onfinish = settle
+  innerAnim.onfinish = settle
 }
