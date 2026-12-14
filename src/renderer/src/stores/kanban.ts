@@ -70,6 +70,7 @@ export interface KanbanStoreState {
   searchQuery: string
   hiddenStatuses: KanbanStatus[]
   dialog: KanbanDialogState
+  deleteConfirmNumber: number | null
 
   init: () => Promise<void>
   applySnapshot: (snapshot: KanbanSnapshot) => void
@@ -80,6 +81,8 @@ export interface KanbanStoreState {
   openCreateDialog: (options?: { projectCwd?: string | null; status?: KanbanStatus }) => void
   openIssueDialog: (number: number) => void
   closeDialog: () => void
+  openDeleteConfirm: (number: number) => void
+  closeDeleteConfirm: () => void
 
   createIssue: (input: KanbanCreateInput) => Promise<KanbanIssue>
   updateIssue: (input: KanbanUpdateInput) => Promise<KanbanIssue>
@@ -103,6 +106,7 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   searchQuery: '',
   hiddenStatuses: readStoredHiddenStatuses(),
   dialog: null,
+  deleteConfirmNumber: null,
 
   init: async () => {
     if (!api?.kanban) return
@@ -136,7 +140,11 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
         error: null,
         revision: snapshot.revision,
         nextNumber: snapshot.nextNumber,
-        items: snapshot.items
+        items: snapshot.items,
+        ...(state.deleteConfirmNumber !== null &&
+        !snapshot.items.some((item) => item.number === state.deleteConfirmNumber)
+          ? { deleteConfirmNumber: null }
+          : {})
       }
     })
   },
@@ -177,6 +185,10 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   },
 
   closeDialog: () => set({ dialog: null }),
+
+  openDeleteConfirm: (number) => set({ deleteConfirmNumber: number }),
+
+  closeDeleteConfirm: () => set({ deleteConfirmNumber: null }),
 
   createIssue: async (input) => {
     const { issue, snapshot } = await api.kanban.create(input)
@@ -233,9 +245,15 @@ export const useKanbanStore = create<KanbanStoreState>((set, get) => ({
   deleteIssue: async (number) => {
     const snapshot = await api.kanban.delete(number)
     get().applySnapshot(snapshot)
-    const dialog = get().dialog
-    if (dialog?.mode === 'edit' && dialog.number === number) {
-      set({ dialog: null })
+    const { dialog, deleteConfirmNumber } = get()
+    if (
+      (dialog?.mode === 'edit' && dialog.number === number) ||
+      deleteConfirmNumber === number
+    ) {
+      set({
+        ...(dialog?.mode === 'edit' && dialog.number === number ? { dialog: null } : {}),
+        ...(deleteConfirmNumber === number ? { deleteConfirmNumber: null } : {})
+      })
     }
   },
 

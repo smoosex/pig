@@ -178,7 +178,7 @@ function KanbanIssueDialogGate(props: {
   onLocateInBoard: (issue: KanbanIssue) => void
   onOpenLinkedSession: (sessionId: string, cwd: string) => void
 }) {
-  const open = useKanbanStore((s) => s.dialog !== null)
+  const open = useKanbanStore((s) => s.dialog !== null || s.deleteConfirmNumber !== null)
   if (!open) return null
   return (
     <Suspense fallback={null}>

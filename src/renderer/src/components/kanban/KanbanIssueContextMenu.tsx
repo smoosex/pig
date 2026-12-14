@@ -1,9 +1,9 @@
 /**
  * Right-click context menu for Kanban cards and list rows:
- * Adjust Status, Priority, Labels (multi-toggle + inline create), and Project directly without opening the modal.
+ * Copy, adjust Status/Priority/Labels/Project, or delete directly without opening the modal.
  */
 import { useMemo, useState, type ReactNode } from 'react'
-import { Box, Copy, Inbox, Plus, Tag } from 'lucide-react'
+import { Box, Copy, Inbox, Plus, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   KANBAN_DEFAULT_LABELS,
@@ -271,6 +271,15 @@ export function KanbanIssueContextMenu({
             </ContextMenuRadioGroup>
           </ContextMenuSubContent>
         </ContextMenuSub>
+
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          variant="destructive"
+          onSelect={() => useKanbanStore.getState().openDeleteConfirm(issue.number)}
+        >
+          <Trash2 className="size-3.5" />
+          <span>{t('kanban.delete')}</span>
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   )

@@ -132,9 +132,12 @@ export function KanbanIssueDialog({
 }) {
   const t = useT()
   const dialog = useKanbanStore((s) => s.dialog)
+  const deleteConfirmNumber = useKanbanStore((s) => s.deleteConfirmNumber)
   const items = useKanbanStore((s) => s.items)
   const loaded = useKanbanStore((s) => s.loaded)
   const closeDialog = useKanbanStore((s) => s.closeDialog)
+  const openDeleteConfirm = useKanbanStore((s) => s.openDeleteConfirm)
+  const closeDeleteConfirm = useKanbanStore((s) => s.closeDeleteConfirm)
   const createIssue = useKanbanStore((s) => s.createIssue)
   const updateIssue = useKanbanStore((s) => s.updateIssue)
   const deleteIssue = useKanbanStore((s) => s.deleteIssue)
@@ -171,7 +174,6 @@ export function KanbanIssueDialog({
   const [previewSrc, setPreviewSrc] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   const titleInputRef = useRef<HTMLInputElement>(null)
@@ -195,7 +197,6 @@ export function KanbanIssueDialog({
         : `edit:${dialog.number}:${existingIssue ? 'ready' : 'missing'}`
 
   useEffect(() => {
-    setConfirmDeleteOpen(false)
     setLabelMenuOpen(false)
     setLabelQuery('')
     setDragActive(false)
@@ -418,11 +419,10 @@ export function KanbanIssueDialog({
   }
 
   const handleConfirmDelete = async () => {
-    if (dialog?.mode !== 'edit' || deleting) return
+    if (deleteConfirmNumber === null || deleting) return
     setDeleting(true)
     try {
-      await deleteIssue(dialog.number)
-      setConfirmDeleteOpen(false)
+      await deleteIssue(deleteConfirmNumber)
     } catch (error) {
       toast.error(failureMessage(error))
     } finally {
@@ -1011,7 +1011,7 @@ export function KanbanIssueDialog({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={t('kanban.delete')}
-                      onClick={() => setConfirmDeleteOpen(true)}
+                      onClick={() => openDeleteConfirm(existingIssue.number)}
                       className="text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="size-3.5" />
@@ -1063,11 +1063,16 @@ export function KanbanIssueDialog({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+      <AlertDialog
+        open={deleteConfirmNumber !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) closeDeleteConfirm()
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t('kanban.deleteConfirmTitle', { number: existingIssue?.number ?? '' })}
+              {t('kanban.deleteConfirmTitle', { number: deleteConfirmNumber ?? '' })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t('kanban.deleteConfirmDescription')}
@@ -1080,7 +1085,10 @@ export function KanbanIssueDialog({
             <AlertDialogAction
               variant="destructive"
               disabled={deleting}
-              onClick={() => void handleConfirmDelete()}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleConfirmDelete()
+              }}
             >
               {t('kanban.deleteConfirmAction')}
             </AlertDialogAction>
