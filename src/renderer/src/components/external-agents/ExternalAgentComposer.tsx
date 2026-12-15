@@ -434,7 +434,13 @@ export function ExternalAgentComposer({
   )
   const textBeforeCaret = text.slice(0, caret)
   const slashQuery = capabilities.slashCommands && slashList.length > 0 ? parseSlashQuery(textBeforeCaret) : null
-  const filteredSlash = useMemo(() => filterSlashCommands(slashList, slashQuery), [slashList, slashQuery])
+  const filteredSlash = useMemo(
+    () =>
+      filterSlashCommands(slashList, slashQuery, (cmd) =>
+        cmd.source === 'skill' && providerSkillNames.has(cmd.name) ? 0 : 1
+      ),
+    [slashList, slashQuery, providerSkillNames]
+  )
   useEffect(() => {
     setSlashIndex(0)
     setSlashDismissed(false)

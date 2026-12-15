@@ -13,7 +13,11 @@ export function slashQuery(text: string): string | null {
   return /\s/.test(rest) ? null : rest
 }
 
-export function filterSlashCommands(commands: SlashCommand[], query: string | null): SlashCommand[] {
+export function filterSlashCommands(
+  commands: SlashCommand[],
+  query: string | null,
+  priority?: (command: SlashCommand) => number
+): SlashCommand[] {
   if (query === null) return []
   const q = query.toLowerCase()
   return commands
@@ -21,6 +25,11 @@ export function filterSlashCommands(commands: SlashCommand[], query: string | nu
     .sort((a, b) => {
       const aHit = a.name.toLowerCase().startsWith(q) ? 0 : 1
       const bHit = b.name.toLowerCase().startsWith(q) ? 0 : 1
-      return slashGroups[a.source].order - slashGroups[b.source].order || aHit - bHit || a.name.localeCompare(b.name)
+      return (
+        slashGroups[a.source].order - slashGroups[b.source].order ||
+        aHit - bHit ||
+        (priority ? priority(a) - priority(b) : 0) ||
+        a.name.localeCompare(b.name)
+      )
     })
 }
