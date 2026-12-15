@@ -54,15 +54,18 @@ async function fixture(): Promise<void> {
     }
     for (const sessionId of ['project', 'bot']) {
       assert.equal(await invoke('memory:enabled', sessionId), true)
-      assert.match(await invoke('memory:detail', sessionId, 'view') as string, /No visible observations/)
+      const detail = await invoke('memory:detail', sessionId) as { counts: { observationsVisible: number }; observations: unknown[] }
+      assert.equal(detail.counts.observationsVisible, 0)
+      assert.deepEqual(detail.observations, [])
     }
-    await assert.rejects(invoke('memory:detail', 'other-window', 'view'), /another window/)
+    await assert.rejects(invoke('memory:detail', 'other-window'), /another window/)
     const memorySettings = { observeAfterTokens: 900, compactAfterTokensMode: 'ratio', enableInProjects: false }
     await invoke('memory:observational:set', memorySettings)
     assert.deepEqual(await invoke('memory:observational:get'), memorySettings)
     assert.equal(await invoke('memory:enabled', 'project'), false)
     assert.equal(await invoke('memory:enabled', 'bot'), true)
-    assert.match(await invoke('memory:detail', 'bot', 'status') as string, /140,000/)
+    const botDetail = await invoke('memory:detail', 'bot') as { triggers: { compaction: { target: number } } }
+    assert.equal(botDetail.triggers.compaction.target, 140_000)
     assert.equal(refreshes, 1, 'memory settings still reload idle sessions')
     await invoke('memory:set', { fileMemory: { enabled: true } })
     assert.equal(refreshes, 2)

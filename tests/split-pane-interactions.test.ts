@@ -322,7 +322,30 @@ async function fixture(scenario: string): Promise<void> {
           if (sessionId === 'B' && failQuery) throw failure
           return true
         },
-        getMemoryDetail: async (sessionId: string) => { memoryDetails.push(sessionId); return 'Visible memory for B' },
+        getMemoryDetail: async (sessionId: string) => {
+          memoryDetails.push(sessionId)
+          return {
+            passive: false,
+            counts: {
+              observationsRecorded: 1, observationsDropped: 0, observationsActive: 1,
+              observationsVisible: 1, observationsPendingAdd: 0, observationsPendingDrop: 0,
+              reflectionsRecorded: 0, reflectionsVisible: 0, reflectionsPendingAdd: 0
+            },
+            triggers: {
+              observation: { current: 0, target: 10_000 },
+              reflection: { current: 0, target: 40_000 },
+              compaction: { current: 0, target: 140_000, kind: 'context' as const }
+            },
+            pools: {
+              observerBacklogTokens: 0, visibleObservationTokens: 20, visibleObservationMaxTokens: 24_000,
+              activeObservationTokens: 20, activeObservationTargetTokens: 12_000, reflectionTokens: 0
+            },
+            inFlight: { consolidation: false, autoCompaction: false, compactionHook: false },
+            errors: {},
+            observations: [{ id: 'bbbbbbbbbbbb', content: 'Visible memory for B', timestamp: '2026-12-15 09:00', relevance: 'medium' as const, tokenCount: 20, sourceCount: 1, state: 'visible' as const }],
+            reflections: []
+          }
+        },
         getTokenStats: async () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }),
         conversationFeatures: { onChanged: (listener: () => void) => {
           pluginListeners.add(listener)
@@ -351,11 +374,17 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(meter.disabled, false)
       assert.deepEqual(failures, [])
       await act(async () => { meter.click() })
-      const view = document.querySelector<HTMLButtonElement>('[aria-label="View memory"]')
-      assert.ok(document.querySelector('[aria-label="Memory status"]'))
-      assert.ok(view)
-      await act(async () => { view.click() })
+      const memoryButton = document.querySelector<HTMLButtonElement>('[aria-label="Session memory"]')
+      assert.ok(memoryButton)
+      await act(async () => { memoryButton.click() })
       assert.deepEqual(memoryDetails, ['B'])
+      assert.ok(document.querySelector('[data-slot="dialog-content"]'))
+      const recordsTab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) => el.textContent?.includes('Records'))!
+      assert.ok(recordsTab)
+      await act(async () => {
+        recordsTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+        recordsTab.click()
+      })
       assert.ok(document.body.textContent?.includes('Visible memory for B'))
       failQuery = true
       await act(async () => { for (const listener of pluginListeners) listener() })

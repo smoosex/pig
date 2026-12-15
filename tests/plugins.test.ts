@@ -226,17 +226,24 @@ async function fixture(): Promise<void> {
       assert.equal(commands.includes('persona'), false)
       assert.equal(commands.includes('om:status'), false)
       assert.equal(commands.includes('om:view'), false)
-      const { memoryStatus, memoryView } = await import('../src/main/features/memory/details')
-      assert.match(memoryStatus(session.sessionId, []), /Next observation: ~0 \/ 10,000 tokens/)
-      assert.match(memoryView([]), /No visible observations/)
-      assert.match(memoryView([], true), /No recorded observations/)
+      const { sessionMemoryDetail } = await import('../src/main/features/memory/details')
+      const emptyDetail = sessionMemoryDetail(session.sessionId, [])
+      assert.deepEqual(emptyDetail.triggers.observation, { current: 0, target: 10_000 })
+      assert.equal(emptyDetail.counts.observationsVisible, 0)
+      assert.equal(emptyDetail.counts.observationsRecorded, 0)
+      assert.deepEqual(emptyDetail.observations, [])
       const observation = { id: '123456789abc', content: 'Pig remembers context', timestamp: '2026-09-28 12:00', relevance: 'high' as const, sourceEntryIds: ['source'], tokenCount: 6 }
       const branch = [
         { type: 'message', id: 'source' },
         { type: 'custom', id: 'memory', customType: 'om.observations.recorded', data: { observations: [observation], coversUpToId: 'source' } }
       ]
-      assert.match(memoryView(branch, true), /Pig remembers context/)
-      assert.doesNotMatch(memoryView(branch), /Pig remembers context/)
+      const recordedDetail = sessionMemoryDetail(session.sessionId, branch)
+      assert.equal(recordedDetail.counts.observationsRecorded, 1)
+      assert.equal(recordedDetail.counts.observationsVisible, 0)
+      assert.equal(recordedDetail.counts.observationsPendingAdd, 1)
+      assert.equal(recordedDetail.observations.length, 1)
+      assert.equal(recordedDetail.observations[0]?.content, 'Pig remembers context')
+      assert.equal(recordedDetail.observations[0]?.state, 'pending')
       const { memoryRuntime } = await import('../src/main/features/memory/runtime')
       const runtime = memoryRuntime(session.sessionId)
       assert.ok(runtime)
@@ -244,7 +251,7 @@ async function fixture(): Promise<void> {
       assert.equal(requests.at(-1)?.payload.plugin, 'memory')
       assert.equal(requests.at(-1)?.payload.message, 'Memory host notification')
       runtime.lastObserverError = 'memory worker failed'
-      assert.match(memoryStatus(session.sessionId, branch), /memory worker failed/)
+      assert.equal(sessionMemoryDetail(session.sessionId, branch).errors.observer, 'memory worker failed')
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
       assert.equal(memoryRuntime(session.sessionId), undefined)
     } finally {

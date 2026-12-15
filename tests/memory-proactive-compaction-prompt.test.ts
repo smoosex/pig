@@ -29,7 +29,7 @@ async function fixture(): Promise<void> {
   const { Runtime, registerMemoryRuntime } = await import('../src/main/features/memory/runtime')
   const { awaitCompactionBeforePrompt, isProactiveMemoryCompaction } = await import('../src/main/features/memory/proactive-compaction')
   const { maybeTriggerCompaction } = await import('../src/main/features/memory/hooks/compaction-trigger')
-  const { memoryStatus } = await import('../src/main/features/memory/details')
+  const { sessionMemoryDetail } = await import('../src/main/features/memory/details')
   const { sessionAutoCompactAt } = await import('../src/main/pi/session-controls')
   const { isObservationalMemoryEnabledForCwd } = await import('../src/main/features/runtime')
   const { bridgeEvents } = await import('../src/main/pi/event-bridge')
@@ -114,13 +114,13 @@ async function fixture(): Promise<void> {
       { type: 'message', id: 'm1', message: { role: 'user', content: '第一轮中文上下文，用于验证按真实窗口 70% 比例触发主动压缩。', timestamp: 1 } },
       { type: 'message', id: 'm2', message: { role: 'assistant', content: [{ type: 'text', text: '这里是足够超过最近保留阈值的最新回复内容，确保切分点之前存在可压缩历史消息。'.repeat(3) }], timestamp: 2 } }
     ]
-    assert.match(
-      memoryStatus('ratio-session', entries as never, 200_000, botCwd, 142_000),
-      /Next compaction:\s+~142,000 \/ 140,000 context tokens \(101%\)/
+    assert.deepEqual(
+      sessionMemoryDetail('ratio-session', entries as never, 200_000, botCwd, 142_000).triggers.compaction,
+      { current: 142_000, target: 140_000, kind: 'context' }
     )
-    assert.match(
-      memoryStatus('ratio-session', entries as never, 200_000, botCwd, null),
-      /observed source tokens/,
+    assert.equal(
+      sessionMemoryDetail('ratio-session', entries as never, 200_000, botCwd, null).triggers.compaction.kind,
+      'observed',
       'falls back to source tokens immediately after compaction when contextTokens is null'
     )
 

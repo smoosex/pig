@@ -6,7 +6,7 @@ import { getMemorySettings, setMemorySettings } from '../features/memory-setting
 import { getMemoryDefaults, getMemorySettings as getObservationalMemorySettings, setMemorySettings as setObservationalMemorySettings } from '../features/observational-memory-settings'
 import { sessionState, withSource } from '../pi/session-registry'
 import { controlsFor } from '../pi/session-controls'
-import { memoryStatus, memoryView } from '../features/memory/details'
+import { sessionMemoryDetail } from '../features/memory/details'
 import type { Entry } from '../features/memory/session-ledger'
 import { applyConversationFeatures } from '../features/apply'
 import { isObservationalMemoryEnabledForCwd } from '../features/runtime'
@@ -82,17 +82,16 @@ export function registerConversationFeaturesIpc(): void {
     await applyConversationFeatures()
     return settings
   })
-  ipcMain.handle('memory:detail', async (event, sessionId: string, kind: 'status' | 'view', full?: boolean) => {
+  ipcMain.handle('memory:detail', async (event, sessionId: string) => {
     assertUi(event)
-    if (typeof sessionId !== 'string' || !['status', 'view'].includes(kind) || (full !== undefined && typeof full !== 'boolean')) {
+    if (typeof sessionId !== 'string' || !sessionId) {
       throw new Error('Invalid memory detail request')
     }
     return withSource(sessionId, async source => {
       const session = ownedSession(event, sessionId)
-      if (kind === 'view') return memoryView(source.branch() as Entry[], full)
       const { model, contextUsage } = await controlsFor(session)
       if (ownedSession(event, sessionId) !== session) throw new Error('Session changed while reading memory')
-      return memoryStatus(sessionId, source.branch() as Entry[], model?.contextWindow, session.cwd, contextUsage?.tokens)
+      return sessionMemoryDetail(sessionId, source.branch() as Entry[], model?.contextWindow, session.cwd, contextUsage?.tokens)
     }, () => { ownedSession(event, sessionId) })
   })
 }

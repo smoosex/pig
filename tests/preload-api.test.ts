@@ -176,6 +176,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.terminal.getAgentState('terminal:one')
   await api.terminal.releaseAgent('terminal:one', 'session-1')
   await api.terminal.answerAgentOpen('request-1', { terminalId: 'terminal:two' })
+  await api.getMemoryDetail('session-1')
   await api.dream.auditProjects()
   await api.dream.start({ audit: true, scope: { kind: 'global' } })
   await api.spaces.getSnapshot()
@@ -318,6 +319,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'terminal:get-agent-state', args: ['terminal:one'] },
     { channel: 'terminal:release-agent', args: ['terminal:one', 'session-1'] },
     { channel: 'terminal:agent-open-answer', args: ['request-1', { terminalId: 'terminal:two' }] },
+    { channel: 'memory:detail', args: ['session-1'] },
     { channel: 'memory:dream:audit-projects', args: [] },
     { channel: 'memory:dream:start', args: [{ audit: true, scope: { kind: 'global' } }] },
     { channel: 'spaces:snapshot', args: [] },

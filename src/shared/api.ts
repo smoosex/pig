@@ -853,6 +853,80 @@ export interface MemorySettings {
 
 export type MemorySettingsPatch = { [K in keyof MemorySettings]?: MemorySettings[K] | null }
 
+export type SessionMemoryRelevance = 'low' | 'medium' | 'high' | 'critical'
+export type SessionMemoryCompactionKind = 'context' | 'observed' | 'estimated'
+export type SessionMemoryConsolidationPhase = 'observer' | 'reflector' | 'dropper'
+/**
+ * `visible`: active in the latest compaction summary and full ledger.
+ * `pending`: recorded after the last compaction; takes effect on the next compaction.
+ * `pendingDrop`: still in the latest compaction summary; scheduled for removal on the next full fold.
+ */
+export type SessionMemoryObservationState = 'visible' | 'pending' | 'pendingDrop'
+
+export interface SessionMemoryObservation {
+  id: string
+  content: string
+  timestamp: string
+  relevance: SessionMemoryRelevance
+  tokenCount: number
+  sourceCount: number
+  state: SessionMemoryObservationState
+}
+
+export interface SessionMemoryReflection {
+  id: string
+  content: string
+  tokenCount: number
+  supportingCount: number
+  visible: boolean
+}
+
+export interface SessionMemoryTrigger {
+  current: number
+  target: number
+}
+
+export interface SessionMemoryDetail {
+  passive: boolean
+  counts: {
+    observationsRecorded: number
+    observationsDropped: number
+    observationsActive: number
+    observationsVisible: number
+    observationsPendingAdd: number
+    observationsPendingDrop: number
+    reflectionsRecorded: number
+    reflectionsVisible: number
+    reflectionsPendingAdd: number
+  }
+  triggers: {
+    observation: SessionMemoryTrigger
+    reflection: SessionMemoryTrigger
+    compaction: SessionMemoryTrigger & { kind: SessionMemoryCompactionKind }
+  }
+  pools: {
+    observerBacklogTokens: number
+    visibleObservationTokens: number
+    visibleObservationMaxTokens: number
+    activeObservationTokens: number
+    activeObservationTargetTokens: number
+    reflectionTokens: number
+  }
+  inFlight: {
+    consolidation: boolean
+    consolidationPhase?: SessionMemoryConsolidationPhase
+    autoCompaction: boolean
+    compactionHook: boolean
+  }
+  errors: {
+    observer?: string
+    reflector?: string
+    dropper?: string
+  }
+  observations: SessionMemoryObservation[]
+  reflections: SessionMemoryReflection[]
+}
+
 export type SubagentStatus =
   | 'queued' | 'running' | 'completed' | 'failed' | 'timeout' | 'turn_limit' | 'aborted' | 'interrupted'
 
@@ -1178,7 +1252,7 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   getMemoryDefaults: () => Promise<Record<string, number>>
   getObservationalMemorySettings: () => Promise<MemorySettings>
   setObservationalMemorySettings: (patch: MemorySettingsPatch) => Promise<MemorySettings>
-  getMemoryDetail: (sessionId: string, kind: 'status' | 'view', full?: boolean) => Promise<string>
+  getMemoryDetail: (sessionId: string) => Promise<SessionMemoryDetail>
   getReviewSettings: () => Promise<Record<string, string | number | boolean>>
   setReviewSettings: (patch: Record<string, string | number | boolean | null>) => Promise<Record<string, string | number | boolean>>
   getWebSearchSettings: () => Promise<WebSearchSettingsState>
