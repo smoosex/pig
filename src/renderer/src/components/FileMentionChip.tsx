@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { Components } from 'react-markdown'
 import { Check, Copy, Folder } from 'lucide-react'
 import { toast } from 'sonner'
@@ -201,7 +202,9 @@ function MountedFileHoverCard({
     setCopied(true)
   }
 
-  return (
+  // Portal the fixed anchor to document.body so viewport coordinates from getBoundingClientRect()
+  // are not shifted by ancestor layout-containment blocks (SplitPaneContainer, MessageScroller).
+  return createPortal(
     <HoverCard open>
       <HoverCardTrigger asChild>
         <span
@@ -243,7 +246,8 @@ function MountedFileHoverCard({
         <FileMentionFacts state={state} hasCwd={canLoad} />
         <FileHoverEdits editsCwd={editsCwd} editsRelativePath={editsRelativePath} />
       </HoverCardContent>
-    </HoverCard>
+    </HoverCard>,
+    document.body
   )
 }
 

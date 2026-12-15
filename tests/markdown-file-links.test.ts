@@ -390,6 +390,12 @@ async function runDomFixture(): Promise<void> {
       links[0]!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
       await new Promise((resolve) => setTimeout(resolve, 350))
     })
+    const triggerAnchor = document.body.querySelector('[data-slot="hover-card-trigger"]')
+    assert.equal(
+      triggerAnchor?.parentElement,
+      document.body,
+      'fixed hover-card anchor mounts directly under document.body to avoid layout-containment offset'
+    )
     const card = document.body.querySelector('[data-slot="hover-card-content"]')
     assert.ok(card, 'hover card opens for local file link')
     assert.ok(card.textContent?.includes('002-卷一-第二章-两口井.md'))

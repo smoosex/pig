@@ -293,7 +293,8 @@ function FloatingComposerPopover({
     onClose()
   }
 
-  return (
+  // Portal the fixed anchor to document.body so ancestor `contain: layout` panes cannot offset it.
+  return createPortal(
     <Popover open onOpenChange={(open) => !open && onClose()}>
       <PopoverAnchor asChild>
         <span
@@ -403,7 +404,8 @@ function FloatingComposerPopover({
           </Button>
         </div>
       </PopoverContent>
-    </Popover>
+    </Popover>,
+    document.body
   )
 }
 
@@ -430,7 +432,7 @@ function FloatingInspectPopover({
 
   if (items.length === 0) return null
 
-  return (
+  return createPortal(
     <Popover open onOpenChange={(open) => !open && onClose()}>
       <PopoverAnchor asChild>
         <span
@@ -459,7 +461,8 @@ function FloatingInspectPopover({
           <InspectItem key={annotation.id} annotation={annotation} />
         ))}
       </PopoverContent>
-    </Popover>
+    </Popover>,
+    document.body
   )
 }
 
