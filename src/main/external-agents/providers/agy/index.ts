@@ -1,11 +1,10 @@
 /**
  * Official Antigravity (`agy`) external agent provider.
  * Uses only public `agy acp` (ACP JSON-RPC over stdio), `agy --resume <id>` / `agy login` (PTY),
- * and `agy --version` / `agy mcp list` (read-only CLI). Never touches internal credentials or state.
+ * and `agy --version` (read-only CLI). Never touches internal credentials or state.
  */
 import type { ExternalAgentCommand, ExternalAgentConfigOption } from '../../../../shared/external-agents'
 import { createAcpProvider, discoverStandardSkillNames } from '../../transports/acp-session'
-import { inspectAgyEnvironment } from './env'
 
 // `agy acp` emits built-in slash commands and skills together without a category field.
 const AGY_BUILTIN_COMMANDS = new Set([
@@ -63,14 +62,12 @@ export const agyProvider = createAcpProvider({
     slashCommands: true,
     usage: true,
     listHistory: true,
-    environmentInfo: true,
     skipPermissions: true
   },
   acpArgs: (skip) => (skip ? ['acp', '--dangerously-skip-permissions'] : ['acp']),
   terminalArgs: (sessionId, skip) =>
     skip ? ['--resume', sessionId, '--dangerously-skip-permissions'] : ['--resume', sessionId],
   loginArgs: ['login'],
-  inspectEnvironment: inspectAgyEnvironment,
   classifyCommands: classifyAgyCommands,
   transformConfigOptions: filterAgyConfigOptions
 })

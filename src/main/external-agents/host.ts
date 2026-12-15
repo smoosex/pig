@@ -10,7 +10,6 @@ import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
   type ExternalAgentConfigOption,
   type ExternalAgentConnectionState,
-  type ExternalAgentEnvironmentInfo,
   type ExternalAgentEvent,
   type ExternalAgentOpenResult,
   type ExternalAgentPromptPayload,
@@ -166,11 +165,6 @@ export class ExternalAgentHost {
     return items
       .map((item) => ({ ...item, cwd: item.cwd ? normalizeCwdKey(item.cwd) : '' }))
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-  }
-
-  async inspectEnvironment(providerId: ExternalAgentProviderId): Promise<ExternalAgentEnvironmentInfo> {
-    const { provider, binaryPath } = await this.resolveProviderBinary(providerId)
-    return provider.inspectEnvironment(binaryPath)
   }
 
   async createSession(

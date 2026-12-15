@@ -2,7 +2,7 @@
  * Top-level pane for an external CLI agent tab: lazy session connection on first view,
  * auth/error recovery, and isolated GUI / TUI view switching (triggered from session context menus).
  */
-import { lazy, Suspense, useCallback, useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { AlertCircle, LoaderCircle, LogIn, RotateCw, SquareTerminal } from 'lucide-react'
 import type { OpenTab } from '../../stores/sessions'
 import { useExternalAgentsStore } from '../../stores/external-agents'
@@ -21,8 +21,7 @@ const DEFAULT_CAPABILITIES: ExternalAgentCapabilities = {
   fileContext: true,
   slashCommands: true,
   usage: true,
-  listHistory: true,
-  environmentInfo: true
+  listHistory: true
 }
 
 export function ExternalAgentPane({
@@ -80,12 +79,6 @@ export function ExternalAgentPane({
 
   const mode: ExternalAgentViewMode = sessionMode ?? meta.mode
   const state = sessionState ?? 'connecting'
-  const busySwitch = isCreating || state === 'running' || state === 'switching' || state === 'connecting'
-
-  const handleSwitchToTerminal = useCallback(() => {
-    if (mode === 'terminal' || busySwitch) return
-    void switchMode(tab.id, 'terminal')
-  }, [busySwitch, mode, switchMode, tab.id])
 
   const retryConnect = () => {
     void ensureConnected({
@@ -184,7 +177,6 @@ export function ExternalAgentPane({
           cwd={tab.cwd}
           capabilities={capabilities}
           active={active}
-          onSwitchToTerminal={capabilities.terminal ? handleSwitchToTerminal : undefined}
         />
       ) : null}
     </div>

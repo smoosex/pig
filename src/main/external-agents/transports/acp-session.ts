@@ -15,7 +15,6 @@ import type {
   ExternalAgentConfigCategory,
   ExternalAgentConfigChoice,
   ExternalAgentConfigOption,
-  ExternalAgentEnvironmentInfo,
   ExternalAgentEvent,
   ExternalAgentPermissionOption,
   ExternalAgentPermissionRequest,
@@ -766,7 +765,6 @@ export interface AcpProviderSpec {
   acpArgs: (skipPermissions?: boolean) => string[]
   terminalArgs: (externalSessionId: string, skipPermissions?: boolean) => string[]
   loginArgs: string[]
-  inspectEnvironment: (binaryPath: string) => Promise<ExternalAgentEnvironmentInfo>
   classifyCommands?: AcpCommandClassifier
   transformConfigOptions?: (options: ExternalAgentConfigOption[]) => ExternalAgentConfigOption[]
 }
@@ -795,7 +793,6 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
     listSessions(binaryPath, appVersion, cwd) {
       return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(false), appVersion).listSessions(spec.id, cwd)
     },
-    inspectEnvironment: spec.inspectEnvironment,
     createGuiSession(params) {
       return createAcpGuiSession({
         ...params,

@@ -20,7 +20,6 @@ export interface ExternalAgentCapabilities {
   slashCommands: boolean
   usage: boolean
   listHistory: boolean
-  environmentInfo: boolean
   /** Supports launching with official `--dangerously-skip-permissions` when explicitly opted in. */
   skipPermissions?: boolean
 }
@@ -93,19 +92,6 @@ export interface ExternalAgentCommand {
 export interface ExternalAgentUsage {
   used: number
   size: number
-}
-
-export interface ExternalAgentMcpServerInfo {
-  name: string
-  type: string
-  status: string
-  target: string
-}
-
-export interface ExternalAgentEnvironmentInfo {
-  provider: ExternalAgentProviderId
-  mcpServers: ExternalAgentMcpServerInfo[]
-  error?: string
 }
 
 export type ExternalAgentToolKind =
@@ -293,7 +279,6 @@ export interface ExternalAgentsApi {
   ) => Promise<ExternalAgentProviderStatus>
   warmProvider: (provider: ExternalAgentProviderId) => Promise<void>
   listSessions: (provider: ExternalAgentProviderId, cwd?: string) => Promise<ExternalAgentSessionSummary[]>
-  inspectEnvironment: (provider: ExternalAgentProviderId) => Promise<ExternalAgentEnvironmentInfo>
   createSession: (
     params: {
       provider: ExternalAgentProviderId

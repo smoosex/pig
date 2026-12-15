@@ -19,16 +19,16 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 | `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端与关闭回收 |
 | `src/main/ipc/external-agents.ts` | 校验 UI 主 frame 的 IPC 处理器与退出钩子 |
 | `src/renderer/src/stores/external-agents.ts` | 独立于 Pi `runtime` 的外部会话状态、纯事件 reducer 与旁路 React 的 PTY 输出订阅 |
-| `src/renderer/src/components/external-agents/` | 能力驱动的面板、Composer、能力弹层、xterm 视图，以及将外部事件投影给 Pig 唯一共享对话视口（`ConversationViewport` + `TurnView` + `TurnMinimap`）的纯函数适配器 `turn-adapter.ts` |
+| `src/renderer/src/components/external-agents/` | 能力驱动的面板、Composer、xterm 视图，以及将外部事件投影给 Pig 唯一共享对话视口（`ConversationViewport` + `TurnView` + `TurnMinimap`）的纯函数适配器 `turn-adapter.ts` |
 | `src/renderer/src/components/settings/ExternalAgentsPane.tsx` | `Settings → External Agents` 路径检测、自定义路径与默认模式设置 |
 
 ## 合规与隔离边界
 
-- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`、`agy login`、`agy --version`、`agy mcp list`。
+- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`、`agy login`、`agy --version`。
 - **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
 - **环境净化**：子进程统一通过 `sanitizedExternalEnv` 剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`）。
 - **与 Pi 运行时隔离**：
-  - 外部 Agent 标签不复用 Pi 的 `Composer`、权限模式、沙箱、`SessionTree`、OM 记忆、Pi 斜杠命令或 `@[issue:]`/`@[browser:]` 提及；输入框仅提供该 Agent 自身下发的 `configOptions`（模型、思考强度、执行/权限模式）、斜杠命令/技能、只读 MCP 列表、上下文用量、图片与工作区 `@file` 引用。
+  - 外部 Agent 标签不复用 Pi 的 `Composer`、权限模式、沙箱、`SessionTree`、OM 记忆、Pi 斜杠命令或 `@[issue:]`/`@[browser:]` 提及；输入框仅提供该 Agent 自身下发的 `configOptions`（模型、思考强度、执行/权限模式）、斜杠命令/技能、上下文用量、图片与工作区 `@file` 引用。
   - 外部 Agent 的 PTY 通过独立 `ExternalTerminalBridge` 启动并传入 `history: null`，不写入普通终端历史，也不向 Pi 的 `terminal_*` 工具暴露。
   - 外部 Agent 的登录态、模型配额、MCP/技能与权限沙箱均由该 CLI 自身管理，不继承也不承诺 Pig 的权限沙箱边界。
 

@@ -1,7 +1,7 @@
 /**
  * Essential unit and protocol tests for external CLI agents:
  * - Wrapper-skipping binary lookup and sanitized child environment
- * - `agy mcp list` parser and ACP configOptions normalization
+ * - ACP configOptions and command/skill normalization
  * - ACP JSON-RPC stdio multiplexing, tail paging, session/resume + lazy session/load, permissions, cancel
  * - ExternalAgentHost ownership, GUI <-> terminal mutual exclusion, skip-permissions daemon isolation, teardown
  * - Renderer reducer, replay reconciliation, snapshot compaction, turn-adapter, and persisted tool tabs
@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
 import { ExternalAgentHost, type ExternalAgentWindow } from '../src/main/external-agents/host'
-import { parseAgyMcpListOutput } from '../src/main/external-agents/providers/agy/env'
 import { classifyAgyCommands } from '../src/main/external-agents/providers/agy/index'
 import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from '../src/main/external-agents/snapshots'
 import { AcpDaemonPool } from '../src/main/external-agents/transports/acp-daemon'
@@ -110,12 +109,6 @@ import { createInterface } from 'node:readline'
 const LOG_PATH = ${JSON.stringify(logPath)}
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('9.9.9'); process.exit(0) }
-if (args[0] === 'mcp' && args[1] === 'list') {
-  console.log('NAME      TYPE   STATUS   COMMAND/URL')
-  console.log('github    stdio  enabled  npx -y @modelcontextprotocol/server-github')
-  console.log('docs      http   disabled https://docs.example.com/mcp')
-  process.exit(0)
-}
 
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n')
 const ok = (id, result) => send({ jsonrpc: '2.0', id, result })
@@ -293,20 +286,7 @@ describe('external agent binary resolution and env sanitization', () => {
   })
 })
 
-describe('agy mcp list parser and ACP normalization', () => {
-  test('parseAgyMcpListOutput parses headers, enabled/disabled entries, and empty notices', () => {
-    const sample = [
-      'NAME            TYPE     STATUS    COMMAND/URL',
-      'github          stdio    enabled   npx -y @modelcontextprotocol/server-github',
-      'local-docs      http     disabled  http://127.0.0.1:4123/mcp'
-    ].join('\n')
-    expect(parseAgyMcpListOutput(sample)).toEqual([
-      { name: 'github', type: 'stdio', status: 'enabled', target: 'npx -y @modelcontextprotocol/server-github' },
-      { name: 'local-docs', type: 'http', status: 'disabled', target: 'http://127.0.0.1:4123/mcp' }
-    ])
-    expect(parseAgyMcpListOutput('No MCP servers configured.')).toEqual([])
-  })
-
+describe('ACP configOptions and command normalization', () => {
   test('normalizeAcpConfigOptions handles modern grouped options and legacy models/modes fallback', async () => {
     const grouped = normalizeAcpConfigOptions({
       configOptions: [{

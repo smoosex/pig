@@ -59,7 +59,6 @@ import { SlashSuggestions } from '../composer/SlashSuggestions'
 import { clipboardImages, readImage, type PastedImage } from '../composer/useComposerImages'
 import type { MentionItem } from '../composer/useFileMentions'
 import { SteppedLevelSlider } from '../settings/ModelThinkingPicker'
-import { ExternalAgentCapabilities } from './ExternalAgentCapabilities'
 import { ExternalAgentIcon } from './ExternalAgentIcon'
 
 const CATEGORY_ORDER: Record<ExternalAgentConfigCategory, number> = {
@@ -375,8 +374,7 @@ export function ExternalAgentComposer({
   disabled,
   onSend,
   onCancel,
-  onSetConfigOption,
-  onSwitchToTerminal
+  onSetConfigOption
 }: {
   provider: ExternalAgentProviderId
   providerName: string
@@ -391,7 +389,6 @@ export function ExternalAgentComposer({
   onSend: (payload: ExternalAgentPromptPayload) => Promise<void>
   onCancel: () => Promise<void>
   onSetConfigOption: (configId: string, value: string) => Promise<void>
-  onSwitchToTerminal?: () => void
 }) {
   const t = useT()
   const sendShortcut = useSettingsStore((s) => s.sendShortcut)
@@ -671,20 +668,6 @@ export function ExternalAgentComposer({
                         onSelect={(value) => onSetConfigOption(option.id, value)}
                       />
                     ))}
-                    {capabilities.environmentInfo || capabilities.slashCommands ? (
-                      <ExternalAgentCapabilities
-                        provider={provider}
-                        commands={commands}
-                        canOpenTerminal={capabilities.terminal}
-                        onInsertCommand={(name) => {
-                          const inserted = `/${name} `
-                          setText(inserted)
-                          setSlashDismissed(true)
-                          focusAt(inserted.length)
-                        }}
-                        onSwitchToTerminal={onSwitchToTerminal}
-                      />
-                    ) : null}
                   </>
                 }
                 trailing={

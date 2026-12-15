@@ -7,7 +7,6 @@ import type {
   ExternalAgentCapabilities,
   ExternalAgentCommand,
   ExternalAgentConfigOption,
-  ExternalAgentEnvironmentInfo,
   ExternalAgentEvent,
   ExternalAgentPromptPayload,
   ExternalAgentProviderId,
@@ -86,7 +85,6 @@ export interface ExternalAgentProvider {
   warm?(binaryPath: string, appVersion: string, skipPermissions?: boolean): Promise<void>
   shutdown?(): Promise<void>
   listSessions(binaryPath: string, appVersion: string, cwd?: string): Promise<ExternalAgentSessionSummary[]>
-  inspectEnvironment(binaryPath: string): Promise<ExternalAgentEnvironmentInfo>
   createGuiSession(params: {
     tabId: string
     binaryPath: string

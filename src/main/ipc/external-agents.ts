@@ -122,9 +122,6 @@ export function registerExternalAgentsIpc(): void {
   handle('external-agent:list-sessions', (_win, provider: ExternalAgentProviderId, cwd?: string) =>
     host.listSessions(assertProvider(provider), cwd !== undefined ? assertDirectory(cwd) : undefined)
   )
-  handle('external-agent:inspect-environment', (_win, provider: ExternalAgentProviderId) =>
-    host.inspectEnvironment(assertProvider(provider))
-  )
 
   handle('external-agent:create-session', (win, raw: unknown) => {
     const p = assertObject<Record<string, unknown>>(raw, 'create session request')

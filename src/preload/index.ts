@@ -261,7 +261,6 @@ const api: SessionApi = {
     updateProviderSettings: (provider, patch) => ipcRenderer.invoke('external-agent:update-provider-settings', provider, patch),
     warmProvider: (provider) => ipcRenderer.invoke('external-agent:warm-provider', provider),
     listSessions: (provider, cwd) => ipcRenderer.invoke('external-agent:list-sessions', provider, cwd),
-    inspectEnvironment: (provider) => ipcRenderer.invoke('external-agent:inspect-environment', provider),
     createSession: (params) => ipcRenderer.invoke('external-agent:create-session', params),
     openSession: (params) => ipcRenderer.invoke('external-agent:open-session', params),
     getTurnWindow: (tabId, from, count) => ipcRenderer.invoke('external-agent:get-turn-window', tabId, from, count),

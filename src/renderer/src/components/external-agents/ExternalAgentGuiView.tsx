@@ -144,15 +144,13 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   provider,
   providerName,
   cwd,
-  capabilities,
-  onSwitchToTerminal
+  capabilities
 }: {
   tabId: string
   provider: ExternalAgentProviderId
   providerName: string
   cwd: string
   capabilities: ExternalAgentCapabilities
-  onSwitchToTerminal?: () => void
 }) {
   const state = useExternalAgentsStore((s) => s.sessions[tabId]?.state ?? 'idle')
   const sessionError = useExternalAgentsStore((s) => s.sessions[tabId]?.error ?? null)
@@ -206,7 +204,6 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         onSend={handleSend}
         onCancel={handleCancel}
         onSetConfigOption={handleSetConfig}
-        onSwitchToTerminal={onSwitchToTerminal}
       />
     </div>
   )
@@ -218,8 +215,7 @@ export function ExternalAgentGuiView({
   providerName,
   cwd,
   capabilities,
-  active,
-  onSwitchToTerminal
+  active
 }: {
   tabId: string
   provider: ExternalAgentProviderId
@@ -227,7 +223,6 @@ export function ExternalAgentGuiView({
   cwd: string
   capabilities: ExternalAgentCapabilities
   active: boolean
-  onSwitchToTerminal?: () => void
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -244,7 +239,6 @@ export function ExternalAgentGuiView({
         providerName={providerName}
         cwd={cwd}
         capabilities={capabilities}
-        onSwitchToTerminal={onSwitchToTerminal}
       />
     </div>
   )
