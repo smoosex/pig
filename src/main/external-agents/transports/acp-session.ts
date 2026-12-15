@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type {
+  ExternalAgentAccountQuota,
   ExternalAgentCapabilities,
   ExternalAgentCommand,
   ExternalAgentCommandCategory,
@@ -24,6 +25,7 @@ import type {
   ExternalAgentProviderId,
   ExternalAgentSessionSnapshot,
   ExternalAgentSessionSummary,
+  ExternalAgentTokenTotals,
   ExternalAgentToolCall,
   ExternalAgentToolContent,
   ExternalAgentToolKind,
@@ -309,6 +311,47 @@ export function normalizeAcpCommands(
   })
 }
 
+function asNonNegNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+}
+
+export function extractAcpTurnUsage(raw: unknown): ExternalAgentTokenTotals | null {
+  const root = asRecord(raw)
+  const metaAg = asRecord(asRecord(root?._meta)?.antigravity)
+  const rec = asRecord(root?.usage) ?? asRecord(metaAg?.turnUsage)
+  if (!rec) return null
+  const input = asNonNegNumber(rec.inputTokens ?? rec.input_tokens)
+  const cacheRead = asNonNegNumber(rec.cachedReadTokens ?? rec.cache_read_tokens ?? rec.cacheReadTokens)
+  const cacheWrite = asNonNegNumber(rec.cachedWriteTokens ?? rec.cache_write_tokens ?? rec.cacheWriteTokens)
+  const output = asNonNegNumber(rec.outputTokens ?? rec.output_tokens)
+  const thought = asNonNegNumber(rec.thoughtTokens ?? rec.thinking_tokens ?? rec.thought_tokens)
+  const rawTotal = asNonNegNumber(rec.totalTokens ?? rec.total_tokens)
+  const total = rawTotal > 0 ? rawTotal : input + cacheRead + cacheWrite + output
+  if (total === 0 && input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return null
+  return { input, cacheRead, cacheWrite, output, ...(thought > 0 ? { thought } : {}), total }
+}
+
+function addTokenTotals(
+  prev: ExternalAgentTokenTotals | undefined,
+  delta: ExternalAgentTokenTotals
+): ExternalAgentTokenTotals {
+  const thought = (prev?.thought ?? 0) + (delta.thought ?? 0)
+  return {
+    input: (prev?.input ?? 0) + delta.input,
+    cacheRead: (prev?.cacheRead ?? 0) + delta.cacheRead,
+    cacheWrite: (prev?.cacheWrite ?? 0) + delta.cacheWrite,
+    output: (prev?.output ?? 0) + delta.output,
+    ...(thought > 0 ? { thought } : {}),
+    total: (prev?.total ?? 0) + delta.total
+  }
+}
+
+function extractAcpTier(raw: unknown): string | undefined {
+  const tier = asRecord(asRecord(asRecord(asRecord(raw)?._meta)?.antigravity)?.tier)
+  const name = asString(tier?.name).trim()
+  return name || undefined
+}
+
 export interface CreateAcpGuiSessionParams {
   provider?: ExternalAgentProviderId
   tabId: string
@@ -339,7 +382,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let title = ''
   let configOptions: ExternalAgentConfigOption[] = []
   let commands: ExternalAgentCommand[] = []
-  let usage: ExternalAgentUsage | null = null
+  let usage: ExternalAgentUsage | null = params.carryOverHistory?.usage ?? params.cachedSnapshot?.usage ?? null
+  let tier: string | undefined = usage?.tier
   let supportsConfigOptions = false
   let closing = false
   let promptInFlight = false
@@ -453,7 +497,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
       case 'usage_update': {
         if (typeof update.used === 'number' && typeof update.size === 'number' && update.size > 0) {
-          usage = { used: update.used, size: update.size }
+          usage = {
+            ...(usage ?? {}),
+            used: update.used,
+            size: update.size,
+            ...(tier ? { tier } : {})
+          }
           emitEvent({ tabId, kind: 'usage', usage })
         }
         break
@@ -606,6 +655,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     }
 
     const resultRec = asRecord(sessionResult)
+    const detectedTier = extractAcpTier(sessionResult)
+    if (detectedTier) {
+      tier = detectedTier
+      if (usage) usage = { ...usage, tier }
+      else usage = { used: 0, size: 0, tier }
+    }
     if (Array.isArray(resultRec?.configOptions) && resultRec.configOptions.length > 0) supportsConfigOptions = true
     const parsedConfig = transformOptions(normalizeAcpConfigOptions(sessionResult))
     if (parsedConfig.length > 0) configOptions = parsedConfig
@@ -655,6 +710,17 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       try {
         const response = await daemon.request('session/prompt', { sessionId, prompt: blocks })
         const stopReason = asString(asRecord(response)?.stopReason) || undefined
+        const turnUsage = extractAcpTurnUsage(response)
+        if (turnUsage) {
+          const nextTokens = addTokenTotals(usage?.tokens, turnUsage)
+          usage = {
+            used: usage?.used ?? turnUsage.total,
+            size: usage?.size ?? 0,
+            tokens: nextTokens,
+            ...(tier ? { tier } : {})
+          }
+          emitEvent({ tabId, kind: 'usage', usage })
+        }
         const settled = reduceTurnEvent(historyTurns, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) }, false)
         if (settled) historyTurns = settled
         return { ...(stopReason ? { stopReason } : {}) }
@@ -765,6 +831,7 @@ export interface AcpProviderSpec {
   acpArgs: (skipPermissions?: boolean) => string[]
   terminalArgs: (externalSessionId: string, skipPermissions?: boolean) => string[]
   loginArgs: string[]
+  getAccountQuota?: (binaryPath: string) => Promise<ExternalAgentAccountQuota>
   classifyCommands?: AcpCommandClassifier
   transformConfigOptions?: (options: ExternalAgentConfigOption[]) => ExternalAgentConfigOption[]
 }
@@ -793,6 +860,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
     listSessions(binaryPath, appVersion, cwd) {
       return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(false), appVersion).listSessions(spec.id, cwd)
     },
+    ...(spec.getAccountQuota ? { getAccountQuota: spec.getAccountQuota } : {}),
     createGuiSession(params) {
       return createAcpGuiSession({
         ...params,

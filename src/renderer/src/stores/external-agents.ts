@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { api } from '../ipc/api'
 import type {
+  ExternalAgentAccountQuota,
   ExternalAgentCommand,
   ExternalAgentConfigOption,
   ExternalAgentConnectionState,
@@ -138,6 +139,21 @@ function emptySession(params: {
   }
 }
 
+function mergeUsage(
+  prev: ExternalAgentUsage | null,
+  next: ExternalAgentUsage | null
+): ExternalAgentUsage | null {
+  if (!next) return prev
+  const tokens = next.tokens ?? prev?.tokens
+  const tier = next.tier ?? prev?.tier
+  return {
+    used: next.size > 0 || !prev ? next.used : prev.used,
+    size: next.size > 0 ? next.size : (prev?.size ?? 0),
+    ...(tokens ? { tokens } : {}),
+    ...(tier ? { tier } : {})
+  }
+}
+
 function applySnapshotToSession(
   cur: ExternalAgentSessionState,
   snapshot: ExternalAgentSessionSnapshot
@@ -215,7 +231,7 @@ export function reduceExternalAgentEvent(
       return { ...current, commands: event.commands }
 
     case 'usage':
-      return { ...current, usage: event.usage }
+      return { ...current, usage: mergeUsage(current.usage, event.usage) }
 
     case 'permission-request':
       return current.pendingPermissions.some((p) => p.requestId === event.request.requestId)
@@ -243,6 +259,8 @@ interface ExternalAgentsStore {
   providersError: string | null
   sessions: Record<string, ExternalAgentSessionState>
   historyByCwd: Record<string, ExternalAgentSessionSummary[]>
+  quotaByProvider: Partial<Record<ExternalAgentProviderId, ExternalAgentAccountQuota>>
+  quotaLoading: Partial<Record<ExternalAgentProviderId, boolean>>
   loadProviders: (refresh?: boolean) => Promise<ExternalAgentProviderStatus[]>
   warmInstalledProviders: () => Promise<void>
   updateProviderSettings: (
@@ -250,6 +268,7 @@ interface ExternalAgentsStore {
     patch: ExternalAgentProviderSettingsPatch
   ) => Promise<ExternalAgentProviderStatus>
   loadHistoryForCwd: (cwd: string) => Promise<ExternalAgentSessionSummary[]>
+  loadAccountQuota: (provider: ExternalAgentProviderId, refresh?: boolean) => Promise<ExternalAgentAccountQuota | null>
   prepareRestoredTabs: (
     tabs: Array<{
       id: string
@@ -384,6 +403,8 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
     providersError: null,
     sessions: {},
     historyByCwd: {},
+    quotaByProvider: {},
+    quotaLoading: {},
 
     loadProviders: async (refresh = false) => {
       set({ providersLoading: true, providersError: null })
@@ -429,6 +450,31 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
         .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
       set((state) => ({ historyByCwd: { ...state.historyByCwd, [cwd]: exact } }))
       return exact
+    },
+
+    loadAccountQuota: async (provider, refresh = false) => {
+      if (!api.externalAgents?.getAccountQuota) return null
+      set((state) => ({ quotaLoading: { ...state.quotaLoading, [provider]: true } }))
+      try {
+        const quota = await api.externalAgents.getAccountQuota(provider, refresh)
+        set((state) => ({
+          quotaByProvider: { ...state.quotaByProvider, [provider]: quota },
+          quotaLoading: { ...state.quotaLoading, [provider]: false }
+        }))
+        return quota
+      } catch (error) {
+        const fallback: ExternalAgentAccountQuota = {
+          provider,
+          fetchedAt: Date.now(),
+          groups: [],
+          error: failureMessage(error)
+        }
+        set((state) => ({
+          quotaByProvider: { ...state.quotaByProvider, [provider]: fallback },
+          quotaLoading: { ...state.quotaLoading, [provider]: false }
+        }))
+        return fallback
+      }
     },
 
     prepareRestoredTabs: async (tabs, activeTabId) => {
@@ -484,7 +530,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           authRequired: Boolean(result.authRequired),
           configOptions: result.configOptions.length > 0 ? result.configOptions : base.configOptions,
           commands: result.commands.length > 0 ? result.commands : base.commands,
-          usage: result.usage ?? base.usage,
+          usage: mergeUsage(base.usage, result.usage),
           initialized: true
         }
         return result.turnPage ? applyTurnPageToSession(next, result.turnPage) : next

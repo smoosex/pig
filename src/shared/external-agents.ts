@@ -22,6 +22,8 @@ export interface ExternalAgentCapabilities {
   listHistory: boolean
   /** Supports launching with official `--dangerously-skip-permissions` when explicitly opted in. */
   skipPermissions?: boolean
+  /** Supports read-only account quota inspection via official CLI subcommand (e.g. `agy usage --json`). */
+  accountQuota?: boolean
 }
 
 export interface ExternalAgentProviderStatus {
@@ -89,9 +91,44 @@ export interface ExternalAgentCommand {
   origin?: ExternalAgentCommandOrigin
 }
 
+export interface ExternalAgentTokenTotals {
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+  thought?: number
+  total: number
+}
+
 export interface ExternalAgentUsage {
   used: number
   size: number
+  /** Cumulative per-session token breakdown across turns settled in Pig. */
+  tokens?: ExternalAgentTokenTotals
+  /** Optional provider subscription tier label (e.g. `Google AI Ultra`). */
+  tier?: string
+}
+
+export interface ExternalAgentQuotaBucket {
+  id: string
+  name: string
+  window?: string
+  /** Remaining quota fraction in `[0, 1]`. */
+  remainingFraction: number
+  resetTime?: string
+}
+
+export interface ExternalAgentQuotaGroup {
+  name: string
+  description?: string
+  buckets: ExternalAgentQuotaBucket[]
+}
+
+export interface ExternalAgentAccountQuota {
+  provider: ExternalAgentProviderId
+  fetchedAt: number
+  groups: ExternalAgentQuotaGroup[]
+  error?: string
 }
 
 export type ExternalAgentToolKind =
@@ -279,6 +316,7 @@ export interface ExternalAgentsApi {
   ) => Promise<ExternalAgentProviderStatus>
   warmProvider: (provider: ExternalAgentProviderId) => Promise<void>
   listSessions: (provider: ExternalAgentProviderId, cwd?: string) => Promise<ExternalAgentSessionSummary[]>
+  getAccountQuota: (provider: ExternalAgentProviderId, refresh?: boolean) => Promise<ExternalAgentAccountQuota>
   createSession: (
     params: {
       provider: ExternalAgentProviderId

@@ -4,6 +4,7 @@
  * credentials or internal databases directly.
  */
 import type {
+  ExternalAgentAccountQuota,
   ExternalAgentCapabilities,
   ExternalAgentCommand,
   ExternalAgentConfigOption,
@@ -85,6 +86,7 @@ export interface ExternalAgentProvider {
   warm?(binaryPath: string, appVersion: string, skipPermissions?: boolean): Promise<void>
   shutdown?(): Promise<void>
   listSessions(binaryPath: string, appVersion: string, cwd?: string): Promise<ExternalAgentSessionSummary[]>
+  getAccountQuota?(binaryPath: string): Promise<ExternalAgentAccountQuota>
   createGuiSession(params: {
     tabId: string
     binaryPath: string

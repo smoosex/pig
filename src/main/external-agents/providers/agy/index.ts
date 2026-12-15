@@ -1,10 +1,22 @@
 /**
  * Official Antigravity (`agy`) external agent provider.
  * Uses only public `agy acp` (ACP JSON-RPC over stdio), `agy --resume <id>` / `agy login` (PTY),
- * and `agy --version` (read-only CLI). Never touches internal credentials or state.
+ * and `agy --version` / `agy usage --json` (read-only CLI). Never touches internal credentials or state.
  */
-import type { ExternalAgentCommand, ExternalAgentConfigOption } from '../../../../shared/external-agents'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import type {
+  ExternalAgentAccountQuota,
+  ExternalAgentCommand,
+  ExternalAgentConfigOption,
+  ExternalAgentQuotaBucket,
+  ExternalAgentQuotaGroup
+} from '../../../../shared/external-agents'
+import { sanitizedExternalEnv } from '../../binary'
+import { asRecord, asString } from '../../transports/acp-daemon'
 import { createAcpProvider, discoverStandardSkillNames } from '../../transports/acp-session'
+
+const execFileAsync = promisify(execFile)
 
 // `agy acp` emits built-in slash commands and skills together without a category field.
 const AGY_BUILTIN_COMMANDS = new Set([
@@ -49,6 +61,60 @@ export function filterAgyConfigOptions(options: ExternalAgentConfigOption[]): Ex
   )
 }
 
+export function parseAgyUsageJson(stdout: string): ExternalAgentQuotaGroup[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return []
+  }
+  const data = asRecord(asRecord(asRecord(parsed)?.command)?.data)
+  if (!Array.isArray(data?.groups)) return []
+  return data.groups.flatMap((entry): ExternalAgentQuotaGroup[] => {
+    const rec = asRecord(entry)
+    const name = asString(rec?.name).trim()
+    if (!rec || !name || !Array.isArray(rec.buckets)) return []
+    const buckets: ExternalAgentQuotaBucket[] = rec.buckets.flatMap((b): ExternalAgentQuotaBucket[] => {
+      const br = asRecord(b)
+      const id = asString(br?.id) || asString(br?.name)
+      const fraction = typeof br?.remaining_fraction === 'number' && Number.isFinite(br.remaining_fraction)
+        ? Math.max(0, Math.min(1, br.remaining_fraction))
+        : null
+      if (!br || !id || fraction === null) return []
+      const window = asString(br.window).trim()
+      const resetTime = asString(br.reset_time).trim()
+      return [{
+        id,
+        name: asString(br.name).trim() || id,
+        ...(window ? { window } : {}),
+        remainingFraction: fraction,
+        ...(resetTime ? { resetTime } : {})
+      }]
+    })
+    if (buckets.length === 0) return []
+    const description = asString(rec.description).trim()
+    return [{ name, ...(description ? { description } : {}), buckets }]
+  })
+}
+
+async function fetchAgyAccountQuota(binaryPath: string): Promise<ExternalAgentAccountQuota> {
+  try {
+    const { stdout } = await execFileAsync(binaryPath, ['usage', '--json'], {
+      env: sanitizedExternalEnv(),
+      timeout: 12_000,
+      maxBuffer: 512 * 1024
+    })
+    return { provider: 'agy', fetchedAt: Date.now(), groups: parseAgyUsageJson(stdout) }
+  } catch (error) {
+    return {
+      provider: 'agy',
+      fetchedAt: Date.now(),
+      groups: [],
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
 export const agyProvider = createAcpProvider({
   id: 'agy',
   name: 'Antigravity',
@@ -62,12 +128,14 @@ export const agyProvider = createAcpProvider({
     slashCommands: true,
     usage: true,
     listHistory: true,
-    skipPermissions: true
+    skipPermissions: true,
+    accountQuota: true
   },
   acpArgs: (skip) => (skip ? ['acp', '--dangerously-skip-permissions'] : ['acp']),
   terminalArgs: (sessionId, skip) =>
     skip ? ['--resume', sessionId, '--dangerously-skip-permissions'] : ['--resume', sessionId],
   loginArgs: ['login'],
+  getAccountQuota: fetchAgyAccountQuota,
   classifyCommands: classifyAgyCommands,
   transformConfigOptions: filterAgyConfigOptions
 })

@@ -194,6 +194,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.removeCustomModel('ollama', 'qwen3:32b')
   await api.discoverCustomModels({ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' })
   await api.externalAgents.warmProvider('agy')
+  await api.externalAgents.getAccountQuota('agy', true)
   await api.externalAgents.getTurnWindow('ext:agy:sess-1', 0, 20)
   api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
@@ -340,6 +341,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'models:custom-remove-model', args: ['ollama', 'qwen3:32b'] },
     { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] },
     { channel: 'external-agent:warm-provider', args: ['agy'] },
+    { channel: 'external-agent:get-account-quota', args: ['agy', true] },
     { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] }
   ])
   assert.ok(listeners.includes('external-agent:event'))

@@ -122,6 +122,9 @@ export function registerExternalAgentsIpc(): void {
   handle('external-agent:list-sessions', (_win, provider: ExternalAgentProviderId, cwd?: string) =>
     host.listSessions(assertProvider(provider), cwd !== undefined ? assertDirectory(cwd) : undefined)
   )
+  handle('external-agent:get-account-quota', (_win, provider: ExternalAgentProviderId, refresh?: boolean) =>
+    host.getAccountQuota(assertProvider(provider), refresh === true)
+  )
 
   handle('external-agent:create-session', (win, raw: unknown) => {
     const p = assertObject<Record<string, unknown>>(raw, 'create session request')

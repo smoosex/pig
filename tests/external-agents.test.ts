@@ -13,11 +13,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
 import { ExternalAgentHost, type ExternalAgentWindow } from '../src/main/external-agents/host'
-import { classifyAgyCommands } from '../src/main/external-agents/providers/agy/index'
+import { classifyAgyCommands, parseAgyUsageJson } from '../src/main/external-agents/providers/agy/index'
 import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from '../src/main/external-agents/snapshots'
 import { AcpDaemonPool } from '../src/main/external-agents/transports/acp-daemon'
 import {
   createAcpGuiSession,
+  extractAcpTurnUsage,
   isAcpAuthError,
   listAcpSessions,
   normalizeAcpCommands,
@@ -109,6 +110,24 @@ import { createInterface } from 'node:readline'
 const LOG_PATH = ${JSON.stringify(logPath)}
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('9.9.9'); process.exit(0) }
+if (args[0] === 'usage' && args[1] === '--json') {
+  appendFileSync(LOG_PATH, JSON.stringify({ pid: process.pid, args, method: 'cli/usage' }) + '\\n', 'utf8')
+  console.log(JSON.stringify({
+    command: {
+      name: 'usage',
+      data: {
+        groups: [{
+          name: 'Gemini Models',
+          buckets: [
+            { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.87, reset_time: '2026-12-15T12:00:00Z' },
+            { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.84, reset_time: '2026-12-20T07:00:00Z' }
+          ]
+        }]
+      }
+    }
+  }))
+  process.exit(0)
+}
 
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n')
 const ok = (id, result) => send({ jsonrpc: '2.0', id, result })
@@ -176,7 +195,11 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
       }
     }
     sendCommands(sid)
-    return ok(id, { sessionId: sid, configOptions: configOptions() })
+    return ok(id, {
+      sessionId: sid,
+      configOptions: configOptions(),
+      _meta: { antigravity: { tier: { name: 'Google AI Ultra' } } }
+    })
   }
   if (method === 'session/set_config_option') {
     if (params.configId === 'model') currentModel = params.value
@@ -207,8 +230,16 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
             content: [{ type: 'content', content: { type: 'text', text: 'decision:' + outcome } }]
           })
           upd(sid, chunk('agent_message_chunk', 'Done:' + outcome))
-          upd(sid, { sessionUpdate: 'usage_update', used: 1200, size: 100000 })
-          ok(id, { stopReason: 'end_turn' })
+          upd(sid, {
+            sessionUpdate: 'usage_update',
+            used: 1200,
+            size: 100000,
+            _meta: { antigravity: { turnUsage: { inputTokens: 800, cachedReadTokens: 300, cachedWriteTokens: 0, outputTokens: 100, thoughtTokens: 40, totalTokens: 1200 } } }
+          })
+          ok(id, {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 800, cachedReadTokens: 300, cachedWriteTokens: 0, outputTokens: 100, thoughtTokens: 40, totalTokens: 1200 }
+          })
         }
       }
       return send({
@@ -224,7 +255,10 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
       })
     }
     upd(sid, chunk('agent_message_chunk', 'Echo:' + text))
-    return ok(id, { stopReason: 'end_turn' })
+    return ok(id, {
+      stopReason: 'end_turn',
+      usage: { inputTokens: 200, cachedReadTokens: 50, cachedWriteTokens: 0, outputTokens: 30, totalTokens: 280 }
+    })
   }
   if (method === 'session/cancel') {
     if (activePrompt) { const pid = activePrompt.id; activePrompt = null; ok(pid, { stopReason: 'cancelled' }) }
@@ -343,6 +377,19 @@ describe('ACP configOptions and command normalization', () => {
         { name: 'custom-tpl', description: 'Explicit template', category: 'prompt' }
       ])
     })
+
+    // Turn usage extraction and `agy usage --json` quota parser
+    expect(extractAcpTurnUsage({
+      usage: { inputTokens: 1000, cachedReadTokens: 400, cachedWriteTokens: 50, outputTokens: 120, thoughtTokens: 30, totalTokens: 1570 }
+    })).toEqual({ input: 1000, cacheRead: 400, cacheWrite: 50, output: 120, thought: 30, total: 1570 })
+    expect(extractAcpTurnUsage({ stopReason: 'end_turn' })).toBeNull()
+    expect(parseAgyUsageJson('not json')).toEqual([])
+    expect(parseAgyUsageJson(JSON.stringify({
+      command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', name: '5h', window: '5h', remaining_fraction: 1.5, reset_time: '2026-12-15T12:00:00Z' }] }] } }
+    }))).toEqual([{
+      name: 'Gemini Models',
+      buckets: [{ id: 'g5', name: '5h', window: '5h', remainingFraction: 1, resetTime: '2026-12-15T12:00:00Z' }]
+    }])
   })
 })
 
@@ -427,6 +474,22 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
           expect(events.some((e) => e.kind === 'permission-cleared')).toBe(true)
           expect(events.some((e) => e.kind === 'text-chunk' && e.text === 'Done:allow-once')).toBe(true)
           expect(events.some((e) => e.kind === 'usage' && e.usage.used === 1200)).toBe(true)
+          // PromptResponse.usage accumulates once per settled turn (never double-counted with usage_update._meta.turnUsage) and keeps tier.
+          expect(handle.snapshot.usage).toEqual({
+            used: 1200,
+            size: 100000,
+            tier: 'Google AI Ultra',
+            tokens: { input: 800, cacheRead: 300, cacheWrite: 0, output: 100, thought: 40, total: 1200 }
+          })
+          await handle.prompt({ text: 'Second turn' })
+          expect(handle.snapshot.usage?.tokens).toEqual({
+            input: 1000,
+            cacheRead: 350,
+            cacheWrite: 0,
+            output: 130,
+            thought: 40,
+            total: 1480
+          })
 
           const pendingTurn = handle.prompt({ text: 'HOLD_TURN' })
           await new Promise((r) => setTimeout(r, 80))
@@ -552,6 +615,15 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(status.installed).toBe(true)
         expect(status.version).toBe('9.9.9')
 
+        // Account quota fetches official `agy usage --json`, caches within TTL, and refetches on refresh=true.
+        const quota1 = await host.getAccountQuota('agy')
+        expect(quota1.groups).toHaveLength(1)
+        expect(quota1.groups[0].buckets[0].remainingFraction).toBe(0.87)
+        const quotaCached = await host.getAccountQuota('agy')
+        expect(quotaCached.fetchedAt).toBe(quota1.fetchedAt)
+        await host.getAccountQuota('agy', true)
+        expect(readRpcLog(logPath).filter((r) => r.method === 'cli/usage')).toHaveLength(2)
+
         const opened = await host.createSession(winA, { provider: 'agy', cwd: dir, mode: 'gui' })
         expect(opened.tabId).toBe(externalAgentTabId('agy', 'sess-new-1'))
         expect(opened.mode).toBe('gui')
@@ -614,8 +686,9 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         const skipPrompts = hostRpcs.filter((r) => r.method === 'session/prompt' && r.args.includes('--dangerously-skip-permissions'))
         expect(skipPrompts).toHaveLength(1)
         expect(hostRpcs.filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeLeave)
-        const normalPids = new Set(hostRpcs.filter((r) => !r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
-        const skipPids = new Set(hostRpcs.filter((r) => r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
+        const acpRpcs = hostRpcs.filter((r) => r.args[0] === 'acp')
+        const normalPids = new Set(acpRpcs.filter((r) => !r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
+        const skipPids = new Set(acpRpcs.filter((r) => r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
         expect(normalPids.size).toBe(1)
         expect(skipPids.size).toBe(1)
         expect([...normalPids][0]).not.toBe([...skipPids][0])

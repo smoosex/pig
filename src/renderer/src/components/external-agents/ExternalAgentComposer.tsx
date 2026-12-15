@@ -4,7 +4,7 @@
  * intentionally excludes all Pi-only controls (Pi permissions, session tree, OM memory, bash mode).
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Check, LoaderCircle, Shield, ShieldOff, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE } from '../../../../shared/external-agents'
 import { api } from '../../ipc/api'
@@ -27,6 +27,7 @@ import { formatTokens } from '../../lib/format'
 import { failureMessage } from '../../lib/ipc-error'
 import { isComposingKey } from '../../lib/shortcuts'
 import { cn, popoverTightScroll } from '../../lib/utils'
+import { useExternalAgentsStore } from '../../stores/external-agents'
 import { useSettingsStore } from '../../stores/settings'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -44,6 +45,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverHeader, PopoverTitle, Po
 import { Progress } from '../ui/progress'
 import { Separator } from '../ui/separator'
 import { SmoothHoverHighlight } from '../ui/smooth-hover-highlight'
+import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ImagePreview } from '../ImagePreview'
 import { FileTypeIcon } from '../files/FileTypeIcon'
@@ -311,13 +313,82 @@ function ConfigOptionPicker({
   )
 }
 
-function ExternalContextUsageButton({ usage }: { usage: ExternalAgentUsage }) {
+function StatRow({ label, value, muted = true }: { label: string; value: string; muted?: boolean }) {
+  return (
+    <div className={cn('flex items-center justify-between text-xs', muted && 'text-muted-foreground')}>
+      <span>{label}</span>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  )
+}
+
+function formatResetCountdown(iso?: string): string | null {
+  if (!iso) return null
+  const target = Date.parse(iso)
+  if (!Number.isFinite(target)) return null
+  const mins = Math.max(1, Math.round((target - Date.now()) / 60_000))
+  const days = Math.floor(mins / (60 * 24))
+  const hours = Math.floor((mins % (60 * 24)) / 60)
+  const remMins = mins % 60
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`
+  if (hours > 0) return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
+  return `${remMins}m`
+}
+
+function ExternalContextUsageButton({
+  provider,
+  usage,
+  canCompact,
+  canQueryQuota,
+  isRunning,
+  disabled,
+  onCompact
+}: {
+  provider: ExternalAgentProviderId
+  usage: ExternalAgentUsage | null
+  canCompact: boolean
+  canQueryQuota: boolean
+  isRunning: boolean
+  disabled: boolean
+  onCompact: (instructions?: string) => void
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  const percent = usage.size > 0 ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : null
+  const [instructionsOpen, setInstructionsOpen] = useState(false)
+  const [instructions, setInstructions] = useState('')
+  const quota = useExternalAgentsStore((s) => s.quotaByProvider[provider] ?? null)
+  const quotaLoading = useExternalAgentsStore((s) => Boolean(s.quotaLoading[provider]))
+  const loadAccountQuota = useExternalAgentsStore((s) => s.loadAccountQuota)
+
+  const used = usage && usage.size > 0 ? usage.used : null
+  const windowSize = usage?.size ?? 0
+  const percent = used != null && windowSize > 0 ? Math.min(100, Math.round((used / windowSize) * 100)) : null
+  const tokens = usage?.tokens ?? null
+
+  const compactBlockedKey = isRunning
+    ? 'context.compactRunning'
+    : !used
+      ? 'context.compactEmpty'
+      : null
+  const compactDisabled = disabled || compactBlockedKey !== null
+
+  const triggerCompact = (custom?: string) => {
+    if (compactDisabled) return
+    setOpen(false)
+    setInstructionsOpen(false)
+    setInstructions('')
+    onCompact(custom)
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next && canQueryQuota) void loadAccountQuota(provider)
+        if (!next) setInstructionsOpen(false)
+      }}
+    >
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
@@ -336,25 +407,151 @@ function ExternalContextUsageButton({ usage }: { usage: ExternalAgentUsage }) {
       <PopoverContent
         align="end"
         side="top"
-        className="w-64"
+        className="w-72"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        <PopoverHeader>
+        <PopoverHeader className="flex-row items-center justify-between gap-2">
           <PopoverTitle className="text-xs">{t('context.title')}</PopoverTitle>
+          {usage?.tier ? (
+            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+              {usage.tier}
+            </Badge>
+          ) : null}
         </PopoverHeader>
         <div className="flex flex-col gap-2">
-          <div className="text-sm tabular-nums">
-            <span className="font-medium">{formatTokens(usage.used)}</span>
-            <span className="text-muted-foreground">
-              {' / '}{usage.size > 0 ? formatTokens(usage.size) : '–'}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm tabular-nums">
+              <span className="font-medium">{used == null ? '–' : formatTokens(used)}</span>
+              <span className="text-muted-foreground">
+                {' / '}{windowSize > 0 ? formatTokens(windowSize) : '–'}
+              </span>
+            </div>
+            {canCompact ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="flex">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="rounded-r-none"
+                      disabled={compactDisabled}
+                      onClick={() => triggerCompact()}
+                    >
+                      <FoldVertical data-icon="inline-start" />
+                      {t('context.compact')}
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="outline"
+                      className="-ml-px rounded-l-none"
+                      disabled={compactDisabled}
+                      aria-label={t('context.compactInstructionsToggle')}
+                      aria-expanded={instructionsOpen}
+                      onClick={() => setInstructionsOpen((v) => !v)}
+                    >
+                      <ChevronDown className={cn('transition-transform', instructionsOpen && 'rotate-180')} />
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                {compactBlockedKey ? <TooltipContent>{t(compactBlockedKey)}</TooltipContent> : null}
+              </Tooltip>
+            ) : null}
           </div>
+          {instructionsOpen && !compactDisabled ? (
+            <div className="flex flex-col gap-1.5">
+              <Textarea
+                aria-label={t('context.compactInstructions')}
+                value={instructions}
+                onChange={(event) => setInstructions(event.target.value)}
+                placeholder={t('context.compactPlaceholder')}
+                className="min-h-16 text-xs md:text-xs"
+                autoFocus
+              />
+              <div className="flex justify-end gap-1.5">
+                <Button size="xs" variant="ghost" onClick={() => setInstructionsOpen(false)}>{t('common.cancel')}</Button>
+                <Button size="xs" disabled={!instructions.trim()} onClick={() => triggerCompact(instructions.trim())}>
+                  {t('context.compactWithInstructions')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <Progress value={percent ?? 0} />
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{t('context.snapshot')}</span>
-            <span className="tabular-nums">{percent == null ? '–' : `${percent}%`}</span>
+          <div className="flex flex-col gap-1.5">
+            <StatRow label={t('context.snapshot')} value={percent == null ? '–' : `${percent}%`} />
+            {tokens ? (
+              <>
+                <StatRow label={t('context.input')} value={formatTokens(tokens.input)} />
+                <StatRow label={t('context.cacheRead')} value={formatTokens(tokens.cacheRead)} />
+                <StatRow label={t('context.cacheWrite')} value={formatTokens(tokens.cacheWrite)} />
+                <StatRow label={t('context.output')} value={formatTokens(tokens.output)} />
+              </>
+            ) : null}
           </div>
+          {tokens ? (
+            <>
+              <Separator />
+              <StatRow label={t('context.total')} value={formatTokens(tokens.total)} muted={false} />
+            </>
+          ) : null}
+          {canQueryQuota ? (
+            <>
+              <Separator />
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium">{t('externalAgents.accountQuota')}</span>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t('common.refresh')}
+                    disabled={quotaLoading}
+                    onClick={() => void loadAccountQuota(provider, true)}
+                  >
+                    <RotateCw className={cn('size-3', quotaLoading && 'animate-spin')} />
+                  </Button>
+                </div>
+                {quotaLoading && !quota ? (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <LoaderCircle className="size-3 animate-spin" />
+                    <span>{t('externalAgents.quotaLoading')}</span>
+                  </div>
+                ) : quota?.error ? (
+                  <p role="alert" className="text-xs text-destructive">{quota.error}</p>
+                ) : !quota || quota.groups.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">{t('externalAgents.quotaEmpty')}</p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {quota.groups.map((group) => (
+                      <div key={group.name} className="flex flex-col gap-1.5">
+                        <span className="text-[11px] font-medium text-foreground/85">{group.name}</span>
+                        {group.buckets.map((bucket) => {
+                          const rem = Math.round(bucket.remainingFraction * 100)
+                          const label = bucket.window === '5h'
+                            ? t('externalAgents.quotaWindow5h')
+                            : bucket.window === 'weekly'
+                              ? t('externalAgents.quotaWindowWeekly')
+                              : bucket.name
+                          const countdown = formatResetCountdown(bucket.resetTime)
+                          return (
+                            <div key={bucket.id} className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                                <span className="truncate">{label}</span>
+                                <span className="shrink-0 tabular-nums">
+                                  <span className="font-medium text-foreground">{rem}%</span>
+                                  {countdown ? ` · ${t('externalAgents.quotaResetIn', { time: countdown })}` : ''}
+                                </span>
+                              </div>
+                              <Progress value={rem} className="h-1" />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>
@@ -678,7 +875,20 @@ export function ExternalAgentComposer({
                 }
                 trailing={
                   <>
-                    {capabilities.usage && usage ? <ExternalContextUsageButton usage={usage} /> : null}
+                    {capabilities.usage && (usage || capabilities.accountQuota) ? (
+                      <ExternalContextUsageButton
+                        provider={provider}
+                        usage={usage}
+                        canCompact={commands.some((cmd) => cmd.name === 'compact')}
+                        canQueryQuota={Boolean(capabilities.accountQuota)}
+                        isRunning={isRunning}
+                        disabled={disabled}
+                        onCompact={(instructions) => {
+                          const command = instructions ? `/compact ${instructions}` : '/compact'
+                          void onSend({ text: command })
+                        }}
+                      />
+                    ) : null}
                     {isRunning ? (
                       <InputGroupButton
                         size="icon-xs"

@@ -8,6 +8,7 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
+  type ExternalAgentAccountQuota,
   type ExternalAgentConfigOption,
   type ExternalAgentConnectionState,
   type ExternalAgentEvent,
@@ -39,6 +40,7 @@ import type {
 
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 36
+const QUOTA_CACHE_TTL_MS = 60_000
 
 export interface ExternalAgentWindow {
   isDestroyed(): boolean
@@ -118,6 +120,8 @@ function toProviderStatus(
 
 export class ExternalAgentHost {
   private readonly sessions = new Map<string, ManagedSession>()
+  private readonly quotaCache = new Map<ExternalAgentProviderId, ExternalAgentAccountQuota>()
+  private readonly quotaInFlight = new Map<ExternalAgentProviderId, Promise<ExternalAgentAccountQuota>>()
   private shuttingDown = false
 
   constructor(
@@ -165,6 +169,28 @@ export class ExternalAgentHost {
     return items
       .map((item) => ({ ...item, cwd: item.cwd ? normalizeCwdKey(item.cwd) : '' }))
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+  }
+
+  async getAccountQuota(providerId: ExternalAgentProviderId, refresh = false): Promise<ExternalAgentAccountQuota> {
+    if (!refresh) {
+      const cached = this.quotaCache.get(providerId)
+      if (cached && !cached.error && Date.now() - cached.fetchedAt < QUOTA_CACHE_TTL_MS) return cached
+    }
+    const existing = this.quotaInFlight.get(providerId)
+    if (existing) return existing
+    const promise = (async (): Promise<ExternalAgentAccountQuota> => {
+      const { provider, binaryPath } = await this.resolveProviderBinary(providerId)
+      if (!provider.getAccountQuota) {
+        return { provider: providerId, fetchedAt: Date.now(), groups: [] }
+      }
+      const quota = await provider.getAccountQuota(binaryPath)
+      if (!quota.error) this.quotaCache.set(providerId, quota)
+      return quota
+    })().finally(() => {
+      this.quotaInFlight.delete(providerId)
+    })
+    this.quotaInFlight.set(providerId, promise)
+    return promise
   }
 
   async createSession(
