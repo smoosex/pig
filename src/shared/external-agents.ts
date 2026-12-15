@@ -79,10 +79,15 @@ export interface ExternalAgentConfigOption {
   options: ExternalAgentConfigChoice[]
 }
 
+export type ExternalAgentCommandCategory = 'command' | 'skill' | 'prompt'
+export type ExternalAgentCommandOrigin = 'provider' | 'shared'
+
 export interface ExternalAgentCommand {
   name: string
   description: string
   inputHint?: string
+  category?: ExternalAgentCommandCategory
+  origin?: ExternalAgentCommandOrigin
 }
 
 export interface ExternalAgentUsage {

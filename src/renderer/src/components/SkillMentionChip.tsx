@@ -1,5 +1,5 @@
 import { useContext, useRef, useState } from 'react'
-import { Check, Copy, WandSparkles } from 'lucide-react'
+import { BookOpen, Check, Copy } from 'lucide-react'
 import { skillCommandName, skillMentionText } from '../../../shared/skill-mentions'
 import { api } from '../ipc/api'
 import { useT } from '../hooks/useT'
@@ -109,13 +109,13 @@ export function SkillMentionChip({
           aria-label={commandText}
           onClick={handleClick}
         >
-          <WandSparkles className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
+          <BookOpen className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
           <span className="min-w-0 truncate">{name}</span>
         </Button>
       </HoverCardTrigger>
       <HoverCardContent side="top" align="start" collisionPadding={12} className="flex w-auto max-w-[min(28rem,calc(100vw-2rem))] min-w-56 flex-col gap-1.5 rounded-xl p-3">
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <WandSparkles className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
+          <BookOpen className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium">{name}</span>
           <span className="shrink-0 font-mono text-xs text-muted-foreground">{commandText}</span>
           <Button

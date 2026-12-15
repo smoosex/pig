@@ -60,6 +60,7 @@ import { clipboardImages, readImage, type PastedImage } from '../composer/useCom
 import type { MentionItem } from '../composer/useFileMentions'
 import { SteppedLevelSlider } from '../settings/ModelThinkingPicker'
 import { ExternalAgentCapabilities } from './ExternalAgentCapabilities'
+import { ExternalAgentIcon } from './ExternalAgentIcon'
 
 const CATEGORY_ORDER: Record<ExternalAgentConfigCategory, number> = {
   model: 0,
@@ -411,7 +412,15 @@ export function ExternalAgentComposer({
   }, [configOptions])
 
   const slashList = useMemo<SlashCommand[]>(
-    () => commands.map((cmd) => ({ name: cmd.name, description: cmd.description, source: 'extension' })),
+    () => commands.map((cmd) => ({
+      name: cmd.name,
+      description: cmd.description,
+      source: cmd.category === 'skill' ? 'skill' : cmd.category === 'prompt' ? 'prompt' : 'extension'
+    })),
+    [commands]
+  )
+  const providerSkillNames = useMemo(
+    () => new Set(commands.filter((cmd) => cmd.category === 'skill' && cmd.origin === 'provider').map((cmd) => cmd.name)),
     [commands]
   )
   const textBeforeCaret = text.slice(0, caret)
@@ -758,7 +767,10 @@ export function ExternalAgentComposer({
               select: acceptSlash
             }}
             anchorRef={boxRef}
-            groupLabel={t('externalAgents.commandsTab')}
+            groupLabels={{ extension: t('externalAgents.commandsGroup') }}
+            renderSkillIcon={(cmd) =>
+              providerSkillNames.has(cmd.name) ? <ExternalAgentIcon provider={provider} className="text-chart-4" /> : null
+            }
           />
         ) : null}
         {mentionOpen ? (

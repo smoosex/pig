@@ -2082,6 +2082,7 @@ export const zh = {
     permissionTitle: '等待权限确认',
     capabilities: '命令与 MCP',
     commandsTab: '命令与技能',
+    commandsGroup: '命令',
     commandsEmpty: '此会话未提供斜杠命令',
     mcpLoading: '正在读取 MCP 列表…',
     mcpEmpty: '未检测到已配置的 MCP 服务器',

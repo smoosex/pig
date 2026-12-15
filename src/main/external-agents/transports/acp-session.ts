@@ -5,9 +5,13 @@
  * `session/load` streams in main process, and serves bounded tail windows + on-demand older pages.
  */
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type {
   ExternalAgentCapabilities,
   ExternalAgentCommand,
+  ExternalAgentCommandCategory,
   ExternalAgentConfigCategory,
   ExternalAgentConfigChoice,
   ExternalAgentConfigOption,
@@ -226,6 +230,86 @@ function extractPromptChunk(content: unknown): { text: string; images?: External
   return { text: texts.join(''), ...(images.length > 0 ? { images } : {}) }
 }
 
+function normalizeCommandCategory(raw: unknown, name: string): ExternalAgentCommandCategory | undefined {
+  if (typeof raw === 'string') {
+    const v = raw.trim().toLowerCase()
+    if (v === 'skill' || v === 'skills') return 'skill'
+    if (v === 'prompt' || v === 'prompts' || v === 'template' || v === 'workflow') return 'prompt'
+    if (v === 'command' || v === 'commands' || v === 'builtin' || v === 'slash' || v === 'extension') return 'command'
+  }
+  if (/^skills?:/i.test(name)) return 'skill'
+  return undefined
+}
+
+/** Reads open-standard workspace/user skill directories (`.agents/skills`, `.claude/skills`) without touching provider internals. */
+export function discoverStandardSkillNames(cwd: string, homeDir = homedir()): Set<string> {
+  const dirs = [
+    ...(cwd ? [join(cwd, '.agents', 'skills'), join(cwd, '.claude', 'skills')] : []),
+    ...(homeDir ? [join(homeDir, '.agents', 'skills'), join(homeDir, '.claude', 'skills')] : [])
+  ]
+  const names = new Set<string>()
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue
+    let entries: string[]
+    try { entries = readdirSync(dir) } catch { continue }
+    for (const entry of entries) {
+      const full = join(dir, entry)
+      try { if (!statSync(full).isDirectory()) continue } catch { continue }
+      const skillMd = join(full, 'SKILL.md')
+      if (!existsSync(skillMd)) continue
+      names.add(entry)
+      try {
+        const head = readFileSync(skillMd, 'utf8').slice(0, 512)
+        const match = head.match(/^---\r?\n[\s\S]*?^name:\s*["']?([^\r\n"']+)["']?\s*$/m)
+        if (match?.[1]) names.add(match[1].trim())
+      } catch { /* ignore unreadable frontmatter */ }
+    }
+  }
+  return names
+}
+
+export type AcpCommandClassifier = (
+  commands: ExternalAgentCommand[],
+  context: { cwd: string }
+) => ExternalAgentCommand[]
+
+export function normalizeAcpCommands(
+  raw: unknown,
+  classify?: AcpCommandClassifier,
+  cwd = ''
+): ExternalAgentCommand[] {
+  if (!Array.isArray(raw)) return []
+  const parsed: ExternalAgentCommand[] = []
+  for (const item of raw) {
+    const rec = asRecord(item)
+    const name = asString(rec?.name)
+    if (!rec || !name) continue
+    const hint = asString(asRecord(rec.input)?.hint)
+    const meta = asRecord(rec._meta)
+    const category = normalizeCommandCategory(
+      rec.category ?? rec.source ?? rec.kind ?? rec.type ?? meta?.category ?? meta?.source ?? meta?.kind ?? meta?.type,
+      name
+    )
+    const origin = rec.origin === 'provider' || rec.origin === 'shared' ? rec.origin : undefined
+    parsed.push({
+      name,
+      description: asString(rec.description),
+      ...(hint ? { inputHint: hint } : {}),
+      ...(category ? { category } : {}),
+      ...(origin ? { origin } : {})
+    })
+  }
+  const classified = classify ? classify(parsed, { cwd }) : parsed
+  // Deduplicate within the same category so a command and a same-named skill can coexist cleanly.
+  const seen = new Set<string>()
+  return classified.filter((cmd) => {
+    const key = `${cmd.category ?? 'command'}:${cmd.name}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export interface CreateAcpGuiSessionParams {
   provider?: ExternalAgentProviderId
   tabId: string
@@ -238,6 +322,7 @@ export interface CreateAcpGuiSessionParams {
   carryOverHistory?: ExternalAgentCarryOverHistory
   allowResume?: boolean
   beforeSessionLoad?: () => Promise<void>
+  classifyCommands?: AcpCommandClassifier
   callbacks: ExternalAgentGuiCallbacks
   pool?: AcpDaemonPool
 }
@@ -343,13 +428,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
       case 'available_commands_update': {
         if (!Array.isArray(update.availableCommands)) break
-        commands = update.availableCommands.flatMap((item) => {
-          const rec = asRecord(item)
-          const name = asString(rec?.name)
-          if (!rec || !name) return []
-          const hint = asString(asRecord(rec.input)?.hint)
-          return [{ name, description: asString(rec.description), ...(hint ? { inputHint: hint } : {}) }]
-        })
+        commands = normalizeAcpCommands(update.availableCommands, params.classifyCommands, cwd)
         emitEvent({ tabId, kind: 'commands', commands })
         break
       }
@@ -464,7 +543,9 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       baseStartIndex = total - historyTurns.length
       fullHistoryLoaded = seed.fullHistoryLoaded && baseStartIndex === 0
       if (!title && seed.title) title = seed.title
-      if (commands.length === 0 && seed.commands.length > 0) commands = seed.commands
+      if (commands.length === 0 && seed.commands.length > 0) {
+        commands = normalizeAcpCommands(seed.commands, params.classifyCommands, cwd)
+      }
       if (!usage && seed.usage) usage = seed.usage
       if (seed.remoteUpdatedAt) remoteUpdatedAt = seed.remoteUpdatedAt
       initialTurnPage = sliceTailTurnPage(historyTurns, total, fullHistoryLoaded, true)
@@ -682,6 +763,7 @@ export interface AcpProviderSpec {
   terminalArgs: (externalSessionId: string, skipPermissions?: boolean) => string[]
   loginArgs: string[]
   inspectEnvironment: (binaryPath: string) => Promise<ExternalAgentEnvironmentInfo>
+  classifyCommands?: AcpCommandClassifier
 }
 
 /** Factory for ACP-native CLI agents (`agy` and future ACP providers) without parameter pass-through boilerplate. */
@@ -713,7 +795,8 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
       return createAcpGuiSession({
         ...params,
         provider: spec.id,
-        args: spec.acpArgs(params.skipPermissions)
+        args: spec.acpArgs(params.skipPermissions),
+        classifyCommands: spec.classifyCommands
       })
     },
     terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions }) {

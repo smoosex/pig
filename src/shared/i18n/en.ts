@@ -2085,6 +2085,7 @@ export const en: Messages = {
     permissionTitle: 'Permission requested',
     capabilities: 'Commands & MCP',
     commandsTab: 'Commands',
+    commandsGroup: 'Commands',
     commandsEmpty: 'No slash commands reported for this session',
     mcpLoading: 'Loading MCP servers…',
     mcpEmpty: 'No configured MCP servers found',

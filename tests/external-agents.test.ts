@@ -14,12 +14,14 @@ import { join } from 'node:path'
 import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
 import { ExternalAgentHost, type ExternalAgentWindow } from '../src/main/external-agents/host'
 import { parseAgyMcpListOutput } from '../src/main/external-agents/providers/agy/env'
+import { classifyAgyCommands } from '../src/main/external-agents/providers/agy/index'
 import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from '../src/main/external-agents/snapshots'
 import { AcpDaemonPool } from '../src/main/external-agents/transports/acp-daemon'
 import {
   createAcpGuiSession,
   isAcpAuthError,
   listAcpSessions,
+  normalizeAcpCommands,
   normalizeAcpConfigOptions
 } from '../src/main/external-agents/transports/acp-session'
 import { ExternalTerminalBridge } from '../src/main/external-agents/transports/terminal-bridge'
@@ -305,7 +307,7 @@ describe('agy mcp list parser and ACP normalization', () => {
     expect(parseAgyMcpListOutput('No MCP servers configured.')).toEqual([])
   })
 
-  test('normalizeAcpConfigOptions handles modern grouped options and legacy models/modes fallback', () => {
+  test('normalizeAcpConfigOptions handles modern grouped options and legacy models/modes fallback', async () => {
     const grouped = normalizeAcpConfigOptions({
       configOptions: [{
         id: 'model',
@@ -332,6 +334,35 @@ describe('agy mcp list parser and ACP normalization', () => {
     expect(legacy.map((o) => `${o.id}:${o.currentValue}`)).toEqual(['model:m1', 'mode:plan'])
     expect(isAcpAuthError(new Error('401 Unauthorized: please run agy login'))).toBe(true)
     expect(isAcpAuthError(new Error('ENOENT file not found'))).toBe(false)
+
+    // ACP command normalization preserves explicit metadata, keeps same-named command+skill pairs,
+    // dedupes within a category, and distinguishes shared standard skills from provider-owned ones.
+    await withTempDir((dir) => {
+      const sharedSkillDir = join(dir, '.agents', 'skills', 'git-commit')
+      mkdirSync(sharedSkillDir, { recursive: true })
+      writeFileSync(join(sharedSkillDir, 'SKILL.md'), '---\nname: git-commit\n---\n', 'utf8')
+
+      const classified = normalizeAcpCommands(
+        [
+          { name: 'plan', description: 'Plan carefully' },
+          { name: 'grill-me', description: 'Built-in interview' },
+          { name: 'git-commit', description: 'Commit helper' },
+          { name: 'agy-customizations', description: 'Provider skill' },
+          { name: 'grill-me', description: 'Skill interview' },
+          { name: 'git-commit', description: 'Duplicate skill entry' },
+          { name: 'custom-tpl', description: 'Explicit template', category: 'template' }
+        ],
+        (cmds) => classifyAgyCommands(cmds, { cwd: dir, homeDir: dir })
+      )
+      expect(classified).toEqual([
+        { name: 'plan', description: 'Plan carefully', category: 'command' },
+        { name: 'grill-me', description: 'Built-in interview', category: 'command' },
+        { name: 'git-commit', description: 'Commit helper', category: 'skill', origin: 'shared' },
+        { name: 'agy-customizations', description: 'Provider skill', category: 'skill', origin: 'provider' },
+        { name: 'grill-me', description: 'Skill interview', category: 'skill', origin: 'provider' },
+        { name: 'custom-tpl', description: 'Explicit template', category: 'prompt' }
+      ])
+    })
   })
 })
 

@@ -1,6 +1,6 @@
 /** Read-only popover inspecting an external CLI agent's own slash commands/skills and MCP servers. */
-import { useEffect, useState } from 'react'
-import { Blocks, LoaderCircle, RotateCw, SquareTerminal, Terminal, Webhook } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Blocks, BookOpen, LoaderCircle, RotateCw, SquareTerminal, Terminal, Webhook } from 'lucide-react'
 import { api } from '../../ipc/api'
 import type {
   ExternalAgentCommand,
@@ -16,6 +16,7 @@ import { InputGroupButton } from '../ui/input-group'
 import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '../ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { ExternalAgentIcon } from './ExternalAgentIcon'
 
 export function ExternalAgentCapabilities({
   provider,
@@ -50,6 +51,15 @@ export function ExternalAgentCapabilities({
       setLoading(false)
     }
   }
+
+  const groupedCommands = useMemo(() => {
+    const order = { prompt: 0, command: 1, skill: 2 } as const
+    return [...commands].sort((a, b) => {
+      const ca = a.category ?? 'command'
+      const cb = b.category ?? 'command'
+      return order[ca] - order[cb] || a.name.localeCompare(b.name)
+    })
+  }, [commands])
 
   useEffect(() => {
     if (!open || tab !== 'mcp' || envInfo !== null || loading) return
@@ -106,23 +116,48 @@ export function ExternalAgentCapabilities({
             {commands.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">{t('externalAgents.commandsEmpty')}</p>
             ) : (
-              <div className="flex flex-col gap-1">
-                {commands.map((cmd) => (
-                  <button
-                    key={cmd.name}
-                    type="button"
-                    className="flex flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60"
-                    onClick={() => {
-                      onInsertCommand(cmd.name)
-                      setOpen(false)
-                    }}
-                  >
-                    <span className="font-mono text-xs font-medium">/{cmd.name}</span>
-                    {cmd.description ? (
-                      <span className="line-clamp-2 text-[11px] text-muted-foreground">{cmd.description}</span>
-                    ) : null}
-                  </button>
-                ))}
+              <div className="flex flex-col gap-0.5">
+                {groupedCommands.map((cmd, index) => {
+                  const category = cmd.category ?? 'command'
+                  const prevCategory = index > 0 ? (groupedCommands[index - 1].category ?? 'command') : null
+                  const header = category !== prevCategory
+                    ? (category === 'skill'
+                        ? t('commands.skill')
+                        : category === 'prompt'
+                          ? t('commands.prompt')
+                          : t('externalAgents.commandsGroup'))
+                    : null
+                  const isSkill = category === 'skill'
+                  return (
+                    <Fragment key={`${category}:${cmd.name}`}>
+                      {header ? (
+                        <div className={cn('px-2 pb-1 text-[10px] font-medium text-muted-foreground', index > 0 ? 'pt-2' : 'pt-0.5')}>
+                          {header}
+                        </div>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="flex flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60"
+                        onClick={() => {
+                          onInsertCommand(cmd.name)
+                          setOpen(false)
+                        }}
+                      >
+                        <span className={cn('inline-flex items-center gap-1.5 font-mono text-xs font-medium', isSkill && 'text-chart-4')}>
+                          {isSkill ? (
+                            cmd.origin === 'provider'
+                              ? <ExternalAgentIcon provider={provider} className="size-3 shrink-0" />
+                              : <BookOpen className="size-3 shrink-0" />
+                          ) : null}
+                          <span>/{cmd.name}</span>
+                        </span>
+                        {cmd.description ? (
+                          <span className="line-clamp-2 text-[11px] text-muted-foreground">{cmd.description}</span>
+                        ) : null}
+                      </button>
+                    </Fragment>
+                  )
+                })}
               </div>
             )}
           </TabsContent>
