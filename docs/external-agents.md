@@ -1,0 +1,52 @@
+# 外部 Agent（External CLI Agents）
+
+Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 Agent（首期支持 Antigravity `agy`，架构面向后续 `codex` / `claude` 等 provider 扩展），提供默认 **GUI 模式** 与原生 **终端模式** 之间的无损切换，并与 Pig 内置 Pi SDK 会话彻底隔离。
+
+## 目录与分层
+
+| 位置 | 职责 |
+| --- | --- |
+| `src/shared/external-agents.ts` | 跨进程 DTO、能力声明（`ExternalAgentCapabilities`）、通用 `configOptions`、分页窗口（`ExternalAgentTurnPage`）、事件流与 `ExternalAgentsApi` 契约 |
+| `src/shared/external-agents-reducer.ts` | 主进程与渲染进程共用的纯 turn 归约、摘要与尾部对账逻辑 |
+| `src/shared/tab-ids.ts` | 外部会话标签 ID 规范：`ext:<provider>:<externalSessionId>` |
+| `src/main/external-agents/types.ts` | Provider 与 Transport 抽象接口 |
+| `src/main/external-agents/binary.ts` | 跳过第三方包装脚本（如 `.super.engineering/bin`）解析真实 CLI 路径、`mtime+size` 版本缓存与干净子进程环境 |
+| `src/main/external-agents/settings.ts` | `$PIG_DIR/settings.json` 下 `externalAgents` 命名空间的并发安全读写 |
+| `src/main/external-agents/snapshots.ts` | `$PIG_DIR/external-agents/snapshots/` 下 Pig 自有轻量 UI 快照（分层截断超大工具输出/Diff、保留最近 30 轮与 `remoteUpdatedAt`） |
+| `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
+| `src/main/external-agents/providers/<id>/` | 具体 CLI 适配器（首期 `providers/agy/`） |
+| `src/main/external-agents/registry.ts` | Provider 统一注册表 |
+| `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端与关闭回收 |
+| `src/main/ipc/external-agents.ts` | 校验 UI 主 frame 的 IPC 处理器与退出钩子 |
+| `src/renderer/src/stores/external-agents.ts` | 独立于 Pi `runtime` 的外部会话状态、纯事件 reducer 与旁路 React 的 PTY 输出订阅 |
+| `src/renderer/src/components/external-agents/` | 能力驱动的面板、Composer、能力弹层、xterm 视图，以及将外部事件投影给 Pig 唯一共享对话视口（`ConversationViewport` + `TurnView` + `TurnMinimap`）的纯函数适配器 `turn-adapter.ts` |
+| `src/renderer/src/components/settings/ExternalAgentsPane.tsx` | `Settings → External Agents` 路径检测、自定义路径与默认模式设置 |
+
+## 合规与隔离边界
+
+- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`、`agy login`、`agy --version`、`agy mcp list`。
+- **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
+- **环境净化**：子进程统一通过 `sanitizedExternalEnv` 剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`）。
+- **与 Pi 运行时隔离**：
+  - 外部 Agent 标签不复用 Pi 的 `Composer`、权限模式、沙箱、`SessionTree`、OM 记忆、Pi 斜杠命令或 `@[issue:]`/`@[browser:]` 提及；输入框仅提供该 Agent 自身下发的 `configOptions`（模型、思考强度、执行/权限模式）、斜杠命令/技能、只读 MCP 列表、上下文用量、图片与工作区 `@file` 引用。
+  - 外部 Agent 的 PTY 通过独立 `ExternalTerminalBridge` 启动并传入 `history: null`，不写入普通终端历史，也不向 Pi 的 `terminal_*` 工具暴露。
+  - 外部 Agent 的登录态、模型配额、MCP/技能与权限沙箱均由该 CLI 自身管理，不继承也不承诺 Pig 的权限沙箱边界。
+
+## 生命周期与模式切换
+
+1. **会话创建与常驻预热**：
+   - 应用启动空闲后静默预热已安装的 ACP 守护进程（`AcpDaemonPool` 单进程多路复用 `session/list` 与多个不同 `cwd` 的会话），将 `agy` ~2.4 秒的运行时冷启动税摊薄到整次运行一次；连接路径直接通过 `locateBinary` 定位可执行文件，不阻塞在 `--version` 探测。
+   - 点击新建外部 Agent 会话时先乐观创建临时标签（不落盘），后台完成 `session/new` 拿到规范 `externalSessionId` 后原子替换（即使默认视图为终端模式也会先拿到规范 ID 再切入 `agy --resume <id>`），保证同一标签自始至终共享同一个外部会话 ID。
+2. **互斥切换、快速恢复与尾部分页**：
+   - 同一 `tabId` 任一时刻只允许 GUI（ACP）或终端（PTY）之一持有会话；执行中（`state === 'running'`）禁止切换模式。关闭单个 GUI 会话仅发送 `session/close`，保持常驻 ACP 守护进程热态。
+   - 冷打开或重启恢复有本地快照的会话时，启动期提前预水合快照；若远端 `session/list` 的 `updatedAt` 与快照 `remoteUpdatedAt` 一致且服务端支持标准 ACP `session/resume`，直接跳过历史回放秒连可用，仅在用户上滚超出快照尾部时由 `getTurnWindow` 惰性触发一次 `session/load`。
+   - 必须执行 `session/load`（首次打开历史会话或终端切回对话视图）时，主进程直接将回放流归约成 turns 缓存在内存，首包仅通过 IPC 推送尾部 20 轮与轻量 minimap 摘要（与 Pig 原生 `turnStart` / `loadOlderTurns` 一致），上滚再按页取更早轮次；终端退场使用 `SIGTERM` 并与 ACP 握手并行，渲染层以 Stale-While-Revalidate + `reconcileReplayedTurns` 尾部对账避免闪烁。
+3. **持久化与清理**：打开的外部 Agent 标签以 `kind: 'external-agent'` 随 `open-project-sessions.json` 持久化（仅记录 `provider`、`externalSessionId`、`cwd`、`title`、`mode` 及显式开启的 `skipPermissions`；乐观创建中的临时标签不落盘），重启后按需惰性连接；关闭标签、重载窗口或退出应用时由 main 主动回收会话、常驻 ACP 守护进程与 PTY。
+4. **认证引导**：若 ACP 返回认证错误，面板直接展示「在终端中登录」入口，在标签内运行官方登录命令（如 `agy login`），完成后点击重试即可恢复。
+
+## 扩展新 Provider
+
+新增外部 Agent（如 `codex`、`claude`）时：
+1. 在 `src/shared/external-agents.ts` 的 `EXTERNAL_AGENT_PROVIDERS` 添加 ID，并在 `ExternalAgentIcon.tsx` 补充对应单色图标。
+2. 在 `src/main/external-agents/providers/<id>/` 实现 `ExternalAgentProvider`（若支持 ACP 直接调用 `transports/acp-session.ts` 的 `createAcpProvider`，否则在 `transports/` 新增协议驱动）并注册到 `registry.ts`。
+3. 渲染层无需按 provider 写条件分支：UI 根据 `capabilities` 与下发的 `configOptions` 自动呈现控件，并通过 `turn-adapter.ts` 直接复用 Pig 原生 `TurnView`（思考过程、工具摘要、Diff 与气泡完全一致）。

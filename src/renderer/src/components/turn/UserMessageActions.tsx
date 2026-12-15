@@ -17,12 +17,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 
 export function UserMessageActions({
-  text, timestamp, sessionId, turnId
+  text, timestamp, sessionId, turnId, sessionActions = true
 }: {
   text: string
   timestamp: number
   sessionId?: string
   turnId?: string
+  sessionActions?: boolean
 }) {
   const t = useT()
   const locale = useSettingsStore((state) => state.locale)
@@ -74,21 +75,23 @@ export function UserMessageActions({
         menuOpen && 'opacity-100'
       )}
     >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <time
-            dateTime={new Date(timestamp).toISOString()}
-            tabIndex={0}
-            aria-label={fullTimestamp}
-            className="mr-2 rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
-          >
-            {clock.format(timestamp)}
-          </time>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={4} className="max-w-none whitespace-nowrap">
-          {fullTimestamp}
-        </TooltipContent>
-      </Tooltip>
+      {timestamp > 0 ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <time
+              dateTime={new Date(timestamp).toISOString()}
+              tabIndex={0}
+              aria-label={fullTimestamp}
+              className="mr-2 rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
+            >
+              {clock.format(timestamp)}
+            </time>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4} className="max-w-none whitespace-nowrap">
+            {fullTimestamp}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
       <Tooltip>
         <TooltipTrigger asChild>
           <Button type="button" variant="ghost" size="icon-xs"
@@ -101,24 +104,28 @@ export function UserMessageActions({
           {t(copied ? 'common.copied' : 'common.copy')}
         </TooltipContent>
       </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-xs"
-            aria-label={t('turn.retryMessage')} disabled={!canChange} onClick={() => void change('retry')}>
-            <RotateCcw />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={4}>{t('turn.retryMessage')}</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-xs"
-            aria-label={t('turn.editMessage')} disabled={!canChange} onClick={() => void change('edit')}>
-            <Pencil />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={4}>{t('turn.editMessage')}</TooltipContent>
-      </Tooltip>
+      {sessionActions ? (
+        <>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-xs"
+                aria-label={t('turn.retryMessage')} disabled={!canChange} onClick={() => void change('retry')}>
+                <RotateCcw />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={4}>{t('turn.retryMessage')}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-xs"
+                aria-label={t('turn.editMessage')} disabled={!canChange} onClick={() => void change('edit')}>
+                <Pencil />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={4}>{t('turn.editMessage')}</TooltipContent>
+          </Tooltip>
+        </>
+      ) : null}
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -140,10 +147,12 @@ export function UserMessageActions({
               <Copy />
               {t('turn.copyPlainText')}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!canChange} onSelect={() => void change('fork')}>
-              <GitFork />
-              {t('turn.createFork')}
-            </DropdownMenuItem>
+            {sessionActions ? (
+              <DropdownMenuItem disabled={!canChange} onSelect={() => void change('fork')}>
+                <GitFork />
+                {t('turn.createFork')}
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>

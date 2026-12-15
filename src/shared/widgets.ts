@@ -7,7 +7,7 @@ export const WIDGET_TOOL_NAME = 'show_widget' as const
 export const WIDGET_NAMESPACE = 'ui' as const
 
 export const WIDGET_SETTINGS_SECTIONS = [
-  'general', 'bot', 'persona-memory', 'shortcuts', 'theme', 'providers', 'mcp', 'skills', 'permissions'
+  'general', 'bot', 'persona-memory', 'shortcuts', 'theme', 'providers', 'external-agents', 'mcp', 'skills', 'permissions'
 ] as const
 export type WidgetSettingsSection = (typeof WIDGET_SETTINGS_SECTIONS)[number]
 export const WIDGET_SETTINGS_SUBTARGETS = ['review', 'web', 'subagents'] as const

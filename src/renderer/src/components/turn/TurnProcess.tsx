@@ -76,6 +76,7 @@ function sameWorkSummary(a: OutlineWorkSummary, b: OutlineWorkSummary): boolean 
         a.waiting === b.waiting &&
         a.step.id === b.step.id &&
         a.step.name === b.step.name &&
+        a.step.label === b.step.label &&
         a.step.args === b.step.args &&
         a.step.result === b.step.result
       )

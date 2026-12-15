@@ -23,7 +23,7 @@ export function clipboardImages(event: Pick<ClipboardEvent, 'clipboardData'>): F
   })
 }
 
-function readImage(file: File): Promise<PastedImage> {
+export function readImage(file: File): Promise<PastedImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {

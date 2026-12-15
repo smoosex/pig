@@ -249,7 +249,7 @@ export function ContextUsageButton({
   )
 }
 
-function ContextMeter({ percent }: { percent: number | null }) {
+export function ContextMeter({ percent }: { percent: number | null }) {
   const value = Math.max(0, Math.min(100, percent ?? 0))
   const filled = Math.round(value / 5)
   return (

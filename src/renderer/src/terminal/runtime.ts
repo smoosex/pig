@@ -59,8 +59,10 @@ export function setParkedWebglGraceMsForTest(ms: number): void {
   parkedWebglGraceMs = ms
 }
 
+export const TERMINAL_THEME_ATTRIBUTES = ['class', 'data-palette', 'data-surface-style', 'style'] as const
+
 /** Palette tokens resolved to literal colours; the background stays clear so the pane surface shows. */
-function readTheme(): ITheme {
+export function readTerminalTheme(): ITheme {
   const style = getComputedStyle(document.documentElement)
   const token = (name: string) => style.getPropertyValue(`--terminal-${name}`).trim()
   const theme: ITheme = {
@@ -118,9 +120,9 @@ function install(): void {
   api.terminal.onEvent(receive)
   // One observer for every instance: palette, appearance and surface style all live on <html>.
   new MutationObserver(() => {
-    const theme = readTheme()
+    const theme = readTerminalTheme()
     for (const entry of entries.values()) entry.term.options.theme = theme
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-palette', 'data-surface-style', 'style'] })
+  }).observe(document.documentElement, { attributes: true, attributeFilter: [...TERMINAL_THEME_ATTRIBUTES] })
   // Tabs leave the strip through many paths (close, project removal, window restore); all end here.
   useSessionsStore.subscribe((state, previous) => {
     if (state.openTabs === previous.openTabs) return
@@ -243,7 +245,7 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
     allowProposedApi: true,
     scrollback: 5000,
     macOptionIsMeta: false,
-    theme: readTheme()
+    theme: readTerminalTheme()
   })
   const fit = new FitAddon()
   term.loadAddon(fit)

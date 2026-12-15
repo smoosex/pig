@@ -51,8 +51,30 @@ const providerIcons: Record<string, SimpleIcon> = {
   ollama: siOllama
 }
 
-export function ModelBrandIcon({ model }: { model: SessionModelInfo | null }) {
-  const icon = model ? providerIcons[model.provider.toLowerCase()] : undefined
+export function inferModelBrandProvider(modelNameOrId: string, fallbackProvider?: string): string | null {
+  const lower = modelNameOrId.toLowerCase()
+  if (lower.includes('gemini') || lower.includes('gemma')) return 'google'
+  if (lower.includes('claude')) return 'anthropic'
+  if (/(?:^|[\s/-])(gpt|o[134]|codex)/i.test(lower) || lower.includes('openai')) return 'openai'
+  if (lower.includes('deepseek')) return 'deepseek'
+  if (lower.includes('qwen')) return 'qwen-token-plan'
+  if (lower.includes('kimi') || lower.includes('moonshot')) return 'kimi'
+  if (lower.includes('minimax')) return 'minimax'
+  if (lower.includes('mistral') || lower.includes('codestral')) return 'mistral'
+  if (lower.includes('grok')) return 'xai'
+  if (fallbackProvider === 'agy') return 'google'
+  return fallbackProvider ?? null
+}
+
+export function ModelBrandIcon({
+  model,
+  provider
+}: {
+  model?: Pick<SessionModelInfo, 'provider'> | null
+  provider?: string | null
+}) {
+  const key = (provider ?? model?.provider)?.toLowerCase()
+  const icon = key ? providerIcons[key] : undefined
   if (!icon) return <CpuAi data-icon="inline-start" />
   return (
     <svg

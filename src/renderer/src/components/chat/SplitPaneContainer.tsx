@@ -38,7 +38,7 @@ import { updateRecentIds } from './retained-ids'
 const MAX_RETAINED_CHAT_PANES = 4
 
 function isRetainableChatTab(tab: OpenTab | undefined): boolean {
-  return tab?.kind === 'project'
+  return tab?.kind === 'project' || tab?.kind === 'external-agent'
 }
 
 export interface SplitPaneContainerProps {
@@ -558,7 +558,7 @@ function PaneHeader({
         isActive ? 'bg-glass-prompt-foreground/10 solid:bg-primary/10' : 'bg-muted/20'
       )}
     >
-      {tab ? <TabKindIcon kind={tab.kind} path={tab.path} className="text-muted-foreground" /> : null}
+      {tab ? <TabKindIcon kind={tab.kind} path={tab.path} externalProvider={tab.externalAgent?.provider} className="text-muted-foreground" /> : null}
       {rename.editing ? (
         <SessionRenameField className="h-5 flex-1 select-text" value={renameValue} onCommit={rename.commit} onCancel={rename.cancel} />
       ) : (

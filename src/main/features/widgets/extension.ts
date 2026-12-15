@@ -18,7 +18,7 @@ import { listPigServer } from '../servers'
 
 const exhaustiveKeys = <T extends string>(map: Record<T, true>) => Object.keys(map) as [T, ...T[]]
 const settingsSection = oneOf(exhaustiveKeys<WidgetSettingsSection>({
-  general: true, bot: true, 'persona-memory': true, shortcuts: true, theme: true, providers: true, mcp: true, skills: true, permissions: true
+  general: true, bot: true, 'persona-memory': true, shortcuts: true, theme: true, providers: true, 'external-agents': true, mcp: true, skills: true, permissions: true
 }))
 const settingsSubtarget = oneOf(exhaustiveKeys<WidgetSettingsSubtarget>({ review: true, web: true, subagents: true }))
 const cardTone = oneOf(exhaustiveKeys<WidgetCardTone>({ default: true, info: true, success: true, warning: true }))

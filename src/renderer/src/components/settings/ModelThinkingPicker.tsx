@@ -184,29 +184,29 @@ export function ModelThinkingPicker({
 const THUMB_INSET = '0.5rem'
 
 /** Stepped level slider: drag, click a segment, use the arrows or the keyboard. Higher segments fill deeper. */
-function ThinkingSlider({
-  levels,
+export function SteppedLevelSlider({
+  items,
   value,
   disabled,
   onChange
 }: {
-  levels: ThinkingLevel[]
+  items: ReadonlyArray<{ value: string; label: string }>
   disabled: boolean
-  value: ThinkingLevel | null
-  onChange: (level: ThinkingLevel) => void
+  value: string | null
+  onChange: (value: string) => void
 }) {
   const t = useT()
-  const committed = value ? levels.indexOf(value) : -1
+  const committed = value ? items.findIndex((item) => item.value === value) : -1
   const [dragging, setDragging] = useState<number | null>(null)
   // Radix only commits a changed value, so a click on the first stop while unset would otherwise do nothing.
   const moved = useRef(false)
   const index = dragging ?? committed
-  const last = levels.length - 1
+  const last = items.length - 1
   const step = (next: number) => {
-    const level = levels[next]
-    if (level) onChange(level)
+    const item = items[next]
+    if (item) onChange(item.value)
   }
-  const label = index >= 0 ? t(thinkingLevelKeys[levels[index]]) : t('model.thinkingUnset')
+  const label = index >= 0 ? items[index].label : t('model.thinkingUnset')
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -233,9 +233,9 @@ function ThinkingSlider({
           }}
         >
           <SliderPrimitive.Track className="relative h-1.5 grow">
-            {levels.slice(1).map((level, segment) => (
+            {items.slice(1).map((item, segment) => (
               <span
-                key={level}
+                key={item.value}
                 className={cn(
                   'absolute inset-y-0 rounded-full transition-colors',
                   segment >= index && 'bg-glass-prompt-foreground/10 solid:bg-primary/15'
@@ -263,9 +263,35 @@ function ThinkingSlider({
       )}
       <Button type="button" variant="ghost" size="icon-xs" aria-label={t('model.thinkingUp')}
         disabled={disabled || index >= last} onClick={() => step(index + 1)}><ChevronRight /></Button>
-      <span className={cn('w-10 shrink-0 text-right text-xs font-medium', index >= 0 ? 'text-primary' : 'text-muted-foreground')}>
+      <span className={cn('w-12 shrink-0 truncate text-right text-xs font-medium', index >= 0 ? 'text-primary' : 'text-muted-foreground')}>
         {label}
       </span>
     </div>
+  )
+}
+
+function ThinkingSlider({
+  levels,
+  value,
+  disabled,
+  onChange
+}: {
+  levels: ThinkingLevel[]
+  disabled: boolean
+  value: ThinkingLevel | null
+  onChange: (level: ThinkingLevel) => void
+}) {
+  const t = useT()
+  const items = useMemo(
+    () => levels.map((level) => ({ value: level, label: t(thinkingLevelKeys[level]) })),
+    [levels, t]
+  )
+  return (
+    <SteppedLevelSlider
+      items={items}
+      value={value}
+      disabled={disabled}
+      onChange={(next) => onChange(next as ThinkingLevel)}
+    />
   )
 }

@@ -109,21 +109,27 @@ async function runProcessLoad(
 function AgentTurnView({
   turn,
   sessionId,
+  cwd: explicitCwd,
   onNeedProcess,
-  actions = true
+  actions = true,
+  sessionActions = true
 }: {
   sessionId?: string
+  cwd?: string | null
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
   /** Off for the leftovers after a standalone command, which have no reply of their own. */
   actions?: boolean
+  /** Hides Pi-session-only controls (bookmark, retry, edit, fork) while keeping copy & timestamp. */
+  sessionActions?: boolean
 }) {
   const t = useT()
   const bookmarked = useBookmarksStore(state => Boolean(sessionId && turn.replyEntryId &&
     state.items.some(item => item.id === replyBookmarkId(sessionId, turn.replyEntryId!))))
-  const cwd = useSessionsStore((state) =>
+  const tabCwd = useSessionsStore((state) =>
     sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null
   )
+  const cwd = explicitCwd !== undefined ? explicitCwd : tabCwd
   const mentionContext = useMemo(() => ({ cwd, sessionId: sessionId ?? null }), [cwd, sessionId])
   const trailing: SummarySegment[] = []
   const trailingCompactions: CompactionItem[] = []
@@ -245,7 +251,7 @@ function AgentTurnView({
   return (
     <FileMentionProvider value={mentionContext}>
       <div className="mb-4">
-        {turn.user ? <UserBubble message={turn.user} sessionId={sessionId} turnId={turn.id} /> : null}
+        {turn.user ? <UserBubble message={turn.user} sessionId={sessionId} turnId={turn.id} cwd={cwd} sessionActions={sessionActions} /> : null}
         <div className="group/agent-reply">
           {showBody ? (
             <div className="mb-3">
@@ -348,11 +354,13 @@ function AgentTurnView({
             ) : null}
             {showActions ? (
               <div data-slot="assistant-message-footer" className="-mt-2 flex h-7 items-center gap-3 px-1 text-xs text-muted-foreground">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Activity className="size-3.5 shrink-0" />
-                  <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
-                </span>
-                <AssistantMessageActions turn={turn} sessionId={sessionId} tps={turnTps(turn)} />
+                {turn.startedAt > 0 || turn.endedAt > 0 || turn.workedMs != null ? (
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Activity className="size-3.5 shrink-0" />
+                    <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
+                  </span>
+                ) : null}
+                <AssistantMessageActions turn={turn} sessionId={sessionId} tps={turnTps(turn)} sessionActions={sessionActions} />
               </div>
             ) : null}
           </div>
@@ -374,20 +382,24 @@ function withoutCommand(turn: Turn): Turn | null {
 export const TurnView = memo(function TurnView({
   turn,
   sessionId,
+  cwd,
   onNeedProcess,
-  onAbortBash
+  onAbortBash,
+  sessionActions = true
 }: {
   sessionId?: string
+  cwd?: string | null
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
   onAbortBash?: () => Promise<void>
+  sessionActions?: boolean
 }) {
-  if (!turn.bash) return <AgentTurnView sessionId={sessionId} turn={turn} onNeedProcess={onNeedProcess} />
+  if (!turn.bash) return <AgentTurnView sessionId={sessionId} cwd={cwd} turn={turn} onNeedProcess={onNeedProcess} sessionActions={sessionActions} />
   const rest = withoutCommand(turn)
   return (
     <>
       <BashTurn turn={turn} onNeedProcess={onNeedProcess} onAbortBash={onAbortBash} />
-      {rest ? <AgentTurnView sessionId={sessionId} turn={rest} onNeedProcess={onNeedProcess} actions={false} /> : null}
+      {rest ? <AgentTurnView sessionId={sessionId} cwd={cwd} turn={rest} onNeedProcess={onNeedProcess} actions={false} sessionActions={sessionActions} /> : null}
     </>
   )
 })

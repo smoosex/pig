@@ -256,6 +256,32 @@ const api: SessionApi = {
       return () => ipcRenderer.off('terminal:event', handler)
     }
   },
+  externalAgents: {
+    listProviders: (refresh) => ipcRenderer.invoke('external-agent:list-providers', refresh),
+    updateProviderSettings: (provider, patch) => ipcRenderer.invoke('external-agent:update-provider-settings', provider, patch),
+    warmProvider: (provider) => ipcRenderer.invoke('external-agent:warm-provider', provider),
+    listSessions: (provider, cwd) => ipcRenderer.invoke('external-agent:list-sessions', provider, cwd),
+    inspectEnvironment: (provider) => ipcRenderer.invoke('external-agent:inspect-environment', provider),
+    createSession: (params) => ipcRenderer.invoke('external-agent:create-session', params),
+    openSession: (params) => ipcRenderer.invoke('external-agent:open-session', params),
+    getTurnWindow: (tabId, from, count) => ipcRenderer.invoke('external-agent:get-turn-window', tabId, from, count),
+    switchMode: (params) => ipcRenderer.invoke('external-agent:switch-mode', params),
+    sendPrompt: (tabId, prompt) => ipcRenderer.invoke('external-agent:send-prompt', tabId, prompt),
+    cancelTurn: (tabId) => ipcRenderer.invoke('external-agent:cancel-turn', tabId),
+    setConfigOption: (tabId, configId, value) => ipcRenderer.invoke('external-agent:set-config-option', tabId, configId, value),
+    replyPermission: (tabId, requestId, optionId) => ipcRenderer.invoke('external-agent:reply-permission', tabId, requestId, optionId),
+    terminalWrite: (tabId, data, binary) => ipcRenderer.invoke('external-agent:terminal-write', tabId, data, binary),
+    terminalResize: (tabId, cols, rows) => ipcRenderer.invoke('external-agent:terminal-resize', tabId, cols, rows),
+    terminalAck: (tabId, length) => ipcRenderer.invoke('external-agent:terminal-ack', tabId, length),
+    startLoginTerminal: (params) => ipcRenderer.invoke('external-agent:start-login-terminal', params),
+    closeSession: (tabId) => ipcRenderer.invoke('external-agent:close-session', tabId),
+    readSnapshot: (provider, externalSessionId) => ipcRenderer.invoke('external-agent:read-snapshot', provider, externalSessionId),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/external-agents').ExternalAgentEvent) => listener(event)
+      ipcRenderer.on('external-agent:event', handler)
+      return () => ipcRenderer.off('external-agent:event', handler)
+    }
+  },
   listProjects: () => ipcRenderer.invoke('session:list-projects'),
   discoverOpenedWorktrees: () => ipcRenderer.invoke('project:discover-opened-worktrees'),
   listWorktreeSessions: (projectCwd: string, cwd: string) =>

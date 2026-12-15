@@ -76,13 +76,13 @@ function TurnPreviewCard({
   loadedPreview
 }: {
   item: MinimapItem
-  sessionId: string
+  sessionId?: string
   branchViewId: string
   loadedPreview: (turn: number, turnId: string) => MinimapPreview | undefined
 }) {
   const t = useT()
   const [preview, setPreview] = useState<MinimapPreview | null>(() => loadedPreview(item.turn, item.turnId) ?? null)
-  const [loading, setLoading] = useState(() => preview == null)
+  const [loading, setLoading] = useState(() => preview == null && Boolean(sessionId))
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
@@ -91,6 +91,12 @@ function TurnPreviewCard({
       setPreview(loaded)
       setLoading(false)
       setFailed(false)
+      return
+    }
+    if (!sessionId) {
+      setPreview(null)
+      setLoading(false)
+      setFailed(true)
       return
     }
     let current = true
@@ -226,7 +232,7 @@ export const TurnMinimap = memo(function TurnMinimap({
   pinned: boolean
   /** Pushes the fractional reading position (turn index plus progress through it) on every change. */
   subscribeReadingPosition: (listener: (position: number) => void) => () => void
-  sessionId: string
+  sessionId?: string
   branchViewId: string
   indexTrusted: boolean
   loadedPreview: (turn: number, turnId: string) => MinimapPreview | undefined

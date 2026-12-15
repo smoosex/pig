@@ -1,0 +1,730 @@
+/**
+ * Standard Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) session transport & provider factory.
+ * Multiplexes sessions over the shared resident `AcpDaemonPool`, supports fast `session/resume`
+ * when a local snapshot matches remote `updatedAt` (or on in-memory daemon carry-over), reduces
+ * `session/load` streams in main process, and serves bounded tail windows + on-demand older pages.
+ */
+import { randomUUID } from 'node:crypto'
+import type {
+  ExternalAgentCapabilities,
+  ExternalAgentCommand,
+  ExternalAgentConfigCategory,
+  ExternalAgentConfigChoice,
+  ExternalAgentConfigOption,
+  ExternalAgentEnvironmentInfo,
+  ExternalAgentEvent,
+  ExternalAgentPermissionOption,
+  ExternalAgentPermissionRequest,
+  ExternalAgentPlanEntry,
+  ExternalAgentPromptImage,
+  ExternalAgentPromptPayload,
+  ExternalAgentProviderId,
+  ExternalAgentSessionSnapshot,
+  ExternalAgentSessionSummary,
+  ExternalAgentToolCall,
+  ExternalAgentToolContent,
+  ExternalAgentToolKind,
+  ExternalAgentToolLocation,
+  ExternalAgentToolStatus,
+  ExternalAgentTurn,
+  ExternalAgentTurnPage,
+  ExternalAgentUsage
+} from '../../../shared/external-agents'
+import {
+  buildTurnsFromReplayEvents,
+  formatPromptDisplayText,
+  reduceTurnEvent,
+  summarizeExternalTurns
+} from '../../../shared/external-agents-reducer'
+import { externalAgentTerminalEnv, locateCliBinary, resolveCliBinary } from '../binary'
+import type {
+  ExternalAgentCarryOverHistory,
+  ExternalAgentGuiCallbacks,
+  ExternalAgentGuiHandle,
+  ExternalAgentProvider
+} from '../types'
+import { asRecord, asString, sharedAcpDaemonPool, type AcpDaemonPool, type AcpSessionReceiver } from './acp-daemon'
+import { JsonRpcRemoteError } from './jsonrpc-stdio'
+
+const INIT_TIMEOUT_MS = 15_000
+const SESSION_TIMEOUT_MS = 25_000
+const MAX_INPUT_PREVIEW_CHARS = 2_000
+export const INITIAL_TAIL_TURNS = 20
+
+const TOOL_KINDS = new Set<ExternalAgentToolKind>([
+  'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other'
+])
+
+const TOOL_STATUSES = new Set<ExternalAgentToolStatus>(['pending', 'in_progress', 'completed', 'failed'])
+
+function normalizeConfigCategory(value: unknown, id: string): ExternalAgentConfigCategory {
+  if (value === 'model' || value === 'thought_level' || value === 'mode') return value
+  if (id === 'model') return 'model'
+  if (id === 'thought_level' || id === 'reasoning_effort' || id === 'effort') return 'thought_level'
+  if (id === 'mode') return 'mode'
+  return 'other'
+}
+
+function toChoice(entry: unknown, valueKey = 'value'): ExternalAgentConfigChoice | null {
+  const rec = asRecord(entry)
+  const value = asString(rec?.[valueKey])
+  if (!rec || !value) return null
+  return {
+    value,
+    name: asString(rec.name) || value,
+    ...(typeof rec.description === 'string' ? { description: rec.description } : {})
+  }
+}
+
+export function normalizeAcpConfigOptions(raw: unknown): ExternalAgentConfigOption[] {
+  const record = asRecord(raw)
+  const list = Array.isArray(raw) ? raw : Array.isArray(record?.configOptions) ? record.configOptions : null
+
+  if (list && list.length > 0) {
+    return list.flatMap((item): ExternalAgentConfigOption[] => {
+      const opt = asRecord(item)
+      const id = asString(opt?.id)
+      if (!opt || !id) return []
+      const rawOptions = Array.isArray(opt.options) ? opt.options : []
+      // ACP select options may be flat choices or grouped (`{ group, name, options }`).
+      const options = rawOptions.flatMap((entry) => {
+        const rec = asRecord(entry)
+        const group = Array.isArray(rec?.options) ? rec.options : [entry]
+        return group.map((choice) => toChoice(choice)).filter((c): c is ExternalAgentConfigChoice => c !== null)
+      })
+      return [{
+        id,
+        name: asString(opt.name) || id,
+        category: normalizeConfigCategory(opt.category, id),
+        currentValue: asString(opt.currentValue),
+        options
+      }]
+    })
+  }
+
+  // Fallback for ACP servers exposing only legacy `models` / `modes` fields.
+  if (!record) return []
+  const result: ExternalAgentConfigOption[] = []
+  const models = asRecord(record.models)
+  if (models && Array.isArray(models.availableModels) && models.availableModels.length > 0) {
+    result.push({
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: asString(models.currentModelId),
+      options: models.availableModels
+        .map((m) => toChoice(m, 'modelId'))
+        .filter((c): c is ExternalAgentConfigChoice => c !== null)
+    })
+  }
+  const modes = asRecord(record.modes)
+  if (modes && Array.isArray(modes.availableModes) && modes.availableModes.length > 0) {
+    result.push({
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      currentValue: asString(modes.currentModeId),
+      options: modes.availableModes
+        .map((m) => toChoice(m, 'id'))
+        .filter((c): c is ExternalAgentConfigChoice => c !== null)
+    })
+  }
+  return result
+}
+
+function normalizeLocations(raw: unknown): ExternalAgentToolLocation[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out = raw.flatMap((item): ExternalAgentToolLocation[] => {
+    const rec = asRecord(item)
+    if (!rec || typeof rec.path !== 'string' || !rec.path) return []
+    return [{ path: rec.path, ...(typeof rec.line === 'number' && Number.isFinite(rec.line) ? { line: rec.line } : {}) }]
+  })
+  return out.length > 0 ? out : undefined
+}
+
+function normalizeToolContent(raw: unknown, rawOutput?: unknown): ExternalAgentToolContent[] {
+  const out: ExternalAgentToolContent[] = []
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const rec = asRecord(item)
+      if (!rec) continue
+      if (rec.type === 'diff' && typeof rec.path === 'string' && typeof rec.newText === 'string') {
+        out.push({
+          type: 'diff',
+          path: rec.path,
+          ...(typeof rec.oldText === 'string' ? { oldText: rec.oldText } : {}),
+          newText: rec.newText
+        })
+      } else if (rec.type === 'content') {
+        const inner = asRecord(rec.content)
+        if (inner?.type === 'text' && typeof inner.text === 'string' && inner.text) {
+          out.push({ type: 'text', text: inner.text })
+        }
+      } else if (rec.type === 'text' && typeof rec.text === 'string' && rec.text) {
+        out.push({ type: 'text', text: rec.text })
+      }
+    }
+  }
+  if (out.length === 0 && rawOutput !== undefined && rawOutput !== null) {
+    const output = typeof rawOutput === 'string' ? rawOutput : asString(asRecord(rawOutput)?.output)
+    if (output.trim()) out.push({ type: 'text', text: output })
+  }
+  return out
+}
+
+function formatInputPreview(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw === 'string') return raw.slice(0, MAX_INPUT_PREVIEW_CHARS)
+  try {
+    const text = JSON.stringify(raw, null, 2)
+    if (!text || text === '{}') return undefined
+    return text.length > MAX_INPUT_PREVIEW_CHARS ? `${text.slice(0, MAX_INPUT_PREVIEW_CHARS)}…` : text
+  } catch {
+    return undefined
+  }
+}
+
+export function isAcpAuthError(error: unknown): boolean {
+  if (error instanceof JsonRpcRemoteError && error.code === -32000) return true
+  const msg = error instanceof Error ? error.message : String(error)
+  return /auth(?:entication)?\s+required|not\s+authenticated|please\s+log\s*in|unauthenticated|unauthorized/i.test(msg)
+}
+
+export function sliceTailTurnPage(
+  historyTurns: ExternalAgentTurn[],
+  totalTurns: number,
+  fullHistoryLoaded: boolean,
+  fromResume = false
+): ExternalAgentTurnPage {
+  const tailCount = fromResume ? historyTurns.length : Math.min(INITIAL_TAIL_TURNS, historyTurns.length)
+  const turns = tailCount > 0 ? historyTurns.slice(historyTurns.length - tailCount) : []
+  const startIndex = totalTurns - turns.length
+  return {
+    turns,
+    startIndex,
+    totalTurns,
+    hasMore: startIndex > 0,
+    ...(fullHistoryLoaded ? { summary: summarizeExternalTurns(historyTurns) } : {}),
+    ...(fromResume ? { fromResume: true } : {})
+  }
+}
+
+function extractPromptChunk(content: unknown): { text: string; images?: ExternalAgentPromptImage[] } {
+  const blocks = Array.isArray(content) ? content : content ? [content] : []
+  const texts: string[] = []
+  const images: ExternalAgentPromptImage[] = []
+  for (const item of blocks) {
+    const rec = asRecord(item)
+    if (!rec) continue
+    if (rec.type === 'text' && typeof rec.text === 'string') texts.push(rec.text)
+    else if (rec.type === 'image' && typeof rec.data === 'string' && typeof rec.mimeType === 'string') {
+      images.push({ data: rec.data, mimeType: rec.mimeType })
+    } else if (rec.type === 'resource_link' && typeof rec.uri === 'string') {
+      texts.push(asString(rec.name) || rec.uri)
+    }
+  }
+  return { text: texts.join(''), ...(images.length > 0 ? { images } : {}) }
+}
+
+export interface CreateAcpGuiSessionParams {
+  provider?: ExternalAgentProviderId
+  tabId: string
+  binaryPath: string
+  args: string[]
+  cwd: string
+  externalSessionId?: string
+  appVersion: string
+  cachedSnapshot?: ExternalAgentSessionSnapshot | null
+  carryOverHistory?: ExternalAgentCarryOverHistory
+  allowResume?: boolean
+  beforeSessionLoad?: () => Promise<void>
+  callbacks: ExternalAgentGuiCallbacks
+  pool?: AcpDaemonPool
+}
+
+export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Promise<ExternalAgentGuiHandle> {
+  const { tabId, binaryPath, args, cwd, appVersion, callbacks } = params
+  const provider: ExternalAgentProviderId = params.provider ?? 'agy'
+  const daemon = (params.pool ?? sharedAcpDaemonPool).acquire(binaryPath, args, appVersion)
+
+  const toolCalls = new Map<string, ExternalAgentToolCall>()
+  const pendingPermissions = new Map<string, (optionId: string | null) => void>()
+
+  let sessionId = params.externalSessionId ?? ''
+  let title = ''
+  let configOptions: ExternalAgentConfigOption[] = []
+  let commands: ExternalAgentCommand[] = []
+  let usage: ExternalAgentUsage | null = null
+  let supportsConfigOptions = false
+  let closing = false
+  let promptInFlight = false
+  let remoteUpdatedAt: string | undefined
+
+  let historyTurns: ExternalAgentTurn[] = []
+  let baseStartIndex = 0
+  let fullHistoryLoaded = true
+  let initialTurnPage: ExternalAgentTurnPage | undefined
+  let replayQueue: ExternalAgentEvent[] | null = null
+  let fullLoadPromise: Promise<void> | null = null
+
+  const emitEvent = (event: ExternalAgentEvent) => {
+    if (replayQueue) {
+      replayQueue.push(event)
+      return
+    }
+    const updatedTurns = reduceTurnEvent(historyTurns, event, promptInFlight)
+    if (updatedTurns) historyTurns = updatedTurns
+    callbacks.onEvent(event)
+  }
+
+  const emitUpdate = (rawParams: unknown) => {
+    const update = asRecord(asRecord(rawParams)?.update)
+    if (!update) return
+    switch (asString(update.sessionUpdate)) {
+      case 'user_message_chunk': {
+        const chunk = extractPromptChunk(update.content)
+        if (chunk.text || chunk.images?.length) {
+          emitEvent({ tabId, kind: 'user-chunk', text: chunk.text, ...(chunk.images ? { images: chunk.images } : {}) })
+        }
+        break
+      }
+      case 'agent_thought_chunk': {
+        const chunk = extractPromptChunk(update.content)
+        if (chunk.text) emitEvent({ tabId, kind: 'thought-chunk', text: chunk.text })
+        break
+      }
+      case 'agent_message_chunk': {
+        const chunk = extractPromptChunk(update.content)
+        if (chunk.text) {
+          const messageId = typeof update.messageId === 'string' ? update.messageId : undefined
+          emitEvent({ tabId, kind: 'text-chunk', text: chunk.text, ...(messageId ? { messageId } : {}) })
+        }
+        break
+      }
+      case 'tool_call':
+      case 'tool_call_update': {
+        const toolCallId = asString(update.toolCallId)
+        if (!toolCallId) break
+        const prev = toolCalls.get(toolCallId)
+        const nextContent = normalizeToolContent(update.content, update.rawOutput)
+        const nextLocations = normalizeLocations(update.locations)
+        const nextInput = formatInputPreview(update.rawInput ?? update.args)
+        const kind = typeof update.kind === 'string' && TOOL_KINDS.has(update.kind as ExternalAgentToolKind)
+          ? (update.kind as ExternalAgentToolKind)
+          : (prev?.kind ?? 'other')
+        const status = typeof update.status === 'string' && TOOL_STATUSES.has(update.status as ExternalAgentToolStatus)
+          ? (update.status as ExternalAgentToolStatus)
+          : (prev?.status ?? 'pending')
+        const merged: ExternalAgentToolCall = {
+          id: toolCallId,
+          name: asString(update.name) || prev?.name || 'tool',
+          title: asString(update.title) || prev?.title || asString(update.name) || 'Tool call',
+          kind,
+          status,
+          ...(nextLocations ? { locations: nextLocations } : prev?.locations ? { locations: prev.locations } : {}),
+          ...(nextInput ? { inputText: nextInput } : prev?.inputText ? { inputText: prev.inputText } : {}),
+          content: nextContent.length > 0 ? nextContent : (prev?.content ?? [])
+        }
+        toolCalls.set(toolCallId, merged)
+        emitEvent({ tabId, kind: 'tool-call', toolCall: merged })
+        break
+      }
+      case 'plan': {
+        if (!Array.isArray(update.entries)) break
+        const entries: ExternalAgentPlanEntry[] = update.entries.flatMap((item) => {
+          const rec = asRecord(item)
+          if (!rec || typeof rec.content !== 'string') return []
+          const status = rec.status === 'in_progress' || rec.status === 'completed' ? rec.status : 'pending'
+          const priority = rec.priority === 'high' || rec.priority === 'medium' || rec.priority === 'low' ? rec.priority : undefined
+          return [{ content: rec.content, status, ...(priority ? { priority } : {}) }]
+        })
+        emitEvent({ tabId, kind: 'plan', entries })
+        break
+      }
+      case 'available_commands_update': {
+        if (!Array.isArray(update.availableCommands)) break
+        commands = update.availableCommands.flatMap((item) => {
+          const rec = asRecord(item)
+          const name = asString(rec?.name)
+          if (!rec || !name) return []
+          const hint = asString(asRecord(rec.input)?.hint)
+          return [{ name, description: asString(rec.description), ...(hint ? { inputHint: hint } : {}) }]
+        })
+        emitEvent({ tabId, kind: 'commands', commands })
+        break
+      }
+      case 'config_option_update': {
+        const nextOptions = normalizeAcpConfigOptions(update.configOptions)
+        if (nextOptions.length > 0) {
+          supportsConfigOptions = true
+          configOptions = nextOptions
+          emitEvent({ tabId, kind: 'config-options', options: configOptions })
+        }
+        break
+      }
+      case 'current_mode_update': {
+        const modeId = asString(update.currentModeId)
+        if (!modeId) break
+        configOptions = configOptions.map((opt) => (opt.category === 'mode' ? { ...opt, currentValue: modeId } : opt))
+        emitEvent({ tabId, kind: 'config-options', options: configOptions })
+        break
+      }
+      case 'usage_update': {
+        if (typeof update.used === 'number' && typeof update.size === 'number' && update.size > 0) {
+          usage = { used: update.used, size: update.size }
+          emitEvent({ tabId, kind: 'usage', usage })
+        }
+        break
+      }
+      case 'session_info_update': {
+        const nextTitle = asString(update.title).trim()
+        if (nextTitle) {
+          title = nextTitle
+          emitEvent({ tabId, kind: 'session-meta', title })
+        }
+        break
+      }
+    }
+  }
+
+  const handlePermissionRequest = async (rawParams: unknown): Promise<unknown> => {
+    const rec = asRecord(rawParams) ?? {}
+    const toolCall = asRecord(rec.toolCall)
+    const options: ExternalAgentPermissionOption[] = (Array.isArray(rec.options) ? rec.options : []).flatMap((item) => {
+      const opt = asRecord(item)
+      const optionId = asString(opt?.optionId)
+      if (!opt || !optionId) return []
+      const kind =
+        opt.kind === 'allow_once' || opt.kind === 'allow_always' || opt.kind === 'reject_once' || opt.kind === 'reject_always'
+          ? opt.kind
+          : 'other'
+      return [{ optionId, name: asString(opt.name) || optionId, kind }]
+    })
+
+    const requestId = randomUUID()
+    const toolKind =
+      typeof toolCall?.kind === 'string' && TOOL_KINDS.has(toolCall.kind as ExternalAgentToolKind)
+        ? (toolCall.kind as ExternalAgentToolKind)
+        : undefined
+    const request: ExternalAgentPermissionRequest = {
+      requestId,
+      tabId,
+      ...(typeof toolCall?.toolCallId === 'string' ? { toolCallId: toolCall.toolCallId } : {}),
+      title: asString(toolCall?.title) || asString(toolCall?.name) || 'Permission required',
+      ...(toolKind ? { kind: toolKind } : {}),
+      ...(formatInputPreview(toolCall?.rawInput) ? { description: formatInputPreview(toolCall?.rawInput) } : {}),
+      ...(normalizeLocations(toolCall?.locations) ? { locations: normalizeLocations(toolCall?.locations) } : {}),
+      options
+    }
+
+    return new Promise((resolve) => {
+      pendingPermissions.set(requestId, (optionId) => {
+        pendingPermissions.delete(requestId)
+        callbacks.onEvent({ tabId, kind: 'permission-cleared', requestId })
+        resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } })
+      })
+      callbacks.onEvent({ tabId, kind: 'permission-request', request })
+    })
+  }
+
+  const cancelAllPermissions = () => {
+    for (const [, settle] of [...pendingPermissions]) settle(null)
+  }
+
+  const receiver: AcpSessionReceiver = {
+    onUpdate: emitUpdate,
+    onPermissionRequest: handlePermissionRequest,
+    onExit: (reason) => {
+      cancelAllPermissions()
+      if (!closing) callbacks.onExit(reason)
+    }
+  }
+
+  const runSessionLoad = async (sid: string): Promise<unknown> => {
+    toolCalls.clear()
+    replayQueue = []
+    try {
+      const result = await daemon.request('session/load', { sessionId: sid, cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      historyTurns = buildTurnsFromReplayEvents(replayQueue)
+      replayQueue = null
+      baseStartIndex = 0
+      fullHistoryLoaded = true
+      return result
+    } catch (error) {
+      replayQueue = null
+      throw error
+    }
+  }
+
+  const tryResumeWithSeed = async (seed: ExternalAgentCarryOverHistory): Promise<unknown | null> => {
+    try {
+      const result = await daemon.request('session/resume', { sessionId, cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      historyTurns = seed.turns.map((turn) => ({ ...turn, streaming: false, optimistic: false }))
+      const total = Math.max(seed.totalTurns, historyTurns.length)
+      baseStartIndex = total - historyTurns.length
+      fullHistoryLoaded = seed.fullHistoryLoaded && baseStartIndex === 0
+      if (!title && seed.title) title = seed.title
+      if (commands.length === 0 && seed.commands.length > 0) commands = seed.commands
+      if (!usage && seed.usage) usage = seed.usage
+      if (seed.remoteUpdatedAt) remoteUpdatedAt = seed.remoteUpdatedAt
+      initialTurnPage = sliceTailTurnPage(historyTurns, total, fullHistoryLoaded, true)
+      return result
+    } catch (error) {
+      if (isAcpAuthError(error)) throw error
+      return null
+    }
+  }
+
+  let registered = false
+  try {
+    const caps = await daemon.ensureInitialized()
+    if (params.beforeSessionLoad) await params.beforeSessionLoad()
+
+    let sessionResult: unknown = null
+    if (params.externalSessionId) {
+      sessionId = params.externalSessionId
+      daemon.registerSession(sessionId, receiver)
+      registered = true
+
+      if (params.allowResume !== false && caps.supportsResume) {
+        if (params.carryOverHistory) {
+          sessionResult = await tryResumeWithSeed(params.carryOverHistory)
+        } else if (params.cachedSnapshot?.turns.length && params.cachedSnapshot.remoteUpdatedAt) {
+          const snap = params.cachedSnapshot
+          remoteUpdatedAt = await daemon.getRemoteUpdatedAt(provider, sessionId, cwd)
+          if (remoteUpdatedAt && remoteUpdatedAt === snap.remoteUpdatedAt) {
+            const total = Math.max(snap.totalTurns ?? snap.turns.length, snap.turns.length)
+            sessionResult = await tryResumeWithSeed({
+              turns: snap.turns,
+              totalTurns: total,
+              fullHistoryLoaded: !snap.truncated && total === snap.turns.length,
+              commands: snap.commands,
+              usage: snap.usage,
+              remoteUpdatedAt
+            })
+          }
+        }
+      }
+
+      if (sessionResult === null) {
+        sessionResult = await runSessionLoad(sessionId)
+        initialTurnPage = sliceTailTurnPage(historyTurns, historyTurns.length, true, false)
+        remoteUpdatedAt ??= daemon.getCachedRemoteUpdatedAt(sessionId, 60_000)
+      }
+    } else {
+      sessionResult = await daemon.request('session/new', { cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      const createdId = asString(asRecord(sessionResult)?.sessionId)
+      if (!createdId) throw new Error('ACP server did not return a sessionId')
+      sessionId = createdId
+      daemon.registerSession(sessionId, receiver)
+      registered = true
+      initialTurnPage = { turns: [], startIndex: 0, totalTurns: 0, hasMore: false, summary: [] }
+    }
+
+    const resultRec = asRecord(sessionResult)
+    if (Array.isArray(resultRec?.configOptions) && resultRec.configOptions.length > 0) supportsConfigOptions = true
+    const parsedConfig = normalizeAcpConfigOptions(sessionResult)
+    if (parsedConfig.length > 0) configOptions = parsedConfig
+    else if (configOptions.length === 0 && params.cachedSnapshot?.configOptions.length) {
+      configOptions = params.cachedSnapshot.configOptions
+    }
+  } catch (error) {
+    closing = true
+    cancelAllPermissions()
+    if (registered && sessionId) daemon.unregisterSession(sessionId, receiver)
+    throw error
+  }
+
+  return {
+    get externalSessionId() { return sessionId },
+    get snapshot() {
+      return {
+        externalSessionId: sessionId,
+        title,
+        configOptions,
+        commands,
+        usage,
+        ...(initialTurnPage ? { turnPage: initialTurnPage } : {}),
+        ...(remoteUpdatedAt ? { remoteUpdatedAt } : {})
+      }
+    },
+    async prompt(payload: ExternalAgentPromptPayload) {
+      const blocks: Array<Record<string, unknown>> = []
+      const combinedText = formatPromptDisplayText(payload)
+      if (combinedText) blocks.push({ type: 'text', text: combinedText })
+      for (const img of payload.images ?? []) blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType })
+      if (blocks.length === 0) return {}
+
+      promptInFlight = true
+      historyTurns = [
+        ...historyTurns,
+        {
+          id: `turn-${baseStartIndex + historyTurns.length + 1}`,
+          userText: combinedText,
+          ...(payload.images?.length ? { userImages: payload.images } : {}),
+          optimistic: true,
+          blocks: [],
+          streaming: true,
+          startedAt: Date.now()
+        }
+      ]
+      try {
+        const response = await daemon.request('session/prompt', { sessionId, prompt: blocks })
+        const stopReason = asString(asRecord(response)?.stopReason) || undefined
+        const settled = reduceTurnEvent(historyTurns, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) }, false)
+        if (settled) historyTurns = settled
+        return { ...(stopReason ? { stopReason } : {}) }
+      } catch (error) {
+        const settled = reduceTurnEvent(
+          historyTurns,
+          { tabId, kind: 'turn-complete', error: error instanceof Error ? error.message : String(error) },
+          false
+        )
+        if (settled) historyTurns = settled
+        throw error
+      } finally {
+        promptInFlight = false
+      }
+    },
+    async cancel() {
+      cancelAllPermissions()
+      daemon.notify('session/cancel', { sessionId })
+    },
+    async setConfigOption(configId: string, value: string) {
+      if (supportsConfigOptions) {
+        const response = await daemon.request('session/set_config_option', { sessionId, configId, value }, INIT_TIMEOUT_MS)
+        const updated = normalizeAcpConfigOptions(response)
+        if (updated.length > 0) {
+          configOptions = updated
+          callbacks.onEvent({ tabId, kind: 'config-options', options: configOptions })
+          return configOptions
+        }
+      } else if (configId === 'mode') {
+        await daemon.request('session/set_mode', { sessionId, modeId: value }, INIT_TIMEOUT_MS)
+      } else if (configId === 'model') {
+        await daemon.request('session/set_model', { sessionId, modelId: value }, INIT_TIMEOUT_MS)
+      }
+      configOptions = configOptions.map((opt) => (opt.id === configId ? { ...opt, currentValue: value } : opt))
+      callbacks.onEvent({ tabId, kind: 'config-options', options: configOptions })
+      return configOptions
+    },
+    replyPermission(requestId: string, optionId: string | null) {
+      pendingPermissions.get(requestId)?.(optionId)
+    },
+    async getTurnWindow(from: number, count: number): Promise<ExternalAgentTurnPage> {
+      const safeCount = Math.max(1, Math.min(200, Math.floor(count)))
+      let justLoadedFull = false
+      if (!fullHistoryLoaded && from < baseStartIndex) {
+        if (promptInFlight) throw new Error('Wait for the current turn to finish before loading earlier history')
+        fullLoadPromise ??= (async () => {
+          await runSessionLoad(sessionId)
+          justLoadedFull = true
+        })().finally(() => { fullLoadPromise = null })
+        await fullLoadPromise
+      }
+      const totalTurns = baseStartIndex + historyTurns.length
+      const clampedFrom = Math.max(baseStartIndex, Math.min(Math.floor(from), totalTurns))
+      const clampedEnd = Math.max(clampedFrom, Math.min(clampedFrom + safeCount, totalTurns))
+      return {
+        turns: historyTurns.slice(clampedFrom - baseStartIndex, clampedEnd - baseStartIndex),
+        startIndex: clampedFrom,
+        totalTurns,
+        hasMore: clampedFrom > 0,
+        ...(justLoadedFull ? { summary: summarizeExternalTurns(historyTurns) } : {})
+      }
+    },
+    getCachedHistory() {
+      return {
+        turns: historyTurns,
+        totalTurns: baseStartIndex + historyTurns.length,
+        fullHistoryLoaded,
+        ...(remoteUpdatedAt ? { remoteUpdatedAt } : {})
+      }
+    },
+    async refreshRemoteUpdatedAt(): Promise<string | undefined> {
+      if (!daemon.isAlive || !sessionId) return remoteUpdatedAt
+      const fresh = await daemon.getRemoteUpdatedAt(provider, sessionId, cwd, 0)
+      if (fresh) remoteUpdatedAt = fresh
+      return remoteUpdatedAt
+    },
+    async close() {
+      if (closing) return
+      closing = true
+      cancelAllPermissions()
+      daemon.unregisterSession(sessionId, receiver)
+      if (daemon.isAlive && sessionId) {
+        try { await daemon.request('session/close', { sessionId }, 3_000) } catch { /* ignore */ }
+      }
+    }
+  }
+}
+
+export async function listAcpSessions(params: {
+  provider: ExternalAgentProviderId
+  binaryPath: string
+  args: string[]
+  cwd?: string
+  appVersion: string
+  pool?: AcpDaemonPool
+}): Promise<ExternalAgentSessionSummary[]> {
+  return (params.pool ?? sharedAcpDaemonPool)
+    .acquire(params.binaryPath, params.args, params.appVersion)
+    .listSessions(params.provider, params.cwd)
+}
+
+export interface AcpProviderSpec {
+  id: ExternalAgentProviderId
+  name: string
+  description: string
+  defaultBinaryName: string
+  capabilities: ExternalAgentCapabilities
+  acpArgs: (skipPermissions?: boolean) => string[]
+  terminalArgs: (externalSessionId: string, skipPermissions?: boolean) => string[]
+  loginArgs: string[]
+  inspectEnvironment: (binaryPath: string) => Promise<ExternalAgentEnvironmentInfo>
+}
+
+/** Factory for ACP-native CLI agents (`agy` and future ACP providers) without parameter pass-through boilerplate. */
+export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider {
+  return {
+    id: spec.id,
+    name: spec.name,
+    description: spec.description,
+    defaultBinaryName: spec.defaultBinaryName,
+    capabilities: spec.capabilities,
+    locateBinary(customPath) {
+      const found = locateCliBinary(spec.defaultBinaryName, customPath)
+      return { binaryPath: found.path, ...(found.error ? { error: found.error } : {}) }
+    },
+    resolveBinary(customPath, forceRefresh) {
+      return resolveCliBinary(spec.defaultBinaryName, customPath, forceRefresh)
+    },
+    warm(binaryPath, appVersion, skipPermissions = false) {
+      return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(skipPermissions), appVersion).warm(spec.id)
+    },
+    shutdown() {
+      return sharedAcpDaemonPool.closeAll()
+    },
+    listSessions(binaryPath, appVersion, cwd) {
+      return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(false), appVersion).listSessions(spec.id, cwd)
+    },
+    inspectEnvironment: spec.inspectEnvironment,
+    createGuiSession(params) {
+      return createAcpGuiSession({
+        ...params,
+        provider: spec.id,
+        args: spec.acpArgs(params.skipPermissions)
+      })
+    },
+    terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions }) {
+      return {
+        file: binaryPath,
+        args: spec.terminalArgs(externalSessionId, skipPermissions),
+        env: externalAgentTerminalEnv(appVersion)
+      }
+    },
+    loginLaunchSpec({ binaryPath, appVersion }) {
+      return { file: binaryPath, args: [...spec.loginArgs], env: externalAgentTerminalEnv(appVersion) }
+    }
+  }
+}

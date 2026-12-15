@@ -44,12 +44,14 @@ interface Session {
   pty: IPty
   screen: HeadlessTerminal
   serializer: SerializeAddon
-  historyPath: string
+  historyPath: string | null
   /** Where the shell started, replaced by where it was last seen when the tab's window or the app closes. */
   cwd: string
   saveTimer?: NodeJS.Timeout
   /** Closed by main: no further periodic saves, and nothing more is posted. */
   retiring: boolean
+  /** Caller asked for a `{ type: 'closed' }` ack once the process actually exits. */
+  notifyClosed?: boolean
   /** Serialize parser callbacks, resizes and reads in PTY/port arrival order. */
   parsed: Promise<void>
   version: number
@@ -136,13 +138,14 @@ function encodeHistory(session: Session): string {
 
 /** A final save also looks up the shell's directory, inside the file queue so a restart waits for both. */
 function save(id: string, session: Session, final = false): Promise<void> {
+  if (!session.historyPath) return Promise.resolve()
   // Encoded in parser order, so the record matches what the pane showed; written outside the parse chain.
   const history = new Promise<string>((resolve, reject) => {
     session.parsed = session.parsed.then(() => {
       try { resolve(encodeHistory(session)) } catch (error) { reject(error) }
     })
   })
-  const { historyPath: path } = session
+  const path = session.historyPath
   return queueFile(id, async () => {
     if (final) {
       try {
@@ -157,7 +160,7 @@ function save(id: string, session: Session, final = false): Promise<void> {
 }
 
 function scheduleSave(id: string, session: Session): void {
-  if (session.saveTimer || session.retiring) return
+  if (!session.historyPath || session.saveTimer || session.retiring) return
   session.saveTimer = setTimeout(() => {
     session.saveTimer = undefined
     void save(id, session)
@@ -203,16 +206,18 @@ function start(request: Extract<PtyHostRequest, { type: 'spawn' }>): void {
 function spawnShell(request: Extract<PtyHostRequest, { type: 'spawn' }>): void {
   let pty: IPty
   // A record that cannot be read is reported in the pane; the shell still starts, and the next save replaces it.
-  let restored: string
+  let restored = ''
   let cwd = request.cwd
-  try {
-    const record = readTerminalHistory(request.history.path)
-    if (record && directoryExists(record.cwd)) cwd = record.cwd
-    // The new shell's prompt starts on a fresh line below the old output, with no marker between them.
-    restored = record ? `${record.history}\x1b[0m\r\n` : ''
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    restored = `\x1b[2m${request.history.failed.replace('{message}', message)}\x1b[0m\r\n`
+  if (request.history) {
+    try {
+      const record = readTerminalHistory(request.history.path)
+      if (record && directoryExists(record.cwd)) cwd = record.cwd
+      // The new shell's prompt starts on a fresh line below the old output, with no marker between them.
+      restored = record ? `${record.history}\x1b[0m\r\n` : ''
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      restored = `\x1b[2m${request.history.failed.replace('{message}', message)}\x1b[0m\r\n`
+    }
   }
   const screen = new headless.Terminal({ cols: request.cols, rows: request.rows, scrollback: SCROLLBACK, allowProposedApi: true })
   screen.loadAddon(new unicode11.Unicode11Addon())
@@ -230,11 +235,11 @@ function spawnShell(request: Extract<PtyHostRequest, { type: 'spawn' }>): void {
     return
   }
   const session: Session = {
-    pty, screen, serializer, historyPath: request.history.path, cwd, retiring: false,
+    pty, screen, serializer, historyPath: request.history?.path ?? null, cwd, retiring: false,
     parsed: Promise.resolve(), version: 0, buffer: [], buffered: 0, unacked: 0, paused: false, closed: false, exited: false
   }
   sessions.set(request.id, session)
-  historyPaths.set(request.id, request.history.path)
+  if (request.history) historyPaths.set(request.id, request.history.path)
   // The old output reaches both parsers before anything the new shell prints.
   if (restored) receive(request.id, session, restored)
   // node-pty closes the fd on EIO before onExit fires; resizing that fd throws EBADF, which would crash
@@ -252,20 +257,27 @@ function spawnShell(request: Extract<PtyHostRequest, { type: 'spawn' }>): void {
     if (sessions.get(request.id) === session) sessions.delete(request.id)
     void session.parsed.then(() => screen.dispose())
     if (!session.retiring) post({ type: 'exit', id: request.id, exitCode, signal: signal || null })
+    else if (session.notifyClosed) post({ type: 'closed', id: request.id })
   })
   post({ type: 'spawned', id: request.id, pid: pty.pid, cwd })
 }
 
-function close(id: string, history: 'keep' | 'discard'): void {
+function close(id: string, history: 'keep' | 'discard', notifyClosed?: boolean, signal?: 'SIGHUP' | 'SIGTERM'): void {
   const session = sessions.get(id)
   const path = historyPaths.get(id)
   historyPaths.delete(id)
   if (session) {
     session.retiring = true
+    if (notifyClosed) session.notifyClosed = true
     clearTimeout(session.saveTimer)
+  } else if (notifyClosed) {
+    post({ type: 'closed', id })
   }
   if (history === 'discard') {
-    if (session) kill(session)
+    if (session) {
+      if (session.exited && notifyClosed) post({ type: 'closed', id })
+      else kill(session, signal)
+    }
     if (path) void queueFile(id, () => removeTerminalHistory(path))
     return
   }
@@ -273,16 +285,15 @@ function close(id: string, history: 'keep' | 'discard'): void {
   if (!session) return
   const retirement = save(id, session, true).finally(() => {
     retirements.delete(retirement)
-    if (!session.exited) kill(session)
+    if (!session.exited) kill(session, signal)
   })
   retirements.add(retirement)
 }
 
-function kill(session: Session): void {
+function kill(session: Session, signal?: 'SIGHUP' | 'SIGTERM'): void {
   if (session.killTimer) return
-  // SIGHUP is what closing a terminal sends. The SIGKILL fallback reaches only the shell's own process group:
-  // with job control each job has its own group, so jobs that ignore SIGHUP survive, as with nohup elsewhere.
-  session.pty.kill()
+  // SIGHUP is what closing a terminal sends by default; external CLI TUIs that ignore SIGHUP can request SIGTERM.
+  session.pty.kill(signal)
   if (process.platform === 'win32') return
   let complete!: () => void
   const pending = new Promise<void>((resolve) => { complete = resolve })
@@ -320,7 +331,7 @@ function handle(data: Exclude<PtyHostRequest, { type: 'shutdown' }>): void {
   const queue = starting.get(data.id)
   if (queue) return void queue.push(data)
   if (data.type === 'spawn') return start(data)
-  if (data.type === 'close') return close(data.id, data.history)
+  if (data.type === 'close') return close(data.id, data.history, data.notifyClosed, data.signal)
   // Input racing a shell's exit finds no session; the exit event already told main.
   const session = sessions.get(data.id)
   if (!session) {

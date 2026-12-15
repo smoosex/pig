@@ -1,6 +1,9 @@
 import { useMemo } from 'react'
 import { CircleAlert, Copy, Download, LoaderCircle, PenLine } from 'lucide-react'
 import { useSessionsStore, selectActiveSessionId, type OpenTab } from '../../stores/sessions'
+import { useExternalAgentsStore } from '../../stores/external-agents'
+import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
+import { ExternalAgentSwitchViewItem } from '../TabContextMenu'
 import { withSessionForks, type SessionFork } from '../../../../shared/session-lineage'
 import { api } from '../../ipc/api'
 import { useProjectAction } from './project-action'
@@ -37,9 +40,12 @@ export function SessionList({ sessions }: { sessions: OpenTab[] }) {
       ),
     [sessions]
   )
-  const activeIndex = useSessionsStore((state) =>
-    rows.findIndex((row) => row.tab.id === selectActiveSessionId(state))
-  )
+  const activeIndex = useSessionsStore((state) => {
+    const activeSessionId = selectActiveSessionId(state)
+    return rows.findIndex((row) =>
+      row.tab.kind === 'external-agent' ? row.tab.id === state.activeTabId : row.tab.id === activeSessionId
+    )
+  })
 
   return (
     <HookSidebar
@@ -60,14 +66,32 @@ type SessionTabRow = { tab: OpenTab; path: string; modified: string; parentSessi
 
 function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
   const session = tab
+  const isExternal = session.kind === 'external-agent' && Boolean(session.externalAgent)
   const t = useT()
-  const active = useSessionsStore((state) => selectActiveSessionId(state) === session.id)
-  const streaming = useSessionsStore((state) => state.runtime[session.id]?.isStreaming ?? false)
-  const unread = useSessionsStore((state) => state.runtime[session.id]?.unread ?? false)
+  const active = useSessionsStore((state) =>
+    isExternal ? state.activeTabId === session.id : selectActiveSessionId(state) === session.id
+  )
+  const piStreaming = useSessionsStore((state) => state.runtime[session.id]?.isStreaming ?? false)
+  const piUnread = useSessionsStore((state) => state.runtime[session.id]?.unread ?? false)
+  // Subscribe only to coarse primitives so streaming text chunks never re-render sidebar rows.
+  const extConnState = useExternalAgentsStore((state) => (isExternal ? state.sessions[session.id]?.state : undefined))
+  const extUnread = useExternalAgentsStore((state) => (isExternal ? (state.sessions[session.id]?.unread ?? false) : false))
+  const streaming = isExternal ? extConnState === 'running' : piStreaming
+  const unread = isExternal ? extUnread : piUnread
   const activateTab = useSessionsStore((state) => state.activateTab)
   const closeTab = useSessionsStore((state) => state.closeTab)
   const rename = useSessionRename(session.id, session.meta?.path)
   const { pending, error, runAction } = useProjectAction()
+  const copyTargetId = isExternal ? (session.externalAgent?.externalSessionId ?? session.id) : session.id
+  const copyIdItem = (
+    <ContextMenuItem
+      disabled={pending !== null}
+      onSelect={() => void runAction('copy-id', () => navigator.clipboard.writeText(copyTargetId))}
+    >
+      <Copy data-icon="inline-start" />
+      {t('sessions.copyId')}
+    </ContextMenuItem>
+  )
   return (
     <div className="pr-1 pl-9">
       <ContextMenu>
@@ -80,7 +104,7 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
               sidebarRowSurface(active)
             )}
           >
-            {rename.editing ? (
+            {!isExternal && rename.editing ? (
               <SessionRenameField
                 className="h-7 flex-1"
                 value={session.title}
@@ -91,16 +115,24 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
               <Button
                 variant="ghost"
                 size="xs"
-                className={cn('h-7 min-w-0 flex-1 justify-start rounded-md px-0 text-left text-xs font-normal', sidebarButtonSurface)}
+                className={cn('h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-md px-0 text-left text-xs font-normal', sidebarButtonSurface)}
                 title={session.loadError || session.title}
                 {...instantPress(() => void activateTab(session.id))}
               >
-                {fork.forkedFrom ? <SessionForkIcon /> : null}
+                {isExternal && session.externalAgent ? (
+                  <ExternalAgentIcon provider={session.externalAgent.provider} className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : fork.forkedFrom ? (
+                  <SessionForkIcon />
+                ) : null}
                 <span className="min-w-0 truncate">{session.title}</span>
               </Button>
             )}
-            {session.loadState === 'opening' ? <LoaderCircle className="animate-spin" /> : null}
-            {session.loadState === 'error' ? <CircleAlert className="text-destructive" /> : null}
+            {session.loadState === 'opening' || extConnState === 'connecting' || extConnState === 'switching' ? (
+              <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+            ) : null}
+            {session.loadState === 'error' || extConnState === 'error' ? (
+              <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+            ) : null}
             <SessionCloseButton
               streaming={streaming}
               unread={unread}
@@ -110,24 +142,27 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onSelect={rename.start}>
-            <PenLine data-icon="inline-start" />
-            {t('common.rename')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={pending !== null}
-            onSelect={() => void runAction('copy-id', () => navigator.clipboard.writeText(session.id))}
-          >
-            <Copy data-icon="inline-start" />
-            {t('sessions.copyId')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={pending !== null}
-            onSelect={() => void runAction('export', () => api.exportSession(session.id))}
-          >
-            <Download data-icon="inline-start" />
-            {t('sessions.export')}
-          </ContextMenuItem>
+          {isExternal ? (
+            <>
+              <ExternalAgentSwitchViewItem tabId={session.id} disabled={pending !== null} />
+              {copyIdItem}
+            </>
+          ) : (
+            <>
+              <ContextMenuItem onSelect={rename.start}>
+                <PenLine data-icon="inline-start" />
+                {t('common.rename')}
+              </ContextMenuItem>
+              {copyIdItem}
+              <ContextMenuItem
+                disabled={pending !== null}
+                onSelect={() => void runAction('export', () => api.exportSession(session.id))}
+              >
+                <Download data-icon="inline-start" />
+                {t('sessions.export')}
+              </ContextMenuItem>
+            </>
+          )}
         </ContextMenuContent>
       </ContextMenu>
       {error || rename.error ? (

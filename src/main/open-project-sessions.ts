@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-write'
 import type { OpenProjectSessionsState, OpenProjectWorkspace, OpenToolTab, OpenToolTabMembership } from '../shared/api'
 import { pigDir, pigPath } from './pig-dir'
-import { changesTabId, fileTabId } from '../shared/tab-ids'
+import { changesTabId, externalAgentTabId, fileTabId, parseExternalAgentTabId } from '../shared/tab-ids'
+import { isExternalAgentProviderId } from '../shared/external-agents'
 import { TERMINAL_ID_PATTERN } from '../shared/terminal'
 import { isBrowserUrl } from './features/browser/validation'
 import { worktreePath } from './files/paths'
@@ -97,6 +98,26 @@ function normalizeTool(value: unknown): OpenToolTab | null {
     const id = fileTabId(target.root, target.relative)
     if (item.id !== id && item.id !== fileTabId(item.cwd, item.path)) return null
     return { id, kind: 'file', cwd: target.root, path: target.relative }
+  }
+  if (item.kind === 'external-agent') {
+    if (typeof item.cwd !== 'string' || !item.cwd) return null
+    if (!isExternalAgentProviderId(item.provider)) return null
+    if (typeof item.externalSessionId !== 'string' || !item.externalSessionId) return null
+    const expectedId = externalAgentTabId(item.provider, item.externalSessionId)
+    if (item.id !== expectedId || !parseExternalAgentTabId(item.id)) return null
+    const mode = item.mode === 'terminal' ? 'terminal' : 'gui'
+    const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 200) : undefined
+    const skipPermissions = item.skipPermissions === true ? true : undefined
+    return {
+      id: expectedId,
+      kind: 'external-agent',
+      cwd: resolve(item.cwd),
+      provider: item.provider,
+      externalSessionId: item.externalSessionId,
+      mode,
+      ...(title ? { title } : {}),
+      ...(skipPermissions ? { skipPermissions: true } : {})
+    }
   }
   if (item.kind !== 'browser' && item.kind !== 'terminal') return null
   if (typeof item.id !== 'string' || !(item.kind === 'browser' ? BROWSER_ID_PATTERN : TERMINAL_ID_PATTERN).test(item.id)) return null

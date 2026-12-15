@@ -65,14 +65,14 @@ export type PtyHostRequest =
   | { type: 'shutdown' }
   | {
     type: 'spawn'; id: string; file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number
-    history: TerminalHistoryTarget
+    history?: TerminalHistoryTarget | null
   }
   | { type: 'write'; id: string; data: string; binary?: boolean }
   | { type: 'resize'; id: string; cols: number; rows: number }
   | { type: 'clear'; id: string }
   | { type: 'ack'; id: string; length: number }
   /** Also sent for a shell that already exited, so a discarded history is removed. */
-  | { type: 'close'; id: string; history: TerminalHistoryOnClose }
+  | { type: 'close'; id: string; history: TerminalHistoryOnClose; notifyClosed?: boolean; signal?: 'SIGHUP' | 'SIGTERM' }
   | { type: 'snapshot'; id: string; requestId: string; lines: number }
 
 export type PtyHostMessage =
@@ -85,3 +85,4 @@ export type PtyHostMessage =
   | { type: 'output'; id: string; data: string }
   | { type: 'clear'; id: string }
   | { type: 'exit'; id: string; exitCode: number; signal: number | null }
+  | { type: 'closed'; id: string }

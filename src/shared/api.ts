@@ -19,7 +19,9 @@ import type { ProjectSpacesApi } from './project-spaces'
 import type { CustomModelsApi } from './custom-models'
 import type { CustomPaletteId, CustomThemeRecord, PaletteId } from './themes'
 import type { WidgetTurnCard } from './widgets'
+import type { ExternalAgentProviderId, ExternalAgentsApi, ExternalAgentViewMode } from './external-agents'
 export type * from './bot'
+export type * from './external-agents'
 export type * from './widgets'
 export type * from './kanban'
 export type * from './project-spaces'
@@ -192,7 +194,7 @@ export interface OpenProjectWorkspace {
  */
 export interface OpenToolTab {
   id: string
-  kind: 'browser' | 'terminal' | 'file'
+  kind: 'browser' | 'terminal' | 'file' | 'external-agent'
   /** The worktree whose strip it sits in, or '' for standalone (no-project) browser/terminal tabs. */
   cwd: string
   /** Browser only, written by main as pages commit; absent until the first navigation. */
@@ -201,6 +203,12 @@ export interface OpenToolTab {
   targetSessionId?: string | null
   /** File only: worktree-relative `/`-separated path for a pinned (non-preview) file tab. */
   path?: string
+  /** External agent only: provider id, underlying session id, cached title, and last active view mode. */
+  provider?: ExternalAgentProviderId
+  externalSessionId?: string
+  title?: string
+  mode?: ExternalAgentViewMode
+  skipPermissions?: boolean
 }
 
 /** What the renderer states about a tool or pinned file tab: main alone records browser URLs. */
@@ -1094,6 +1102,7 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   permissions: import('./permissions').PermissionsApi
   processes: import('./processes').ProcessApi
   terminal: import('./terminal').TerminalApi
+  externalAgents: ExternalAgentsApi
   listProjects: () => Promise<ProjectGroup[]>
   discoverOpenedWorktrees: () => Promise<ProjectWorktreeDiscovery[]>
   listWorktreeSessions: (projectCwd: string, cwd: string) => Promise<SessionMeta[]>

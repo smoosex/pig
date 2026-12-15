@@ -30,7 +30,7 @@ export function MentionSuggestions({
   mentions,
   anchorRef
 }: {
-  mentions: FileMentions
+  mentions: Pick<FileMentions, 'open' | 'items' | 'index' | 'setIndex' | 'select'>
   anchorRef: RefObject<HTMLDivElement | null>
 }) {
   const t = useT()

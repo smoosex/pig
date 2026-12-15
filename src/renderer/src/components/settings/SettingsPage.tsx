@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Bot, Brain, ChevronLeft, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Webhook } from 'lucide-react'
+import { BookOpen, Bot, Brain, ChevronLeft, GamepadDirectional, Keyboard, Rainbow, ShieldCheck, Snowflake, Terminal, Webhook } from 'lucide-react'
 import { useWidgetStore } from '../../stores/widgets'
 import { useT } from '../../hooks/useT'
 import { useSettingsStore } from '../../stores/settings'
@@ -17,6 +17,7 @@ import { BotPane } from './BotPane'
 import { ThemePane } from './ThemePane'
 import { ShortcutsPane, ShortcutsResetAll } from './ShortcutsPane'
 import { ProvidersPane } from './ProvidersPane'
+import { ExternalAgentsPane } from './ExternalAgentsPane'
 import { PersonaMemoryPane } from './PersonaMemoryPane'
 import { PersonaMemoryGuideButton } from './PersonaMemoryGuideDialog'
 import { McpPane } from './McpPane'
@@ -67,6 +68,13 @@ const sections = [
     description: 'settings.sectionProvidersDescription',
     icon: GamepadDirectional,
     component: ProvidersPane
+  },
+  {
+    id: 'external-agents',
+    title: 'settings.sectionExternalAgents',
+    description: 'settings.sectionExternalAgentsDescription',
+    icon: Terminal,
+    component: ExternalAgentsPane
   },
   {
     id: 'mcp',

@@ -1,0 +1,769 @@
+/**
+ * Host coordinator for external CLI agent sessions.
+ * Owns window-to-tab membership, GUI ↔ terminal mutual-exclusion mode switching, isolated
+ * `--dangerously-skip-permissions` transitions, subprocess/PTY teardown, and snapshot persistence.
+ */
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
+  type ExternalAgentConfigOption,
+  type ExternalAgentConnectionState,
+  type ExternalAgentEnvironmentInfo,
+  type ExternalAgentEvent,
+  type ExternalAgentOpenResult,
+  type ExternalAgentPromptPayload,
+  type ExternalAgentProviderId,
+  type ExternalAgentProviderSettings,
+  type ExternalAgentProviderSettingsPatch,
+  type ExternalAgentProviderStatus,
+  type ExternalAgentSessionSnapshot,
+  type ExternalAgentSessionSummary,
+  type ExternalAgentTurnPage,
+  type ExternalAgentViewMode
+} from '../../shared/external-agents'
+import { externalAgentTabId } from '../../shared/tab-ids'
+import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
+import { loadExternalAgentsSettings, updateExternalAgentProviderSettings } from './settings'
+import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from './snapshots'
+import { isAcpAuthError, sliceTailTurnPage } from './transports/acp-session'
+import type { ExternalTerminalBridge } from './transports/terminal-bridge'
+import type {
+  ExternalAgentBinaryResolution,
+  ExternalAgentCarryOverHistory,
+  ExternalAgentGuiHandle,
+  ExternalAgentGuiSnapshot,
+  ExternalAgentProvider,
+  ExternalAgentTerminalLaunchSpec
+} from './types'
+
+const DEFAULT_COLS = 120
+const DEFAULT_ROWS = 36
+
+export interface ExternalAgentWindow {
+  isDestroyed(): boolean
+  webContents: { send(channel: 'external-agent:event', event: ExternalAgentEvent): void }
+}
+
+interface ManagedSession {
+  tabId: string
+  win: ExternalAgentWindow
+  provider: ExternalAgentProvider
+  externalSessionId: string
+  cwd: string
+  title: string
+  mode: ExternalAgentViewMode
+  skipPermissions: boolean
+  state: ExternalAgentConnectionState
+  guiHandle: ExternalAgentGuiHandle | null
+  /** True when the tab was created purely to run an interactive login flow before an external session exists. */
+  loginOnly: boolean
+  busyOp: boolean
+}
+
+function decorateConfigOptions(
+  provider: ExternalAgentProvider,
+  options: ExternalAgentConfigOption[],
+  skipPermissions: boolean
+): ExternalAgentConfigOption[] {
+  if (!provider.capabilities.skipPermissions || options.length === 0) return options
+  return options.map((opt) => {
+    if (opt.category !== 'mode') return opt
+    const hasSkip = opt.options.some((choice) => choice.value === EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE)
+    const choices = hasSkip
+      ? opt.options
+      : [
+          ...opt.options,
+          {
+            value: EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
+            name: 'Skip permissions',
+            description: 'Auto-approve all tool permission requests without prompting (--dangerously-skip-permissions).'
+          }
+        ]
+    return {
+      ...opt,
+      currentValue: skipPermissions ? EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE : opt.currentValue,
+      options: choices
+    }
+  })
+}
+
+function normalizeCwdKey(dir: string): string {
+  try { return realpathSync(dir) } catch { return resolve(dir) }
+}
+
+function toProviderStatus(
+  provider: ExternalAgentProvider,
+  pref: ExternalAgentProviderSettings | undefined,
+  resolved: ExternalAgentBinaryResolution
+): ExternalAgentProviderStatus {
+  return {
+    id: provider.id,
+    name: provider.name,
+    description: provider.description,
+    installed: Boolean(resolved.binaryPath),
+    binaryPath: resolved.binaryPath,
+    version: resolved.version,
+    customPath: pref?.binaryPath ?? null,
+    defaultMode: pref?.defaultMode ?? 'gui',
+    skipPermissions: Boolean(pref?.skipPermissions),
+    capabilities: provider.capabilities,
+    ...(resolved.error ? { error: resolved.error } : {})
+  }
+}
+
+export class ExternalAgentHost {
+  private readonly sessions = new Map<string, ManagedSession>()
+  private shuttingDown = false
+
+  constructor(
+    private readonly terminalBridge: ExternalTerminalBridge,
+    private readonly appVersion: string
+  ) {}
+
+  async listProviders(refresh = false): Promise<ExternalAgentProviderStatus[]> {
+    const settings = await loadExternalAgentsSettings()
+    return Promise.all(
+      listExternalAgentProviders().map(async (provider) => {
+        const pref = settings.providers[provider.id]
+        const resolved = await provider.resolveBinary(pref?.binaryPath, refresh)
+        return toProviderStatus(provider, pref, resolved)
+      })
+    )
+  }
+
+  async updateProviderSettings(
+    providerId: ExternalAgentProviderId,
+    patch: ExternalAgentProviderSettingsPatch
+  ): Promise<ExternalAgentProviderStatus> {
+    const provider = getExternalAgentProvider(providerId)
+    const settings = await updateExternalAgentProviderSettings(providerId, patch)
+    const pref = settings.providers[providerId]
+    const resolved = await provider.resolveBinary(pref?.binaryPath, true)
+    return toProviderStatus(provider, pref, resolved)
+  }
+
+  async warmProvider(providerId: ExternalAgentProviderId): Promise<void> {
+    if (this.shuttingDown) return
+    const provider = getExternalAgentProvider(providerId)
+    if (!provider.warm) return
+    const pref = (await loadExternalAgentsSettings()).providers[provider.id]
+    const located = provider.locateBinary
+      ? provider.locateBinary(pref?.binaryPath)
+      : await provider.resolveBinary(pref?.binaryPath)
+    if (!located.binaryPath) return
+    await provider.warm(located.binaryPath, this.appVersion, Boolean(pref?.skipPermissions && provider.capabilities.skipPermissions))
+  }
+
+  async listSessions(providerId: ExternalAgentProviderId, cwd?: string): Promise<ExternalAgentSessionSummary[]> {
+    const { provider, binaryPath } = await this.resolveProviderBinary(providerId)
+    const items = await provider.listSessions(binaryPath, this.appVersion, cwd)
+    return items
+      .map((item) => ({ ...item, cwd: item.cwd ? normalizeCwdKey(item.cwd) : '' }))
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+  }
+
+  async inspectEnvironment(providerId: ExternalAgentProviderId): Promise<ExternalAgentEnvironmentInfo> {
+    const { provider, binaryPath } = await this.resolveProviderBinary(providerId)
+    return provider.inspectEnvironment(binaryPath)
+  }
+
+  async createSession(
+    win: ExternalAgentWindow,
+    params: {
+      provider: ExternalAgentProviderId
+      cwd: string
+      mode?: ExternalAgentViewMode
+      skipPermissions?: boolean
+      cols?: number
+      rows?: number
+    }
+  ): Promise<ExternalAgentOpenResult> {
+    if (this.shuttingDown) throw new Error('External agent host is shutting down')
+    const { provider, pref, binaryPath } = await this.resolveProviderBinary(params.provider)
+    const targetMode: ExternalAgentViewMode = params.mode ?? pref?.defaultMode ?? 'gui'
+    const skipPermissions = Boolean(
+      provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
+    )
+    const cwd = resolve(params.cwd)
+
+    // Always allocate the canonical externalSessionId via GUI protocol first so GUI and terminal
+    // views share the exact same session ID from the very first turn.
+    const provisionalTabId = externalAgentTabId(provider.id, `pending-${randomUUID()}`)
+    let handle: ExternalAgentGuiHandle
+    try {
+      handle = await provider.createGuiSession({
+        tabId: provisionalTabId,
+        binaryPath,
+        cwd,
+        appVersion: this.appVersion,
+        skipPermissions,
+        callbacks: {
+          onEvent: (event) => {
+            const mapped = this.remapPendingEvent(provisionalTabId, handle?.externalSessionId, event)
+            if (!mapped) return
+            const live = this.sessions.get(mapped.tabId)
+            if (live) this.forwardGuiEvent(live, mapped)
+            else this.emitToWindow(win, this.decorateEvent(provider, skipPermissions, mapped))
+          },
+          onExit: (reason) => {
+            const realTabId = handle ? externalAgentTabId(provider.id, handle.externalSessionId) : provisionalTabId
+            this.handleGuiExit(realTabId, reason)
+          }
+        }
+      })
+    } catch (error) {
+      if (isAcpAuthError(error)) {
+        const authSessionId = `auth-${randomUUID()}`
+        const tabId = externalAgentTabId(provider.id, authSessionId)
+        const session: ManagedSession = {
+          tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
+          mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true, busyOp: false
+        }
+        this.sessions.set(tabId, session)
+        this.emitErrorState(session, 'gui', error, true)
+        return this.toOpenResult(session, undefined, undefined, true)
+      }
+      throw error
+    }
+
+    const tabId = externalAgentTabId(provider.id, handle.externalSessionId)
+    const snap = handle.snapshot
+    const session: ManagedSession = {
+      tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
+      title: snap.title || provider.name, mode: targetMode, skipPermissions,
+      state: 'ready', guiHandle: handle, loginOnly: false, busyOp: false
+    }
+    this.sessions.set(tabId, session)
+
+    if (targetMode === 'terminal') {
+      await handle.close()
+      session.guiHandle = null
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+    }
+
+    this.emit(session, { tabId, kind: 'state', state: 'ready', mode: targetMode })
+    return this.toOpenResult(session, snap)
+  }
+
+  async openSession(
+    win: ExternalAgentWindow,
+    params: {
+      tabId: string
+      provider: ExternalAgentProviderId
+      externalSessionId: string
+      cwd: string
+      mode: ExternalAgentViewMode
+      skipPermissions?: boolean
+      cols?: number
+      rows?: number
+    }
+  ): Promise<ExternalAgentOpenResult> {
+    if (this.shuttingDown) throw new Error('External agent host is shutting down')
+    const existing = this.sessions.get(params.tabId)
+    if (existing) {
+      if (existing.win !== win) throw new Error('External agent session belongs to another window')
+      if (existing.mode === params.mode && (existing.guiHandle || this.terminalBridge.has(existing.tabId))) {
+        const cached = existing.guiHandle?.getCachedHistory()
+        const turnPage = cached ? sliceTailTurnPage(cached.turns, cached.totalTurns, cached.fullHistoryLoaded) : undefined
+        return this.toOpenResult(existing, existing.guiHandle?.snapshot, turnPage)
+      }
+      return this.switchMode(win, { tabId: existing.tabId, mode: params.mode, cols: params.cols, rows: params.rows })
+    }
+
+    const { provider, pref, binaryPath } = await this.resolveProviderBinary(params.provider)
+    const skipPermissions = Boolean(
+      provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
+    )
+    const session: ManagedSession = {
+      tabId: params.tabId, win, provider, externalSessionId: params.externalSessionId,
+      cwd: resolve(params.cwd), title: provider.name, mode: params.mode, skipPermissions,
+      state: 'connecting', guiHandle: null, loginOnly: false, busyOp: true
+    }
+    this.sessions.set(params.tabId, session)
+    this.emit(session, { tabId: params.tabId, kind: 'state', state: 'connecting', mode: params.mode })
+
+    try {
+      if (params.mode === 'gui') {
+        const cachedSnapshot = await readExternalAgentSnapshot(provider.id, params.externalSessionId)
+        const handle = await this.attachGui(session, binaryPath, { cachedSnapshot, allowResume: true })
+        const snap = handle.snapshot
+        if (snap.title) session.title = snap.title
+        session.state = 'ready'
+        this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        if (!snap.turnPage?.fromResume || !snap.remoteUpdatedAt) {
+          this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: !snap.remoteUpdatedAt })
+        }
+        return this.toOpenResult(session, snap)
+      }
+
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+      session.state = 'ready'
+      this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
+      return this.toOpenResult(session)
+    } catch (error) {
+      const authRequired = isAcpAuthError(error)
+      session.state = 'error'
+      this.emitErrorState(session, params.mode, error, authRequired)
+      if (!authRequired) this.sessions.delete(params.tabId)
+      throw error
+    } finally {
+      session.busyOp = false
+    }
+  }
+
+  async switchMode(
+    win: ExternalAgentWindow,
+    params: { tabId: string; mode: ExternalAgentViewMode; cols?: number; rows?: number }
+  ): Promise<ExternalAgentOpenResult> {
+    const session = this.owned(win, params.tabId)
+    if (session.busyOp) throw new Error('Mode switch already in progress')
+    if (session.state === 'running') {
+      throw new Error('Wait for the current turn to finish or stop it before switching modes')
+    }
+    if (session.loginOnly) throw new Error('Complete authentication before switching modes')
+
+    const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+    session.busyOp = true
+    session.state = 'switching'
+    this.emit(session, { tabId: session.tabId, kind: 'state', state: 'switching', mode: params.mode })
+
+    try {
+      if (session.guiHandle) {
+        const handle = session.guiHandle
+        session.guiHandle = null
+        await handle.close()
+      }
+      const closeTerminalPromise = this.terminalBridge.has(session.tabId)
+        ? this.terminalBridge.close(session.tabId, 1_500)
+        : null
+
+      session.mode = params.mode
+      if (params.mode === 'gui') {
+        // Overlap ACP initialization with PTY shutdown; wait for PTY exit right before `session/load`.
+        const handle = await this.attachGui(session, binaryPath, {
+          allowResume: false,
+          ...(closeTerminalPromise ? { beforeSessionLoad: () => closeTerminalPromise } : {})
+        })
+        const snap = handle.snapshot
+        if (snap.title) session.title = snap.title
+        session.state = 'ready'
+        this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+        return this.toOpenResult(session, snap)
+      }
+
+      if (closeTerminalPromise) await closeTerminalPromise
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+      session.state = 'ready'
+      this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
+      return this.toOpenResult(session)
+    } catch (error) {
+      session.state = 'error'
+      this.emitErrorState(session, session.mode, error, isAcpAuthError(error))
+      throw error
+    } finally {
+      session.busyOp = false
+    }
+  }
+
+  async getTurnWindow(
+    win: ExternalAgentWindow,
+    tabId: string,
+    from: number,
+    count: number
+  ): Promise<ExternalAgentTurnPage> {
+    const session = this.owned(win, tabId)
+    if (session.mode !== 'gui' || !session.guiHandle) {
+      throw new Error('External agent is not active in GUI mode')
+    }
+    const handle = session.guiHandle
+    const page = await handle.getTurnWindow(from, count)
+    if (page.summary) this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: false })
+    return page
+  }
+
+  async sendPrompt(win: ExternalAgentWindow, tabId: string, payload: ExternalAgentPromptPayload): Promise<void> {
+    const session = this.owned(win, tabId)
+    if (session.mode !== 'gui' || !session.guiHandle) throw new Error('External agent is not active in GUI mode')
+    if (session.state === 'running' || session.busyOp) throw new Error('External agent is already processing a turn')
+    session.state = 'running'
+    this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
+    const handle = session.guiHandle
+    void handle.prompt(payload).then(
+      ({ stopReason }) => {
+        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
+        session.state = 'ready'
+        this.emit(session, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) })
+        this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+      },
+      (error: unknown) => {
+        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
+        const message = error instanceof Error ? error.message : String(error)
+        const authRequired = isAcpAuthError(error)
+        session.state = authRequired ? 'error' : 'ready'
+        this.emit(session, { tabId, kind: 'turn-complete', error: message })
+        this.emit(session, {
+          tabId,
+          kind: 'state',
+          state: session.state,
+          mode: 'gui',
+          ...(authRequired ? { error: message, authRequired: true } : {})
+        })
+        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+      }
+    )
+  }
+
+  async cancelTurn(win: ExternalAgentWindow, tabId: string): Promise<void> {
+    await this.owned(win, tabId).guiHandle?.cancel()
+  }
+
+  async setConfigOption(
+    win: ExternalAgentWindow,
+    tabId: string,
+    configId: string,
+    value: string
+  ): Promise<ExternalAgentConfigOption[]> {
+    const session = this.owned(win, tabId)
+    if (!session.guiHandle) throw new Error('External agent is not connected in GUI mode')
+
+    const wantsSkip = configId === 'mode' && value === EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE
+    const leavingSkip = configId === 'mode' && session.skipPermissions && !wantsSkip
+
+    if (wantsSkip || leavingSkip) {
+      if (wantsSkip && !session.provider.capabilities.skipPermissions) {
+        throw new Error(`${session.provider.name} does not support skipping permissions`)
+      }
+      if (wantsSkip && session.skipPermissions) {
+        return decorateConfigOptions(session.provider, session.guiHandle.snapshot.configOptions, true)
+      }
+      if (session.state === 'running' || session.busyOp) {
+        throw new Error('Wait for the current turn to finish before changing permission mode')
+      }
+
+      const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+      const oldHandle = session.guiHandle
+      const cached = oldHandle.getCachedHistory()
+      const oldSnap = oldHandle.snapshot
+      const carryOverHistory: ExternalAgentCarryOverHistory = {
+        turns: cached.turns,
+        totalTurns: cached.totalTurns,
+        fullHistoryLoaded: cached.fullHistoryLoaded,
+        title: session.title,
+        commands: oldSnap.commands,
+        usage: oldSnap.usage,
+        remoteUpdatedAt: cached.remoteUpdatedAt
+      }
+
+      const prevSkip = session.skipPermissions
+      session.busyOp = true
+      try {
+        session.guiHandle = null
+        await oldHandle.close()
+        session.skipPermissions = wantsSkip
+        const newHandle = await this.attachGui(session, binaryPath, { allowResume: true, carryOverHistory })
+        const rawOptions = leavingSkip ? await newHandle.setConfigOption('mode', value) : newHandle.snapshot.configOptions
+        const decorated = decorateConfigOptions(session.provider, rawOptions, session.skipPermissions)
+        this.emit(session, { tabId: session.tabId, kind: 'session-meta', skipPermissions: session.skipPermissions })
+        this.emit(session, { tabId: session.tabId, kind: 'config-options', options: decorated })
+        return decorated
+      } catch (error) {
+        session.skipPermissions = prevSkip
+        if (!session.guiHandle) {
+          session.state = 'error'
+          this.emitErrorState(session, 'gui', error, false)
+        }
+        throw error
+      } finally {
+        session.busyOp = false
+      }
+    }
+
+    const updated = await session.guiHandle.setConfigOption(configId, value)
+    return decorateConfigOptions(session.provider, updated, session.skipPermissions)
+  }
+
+  replyPermission(win: ExternalAgentWindow, tabId: string, requestId: string, optionId: string | null): void {
+    this.owned(win, tabId).guiHandle?.replyPermission(requestId, optionId)
+  }
+
+  terminalWrite(win: ExternalAgentWindow, tabId: string, data: string, binary?: boolean): void {
+    this.owned(win, tabId)
+    this.terminalBridge.write(tabId, data, binary)
+  }
+
+  terminalResize(win: ExternalAgentWindow, tabId: string, cols: number, rows: number): void {
+    this.owned(win, tabId)
+    this.terminalBridge.resize(tabId, cols, rows)
+  }
+
+  terminalAck(win: ExternalAgentWindow, tabId: string, length: number): void {
+    this.owned(win, tabId)
+    this.terminalBridge.ack(tabId, length)
+  }
+
+  async startLoginTerminal(
+    win: ExternalAgentWindow,
+    params: { tabId: string; provider: ExternalAgentProviderId; cwd: string; cols: number; rows: number }
+  ): Promise<void> {
+    if (this.shuttingDown) throw new Error('External agent host is shutting down')
+    const { provider, binaryPath } = await this.resolveProviderBinary(params.provider)
+    const cwd = resolve(params.cwd)
+
+    let session = this.sessions.get(params.tabId)
+    if (session) {
+      if (session.win !== win) throw new Error('External agent session belongs to another window')
+      if (session.guiHandle) {
+        const handle = session.guiHandle
+        session.guiHandle = null
+        await handle.close()
+      }
+      if (this.terminalBridge.has(params.tabId)) await this.terminalBridge.close(params.tabId, 500)
+    } else {
+      session = {
+        tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
+        mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true, busyOp: false
+      }
+      this.sessions.set(params.tabId, session)
+    }
+
+    session.mode = 'terminal'
+    session.state = 'ready'
+    const spec = provider.loginLaunchSpec({ binaryPath, cwd, appVersion: this.appVersion })
+    await this.spawnPty(session, spec, params.cols, params.rows)
+    this.emit(session, { tabId: params.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
+  }
+
+  async closeSession(win: ExternalAgentWindow, tabId: string): Promise<void> {
+    const session = this.sessions.get(tabId)
+    if (!session) return
+    if (session.win !== win) throw new Error('External agent session belongs to another window')
+    this.sessions.delete(tabId)
+    await this.disposeSession(session)
+  }
+
+  async closeWindow(win: ExternalAgentWindow): Promise<void> {
+    const owned = [...this.sessions.values()].filter((s) => s.win === win)
+    for (const session of owned) this.sessions.delete(session.tabId)
+    await Promise.allSettled(owned.map((session) => this.disposeSession(session)))
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true
+    const all = [...this.sessions.values()]
+    this.sessions.clear()
+    await Promise.allSettled([
+      ...all.map((session) => session.guiHandle?.close() ?? Promise.resolve()),
+      this.terminalBridge.shutdown(),
+      ...listExternalAgentProviders().map((provider) => provider.shutdown?.() ?? Promise.resolve())
+    ])
+  }
+
+  private async disposeSession(session: ManagedSession): Promise<void> {
+    await Promise.allSettled([
+      session.guiHandle?.close() ?? Promise.resolve(),
+      this.terminalBridge.close(session.tabId, 500)
+    ])
+  }
+
+  private toOpenResult(
+    session: ManagedSession,
+    snap?: ExternalAgentGuiSnapshot,
+    turnPageOverride?: ExternalAgentTurnPage,
+    authRequired = false
+  ): ExternalAgentOpenResult {
+    const turnPage = turnPageOverride ?? snap?.turnPage
+    return {
+      tabId: session.tabId,
+      provider: session.provider.id,
+      externalSessionId: session.externalSessionId,
+      cwd: session.cwd,
+      title: session.title,
+      mode: session.mode,
+      ...(session.skipPermissions ? { skipPermissions: true } : {}),
+      configOptions: snap ? decorateConfigOptions(session.provider, snap.configOptions, session.skipPermissions) : [],
+      commands: snap?.commands ?? [],
+      usage: snap?.usage ?? null,
+      ...(turnPage ? { turnPage } : {}),
+      ...(snap?.remoteUpdatedAt ? { remoteUpdatedAt: snap.remoteUpdatedAt } : {}),
+      ...(authRequired ? { authRequired: true } : {})
+    }
+  }
+
+  private persistSnapshotInBackground(
+    session: ManagedSession,
+    handle: ExternalAgentGuiHandle,
+    options?: { refreshRemoteUpdatedAt?: boolean }
+  ): void {
+    if (this.shuttingDown || !session.externalSessionId || session.externalSessionId.startsWith('auth-')) return
+    void (async () => {
+      if (options?.refreshRemoteUpdatedAt) await handle.refreshRemoteUpdatedAt().catch(() => undefined)
+      if (this.shuttingDown) return
+      const cached = handle.getCachedHistory()
+      if (cached.turns.length === 0 || cached.turns.some((turn) => turn.streaming)) return
+      const snap = handle.snapshot
+      await writeExternalAgentSnapshot(session.provider.id, session.externalSessionId, {
+        version: 1,
+        updatedAt: Date.now(),
+        ...(cached.remoteUpdatedAt ? { remoteUpdatedAt: cached.remoteUpdatedAt } : {}),
+        totalTurns: cached.totalTurns,
+        ...(!cached.fullHistoryLoaded || cached.totalTurns > cached.turns.length ? { truncated: true } : {}),
+        turns: cached.turns,
+        configOptions: snap.configOptions,
+        commands: snap.commands,
+        usage: snap.usage
+      })
+    })().catch(() => {})
+  }
+
+  private async attachGui(
+    session: ManagedSession,
+    binaryPath: string,
+    options?: {
+      cachedSnapshot?: ExternalAgentSessionSnapshot | null
+      carryOverHistory?: ExternalAgentCarryOverHistory
+      allowResume?: boolean
+      beforeSessionLoad?: () => Promise<void>
+    }
+  ): Promise<ExternalAgentGuiHandle> {
+    const handle = await session.provider.createGuiSession({
+      tabId: session.tabId,
+      binaryPath,
+      cwd: session.cwd,
+      externalSessionId: session.externalSessionId,
+      appVersion: this.appVersion,
+      skipPermissions: session.skipPermissions,
+      cachedSnapshot: options?.cachedSnapshot,
+      carryOverHistory: options?.carryOverHistory,
+      allowResume: options?.allowResume,
+      beforeSessionLoad: options?.beforeSessionLoad,
+      callbacks: {
+        onEvent: (event) => this.forwardGuiEvent(session, event),
+        onExit: (reason) => this.handleGuiExit(session.tabId, reason)
+      }
+    })
+    session.guiHandle = handle
+    return handle
+  }
+
+  private spawnSessionTerminal(session: ManagedSession, binaryPath: string, cols: number, rows: number): Promise<void> {
+    const spec = session.provider.terminalLaunchSpec({
+      binaryPath,
+      cwd: session.cwd,
+      externalSessionId: session.externalSessionId,
+      appVersion: this.appVersion,
+      skipPermissions: session.skipPermissions
+    })
+    return this.spawnPty(session, spec, cols, rows)
+  }
+
+  private spawnPty(
+    session: ManagedSession,
+    spec: ExternalAgentTerminalLaunchSpec,
+    cols: number,
+    rows: number
+  ): Promise<void> {
+    return this.terminalBridge.spawn(session.tabId, spec, session.cwd, cols, rows, {
+      onOutput: (data) => this.emit(session, { tabId: session.tabId, kind: 'terminal-output', data }),
+      onExit: (exitCode, signal) => {
+        if (this.sessions.get(session.tabId) !== session || session.mode !== 'terminal') return
+        session.state = 'exited'
+        this.emit(session, { tabId: session.tabId, kind: 'terminal-exit', exitCode, signal })
+        this.emit(session, { tabId: session.tabId, kind: 'state', state: 'exited', mode: 'terminal' })
+      },
+      onFailed: (message) => {
+        if (this.sessions.get(session.tabId) !== session) return
+        session.state = 'error'
+        this.emit(session, { tabId: session.tabId, kind: 'terminal-failed', message })
+        this.emit(session, { tabId: session.tabId, kind: 'state', state: 'error', mode: 'terminal', error: message })
+      }
+    })
+  }
+
+  private forwardGuiEvent(session: ManagedSession, event: ExternalAgentEvent): void {
+    if (event.kind === 'session-meta' && event.title) session.title = event.title
+    this.emit(session, this.decorateEvent(session.provider, session.skipPermissions, event))
+  }
+
+  private decorateEvent(
+    provider: ExternalAgentProvider,
+    skipPermissions: boolean,
+    event: ExternalAgentEvent
+  ): ExternalAgentEvent {
+    return event.kind === 'config-options'
+      ? { ...event, options: decorateConfigOptions(provider, event.options, skipPermissions) }
+      : event
+  }
+
+  private handleGuiExit(tabId: string, reason?: Error): void {
+    const session = this.sessions.get(tabId)
+    if (!session || session.mode !== 'gui') return
+    session.guiHandle = null
+    if (session.busyOp) return
+    session.state = 'error'
+    this.emitErrorState(session, 'gui', reason ?? new Error('External agent process exited unexpectedly'), false)
+  }
+
+  private remapPendingEvent(
+    provisionalTabId: string,
+    realSessionId: string | undefined,
+    event: ExternalAgentEvent
+  ): ExternalAgentEvent | null {
+    if (!realSessionId) return null
+    const providerId = provisionalTabId.split(':')[1] as ExternalAgentProviderId
+    const realTabId = externalAgentTabId(providerId, realSessionId)
+    return event.kind === 'permission-request'
+      ? { ...event, tabId: realTabId, request: { ...event.request, tabId: realTabId } }
+      : { ...event, tabId: realTabId }
+  }
+
+  private async resolveProviderBinary(providerId: ExternalAgentProviderId): Promise<{
+    provider: ExternalAgentProvider
+    pref: ExternalAgentProviderSettings | undefined
+    binaryPath: string
+  }> {
+    const provider = getExternalAgentProvider(providerId)
+    const pref = (await loadExternalAgentsSettings()).providers[provider.id]
+    const located = provider.locateBinary
+      ? provider.locateBinary(pref?.binaryPath)
+      : await provider.resolveBinary(pref?.binaryPath)
+    if (!located.binaryPath) {
+      throw new Error(located.error || `${provider.name} CLI (${provider.defaultBinaryName}) was not found on PATH.`)
+    }
+    return { provider, pref, binaryPath: located.binaryPath }
+  }
+
+  private owned(win: ExternalAgentWindow, tabId: string): ManagedSession {
+    const session = this.sessions.get(tabId)
+    if (!session) throw new Error('Unknown external agent session')
+    if (session.win !== win) throw new Error('External agent session belongs to another window')
+    return session
+  }
+
+  private emitErrorState(
+    session: ManagedSession,
+    mode: ExternalAgentViewMode,
+    error: unknown,
+    authRequired: boolean
+  ): void {
+    this.emit(session, {
+      tabId: session.tabId,
+      kind: 'state',
+      state: 'error',
+      mode,
+      error: error instanceof Error ? error.message : String(error),
+      ...(authRequired ? { authRequired: true } : {})
+    })
+  }
+
+  private emit(session: ManagedSession, event: ExternalAgentEvent): void {
+    this.emitToWindow(session.win, event)
+  }
+
+  private emitToWindow(win: ExternalAgentWindow, event: ExternalAgentEvent): void {
+    if (!win.isDestroyed()) win.webContents.send('external-agent:event', event)
+  }
+}

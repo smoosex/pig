@@ -87,11 +87,15 @@ export const userBubbleSurface =
 export const UserBubble = memo(function UserBubble({
   message,
   sessionId,
-  turnId
+  turnId,
+  cwd: explicitCwd,
+  sessionActions = true
 }: {
   message: PigUserMessage
   sessionId?: string
   turnId?: string
+  cwd?: string | null
+  sessionActions?: boolean
 }) {
   const t = useT()
   const images = userImages(message).flatMap((image, i) => {
@@ -112,7 +116,8 @@ export const UserBubble = memo(function UserBubble({
   const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
   const hasTextBubble = Boolean(segments) || text.length > 0 || textAttachments.length > 0
   const hasPairedMedia = images.length > 0 && hasTextBubble
-  const cwd = useSessionsStore((state) => sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null)
+  const tabCwd = useSessionsStore((state) => sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null)
+  const cwd = explicitCwd !== undefined ? explicitCwd : tabCwd
   const mentionContext = useMemo(() => ({ cwd, sessionId: sessionId ?? null }), [cwd, sessionId])
 
   const imageGallery = images.length > 0 ? (
@@ -197,7 +202,7 @@ export const UserBubble = memo(function UserBubble({
             {textBubble}
           </>
         )}
-        <UserMessageActions text={copyText} timestamp={message.timestamp} sessionId={sessionId} turnId={turnId} />
+        <UserMessageActions text={copyText} timestamp={message.timestamp} sessionId={sessionId} turnId={turnId} sessionActions={sessionActions} />
         <ImagePreview
           src={previewSrc}
           images={imageSrcs}

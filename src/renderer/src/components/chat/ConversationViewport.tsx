@@ -35,6 +35,8 @@ const SCROLL_KEYS = new Set(['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 
 
 const VisibleTurnRow = memo(function VisibleTurnRow({
   sessionId,
+  cwd,
+  sessionActions,
   turn,
   turnKey,
   turnIndex,
@@ -43,14 +45,16 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
   onNeedProcess,
   onAbortBash
 }: {
-  sessionId: string
+  sessionId?: string
+  cwd?: string | null
+  sessionActions?: boolean
   turn: Turn
   turnKey: string
   turnIndex: number
   leadingUserTurn: boolean
   registerTurn: (key: string, element: HTMLDivElement | null) => void
-  onNeedProcess: (turnId: string) => Promise<void>
-  onAbortBash: () => Promise<void>
+  onNeedProcess?: (turnId: string) => Promise<void>
+  onAbortBash?: () => Promise<void>
 }) {
   const ref = useCallback((element: HTMLDivElement | null) => registerTurn(turnKey, element), [registerTurn, turnKey])
   return (
@@ -65,7 +69,14 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
         leadingUserTurn && 'pt-(--chat-edge-fade)'
       )}
     >
-      <TurnView sessionId={sessionId} turn={turn} onNeedProcess={onNeedProcess} onAbortBash={onAbortBash} />
+      <TurnView
+        sessionId={sessionId}
+        cwd={cwd}
+        sessionActions={sessionActions}
+        turn={turn}
+        onNeedProcess={onNeedProcess}
+        onAbortBash={onAbortBash}
+      />
     </MessageScrollerItem>
   )
 })
@@ -75,9 +86,13 @@ export function ConversationViewport({
   historical,
   live,
   sessionId,
+  cwd,
+  sessionActions = true,
   branchViewId,
   windowStart,
   indexTrusted,
+  hasMoreHistory: hasMoreHistoryProp,
+  onLoadOlder: onLoadOlderProp,
   loadingOlder,
   loadError,
   summary,
@@ -87,12 +102,19 @@ export function ConversationViewport({
   active: boolean
   historical: Turn[]
   live: Turn[]
-  sessionId: string
+  /** Present for Pi-backed sessions; omitted for external CLI agents whose turns live in main/store. */
+  sessionId?: string
+  cwd?: string | null
+  sessionActions?: boolean
   branchViewId: string
-  /** Index of `historical[0]` in the branch: everything below it is still on disk. */
+  /** Index of `historical[0]` in the branch: everything below it is still on disk or in main cache. */
   windowStart: number
   /** Opening shows the tail before the branch index exists, so `windowStart` is not real yet. */
   indexTrusted: boolean
+  /** Overrides `windowStart > 0` for non-Pi providers that paginate via `onLoadOlder`. */
+  hasMoreHistory?: boolean
+  /** Custom older-page loader for non-Pi conversations (e.g. external CLI agents). */
+  onLoadOlder?: (target?: number) => Promise<void> | void
   /** A page of older turns is on its way. */
   loadingOlder?: boolean
   /** Older turns could not be loaded, so the hint must not promise them again. */
@@ -112,12 +134,19 @@ export function ConversationViewport({
   const scroller = useMessageScroller()
   const loadTurnProcess = useSessionsStore((s) => s.loadTurnProcess)
   const loadOlderTurns = useSessionsStore((s) => s.loadOlderTurns)
-  const onLoadOlder = useCallback((target?: number) => { void loadOlderTurns(sessionId, target) }, [loadOlderTurns, sessionId])
+  const hasMoreHistory = hasMoreHistoryProp ?? Boolean(sessionId && windowStart > 0)
+  const onLoadOlder = useCallback(
+    (target?: number) => {
+      if (onLoadOlderProp) void onLoadOlderProp(target)
+      else if (sessionId) void loadOlderTurns(sessionId, target)
+    },
+    [loadOlderTurns, onLoadOlderProp, sessionId]
+  )
   const { viewportRef, contentRef, visibleTurns, loadEarlier, requestOlderAtTop, hasMoreAbove, hasMoreBelow, readingTurn, subscribeReadingPosition, onScroll, registerTurn, jumpToTurn } = useConversationScroll({
-    active, historical, live, windowStart, windowPending: !indexTrusted, hasMoreHistory: windowStart > 0, onLoadOlder, initialScrollState, onSave
+    active, historical, live, windowStart, windowPending: !indexTrusted, hasMoreHistory, onLoadOlder, initialScrollState, onSave
   })
-  const needsFileChanges = active && visibleTurns.some(({ turn }) => !turn.streaming && turn.hasProcess)
-  useLoadSessionFileChanges(needsFileChanges ? sessionId : null, true)
+  const needsFileChanges = active && Boolean(sessionId) && visibleTurns.some(({ turn }) => !turn.streaming && turn.hasProcess)
+  useLoadSessionFileChanges(needsFileChanges && sessionId ? sessionId : null, true)
   // A jump target cannot always reach the reading line (the last turns have nothing below them), so
   // the minimap keeps showing the turn the reader asked for until they scroll on their own.
   const [pinnedTurn, setPinnedTurn] = useState<number | null>(null)
@@ -127,39 +156,48 @@ export function ConversationViewport({
     if (live.length > liveCount.current) setPinnedTurn(null)
     liveCount.current = live.length
   }, [live.length])
+  const windowStartRef = useRef(windowStart)
+  windowStartRef.current = windowStart
   const jumpToRequested = useRef(0)
   const jumpToTurnIndex = useCallback(async (turnIndex: number) => {
     const token = ++jumpToRequested.current
     setPinnedTurn(turnIndex)
     // A jump that never reaches its turn must not leave the minimap pinned to it.
     const abandon = () => { if (token === jumpToRequested.current) setPinnedTurn(null) }
-    // A turn outside the loaded window is paged in step by step: one request never reads the whole gap.
-    for (let page = 0; page < MAX_JUMP_PAGES; page += 1) {
-      const state = useSessionsStore.getState().runtime[sessionId]
-      if (!state || token !== jumpToRequested.current || turnIndex >= state.turnStart) break
-      const before = state.turnStart
-      await loadOlderTurns(sessionId, turnIndex)
-      const after = useSessionsStore.getState().runtime[sessionId]
-      if (!after || after.instanceId !== state.instanceId || token !== jumpToRequested.current) {
-        abandon()
-        return
-      }
-      // Nothing above can be loaded any more; the jump must not spin on a stuck window.
-      if (after.turnStart === before) break
+    const readWindow = () => {
+      if (!sessionId) return { turnStart: windowStartRef.current, instanceId: null as string | null }
+      const rt = useSessionsStore.getState().runtime[sessionId]
+      return rt ? { turnStart: rt.turnStart, instanceId: rt.instanceId } : null
     }
-    const loaded = useSessionsStore.getState().runtime[sessionId]
+    const fetchOlder = sessionId ? (target: number) => loadOlderTurns(sessionId, target) : onLoadOlderProp
+    if (fetchOlder) {
+      // A turn outside the loaded window is paged in step by step: one request never reads the whole gap.
+      for (let page = 0; page < MAX_JUMP_PAGES; page += 1) {
+        const before = readWindow()
+        if (!before || token !== jumpToRequested.current || turnIndex >= before.turnStart) break
+        await fetchOlder(turnIndex)
+        const after = readWindow()
+        if (!after || after.instanceId !== before.instanceId || token !== jumpToRequested.current) {
+          abandon()
+          return
+        }
+        // Nothing above can be loaded any more; the jump must not spin on a stuck window.
+        if (after.turnStart === before.turnStart) break
+      }
+    }
+    const loaded = readWindow()
     if (token !== jumpToRequested.current) return
     if (!loaded || !jumpToTurn(turnIndex - loaded.turnStart)) {
       abandon()
       return false
     }
     return true
-  }, [jumpToTurn, loadOlderTurns, sessionId])
+  }, [jumpToTurn, loadOlderTurns, onLoadOlderProp, sessionId])
   const bookmarkJump = useBookmarksStore(state => state.jump)
   const startedBookmarkJump = useRef(0)
   useEffect(() => () => { jumpToRequested.current++ }, [active, branchViewId])
   useEffect(() => {
-    if (!active || !indexTrusted || !bookmarkJump || bookmarkJump.sessionId !== sessionId ||
+    if (!sessionId || !active || !indexTrusted || !bookmarkJump || bookmarkJump.sessionId !== sessionId ||
       startedBookmarkJump.current === bookmarkJump.token) return
     const targetId = summary[bookmarkJump.turnIndex]?.id ?? historical[bookmarkJump.turnIndex - windowStart]?.id
     if (targetId !== bookmarkJump.turnId) return
@@ -170,12 +208,14 @@ export function ConversationViewport({
       useBookmarksStore.getState().clearJump(bookmarkJump.token)
     })
   }, [active, indexTrusted, bookmarkJump, sessionId, summary, historical, windowStart, jumpToTurnIndex, t])
-  const onNeedProcess = useCallback(async (turnId: string) => {
-    await loadTurnProcess(sessionId, turnId)
-  }, [sessionId, loadTurnProcess])
-  const onAbortBash = useCallback(async () => {
-    await api.abortBash(sessionId)
-  }, [sessionId])
+  const onNeedProcess = useMemo(
+    () => (sessionId ? async (turnId: string) => { await loadTurnProcess(sessionId, turnId) } : undefined),
+    [sessionId, loadTurnProcess]
+  )
+  const onAbortBash = useMemo(
+    () => (sessionId ? async () => { await api.abortBash(sessionId) } : undefined),
+    [sessionId]
+  )
   const previewTurns = useRef({ historical, live, windowStart })
   useLayoutEffect(() => {
     previewTurns.current = { historical, live, windowStart }
@@ -250,7 +290,7 @@ export function ConversationViewport({
                 {t('conversation.counting')}
               </Button>
             </div>
-          ) : hasMoreAbove || windowStart > 0 ? (
+          ) : hasMoreAbove || hasMoreHistory ? (
             // A reader parked at the very top cannot scroll any further, so the hint is also the way
             // to mount what is already loaded above them.
             <div className={cn(chatColumn, 'flex justify-center py-3')}>
@@ -272,6 +312,8 @@ export function ConversationViewport({
             <VisibleTurnRow
               key={key}
               sessionId={sessionId}
+              cwd={cwd}
+              sessionActions={sessionActions}
               turn={turn}
               turnKey={key}
               turnIndex={windowStart + index}
@@ -286,7 +328,7 @@ export function ConversationViewport({
               {t('conversation.scrollDown')}
             </div>
           ) : null}
-          <ReviewReturnProgress sessionId={sessionId} />
+          {sessionId ? <ReviewReturnProgress sessionId={sessionId} /> : null}
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton behavior="smooth" onClick={unpin} />

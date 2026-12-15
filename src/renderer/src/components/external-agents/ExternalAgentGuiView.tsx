@@ -1,0 +1,251 @@
+/**
+ * GUI surface for external CLI agents.
+ * Shares Pig's single `ConversationViewport` (sliding window, TurnView, TurnMinimap, scroll state)
+ * by projecting external turns through `adaptExternalTurnCached`, while isolating composer
+ * subscriptions so live streaming tokens never re-render the input bar.
+ */
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import type {
+  ExternalAgentCapabilities,
+  ExternalAgentCommand,
+  ExternalAgentConfigOption,
+  ExternalAgentPermissionRequest,
+  ExternalAgentPlanEntry,
+  ExternalAgentProviderId,
+  TurnSummary
+} from '../../ipc/api'
+import { useExternalAgentsStore, type ExternalAgentTurn } from '../../stores/external-agents'
+import { chatColumn } from '../../chat/layout'
+import { SCROLL_END, TURN_ALIGN, type ScrollSnapshot } from '../../chat/scroll-state'
+import type { Turn } from '../../chat/turns'
+import { useT } from '../../hooks/useT'
+import { cn } from '../../lib/utils'
+import { MessageScrollerProvider } from '../ui/message-scroller'
+import { ConversationViewport } from '../chat/ConversationViewport'
+import { ExternalAgentComposer } from './ExternalAgentComposer'
+import { ExternalAgentIcon } from './ExternalAgentIcon'
+import { ExternalAgentPermissionCard, ExternalAgentPlanCard } from './ExternalAgentPrompts'
+import { adaptExternalTurnCached } from './turn-adapter'
+
+const EMPTY_TURNS: ExternalAgentTurn[] = []
+const EMPTY_CONFIG_OPTIONS: ExternalAgentConfigOption[] = []
+const EMPTY_COMMANDS: ExternalAgentCommand[] = []
+const EMPTY_PERMISSIONS: ExternalAgentPermissionRequest[] = []
+const EMPTY_SUMMARY: TurnSummary[] = []
+const EMPTY_LIVE: Turn[] = []
+
+const ExternalAgentConversation = memo(function ExternalAgentConversation({
+  tabId,
+  provider,
+  providerName,
+  cwd,
+  active
+}: {
+  tabId: string
+  provider: ExternalAgentProviderId
+  providerName: string
+  cwd: string
+  active: boolean
+}) {
+  const t = useT()
+  const turns = useExternalAgentsStore((s) => s.sessions[tabId]?.turns ?? EMPTY_TURNS)
+  const turnStart = useExternalAgentsStore((s) => s.sessions[tabId]?.turnStart ?? 0)
+  const hasMoreTurns = useExternalAgentsStore((s) => s.sessions[tabId]?.hasMoreTurns ?? false)
+  const loadingOlder = useExternalAgentsStore((s) => s.sessions[tabId]?.loadingOlder ?? false)
+  const loadOlderError = useExternalAgentsStore((s) => s.sessions[tabId]?.loadOlderError ?? null)
+  const turnSummary = useExternalAgentsStore((s) => s.sessions[tabId]?.turnSummary ?? EMPTY_SUMMARY)
+  const loadOlderTurns = useExternalAgentsStore((s) => s.loadOlderTurns)
+  const handleLoadOlder = useCallback(
+    (target?: number) => loadOlderTurns(tabId, target),
+    [loadOlderTurns, tabId]
+  )
+  const scrollSnapshot = useRef<ScrollSnapshot | undefined>(undefined)
+  const saveScrollState = useCallback((next: ScrollSnapshot) => {
+    scrollSnapshot.current = next
+  }, [])
+  // Captured once: MessageScroller re-applies a changed default and would move a live pane.
+  const [defaultScrollPosition] = useState<'start' | 'end'>(() =>
+    scrollSnapshot.current && !scrollSnapshot.current.following ? 'start' : 'end'
+  )
+
+  // Keep `historical` referentially stable while only the trailing turn is streaming so
+  // ConversationViewport, useConversationScroll, and TurnMinimap skip redundant work.
+  const settledRef = useRef<{ source: readonly ExternalAgentTurn[]; adapted: Turn[] }>({
+    source: [],
+    adapted: []
+  })
+  const { historical, live } = useMemo(() => {
+    const last = turns.at(-1)
+    const hasStreamingTail = Boolean(last?.streaming)
+    const settledCount = hasStreamingTail ? turns.length - 1 : turns.length
+    const prev = settledRef.current
+    let historical: Turn[]
+    if (
+      prev.source.length === settledCount &&
+      prev.source.every((item, index) => item === turns[index])
+    ) {
+      historical = prev.adapted
+    } else {
+      const slice = turns.slice(0, settledCount)
+      historical = slice.map(adaptExternalTurnCached)
+      settledRef.current = { source: slice, adapted: historical }
+    }
+    const live = hasStreamingTail && last ? [adaptExternalTurnCached(last)] : EMPTY_LIVE
+    return { historical, live }
+  }, [turns])
+
+  if (turns.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <div className="flex size-11 items-center justify-center rounded-2xl border border-glass-card-border bg-glass-composer-background/60 shadow-glass-card solid:border-border solid:bg-card solid:shadow-none">
+          <ExternalAgentIcon provider={provider} className="size-5 text-foreground" />
+        </div>
+        <div className="flex flex-col gap-1">
+          <h2 className="text-sm font-medium">{providerName}</h2>
+          <p className="max-w-sm text-xs text-muted-foreground">{t('externalAgents.emptyHint')}</p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <MessageScrollerProvider
+        autoScroll={active}
+        scrollMargin={TURN_ALIGN}
+        scrollPreviousItemPeek={0}
+        scrollEdgeThreshold={SCROLL_END}
+        defaultScrollPosition={defaultScrollPosition}
+      >
+        <ConversationViewport
+          active={active}
+          historical={historical}
+          live={live}
+          cwd={cwd}
+          sessionActions={false}
+          branchViewId={tabId}
+          windowStart={turnStart}
+          indexTrusted
+          hasMoreHistory={hasMoreTurns}
+          onLoadOlder={handleLoadOlder}
+          loadingOlder={loadingOlder}
+          loadError={loadOlderError}
+          summary={turnSummary}
+          initialScrollState={scrollSnapshot.current}
+          onSave={saveScrollState}
+        />
+      </MessageScrollerProvider>
+    </div>
+  )
+})
+
+const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
+  tabId,
+  provider,
+  providerName,
+  cwd,
+  capabilities,
+  onSwitchToTerminal
+}: {
+  tabId: string
+  provider: ExternalAgentProviderId
+  providerName: string
+  cwd: string
+  capabilities: ExternalAgentCapabilities
+  onSwitchToTerminal?: () => void
+}) {
+  const state = useExternalAgentsStore((s) => s.sessions[tabId]?.state ?? 'idle')
+  const sessionError = useExternalAgentsStore((s) => s.sessions[tabId]?.error ?? null)
+  const configOptions = useExternalAgentsStore((s) => s.sessions[tabId]?.configOptions ?? EMPTY_CONFIG_OPTIONS)
+  const commands = useExternalAgentsStore((s) => s.sessions[tabId]?.commands ?? EMPTY_COMMANDS)
+  const usage = useExternalAgentsStore((s) => s.sessions[tabId]?.usage ?? null)
+  const pendingPermissions = useExternalAgentsStore((s) => s.sessions[tabId]?.pendingPermissions ?? EMPTY_PERMISSIONS)
+  const activePlan = useExternalAgentsStore((s): ExternalAgentPlanEntry[] | undefined => s.sessions[tabId]?.turns.at(-1)?.plan)
+  const sendPrompt = useExternalAgentsStore((s) => s.sendPrompt)
+  const cancelTurn = useExternalAgentsStore((s) => s.cancelTurn)
+  const setConfigOption = useExternalAgentsStore((s) => s.setConfigOption)
+  const replyPermission = useExternalAgentsStore((s) => s.replyPermission)
+
+  const handleSend = useCallback((payload: Parameters<typeof sendPrompt>[1]) => sendPrompt(tabId, payload), [sendPrompt, tabId])
+  const handleCancel = useCallback(() => cancelTurn(tabId), [cancelTurn, tabId])
+  const handleSetConfig = useCallback(
+    (configId: string, value: string) => setConfigOption(tabId, configId, value),
+    [setConfigOption, tabId]
+  )
+
+  const isCreating = tabId.includes(':creating-')
+  const isRunning = state === 'running'
+  const isSyncing = isCreating || state === 'connecting' || state === 'switching'
+  const composerDisabled = isCreating || (state !== 'ready' && state !== 'running')
+
+  return (
+    <div className={cn(chatColumn, 'shrink-0 pb-4 pt-2 flex flex-col gap-2')}>
+      {state === 'error' && sessionError ? (
+        <p role="alert" className="px-1 text-xs text-destructive">{sessionError}</p>
+      ) : null}
+      {activePlan && activePlan.length > 0 ? <ExternalAgentPlanCard entries={activePlan} /> : null}
+      {pendingPermissions.map((req) => (
+        <ExternalAgentPermissionCard
+          key={req.requestId}
+          request={req}
+          cwd={cwd}
+          onReply={(optionId) => replyPermission(tabId, req.requestId, optionId)}
+        />
+      ))}
+      <ExternalAgentComposer
+        provider={provider}
+        providerName={providerName}
+        cwd={cwd}
+        capabilities={capabilities}
+        configOptions={configOptions}
+        commands={commands}
+        usage={usage}
+        isRunning={isRunning}
+        syncing={isSyncing}
+        disabled={composerDisabled}
+        onSend={handleSend}
+        onCancel={handleCancel}
+        onSetConfigOption={handleSetConfig}
+        onSwitchToTerminal={onSwitchToTerminal}
+      />
+    </div>
+  )
+})
+
+export function ExternalAgentGuiView({
+  tabId,
+  provider,
+  providerName,
+  cwd,
+  capabilities,
+  active,
+  onSwitchToTerminal
+}: {
+  tabId: string
+  provider: ExternalAgentProviderId
+  providerName: string
+  cwd: string
+  capabilities: ExternalAgentCapabilities
+  active: boolean
+  onSwitchToTerminal?: () => void
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <ExternalAgentConversation
+        tabId={tabId}
+        provider={provider}
+        providerName={providerName}
+        cwd={cwd}
+        active={active}
+      />
+      <ExternalAgentBottomDock
+        tabId={tabId}
+        provider={provider}
+        providerName={providerName}
+        cwd={cwd}
+        capabilities={capabilities}
+        onSwitchToTerminal={onSwitchToTerminal}
+      />
+    </div>
+  )
+}

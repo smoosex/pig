@@ -4,12 +4,15 @@ import { closestCenter, DndContext, DragOverlay, type DragStartEvent } from '@dn
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useSessionsStore } from '../stores/sessions'
+import { useExternalAgentsStore } from '../stores/external-agents'
 import { useBotStore } from '../stores/bot'
 import { useProjectAction } from './sidebar/project-action'
 import type { OpenTab } from '../stores/sessions'
 import { fileKey, isDirty, useFilesStore } from '../stores/files'
 import { glassOrbIconButton, glassOrbSlot } from './sidebar/sidebar-surface'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuShortcut } from './ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut } from './ui/dropdown-menu'
+import { ExternalAgentIcon } from './external-agents/ExternalAgentIcon'
+import type { ExternalAgentProviderId } from '../../../shared/external-agents'
 import { TabContextMenu } from './TabContextMenu'
 import { SessionRenameField, useSessionRename } from './SessionRenameField'
 import { cn } from '../lib/utils'
@@ -79,6 +82,7 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
         label: merge ? merge.title : tab.title,
         kind: tab.kind,
         path: tab.path,
+        externalProvider: tab.externalAgent?.provider,
         active: merge ? Boolean(activeTabId && merge.paneTabIds.includes(activeTabId)) : tab.id === activeTabId,
         split: Boolean(merge?.merged),
         preview
@@ -177,6 +181,7 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
                   title={snapshot.label}
                   kind={tab.kind}
                   path={tab.path}
+                  externalProvider={tab.externalAgent?.provider}
                   sessionPath={tab.meta?.path}
                   active={snapshot.active}
                   loading={
@@ -224,6 +229,7 @@ export function TabBar({ sidebarTab }: { sidebarTab: SidebarTab }) {
               label={merges.get(activeTab.id)?.title ?? activeTab.title}
               kind={activeTab.kind}
               path={activeTab.path}
+              externalProvider={activeTab.externalAgent?.provider}
               split={Boolean(merges.get(activeTab.id)?.merged)}
               preview={activeTab.kind === 'file' && Boolean(activeTab.preview) && !merges.get(activeTab.id)?.merged}
               dragging
@@ -248,6 +254,10 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
   const workspaceError = useSessionsStore((state) => state.workspaceError)
   const openBrowserTab = useSessionsStore((state) => state.openBrowserTab)
   const openTerminalTab = useSessionsStore((state) => state.openTerminalTab)
+  const createExternalAgentTab = useSessionsStore((state) => state.createExternalAgentTab)
+  const providers = useExternalAgentsStore((state) => state.providers)
+  const providersLoaded = useExternalAgentsStore((state) => state.providersLoaded)
+  const loadProviders = useExternalAgentsStore((state) => state.loadProviders)
   const newTabShortcut = useShortcut('tab.new')
   const creatingRef = useRef(false)
   // A picked item hands focus to the new tab; only a dismissed menu returns it to the trigger.
@@ -257,8 +267,14 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
   useLayoutEffect(() => { setMenuOpen(false) }, [sidebarLayout])
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const hasProjectWorktree = Boolean(!stripShowsStandalone(sidebarTab, currentProjectCwd) && currentProjectCwd)
 
-  const createTab = async (kind: 'session' | 'browser' | 'terminal') => {
+  const handleMenuOpenChange = (open: boolean) => {
+    setMenuOpen(open)
+    if (open && !providersLoaded) void loadProviders()
+  }
+
+  const createTab = async (kind: 'session' | 'browser' | 'terminal', externalProvider?: ExternalAgentProviderId) => {
     pickedRef.current = true
     if (creatingRef.current) return
     creatingRef.current = true
@@ -267,7 +283,9 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
     try {
       // The button makes whatever the strip is listing, so the projects half only creates a session
       // once there is a worktree for it to belong to.
-      if (kind === 'browser') await openBrowserTab(stripShowsStandalone(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
+      if (externalProvider) {
+        if (currentProjectCwd) await createExternalAgentTab(externalProvider, currentProjectCwd)
+      } else if (kind === 'browser') await openBrowserTab(stripShowsStandalone(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
       else if (kind === 'terminal') openTerminalTab(stripShowsStandalone(sidebarTab, currentProjectCwd) ? null : currentProjectCwd)
       else await newStripSession(sidebarTab)
     } catch (error) {
@@ -286,7 +304,7 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
         </span>
       ) : null}
       <div className={glassOrbSlot}>
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
           <DropdownMenuTrigger asChild>
             <button
               data-new-tab
@@ -328,6 +346,31 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
                 <SquareTerminal />{t('tabBar.newTerminal')}
               </DropdownMenuItem>
             </DropdownMenuGroup>
+            {hasProjectWorktree && providers.length > 0 ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+                    {t('externalAgents.menuGroup')}
+                  </DropdownMenuLabel>
+                  {providers.map((provider) => (
+                    <DropdownMenuItem
+                      key={provider.id}
+                      disabled={creating || !provider.installed}
+                      onSelect={() => void createTab('session', provider.id)}
+                    >
+                      <ExternalAgentIcon provider={provider.id} />
+                      <span>{provider.name}</span>
+                      {!provider.installed ? (
+                        <span className="ml-auto text-[11px] text-muted-foreground">
+                          {t('externalAgents.notInstalledShort')}
+                        </span>
+                      ) : null}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -339,6 +382,7 @@ interface TabFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onSelect'> 
   label: string
   kind: OpenTab['kind']
   path?: string
+  externalProvider?: ExternalAgentProviderId
   active?: boolean
   loading?: boolean
   dirty?: boolean
@@ -367,6 +411,7 @@ function TabFace({
   label,
   kind,
   path,
+  externalProvider,
   active = false,
   loading = false,
   dirty = false,
@@ -448,7 +493,7 @@ function TabFace({
         {split ? (
           <LayoutPanelLeft className="size-3.5 shrink-0" aria-hidden />
         ) : (
-          <TabKindIcon kind={kind} path={path} />
+          <TabKindIcon kind={kind} path={path} externalProvider={externalProvider} />
         )}
         <span data-tab-label className={cn('min-w-0 truncate', preview && !editing && 'italic', dragging ? 'max-w-60' : ['max-w-0 opacity-0 transition-[max-width,opacity] duration-100 motion-reduce:transition-none @min-[7rem]/session-tab:max-w-full @min-[7rem]/session-tab:opacity-100', editing && 'max-w-full flex-1'])}>
           {editing && onRenameCommit && onRenameCancel ? (
@@ -495,6 +540,7 @@ interface LeavingSnapshot {
   label: string
   kind: OpenTab['kind']
   path?: string
+  externalProvider?: ExternalAgentProviderId
   active: boolean
   split: boolean
   preview: boolean
@@ -506,7 +552,7 @@ function LeavingTabFace({ ghost, onDone }: { ghost: LeavingTab<LeavingSnapshot>;
     collapseLeavingTab(ref.current!, ghost.width, onDone)
     // The collapse is started once for this copy; later renders only reposition it.
   }, [])
-  const { label, kind, path, active, split, preview } = ghost.snapshot
+  const { label, kind, path, externalProvider, active, split, preview } = ghost.snapshot
   return (
     <TabFace
       ref={ref}
@@ -514,6 +560,7 @@ function LeavingTabFace({ ghost, onDone }: { ghost: LeavingTab<LeavingSnapshot>;
       label={label}
       kind={kind}
       path={path}
+      externalProvider={externalProvider}
       active={active}
       split={split}
       preview={preview}
@@ -528,6 +575,7 @@ function Tab({
   title,
   kind,
   path,
+  externalProvider,
   sessionPath,
   active,
   loading,
@@ -544,6 +592,7 @@ function Tab({
   title: string
   kind: OpenTab['kind']
   path?: string
+  externalProvider?: ExternalAgentProviderId
   sessionPath?: string
   active: boolean
   loading: boolean
@@ -555,12 +604,19 @@ function Tab({
   onPin?: () => void
   onClose: () => void
 }) {
-  const streaming = useSessionsStore((state) => {
+  const piStreaming = useSessionsStore((state) => {
     if (splitTabIds && splitTabIds.length > 0) {
       return splitTabIds.some((id) => state.runtime[id]?.isStreaming ?? false)
     }
     return state.runtime[tabId]?.isStreaming ?? false
   })
+  const externalStreaming = useExternalAgentsStore((state) => {
+    if (splitTabIds && splitTabIds.length > 0) {
+      return splitTabIds.some((id) => state.sessions[id]?.state === 'running')
+    }
+    return state.sessions[tabId]?.state === 'running'
+  })
+  const streaming = piStreaming || externalStreaming
   const dirty = useFilesStore((state) => {
     const document = path ? state.documents[fileKey(cwd, path)] : undefined
     return document ? isDirty(document) : false
@@ -583,6 +639,7 @@ function Tab({
       label={title}
       kind={kind}
       path={path}
+      externalProvider={externalProvider}
       active={active}
       loading={loading}
       dirty={dirty}

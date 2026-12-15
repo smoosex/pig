@@ -193,6 +193,7 @@ export const ToolRow = memo(function ToolRow({ step, active, live, nestedCall }:
 }, (previous, next) =>
   previous.step.id === next.step.id &&
   previous.step.name === next.step.name &&
+  previous.step.label === next.step.label &&
   previous.step.args === next.step.args &&
   previous.step.result === next.step.result &&
   previous.step.partialResult === next.step.partialResult &&

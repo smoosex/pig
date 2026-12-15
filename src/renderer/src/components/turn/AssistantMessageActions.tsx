@@ -27,11 +27,12 @@ export function answerText(turn: Turn): string {
 }
 
 export function AssistantMessageActions({
-  turn, sessionId, tps
+  turn, sessionId, tps, sessionActions = true
 }: {
   turn: Turn
   sessionId?: string
   tps: string | null
+  sessionActions?: boolean
 }) {
   const t = useT()
   const locale = useSettingsStore((state) => state.locale)
@@ -103,18 +104,20 @@ export function AssistantMessageActions({
         (menuOpen || usageOpen || bookmarked) && 'opacity-100'
       )}
     >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-xs" aria-pressed={bookmarked}
-            aria-label={t(bookmarked ? 'bookmarks.remove' : 'bookmarks.add')}
-            disabled={!persisted || !turn.replyEntryId || (!turn.answer.length && !turn.errorMessage) || !bookmarksReady || bookmarkPending}
-            className={cn(bookmarked && 'text-foreground')}
-            onClick={() => void toggleBookmark()}>
-            <Bookmark className={cn(bookmarked && 'fill-current')} />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={4}>{t(bookmarked ? 'bookmarks.remove' : 'bookmarks.add')}</TooltipContent>
-      </Tooltip>
+      {sessionActions ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-xs" aria-pressed={bookmarked}
+              aria-label={t(bookmarked ? 'bookmarks.remove' : 'bookmarks.add')}
+              disabled={!persisted || !turn.replyEntryId || (!turn.answer.length && !turn.errorMessage) || !bookmarksReady || bookmarkPending}
+              className={cn(bookmarked && 'text-foreground')}
+              onClick={() => void toggleBookmark()}>
+              <Bookmark className={cn(bookmarked && 'fill-current')} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={4}>{t(bookmarked ? 'bookmarks.remove' : 'bookmarks.add')}</TooltipContent>
+        </Tooltip>
+      ) : null}
       <Tooltip>
         <TooltipTrigger asChild>
           <Button type="button" variant="ghost" size="icon-xs"
@@ -127,20 +130,22 @@ export function AssistantMessageActions({
           {t(copied ? 'common.copied' : 'common.copy')}
         </TooltipContent>
       </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {/* aria-disabled instead of disabled: the tooltip has to explain a prompt-less turn. */}
-          <Button type="button" variant="ghost" size="icon-xs"
-            aria-label={t('turn.retryMessage')} aria-disabled={!canRegenerate}
-            className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
-            onClick={() => { if (canRegenerate) void change('retry') }}>
-            <RotateCcw />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={4}>
-          {t(turn.user ? 'turn.retryMessage' : 'turn.regenerateNoPrompt')}
-        </TooltipContent>
-      </Tooltip>
+      {sessionActions ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {/* aria-disabled instead of disabled: the tooltip has to explain a prompt-less turn. */}
+            <Button type="button" variant="ghost" size="icon-xs"
+              aria-label={t('turn.retryMessage')} aria-disabled={!canRegenerate}
+              className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+              onClick={() => { if (canRegenerate) void change('retry') }}>
+              <RotateCcw />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={4}>
+            {t(turn.user ? 'turn.retryMessage' : 'turn.regenerateNoPrompt')}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
       <UsagePopover usage={turn.usage} tps={tps} open={usageOpen} onOpenChange={setUsageOpen}>
         {sessionId && turn.id && turn.usage ? <TurnSubagentUsage sessionId={sessionId} turnId={turn.id} usage={turn.usage} /> : null}
       </UsagePopover>
@@ -165,28 +170,32 @@ export function AssistantMessageActions({
               <Copy />
               {t('turn.copyPlainText')}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!canChange} onSelect={() => void change('fork')}>
-              <GitFork />
-              {t('turn.createFork')}
-            </DropdownMenuItem>
+            {sessionActions ? (
+              <DropdownMenuItem disabled={!canChange} onSelect={() => void change('fork')}>
+                <GitFork />
+                {t('turn.createFork')}
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <time
-            dateTime={new Date(turn.endedAt).toISOString()}
-            tabIndex={0}
-            aria-label={fullTimestamp}
-            className="ml-2 rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
-          >
-            {clock.format(turn.endedAt)}
-          </time>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={4} className="max-w-none whitespace-nowrap">
-          {fullTimestamp}
-        </TooltipContent>
-      </Tooltip>
+      {turn.endedAt > 0 ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <time
+              dateTime={new Date(turn.endedAt).toISOString()}
+              tabIndex={0}
+              aria-label={fullTimestamp}
+              className="ml-2 rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
+            >
+              {clock.format(turn.endedAt)}
+            </time>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4} className="max-w-none whitespace-nowrap">
+            {fullTimestamp}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
     </div>
   )
 }

@@ -38,6 +38,7 @@ import { usePersonaMoodStore } from './stores/persona-mood'
 import { useWidgetStore } from './stores/widgets'
 import { useComposerDraftsStore } from './stores/composer-drafts'
 import { useKanbanStore } from './stores/kanban'
+import { useExternalAgentsStore } from './stores/external-agents'
 import { BotOrbButton } from './components/bot/BotOrbButton'
 import { BotPage, type BotWorkspaceJumpOptions } from './components/bot/BotPage'
 import { BotPeekBubble } from './components/bot/BotPeekBubble'
@@ -91,6 +92,7 @@ const TerminalPanel = lazy(() => import('./components/terminal/TerminalPanel'))
 const BrowserPanel = lazy(() => import('./components/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
 const ChangesView = lazy(() => import('./components/diff/ChangesView').then((m) => ({ default: m.ChangesView })))
 const TurnDiffPanel = lazy(() => import('./components/diff/TurnDiffPanel').then((m) => ({ default: m.TurnDiffPanel })))
+const ExternalAgentPane = lazy(() => import('./components/external-agents/ExternalAgentPane').then((m) => ({ default: m.ExternalAgentPane })))
 // Resolve full-page chunks outside React.lazy so opening or cold-start reveal never commits a blank Suspense frame.
 function createModuleLoader<T>(load: () => Promise<T>) {
   let resolved: T | null = null
@@ -437,6 +439,7 @@ export const PaneViewContent = memo(function PaneViewContent({
       !isTurnDiff &&
       paneTab.kind !== 'browser' &&
       paneTab.kind !== 'terminal' &&
+      paneTab.kind !== 'external-agent' &&
       paneTab.loadState === 'cold'
     ) {
       void useSessionsStore.getState().activateTab(node.tabId)
@@ -465,6 +468,10 @@ export const PaneViewContent = memo(function PaneViewContent({
         <BrowserTabContent tab={paneTab} active={isActive} surfaceVisible={surfaceVisible} />
       ) : paneTab?.kind === 'terminal' ? (
         <TerminalTabContent tab={paneTab} active={isActive && surfaceVisible} />
+      ) : paneTab?.kind === 'external-agent' && paneTab.externalAgent ? (
+        <Suspense fallback={null}>
+          <ExternalAgentPane tab={paneTab} active={isActive && present && surfaceVisible} />
+        </Suspense>
       ) : isDiff ? (
         <Suspense fallback={null}>
           <ChangesView cwd={paneTab.cwd} />
@@ -1065,7 +1072,7 @@ export default function App() {
       ) : null,
     [effectiveRightPanelCwd, rightPanelDefaultTab, rightCollapsed, rightPanelHidden]
   )
-  const hasRetainableChatTabs = openTabs.some((tab) => tab.kind === 'project')
+  const hasRetainableChatTabs = openTabs.some((tab) => tab.kind === 'project' || tab.kind === 'external-agent')
 
   useEffect(() => {
     if (!projectHome || !currentProjectCwd || missingProjectCwds.has(currentProjectCwd)) return
@@ -1132,7 +1139,8 @@ export default function App() {
     }
   }, [botMounted, botLoaded, kanbanMounted, kanbanLoaded, startupSettled])
 
-  // Preload SettingsPage chunk while idle after startup settles so opening Settings swaps synchronously.
+  // Preload SettingsPage chunk and pre-warm installed external agent daemons while idle after startup
+  // settles so opening Settings swaps synchronously and external agent tabs skip the ~2.4s cold boot.
   useEffect(() => {
     if (!startupSettled) return
     let idleId: number | undefined
@@ -1140,11 +1148,15 @@ export default function App() {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
       cancelIdleCallback?: (id: number) => void
     }
+    const warmIdle = () => {
+      preloadSettingsPage()
+      void useExternalAgentsStore.getState().warmInstalledProviders()
+    }
     const timer = window.setTimeout(() => {
       if (typeof win.requestIdleCallback === 'function') {
-        idleId = win.requestIdleCallback(() => preloadSettingsPage(), { timeout: 1000 })
+        idleId = win.requestIdleCallback(warmIdle, { timeout: 1000 })
       } else {
-        preloadSettingsPage()
+        warmIdle()
       }
     }, 250)
     return () => {

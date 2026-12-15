@@ -9,10 +9,13 @@ import type { SlashCommands } from './useSlashCommands'
 
 export function SlashSuggestions({
   commands,
-  anchorRef
+  anchorRef,
+  groupLabel
 }: {
-  commands: SlashCommands
+  commands: Pick<SlashCommands, 'open' | 'filtered' | 'index' | 'setIndex' | 'select'>
   anchorRef: RefObject<HTMLDivElement | null>
+  /** Overrides Pi's per-source group headers when displaying commands from an external agent. */
+  groupLabel?: string | null
 }) {
   const t = useT()
   const selectedRef = useRef<HTMLButtonElement>(null)
@@ -39,11 +42,14 @@ export function SlashSuggestions({
       <div className={cn('max-h-80 overflow-y-auto', popoverTightScroll)}>
         {filtered.map((command, index) => {
           const description = command.description
+          const header = groupLabel !== undefined
+            ? (index === 0 ? groupLabel : null)
+            : (index === 0 || filtered[index - 1].source !== command.source ? t(slashGroups[command.source].labelKey) : null)
           return (
             <Fragment key={`${command.source}:${command.name}`}>
-              {index === 0 || filtered[index - 1].source !== command.source ? (
+              {header ? (
                 <div className="px-3 pt-2 pb-1 text-[10px] font-medium text-muted-foreground">
-                  {t(slashGroups[command.source].labelKey)}
+                  {header}
                 </div>
               ) : null}
               <Button

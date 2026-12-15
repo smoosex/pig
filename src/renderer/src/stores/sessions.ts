@@ -6,6 +6,7 @@ import { useSettingsStore } from './settings'
 import { useComposerDraftsStore } from './composer-drafts'
 import { useSubagentStore } from './subagents'
 import { useProcessStore } from './processes'
+import { bindExternalAgentTabBridge, useExternalAgentsStore } from './external-agents'
 import { api } from '../ipc/api'
 import type { SessionsStore } from './sessions/types'
 import { toolTabMemberships } from './sessions/tab-order'
@@ -21,6 +22,11 @@ export const useSessionsStore = create<SessionsStore>((...args) => ({
   ...createConversationSlice(...args),
   ...createTabsSlice(...args)
 }))
+
+bindExternalAgentTabBridge(
+  (tabId, patch) => useSessionsStore.getState().updateExternalAgentTab(tabId, patch),
+  () => useSessionsStore.getState().activeTabId
+)
 
 // Placeholder tab titles are stored strings, so a language switch has to rewrite them; every other
 // title comes from the session and is language-independent.
@@ -56,6 +62,8 @@ useSessionsStore.subscribe((state, previous) => {
     } else if (tab.kind === 'project') {
       useSubagentStore.getState().clearSession(tab.id)
       useProcessStore.getState().clearSession(tab.id)
+    } else if (tab.kind === 'external-agent') {
+      useExternalAgentsStore.getState().disposeSession(tab.id)
     }
   }
 })

@@ -1,0 +1,888 @@
+/**
+ * Essential unit and protocol tests for external CLI agents:
+ * - Wrapper-skipping binary lookup and sanitized child environment
+ * - `agy mcp list` parser and ACP configOptions normalization
+ * - ACP JSON-RPC stdio multiplexing, tail paging, session/resume + lazy session/load, permissions, cancel
+ * - ExternalAgentHost ownership, GUI <-> terminal mutual exclusion, skip-permissions daemon isolation, teardown
+ * - Renderer reducer, replay reconciliation, snapshot compaction, turn-adapter, and persisted tool tabs
+ */
+import { describe, expect, mock, test } from 'bun:test'
+mock.module('electron', () => ({ app: { isPackaged: false } }))
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
+import { ExternalAgentHost, type ExternalAgentWindow } from '../src/main/external-agents/host'
+import { parseAgyMcpListOutput } from '../src/main/external-agents/providers/agy/env'
+import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from '../src/main/external-agents/snapshots'
+import { AcpDaemonPool } from '../src/main/external-agents/transports/acp-daemon'
+import {
+  createAcpGuiSession,
+  isAcpAuthError,
+  listAcpSessions,
+  normalizeAcpConfigOptions
+} from '../src/main/external-agents/transports/acp-session'
+import { ExternalTerminalBridge } from '../src/main/external-agents/transports/terminal-bridge'
+import type { PtyHostProcess } from '../src/main/features/terminal/host'
+import type { PtyHostMessage, PtyHostRequest } from '../src/shared/terminal'
+import { loadOpenProjectSessions, saveOpenToolTabs } from '../src/main/open-project-sessions'
+import type { ExternalAgentSessionState } from '../src/renderer/src/stores/external-agents'
+import type { ExternalAgentEvent, ExternalAgentSessionSnapshot, ExternalAgentTurn } from '../src/shared/external-agents'
+import { externalAgentTabId, parseExternalAgentTabId } from '../src/shared/tab-ids'
+
+interface RpcLogEntry {
+  pid: number
+  args: string[]
+  method: string
+  sessionId?: string
+}
+
+function withTempDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'pig-ext-agent-'))
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => rmSync(dir, { recursive: true, force: true }))
+}
+
+function withTempPigDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
+  return withTempDir(async (dir) => {
+    const prevPigDir = process.env.PIG_DIR
+    process.env.PIG_DIR = join(dir, 'pig-data')
+    mkdirSync(process.env.PIG_DIR, { recursive: true })
+    try {
+      return await fn(dir)
+    } finally {
+      if (prevPigDir === undefined) delete process.env.PIG_DIR
+      else process.env.PIG_DIR = prevPigDir
+    }
+  })
+}
+
+function readRpcLog(logPath: string): RpcLogEntry[] {
+  return readFileSync(logPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as RpcLogEntry)
+}
+
+function makeTurn(
+  id: string,
+  userText: string,
+  answerText: string,
+  extra: Partial<ExternalAgentTurn> = {}
+): ExternalAgentTurn {
+  return {
+    id,
+    userText,
+    blocks: [{ kind: 'text', text: answerText }],
+    streaming: false,
+    ...extra
+  }
+}
+
+function makeSnapshot(
+  turns: ExternalAgentTurn[],
+  extra: Partial<ExternalAgentSessionSnapshot> = {}
+): ExternalAgentSessionSnapshot {
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    turns,
+    configOptions: [],
+    commands: [],
+    usage: null,
+    ...extra
+  }
+}
+
+function createFakeAcpExecutable(dir: string): { binPath: string; logPath: string } {
+  const jsPath = join(dir, 'fake-acp.mjs')
+  const binPath = join(dir, 'fake-agy')
+  const logPath = join(dir, 'rpc-log.jsonl')
+  writeFileSync(
+    jsPath,
+    `
+import { appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+const LOG_PATH = ${JSON.stringify(logPath)}
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('9.9.9'); process.exit(0) }
+if (args[0] === 'mcp' && args[1] === 'list') {
+  console.log('NAME      TYPE   STATUS   COMMAND/URL')
+  console.log('github    stdio  enabled  npx -y @modelcontextprotocol/server-github')
+  console.log('docs      http   disabled https://docs.example.com/mcp')
+  process.exit(0)
+}
+
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n')
+const ok = (id, result) => send({ jsonrpc: '2.0', id, result })
+const upd = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } })
+const chunk = (sessionUpdate, text) => ({ sessionUpdate, content: { type: 'text', text } })
+const logRpc = (method, extra = {}) =>
+  appendFileSync(LOG_PATH, JSON.stringify({ pid: process.pid, args, method, ...extra }) + '\\n', 'utf8')
+
+let currentModel = 'model-a'
+let currentMode = 'default'
+let activePrompt = null
+let pendingPermission = null
+
+const configOptions = () => [
+  { id: 'model', name: 'Model', category: 'model', currentValue: currentModel, options: [{ value: 'model-a', name: 'Model A' }, { value: 'model-b', name: 'Model B' }] },
+  { id: 'mode', name: 'Mode', category: 'mode', currentValue: currentMode, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }
+]
+const sendCommands = (sid) => upd(sid, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review diff' }] })
+
+createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+  if (!line.trim()) return
+  const msg = JSON.parse(line)
+  if (msg.id !== undefined && !msg.method) {
+    if (pendingPermission?.id === msg.id) {
+      const done = pendingPermission.resolve
+      pendingPermission = null
+      done(msg.result)
+    }
+    return
+  }
+
+  const { id, method, params } = msg
+  if (method) logRpc(method, { sessionId: params?.sessionId })
+
+  if (method === 'initialize') {
+    return ok(id, {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {}, list: {}, close: {} } }
+    })
+  }
+  if (method === 'session/list') {
+    const cwd = params?.cwd || '/tmp/project'
+    return ok(id, {
+      sessions: [
+        { sessionId: 'sess-alpha-1', cwd, title: 'Alpha task', updatedAt: '2026-12-15T00:00:00.000Z' },
+        { sessionId: 'sess-big-35', cwd, title: 'Big 35 turns', updatedAt: '2026-12-15T06:00:00.000Z' }
+      ]
+    })
+  }
+  if (method === 'session/resume') {
+    sendCommands(params.sessionId)
+    return ok(id, { sessionId: params.sessionId, configOptions: configOptions() })
+  }
+  if (method === 'session/new' || method === 'session/load') {
+    const sid = method === 'session/load' ? params.sessionId : 'sess-new-1'
+    if (method === 'session/load') {
+      if (sid === 'sess-big-35') {
+        for (let i = 1; i <= 35; i++) {
+          upd(sid, chunk('user_message_chunk', 'Question ' + i))
+          upd(sid, chunk('agent_message_chunk', 'Answer ' + i))
+        }
+      } else {
+        upd(sid, chunk('user_message_chunk', 'Previous question'))
+        upd(sid, chunk('agent_message_chunk', 'Previous answer'))
+      }
+    }
+    sendCommands(sid)
+    return ok(id, { sessionId: sid, configOptions: configOptions() })
+  }
+  if (method === 'session/set_config_option') {
+    if (params.configId === 'model') currentModel = params.value
+    if (params.configId === 'mode') currentMode = params.value
+    return ok(id, { configOptions: configOptions() })
+  }
+  if (method === 'session/prompt') {
+    const sid = params.sessionId
+    const text = (params.prompt || []).map((b) => b.text || '').join(' ')
+    if (text.includes('HOLD_TURN')) {
+      activePrompt = { id, sessionId: sid }
+      return upd(sid, chunk('agent_thought_chunk', 'Working...'))
+    }
+    upd(sid, chunk('agent_thought_chunk', 'Planning fix'))
+    upd(sid, {
+      sessionUpdate: 'tool_call', toolCallId: 'tool-1', name: 'edit_file', title: 'Edit src/app.ts',
+      kind: 'edit', status: 'in_progress', locations: [{ path: 'src/app.ts', line: 10 }]
+    })
+    if (text.includes('ASK_PERM')) {
+      const reqId = 9001
+      pendingPermission = {
+        id: reqId,
+        resolve: (permResult) => {
+          const outcome = permResult?.outcome?.optionId || 'cancelled'
+          upd(sid, {
+            sessionUpdate: 'tool_call_update', toolCallId: 'tool-1',
+            status: outcome === 'allow-once' ? 'completed' : 'failed',
+            content: [{ type: 'content', content: { type: 'text', text: 'decision:' + outcome } }]
+          })
+          upd(sid, chunk('agent_message_chunk', 'Done:' + outcome))
+          upd(sid, { sessionUpdate: 'usage_update', used: 1200, size: 100000 })
+          ok(id, { stopReason: 'end_turn' })
+        }
+      }
+      return send({
+        jsonrpc: '2.0', id: reqId, method: 'session/request_permission',
+        params: {
+          sessionId: sid,
+          toolCall: { toolCallId: 'tool-1', title: 'Run tests', kind: 'execute', status: 'pending' },
+          options: [
+            { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }
+          ]
+        }
+      })
+    }
+    upd(sid, chunk('agent_message_chunk', 'Echo:' + text))
+    return ok(id, { stopReason: 'end_turn' })
+  }
+  if (method === 'session/cancel') {
+    if (activePrompt) { const pid = activePrompt.id; activePrompt = null; ok(pid, { stopReason: 'cancelled' }) }
+    return
+  }
+  if (method === 'session/close') return ok(id, {})
+  if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ' + method } })
+})
+`,
+    'utf8'
+  )
+  writeFileSync(binPath, `#!/bin/sh\nexec "${process.execPath}" "${jsPath}" "$@"\n`, 'utf8')
+  chmodSync(binPath, 0o755)
+  return { binPath, logPath }
+}
+
+describe('external agent binary resolution and env sanitization', () => {
+  test('sanitizedExternalEnv strips Pig and third-party wrapper variables', () => {
+    const clean = sanitizedExternalEnv({
+      PATH: '/usr/bin',
+      HOME: '/Users/tester',
+      PIG_DIR: '/tmp/pig',
+      PI_CODING_AGENT_DIR: '/tmp/pi',
+      ELECTRON_RUN_AS_NODE: '1',
+      SC_AGENT_WRAPPER_HOP: '1',
+      SC_RUNTIME_ROOT: '/tmp/sc',
+      SUPER_ENGINEERING_SESSION: 'abc',
+      SUPERCONDUCTOR_SOCKET: '/tmp/sock'
+    })
+    expect(clean).toEqual({ PATH: '/usr/bin', HOME: '/Users/tester' })
+  })
+
+  test('locateCliBinary skips third-party wrapper shims and validates custom paths', async () => {
+    await withTempDir((dir) => {
+      const wrapperDir = join(dir, '.super.engineering', 'bin')
+      const realDir = join(dir, 'real-bin')
+      mkdirSync(wrapperDir, { recursive: true })
+      mkdirSync(realDir, { recursive: true })
+      const wrapperBin = join(wrapperDir, 'agy-test-cli')
+      const realBin = join(realDir, 'agy-test-cli')
+      writeFileSync(wrapperBin, '#!/bin/sh\n# super.engineering wrapper\nexit 0\n', 'utf8')
+      writeFileSync(realBin, '#!/bin/sh\necho real\n', 'utf8')
+      chmodSync(wrapperBin, 0o755)
+      chmodSync(realBin, 0o755)
+
+      const prevPath = process.env.PATH
+      process.env.PATH = `${wrapperDir}:${realDir}`
+      try {
+        expect(locateCliBinary('agy-test-cli').path).toBe(realBin)
+      } finally {
+        process.env.PATH = prevPath
+      }
+
+      const rel = locateCliBinary('agy-test-cli', 'relative/path')
+      expect(rel.path).toBeNull()
+      expect(rel.error).toContain('absolute')
+      expect(locateCliBinary('agy-test-cli', realBin).path).toBe(realBin)
+    })
+  })
+})
+
+describe('agy mcp list parser and ACP normalization', () => {
+  test('parseAgyMcpListOutput parses headers, enabled/disabled entries, and empty notices', () => {
+    const sample = [
+      'NAME            TYPE     STATUS    COMMAND/URL',
+      'github          stdio    enabled   npx -y @modelcontextprotocol/server-github',
+      'local-docs      http     disabled  http://127.0.0.1:4123/mcp'
+    ].join('\n')
+    expect(parseAgyMcpListOutput(sample)).toEqual([
+      { name: 'github', type: 'stdio', status: 'enabled', target: 'npx -y @modelcontextprotocol/server-github' },
+      { name: 'local-docs', type: 'http', status: 'disabled', target: 'http://127.0.0.1:4123/mcp' }
+    ])
+    expect(parseAgyMcpListOutput('No MCP servers configured.')).toEqual([])
+  })
+
+  test('normalizeAcpConfigOptions handles modern grouped options and legacy models/modes fallback', () => {
+    const grouped = normalizeAcpConfigOptions({
+      configOptions: [{
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'gemini-3-pro',
+        options: [{
+          group: 'gemini',
+          name: 'Gemini',
+          options: [
+            { value: 'gemini-3-pro', name: 'Gemini 3 Pro' },
+            { value: 'gemini-3-flash', name: 'Gemini 3 Flash' }
+          ]
+        }]
+      }]
+    })
+    expect(grouped).toHaveLength(1)
+    expect(grouped[0].options.map((o) => o.value)).toEqual(['gemini-3-pro', 'gemini-3-flash'])
+
+    const legacy = normalizeAcpConfigOptions({
+      models: { currentModelId: 'm1', availableModels: [{ modelId: 'm1', name: 'Legacy M1' }] },
+      modes: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }] }
+    })
+    expect(legacy.map((o) => `${o.id}:${o.currentValue}`)).toEqual(['model:m1', 'mode:plan'])
+    expect(isAcpAuthError(new Error('401 Unauthorized: please run agy login'))).toBe(true)
+    expect(isAcpAuthError(new Error('ENOENT file not found'))).toBe(false)
+  })
+})
+
+describe('ACP JSON-RPC stdio transport end-to-end', () => {
+  test('reuses one resident daemon across list/sessions, reduces replay into tail pages, and handles permissions/cancel', async () => {
+    await withTempDir(async (dir) => {
+      const { binPath, logPath } = createFakeAcpExecutable(dir)
+      const pool = new AcpDaemonPool()
+      try {
+        const listed = await listAcpSessions({
+          provider: 'agy', binaryPath: binPath, args: ['acp'], cwd: dir, appVersion: '0.0.4-test', pool
+        })
+        expect(listed).toHaveLength(2)
+        expect(listed[0].sessionId).toBe('sess-alpha-1')
+
+        const events: ExternalAgentEvent[] = []
+        let handleRef: Awaited<ReturnType<typeof createAcpGuiSession>> | null = null
+        const handle = await createAcpGuiSession({
+          tabId: 'ext:agy:sess-alpha-1',
+          binaryPath: binPath,
+          args: ['acp'],
+          cwd: dir,
+          externalSessionId: 'sess-alpha-1',
+          appVersion: '0.0.4-test',
+          pool,
+          callbacks: {
+            onEvent: (event) => {
+              events.push(event)
+              if (event.kind === 'permission-request') {
+                void handleRef?.replyPermission(event.request.requestId, 'allow-once')
+              }
+            },
+            onExit: () => {}
+          }
+        })
+        handleRef = handle
+
+        try {
+          expect(handle.externalSessionId).toBe('sess-alpha-1')
+          expect(handle.snapshot.configOptions.find((o) => o.id === 'model')?.currentValue).toBe('model-a')
+          expect(handle.snapshot.commands[0]?.name).toBe('review')
+          expect(handle.snapshot.turnPage?.turns).toHaveLength(1)
+          expect(handle.snapshot.turnPage?.turns[0].userText).toBe('Previous question')
+          expect(handle.snapshot.turnPage?.turns[0].blocks).toEqual([{ kind: 'text', text: 'Previous answer' }])
+
+          // Open a second large 35-turn session concurrently on the SAME resident daemon: returns last 20 turns only.
+          const bigHandle = await createAcpGuiSession({
+            tabId: 'ext:agy:sess-big-35',
+            binaryPath: binPath,
+            args: ['acp'],
+            cwd: dir,
+            externalSessionId: 'sess-big-35',
+            appVersion: '0.0.4-test',
+            pool,
+            callbacks: { onEvent: () => {}, onExit: () => {} }
+          })
+          try {
+            const page = bigHandle.snapshot.turnPage!
+            expect(page.totalTurns).toBe(35)
+            expect(page.startIndex).toBe(15)
+            expect(page.hasMore).toBe(true)
+            expect(page.turns).toHaveLength(20)
+            expect(page.turns[0].userText).toBe('Question 16')
+            expect(page.turns[19].userText).toBe('Question 35')
+            expect(page.summary).toHaveLength(35)
+
+            const older = await bigHandle.getTurnWindow(0, 15)
+            expect(older.startIndex).toBe(0)
+            expect(older.hasMore).toBe(false)
+            expect(older.turns).toHaveLength(15)
+            expect(older.turns[0].userText).toBe('Question 1')
+          } finally {
+            await bigHandle.close()
+          }
+
+          const updatedConfig = await handle.setConfigOption('model', 'model-b')
+          expect(updatedConfig.find((o) => o.id === 'model')?.currentValue).toBe('model-b')
+
+          const permTurn = await handle.prompt({ text: 'Please ASK_PERM now' })
+          expect(permTurn.stopReason).toBe('end_turn')
+          expect(events.some((e) => e.kind === 'permission-request')).toBe(true)
+          expect(events.some((e) => e.kind === 'permission-cleared')).toBe(true)
+          expect(events.some((e) => e.kind === 'text-chunk' && e.text === 'Done:allow-once')).toBe(true)
+          expect(events.some((e) => e.kind === 'usage' && e.usage.used === 1200)).toBe(true)
+
+          const pendingTurn = handle.prompt({ text: 'HOLD_TURN' })
+          await new Promise((r) => setTimeout(r, 80))
+          await handle.cancel()
+          expect((await pendingTurn).stopReason).toBe('cancelled')
+        } finally {
+          await handle.close()
+        }
+
+        // Verify all RPCs shared ONE resident ACP child process (single PID, single initialize).
+        const rpcs = readRpcLog(logPath)
+        expect(new Set(rpcs.map((r) => r.pid)).size).toBe(1)
+        expect(rpcs.filter((r) => r.method === 'initialize')).toHaveLength(1)
+      } finally {
+        await pool.closeAll()
+      }
+    })
+  }, 15_000)
+
+  test('uses session/resume when snapshot remoteUpdatedAt matches and lazily runs session/load on older scroll', async () => {
+    await withTempDir(async (dir) => {
+      const { binPath, logPath } = createFakeAcpExecutable(dir)
+      const pool = new AcpDaemonPool()
+      try {
+        const tailTurns = Array.from({ length: 10 }, (_, idx) =>
+          makeTurn(`turn-${26 + idx}`, `Question ${26 + idx}`, `Answer ${26 + idx}`)
+        )
+        const handle = await createAcpGuiSession({
+          tabId: 'ext:agy:sess-big-35',
+          binaryPath: binPath,
+          args: ['acp'],
+          cwd: dir,
+          externalSessionId: 'sess-big-35',
+          appVersion: '0.0.4-test',
+          cachedSnapshot: makeSnapshot(tailTurns, {
+            remoteUpdatedAt: '2026-12-15T06:00:00.000Z',
+            totalTurns: 35,
+            truncated: true
+          }),
+          allowResume: true,
+          pool,
+          callbacks: { onEvent: () => {}, onExit: () => {} }
+        })
+        try {
+          expect(handle.snapshot.turnPage?.fromResume).toBe(true)
+          expect(handle.snapshot.turnPage?.startIndex).toBe(25)
+          expect(handle.snapshot.turnPage?.totalTurns).toBe(35)
+          expect(handle.snapshot.turnPage?.hasMore).toBe(true)
+          expect(handle.snapshot.turnPage?.turns).toHaveLength(10)
+
+          const beforeScrollRpcs = readRpcLog(logPath)
+          expect(beforeScrollRpcs.some((r) => r.method === 'session/resume')).toBe(true)
+          expect(beforeScrollRpcs.some((r) => r.method === 'session/load')).toBe(false)
+
+          const older = await handle.getTurnWindow(10, 15)
+          expect(older.startIndex).toBe(10)
+          expect(older.totalTurns).toBe(35)
+          expect(older.hasMore).toBe(true)
+          expect(older.turns).toHaveLength(15)
+          expect(older.turns[0].userText).toBe('Question 11')
+          expect(older.summary).toHaveLength(35)
+          expect(readRpcLog(logPath).filter((r) => r.method === 'session/load')).toHaveLength(1)
+        } finally {
+          await handle.close()
+        }
+      } finally {
+        await pool.closeAll()
+      }
+    })
+  }, 15_000)
+})
+
+describe('ExternalAgentHost lifecycle, window ownership, and mode switching', () => {
+  test('enforces window ownership, blocks mode switch while running, and switches cleanly when idle', async () => {
+    await withTempPigDir(async (dir) => {
+      const { binPath, logPath } = createFakeAcpExecutable(dir)
+      const spawnedRequests: Array<Extract<PtyHostRequest, { type: 'spawn' }>> = []
+      const closedTerminals: string[] = []
+      const bridge = new ExternalTerminalBridge(() => {
+        const messageListeners: Array<(msg: PtyHostMessage) => void> = []
+        const exitListeners: Array<(code: number) => void> = []
+        const emit = (msg: PtyHostMessage) => { for (const l of messageListeners) l(msg) }
+        const worker: PtyHostProcess = {
+          on: ((event: string, listener: (...args: unknown[]) => void) => {
+            if (event === 'message') messageListeners.push(listener as (msg: PtyHostMessage) => void)
+            if (event === 'exit') exitListeners.push(listener as (code: number) => void)
+            return worker
+          }) as PtyHostProcess['on'],
+          postMessage: (req) => {
+            if (req.type === 'spawn') {
+              spawnedRequests.push(req)
+              queueMicrotask(() => {
+                emit({ type: 'spawned', id: req.id, pid: 1234, cwd: req.cwd ?? dir })
+                emit({ type: 'output', id: req.id, data: 'TUI started\r\n' })
+              })
+            } else if (req.type === 'close') {
+              expect(req.notifyClosed).toBe(true)
+              expect(req.signal).toBe('SIGTERM')
+              closedTerminals.push(req.id)
+              queueMicrotask(() => emit({ type: 'closed', id: req.id }))
+            } else if (req.type === 'shutdown') {
+              queueMicrotask(() => emit({ type: 'shutdown-complete' }))
+            }
+          },
+          kill: () => { for (const l of exitListeners) l(0); return true }
+        }
+        return worker
+      })
+
+      const eventsA: ExternalAgentEvent[] = []
+      const winA: ExternalAgentWindow = {
+        isDestroyed: () => false,
+        webContents: { send: (_ch, ev) => eventsA.push(ev) }
+      }
+      const winB: ExternalAgentWindow = {
+        isDestroyed: () => false,
+        webContents: { send: () => {} }
+      }
+
+      const host = new ExternalAgentHost(bridge, '0.0.4-test')
+      try {
+        const status = await host.updateProviderSettings('agy', { binaryPath: binPath, defaultMode: 'gui' })
+        expect(status.installed).toBe(true)
+        expect(status.version).toBe('9.9.9')
+
+        const opened = await host.createSession(winA, { provider: 'agy', cwd: dir, mode: 'gui' })
+        expect(opened.tabId).toBe(externalAgentTabId('agy', 'sess-new-1'))
+        expect(opened.mode).toBe('gui')
+
+        // Another window must not hijack or mutate winA's tab
+        await expect(host.switchMode(winB, { tabId: opened.tabId, mode: 'terminal' })).rejects.toThrow('belongs to another window')
+
+        // Start a held turn: switching modes while running must fail cleanly
+        await host.sendPrompt(winA, opened.tabId, { text: 'HOLD_TURN' })
+        await new Promise((r) => setTimeout(r, 80))
+        await expect(host.switchMode(winA, { tabId: opened.tabId, mode: 'terminal' })).rejects.toThrow(/finish or stop/i)
+
+        await host.cancelTurn(winA, opened.tabId)
+        await new Promise((r) => setTimeout(r, 120))
+
+        // Idle switch GUI -> Terminal spawns official `agy --resume <id>` with `history: null`
+        const switchedToTerm = await host.switchMode(winA, { tabId: opened.tabId, mode: 'terminal', cols: 100, rows: 30 })
+        expect(switchedToTerm.mode).toBe('terminal')
+        expect(spawnedRequests).toHaveLength(1)
+        expect(spawnedRequests[0].file).toBe(binPath)
+        expect(spawnedRequests[0].args).toEqual(['--resume', 'sess-new-1'])
+        expect(spawnedRequests[0].history).toBeNull()
+        await new Promise((r) => setTimeout(r, 10))
+        expect(eventsA.some((e) => e.kind === 'terminal-output' && e.data.includes('TUI started'))).toBe(true)
+
+        // Switch Terminal -> GUI tears down PTY and reloads ACP session
+        const switchedToGui = await host.switchMode(winA, { tabId: opened.tabId, mode: 'gui' })
+        expect(switchedToGui.mode).toBe('gui')
+        expect(closedTerminals).toContain(opened.tabId)
+        expect(
+          switchedToGui.configOptions.find((o) => o.id === 'mode')?.options.some((c) => c.value === 'skip-permissions')
+        ).toBe(true)
+
+        // Opting into `skip-permissions` re-attaches on an isolated `--dangerously-skip-permissions` daemon
+        // and carries the flag into Terminal View (`agy --resume <id> --dangerously-skip-permissions`).
+        const skipOpts = await host.setConfigOption(winA, opened.tabId, 'mode', 'skip-permissions')
+        expect(skipOpts.find((o) => o.id === 'mode')?.currentValue).toBe('skip-permissions')
+        const switchedSkipTerm = await host.switchMode(winA, { tabId: opened.tabId, mode: 'terminal', cols: 100, rows: 30 })
+        expect(switchedSkipTerm.skipPermissions).toBe(true)
+        expect(spawnedRequests[1].args).toEqual(['--resume', 'sess-new-1', '--dangerously-skip-permissions'])
+
+        // Switching back to GUI + leaving `skip-permissions` returns to the normal daemon with the chosen mode.
+        await host.switchMode(winA, { tabId: opened.tabId, mode: 'gui' })
+        const backToPlan = await host.setConfigOption(winA, opened.tabId, 'mode', 'plan')
+        expect(backToPlan.find((o) => o.id === 'mode')?.currentValue).toBe('plan')
+
+        const hostRpcs = readRpcLog(logPath)
+        const normalPids = new Set(hostRpcs.filter((r) => !r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
+        const skipPids = new Set(hostRpcs.filter((r) => r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
+        expect(normalPids.size).toBe(1)
+        expect(skipPids.size).toBe(1)
+        expect([...normalPids][0]).not.toBe([...skipPids][0])
+
+        // Closing the window cleans up the managed session
+        await host.closeWindow(winA)
+        await expect(host.cancelTurn(winA, opened.tabId)).rejects.toThrow('Unknown external agent session')
+      } finally {
+        await host.shutdown()
+      }
+    })
+  }, 15_000)
+})
+
+describe('renderer reducer and persisted external-agent tool tabs', () => {
+  test('reduceExternalAgentEvent and reconcileReplayedTurns handle streaming, approvals, timestamps, and diffs', async () => {
+    const hadWindow = 'window' in globalThis
+    const prevWindow = (globalThis as Record<string, unknown>).window
+    if (!hadWindow) (globalThis as Record<string, unknown>).window = { api: {} }
+    try {
+      const { reduceExternalAgentEvent, reconcileReplayedTurns } = await import('../src/renderer/src/stores/external-agents')
+      const initial: ExternalAgentSessionState = {
+        tabId: 'ext:agy:s1',
+        provider: 'agy',
+        externalSessionId: 's1',
+        cwd: '/repo',
+        mode: 'gui',
+        state: 'running',
+        error: null,
+        authRequired: false,
+        turns: [{ id: 't1', userText: 'Hi', optimistic: true, blocks: [], streaming: true }],
+        turnStart: 0,
+        totalTurns: 1,
+        hasMoreTurns: false,
+        turnSummary: [],
+        loadingOlder: false,
+        loadOlderError: null,
+        configOptions: [],
+        commands: [],
+        usage: null,
+        pendingPermissions: [],
+        terminalExit: null,
+        unread: false,
+        initialized: true
+      }
+
+      // Echo of optimistic prompt deduplicates instead of creating a second turn
+      let next = reduceExternalAgentEvent(initial, { kind: 'user-chunk', tabId: 'ext:agy:s1', text: 'Hi' }, false)
+      expect(next.turns).toHaveLength(1)
+      expect(next.turns[0].optimistic).toBe(false)
+
+      next = reduceExternalAgentEvent(next, { kind: 'thought-chunk', tabId: 'ext:agy:s1', text: 'Thinking ' }, false)
+      next = reduceExternalAgentEvent(next, { kind: 'thought-chunk', tabId: 'ext:agy:s1', text: 'deeply' }, false)
+      next = reduceExternalAgentEvent(next, { kind: 'text-chunk', tabId: 'ext:agy:s1', text: 'Answer' }, false)
+      expect(next.turns[0].blocks).toMatchObject([
+        { kind: 'thought', text: 'Thinking deeply' },
+        { kind: 'text', text: 'Answer' }
+      ])
+      const thoughtBlock = next.turns[0].blocks[0]
+      expect(thoughtBlock.kind === 'thought' && typeof thoughtBlock.startedAt === 'number' && typeof thoughtBlock.endedAt === 'number').toBe(true)
+
+      next = reduceExternalAgentEvent(next, {
+        kind: 'permission-request',
+        tabId: 'ext:agy:s1',
+        request: {
+          tabId: 'ext:agy:s1',
+          requestId: 'req-1',
+          toolCallId: 'tc-1',
+          title: 'Run bash',
+          kind: 'execute',
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+        }
+      }, false)
+      expect(next.pendingPermissions).toHaveLength(1)
+
+      next = reduceExternalAgentEvent(next, { kind: 'permission-cleared', tabId: 'ext:agy:s1', requestId: 'req-1' }, false)
+      expect(next.pendingPermissions).toHaveLength(0)
+
+      next = reduceExternalAgentEvent(next, { kind: 'state', tabId: 'ext:agy:s1', state: 'ready', mode: 'gui' }, false)
+      next = reduceExternalAgentEvent(next, { kind: 'turn-complete', tabId: 'ext:agy:s1', stopReason: 'end_turn' }, false)
+      expect(next.state).toBe('ready')
+      expect(next.unread).toBe(true)
+      expect(next.turns[0].streaming).toBe(false)
+
+      // Reconciliation preserves live timestamps when content matches, appends new turns, and detects plan/location changes.
+      const settledA = makeTurn('t-local-1', 'Hello', 'World', {
+        startedAt: 1000,
+        endedAt: 2000,
+        blocks: [
+          { kind: 'thought', text: 'Think', startedAt: 1000, endedAt: 1500 },
+          { kind: 'text', text: 'World' }
+        ]
+      })
+      const replayedSame = makeTurn('turn-1', 'Hello', 'World', {
+        blocks: [{ kind: 'thought', text: 'Think' }, { kind: 'text', text: 'World' }]
+      })
+      const replayedNew = makeTurn('turn-2', 'From terminal', 'Reply from terminal')
+      const sameList = [settledA]
+      expect(reconcileReplayedTurns(sameList, [replayedSame])).toBe(sameList)
+      const appended = reconcileReplayedTurns(sameList, [replayedSame, replayedNew])
+      expect(appended).toHaveLength(2)
+      expect(appended[0]).toBe(settledA)
+      expect(appended[1]).toBe(replayedNew)
+
+      const withUpdatedPlan = makeTurn('turn-1', 'Hello', 'World', {
+        blocks: replayedSame.blocks,
+        plan: [{ content: 'Step 1', status: 'completed' }]
+      })
+      expect(reconcileReplayedTurns(sameList, [withUpdatedPlan])[0]).toBe(withUpdatedPlan)
+
+      // Trailing partial snapshot (`turn-253`, `turn-254`) keeps references when reconciled into a larger page.
+      const tail253 = makeTurn('turn-253', 'Q253', 'A253')
+      const tail254 = makeTurn('turn-254', 'Q254', 'A254')
+      const fullWindow = [makeTurn('turn-252', 'Q252', 'A252'), makeTurn('turn-253', 'Q253', 'A253'), makeTurn('turn-254', 'Q254', 'A254')]
+      const reconciledTail = reconcileReplayedTurns([tail253, tail254], fullWindow)
+      expect(reconciledTail).toHaveLength(3)
+      expect(reconciledTail[1]).toBe(tail253)
+      expect(reconciledTail[2]).toBe(tail254)
+    } finally {
+      if (!hadWindow) delete (globalThis as Record<string, unknown>).window
+      else (globalThis as Record<string, unknown>).window = prevWindow
+    }
+  })
+
+  test('local snapshot cache persists bounded turns without image blobs and tolerates missing/corrupt files', async () => {
+    await withTempPigDir(async () => {
+      expect(await readExternalAgentSnapshot('agy', 'missing-session')).toBeNull()
+      await writeExternalAgentSnapshot(
+        'agy',
+        'sess-snap-1',
+        makeSnapshot(
+          [
+            makeTurn('t1', 'With image', 'Cached answer', {
+              userImages: [{ data: 'AAAA', mimeType: 'image/png' }],
+              streaming: true,
+              startedAt: 1000,
+              endedAt: 2000
+            })
+          ],
+          { updatedAt: 12345, commands: [{ name: 'review', description: 'Review diff' }], usage: { used: 500, size: 10000 } }
+        )
+      )
+      const loaded = await readExternalAgentSnapshot('agy', 'sess-snap-1')
+      expect(loaded?.turns).toHaveLength(1)
+      expect(loaded?.turns[0].userImages).toBeUndefined()
+      expect(loaded?.turns[0].streaming).toBe(false)
+      expect(loaded?.turns[0].blocks).toEqual([{ kind: 'text', text: 'Cached answer' }])
+      expect(loaded?.commands).toEqual([{ name: 'review', description: 'Review diff' }])
+      expect(loaded?.usage).toEqual({ used: 500, size: 10000 })
+
+      // Compacts huge tool outputs across 30 turns instead of evicting turns down to 1-2,
+      // and never drops a giant >512KB single-turn session.
+      const hugeToolTurns = Array.from({ length: 30 }, (_, idx) =>
+        makeTurn(`turn-${idx + 1}`, `Turn ${idx + 1}`, `Reply ${idx + 1}`, {
+          blocks: [
+            {
+              kind: 'tool',
+              toolCall: {
+                id: `tc-${idx}`, name: 'read', title: 'Read giant file', kind: 'read', status: 'completed',
+                content: [{ type: 'text', text: 'X'.repeat(40_000) }]
+              }
+            },
+            { kind: 'text', text: `Reply ${idx + 1}` }
+          ]
+        })
+      )
+      await writeExternalAgentSnapshot(
+        'agy',
+        'sess-huge-tools',
+        makeSnapshot(hugeToolTurns, { remoteUpdatedAt: '2026-12-15T06:00:00.000Z', totalTurns: 254, truncated: true })
+      )
+      const compacted = await readExternalAgentSnapshot('agy', 'sess-huge-tools')
+      expect(compacted?.turns).toHaveLength(30)
+      expect(compacted?.totalTurns).toBe(254)
+      expect(compacted?.truncated).toBe(true)
+      expect(compacted?.remoteUpdatedAt).toBe('2026-12-15T06:00:00.000Z')
+
+      await writeExternalAgentSnapshot(
+        'agy',
+        'sess-giant-single',
+        makeSnapshot([
+          makeTurn('turn-1', 'Giant single turn', 'Summary done', {
+            blocks: [
+              {
+                kind: 'tool',
+                toolCall: {
+                  id: 'tc-huge', name: 'bash', title: 'Dump logs', kind: 'execute', status: 'completed',
+                  content: [{ type: 'text', text: 'L'.repeat(700_000) }]
+                }
+              },
+              { kind: 'text', text: 'Summary done' }
+            ]
+          })
+        ])
+      )
+      expect((await readExternalAgentSnapshot('agy', 'sess-giant-single'))?.turns).toHaveLength(1)
+    })
+  })
+
+  test('externalTurnToPigTurn projects thoughts, tools/diffs, lead text, and final answer into native Pig Turn', async () => {
+    const { externalTurnToPigTurn } = await import('../src/renderer/src/components/external-agents/turn-adapter')
+    const turn = externalTurnToPigTurn({
+      id: 'ext-turn-1',
+      userText: 'Fix app.ts',
+      startedAt: 10_000,
+      endedAt: 15_000,
+      streaming: false,
+      blocks: [
+        { kind: 'thought', text: 'Inspecting file', startedAt: 10_000, endedAt: 11_500 },
+        { kind: 'text', text: 'Let me update the handler.' },
+        {
+          kind: 'tool',
+          toolCall: {
+            id: 'tc-run', name: 'run_shell', title: 'Run tests', kind: 'execute', status: 'completed',
+            inputText: JSON.stringify({ cmd: 'bun test' }),
+            content: [{ type: 'text', text: '10 pass' }]
+          }
+        },
+        {
+          kind: 'tool',
+          toolCall: {
+            id: 'tc-edit', name: 'replace_file', title: 'Edit src/app.ts', kind: 'edit', status: 'completed',
+            locations: [{ path: 'src/app.ts', line: 4 }],
+            content: [{ type: 'diff', path: 'src/app.ts', oldText: 'old()', newText: 'new()' }]
+          }
+        },
+        { kind: 'text', text: 'Fixed and verified.' }
+      ]
+    })
+
+    expect(turn.user).toEqual({ role: 'user', content: 'Fix app.ts', timestamp: 10_000 })
+    expect(turn.workedMs).toBe(5_000)
+    expect(turn.answer).toEqual([{ type: 'text', text: 'Fixed and verified.' }])
+    expect(turn.process).toHaveLength(3)
+    expect(turn.process[0]).toEqual({ kind: 'thinking', text: 'Inspecting file', durationMs: 1_500, live: false })
+    expect(turn.process[1]).toEqual({ kind: 'text', text: 'Let me update the handler.' })
+    const toolsItem = turn.process[2]
+    expect(toolsItem.kind).toBe('tools')
+    if (toolsItem.kind === 'tools') {
+      expect(toolsItem.tools[0].name).toBe('bash')
+      expect(toolsItem.tools[0].args.command).toBe('bun test')
+      expect(toolsItem.tools[0].result?.isError).toBe(false)
+      expect(toolsItem.tools[1].name).toBe('edit')
+      expect(toolsItem.tools[1].args.path).toBe('src/app.ts')
+      expect(toolsItem.tools[1].args.edits).toEqual([{ oldText: 'old()', newText: 'new()' }])
+    }
+
+    // Streaming turn with pending tool keeps result undefined so TurnView/ThinkingOrb animate it
+    const live = externalTurnToPigTurn({
+      id: 'ext-turn-2',
+      userText: 'Check logs',
+      startedAt: 20_000,
+      streaming: true,
+      blocks: [{
+        kind: 'tool',
+        toolCall: {
+          id: 'tc-live', name: 'read_file', title: 'Read server.log', kind: 'read', status: 'in_progress',
+          locations: [{ path: 'server.log' }],
+          content: [{ type: 'text', text: 'line 1' }]
+        }
+      }]
+    })
+    expect(live.waitingForModel).toBe(false)
+    expect(live.answer).toEqual([])
+    const liveTools = live.process[0]
+    expect(liveTools.kind).toBe('tools')
+    if (liveTools.kind === 'tools') {
+      expect(liveTools.tools[0].name).toBe('read')
+      expect(liveTools.tools[0].result).toBeUndefined()
+      expect(liveTools.tools[0].partialResult?.content).toEqual([{ type: 'text', text: 'line 1' }])
+    }
+  })
+
+  test('tab-id helpers and open-project-sessions persist valid external-agent tabs and reject malformed ones', async () => {
+    const id = externalAgentTabId('agy', 'conv-123_abc')
+    expect(parseExternalAgentTabId(id)).toEqual({ provider: 'agy', externalSessionId: 'conv-123_abc' })
+    expect(parseExternalAgentTabId('ext:unknown:123')).toBeNull()
+    expect(parseExternalAgentTabId('ext:agy:bad/id')).toBeNull()
+
+    await withTempPigDir(async () => {
+      const validTab = {
+        id,
+        kind: 'external-agent' as const,
+        cwd: '/repo',
+        provider: 'agy' as const,
+        externalSessionId: 'conv-123_abc',
+        title: 'Fix auth flow',
+        mode: 'gui' as const,
+        skipPermissions: true
+      }
+      expect(() => saveOpenToolTabs([{ ...validTab, id: 'ext:agy:wrong-id' }])).toThrow('Invalid open tool tabs')
+      await saveOpenToolTabs([validTab])
+      expect((await loadOpenProjectSessions()).tools).toEqual([validTab])
+    })
+  })
+})

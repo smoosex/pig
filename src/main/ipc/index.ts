@@ -14,6 +14,7 @@ import { registerSkillsIpc } from './skills'
 import { registerSubagentIpc } from './subagents'
 import { registerBrowserIpc } from './browser'
 import { registerTerminalIpc } from './terminal'
+import { registerExternalAgentsIpc } from './external-agents'
 import { getLive } from '../pi/session-registry'
 import { registerProcessIpc } from './processes'
 import { registerPermissionsIpc } from './permissions'
@@ -49,6 +50,7 @@ export function registerIpc(): void {
   registerSettingsIpc(sessions)
   registerWidgetHost(sessions)
   registerTerminalIpc(sessions)
+  registerExternalAgentsIpc()
   registerBrowserIpc({
     ...sessions,
     sessionScope: (id) => getLive(id)?.cwd

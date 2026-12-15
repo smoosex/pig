@@ -30,7 +30,8 @@ export function useWorkBlockMs(turn: Turn, landmarks: CompactionItem[], explicit
   if (turn.streaming) {
     // A running turn knows its compactions from Pi itself, not from the projection.
     const marks = landmarks.flatMap((item) => (item.live ? [item.live] : []))
-    return workBlockMs(landmarks, liveLastBlockMs(marks, now, streamStartedAt))
+    const effectiveStart = streamStartedAt ?? (!sessionId && turn.startedAt > 0 ? turn.startedAt : null)
+    return workBlockMs(landmarks, liveLastBlockMs(marks, now, effectiveStart))
   }
   const total = turn.workedMs
     ?? (turn.id?.startsWith('live:') ? streamElapsedMs : null)

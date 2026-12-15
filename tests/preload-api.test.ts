@@ -193,6 +193,9 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.saveCustomModel('ollama', { id: 'qwen3:32b', reasoning: true, vision: false, contextWindow: 128000, maxTokens: 16384 })
   await api.removeCustomModel('ollama', 'qwen3:32b')
   await api.discoverCustomModels({ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' })
+  await api.externalAgents.warmProvider('agy')
+  await api.externalAgents.getTurnWindow('ext:agy:sess-1', 0, 20)
+  api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
   api.terminal.onAgentOpenRequest(() => {})()
   api.terminal.onAgentState(() => {})()
@@ -335,8 +338,11 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'models:custom-remove-provider', args: ['ollama'] },
     { channel: 'models:custom-save-model', args: ['ollama', { id: 'qwen3:32b', reasoning: true, vision: false, contextWindow: 128000, maxTokens: 16384 }] },
     { channel: 'models:custom-remove-model', args: ['ollama', 'qwen3:32b'] },
-    { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] }
+    { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] },
+    { channel: 'external-agent:warm-provider', args: ['agy'] },
+    { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] }
   ])
+  assert.ok(listeners.includes('external-agent:event'))
   assert.ok(listeners.includes('spaces:changed'))
   assert.ok(listeners.includes('projects:request-move'))
   assert.ok(listeners.includes('diff:watch-error'), 'the preload exposes watch failures')

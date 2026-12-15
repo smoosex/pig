@@ -23,6 +23,8 @@ export interface ToolStep {
   id: string
   name: string
   args: Record<string, unknown>
+  /** Optional provider-supplied human-readable title used when canonical args are absent. */
+  label?: string
   partialResult?: ToolPartialResult
   result?: ToolResultMessage
 }
@@ -635,29 +637,29 @@ export function toolStepLabel(step: ToolStep, t: Translate): string {
     case 'bash':
       return args.command
         ? t('tool.run', { command: oneLine(args.command) })
-        : t('tool.runPlain')
+        : (step.label || t('tool.runPlain'))
     case 'read':
-      return args.path ? t('tool.read', { path: oneLine(args.path) }) : t('tool.readPlain')
+      return args.path ? t('tool.read', { path: oneLine(args.path) }) : (step.label || t('tool.readPlain'))
     case 'write':
-      return args.path ? t('tool.write', { path: oneLine(args.path) }) : t('tool.writePlain')
+      return args.path ? t('tool.write', { path: oneLine(args.path) }) : (step.label || t('tool.writePlain'))
     case 'edit':
-      return args.path ? t('tool.edit', { path: oneLine(args.path) }) : t('tool.editPlain')
+      return args.path ? t('tool.edit', { path: oneLine(args.path) }) : (step.label || t('tool.editPlain'))
     case 'ls':
-      return t('tool.list', { path: oneLine(args.path ?? '.') })
+      return args.path ? t('tool.list', { path: oneLine(args.path) }) : (step.label || t('tool.list', { path: '.' }))
     case 'fffind':
     case 'find':
       return args.pattern
         ? t('tool.find', { pattern: oneLine(args.pattern) })
-        : t('tool.findPlain')
+        : (step.label || t('tool.findPlain'))
     case 'ffgrep':
     case 'grep':
       return args.pattern
         ? t('tool.search', { pattern: oneLine(args.pattern) })
-        : t('tool.searchPlain')
+        : (step.label || t('tool.searchPlain'))
     case 'spawn':
-      return args.title ? t('tool.spawn', { title: oneLine(args.title) }) : t('tool.call', { name: step.name })
+      return args.title ? t('tool.spawn', { title: oneLine(args.title) }) : (step.label || t('tool.call', { name: step.name }))
     default:
-      return t('tool.call', { name: step.name })
+      return step.label || t('tool.call', { name: step.name })
   }
 }
 

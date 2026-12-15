@@ -8,7 +8,8 @@ import { isSubagentActive, useSubagentStore } from '../subagents'
 import { useSplitLayoutStore, paneOfTab } from '../split-layout'
 import { newSessionId } from '../../lib/session-id'
 import { resolveSpaceTargetCwd, resolveWorktreeSpaceId } from '../../../../shared/project-spaces'
-import { changesTabId, fileTabId } from '../../../../shared/tab-ids'
+import { changesTabId, externalAgentTabId, fileTabId } from '../../../../shared/tab-ids'
+import { useExternalAgentsStore } from '../external-agents'
 import { useProjectSpacesStore } from '../project-spaces'
 import { t } from '../../lib/i18n'
 import { fillEmptySessionTitle } from './catalog'
@@ -26,6 +27,30 @@ const DEFAULT_SCOPE: DiffScope = 'all'
 type PendingOpen = { sessionId: string; cwd: string; promise: Promise<OpenSessionRef | undefined>; cancelled: boolean }
 
 export { fileTabId }
+
+function makeExternalAgentTab(params: {
+  id: string
+  cwd: string
+  title: string
+  provider: NonNullable<OpenTab['externalAgent']>['provider']
+  externalSessionId: string
+  mode: NonNullable<OpenTab['externalAgent']>['mode']
+  skipPermissions?: boolean
+}): OpenTab {
+  return {
+    id: params.id,
+    cwd: params.cwd,
+    title: params.title,
+    kind: 'external-agent',
+    loadState: 'ready',
+    externalAgent: {
+      provider: params.provider,
+      externalSessionId: params.externalSessionId,
+      mode: params.mode,
+      ...(params.skipPermissions ? { skipPermissions: true } : {})
+    }
+  }
+}
 
 /** One history diff pane per session: opening another turn's diff in that session retargets it. */
 export function turnDiffTabId(sessionId: string): string {
@@ -72,6 +97,9 @@ export const createTabsSlice: SessionSlice<
   | 'openBrowserTab'
   | 'adoptBrowserPopup'
   | 'openTerminalTab'
+  | 'createExternalAgentTab'
+  | 'openExternalAgentSessionTab'
+  | 'updateExternalAgentTab'
   | 'setBrowserTarget'
   | 'moveFileTab'
   | 'setChangesScope'
@@ -343,12 +371,25 @@ export const createTabsSlice: SessionSlice<
               preview: false
             }
           }
+          if (tool.kind === 'external-agent' && tool.provider && tool.externalSessionId) {
+            return makeExternalAgentTab({
+              id: tool.id,
+              cwd: tool.cwd,
+              title: tool.title || tool.provider,
+              provider: tool.provider,
+              externalSessionId: tool.externalSessionId,
+              mode: tool.mode ?? 'gui',
+              skipPermissions: tool.skipPermissions
+            })
+          }
           return { id: tool.id, cwd: tool.cwd, title: t('tabBar.newTerminal'), kind: 'terminal', loadState: 'ready' }
         }
         const restoredTools = persisted.tools.filter((tool) =>
           tool.kind === 'file'
             ? Boolean(tool.cwd && tool.path && worktreeCwds.has(tool.cwd))
-            : (tool.cwd === '' || worktreeCwds.has(tool.cwd))
+            : tool.kind === 'external-agent'
+              ? Boolean(tool.cwd && tool.provider && tool.externalSessionId && worktreeCwds.has(tool.cwd))
+              : (tool.cwd === '' || worktreeCwds.has(tool.cwd))
         )
         const workspaces = persisted.workspaces.flatMap((workspace) => {
           if (!worktreeCwds.has(workspace.cwd)) return []
@@ -450,11 +491,18 @@ export const createTabsSlice: SessionSlice<
         const restoreStandalone = currentProjectCwd === null
         const restoredTabId = restoreStandalone ? restoredActiveStandaloneTabId : activeProjectTabId
 
-        // A browser pane needs main's ownership before it mounts; its saved page loads once it is shown.
+        // A browser pane needs main's ownership before it mounts; restored external-agent tabs warm
+        // their provider daemon and pre-hydrate the active snapshot before the first frame paints.
         const savedUrls = new Map(restoredTools.map((tool) => [tool.id, tool.url]))
-        await Promise.all([...restoredTabs, ...restoredStandaloneTabs]
-          .filter((tab) => tab.kind === 'browser')
-          .map((tab) => api.browser.create(tab.id, tab.cwd, savedUrls.get(tab.id))))
+        const restoredExternalTabs = [...restoredTabs, ...restoredStandaloneTabs].flatMap((tab) =>
+          tab.kind === 'external-agent' && tab.externalAgent ? [{ id: tab.id, cwd: tab.cwd, externalAgent: tab.externalAgent }] : []
+        )
+        await Promise.all([
+          useExternalAgentsStore.getState().prepareRestoredTabs(restoredExternalTabs, restoredTabId),
+          ...[...restoredTabs, ...restoredStandaloneTabs]
+            .filter((tab) => tab.kind === 'browser')
+            .map((tab) => api.browser.create(tab.id, tab.cwd, savedUrls.get(tab.id)))
+        ])
 
         const selectionUnchanged = restoreSelection === selectionVersion
         // Before restore is marked ready, so the first split write after it is this layout, not an empty one.
@@ -549,9 +597,9 @@ export const createTabsSlice: SessionSlice<
         persistChangesTab(tab.cwd)
         return
       }
-      if (tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal') {
+      if (tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent') {
         // These views load their own data, never Pi controls or history. A preview file or history diff tab's
-        // selection lasts only this run; a pinned file, browser, or terminal comes back after a restart.
+        // selection lasts only this run; a pinned file, browser, terminal, or external agent comes back after a restart.
         ++selectionVersion
         const projectCwd = isStandaloneTab(tab) ? null : (tab.cwd || null)
         set((state) => ({
@@ -559,8 +607,9 @@ export const createTabsSlice: SessionSlice<
           currentProjectCwd: projectCwd,
           openTabs: state.openTabs
         }))
-        if (tab.kind === 'browser' || tab.kind === 'terminal') persistToolSelection(tab)
+        if (tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent') persistToolSelection(tab)
         else if (isPersistedFileTab(tab)) persistFileSelection(tab.cwd, tab.id)
+        if (tab.kind === 'external-agent') useExternalAgentsStore.getState().markRead(tab.id)
         return
       }
       if (tab.kind === 'project' && get().draftSessionByCwd[tab.cwd] === tab.id) {
@@ -899,6 +948,140 @@ export const createTabsSlice: SessionSlice<
       if (!options?.background) persistToolSelection(tab)
       return id
     },
+
+    createExternalAgentTab: async (provider, cwd, mode) => {
+      const selection = ++selectionVersion
+      const extStore = useExternalAgentsStore.getState()
+      const providerInfo = extStore.providers.find((item) => item.id === provider)
+      const initialMode = mode ?? providerInfo?.defaultMode ?? 'gui'
+      const provisionalSessionId = `creating-${crypto.randomUUID()}`
+      const provisionalTabId = externalAgentTabId(provider, provisionalSessionId)
+      const provisionalTab = makeExternalAgentTab({
+        id: provisionalTabId,
+        cwd,
+        title: providerInfo?.name ?? provider,
+        provider,
+        externalSessionId: provisionalSessionId,
+        mode: initialMode
+      })
+      // Open the tab optimistically at 0ms so the user gets immediate feedback while `session/new` runs.
+      set((current) => ({
+        openTabs: [...current.openTabs, provisionalTab],
+        ...activeTabPatch(current, provisionalTabId, cwd),
+        currentProjectCwd: cwd
+      }))
+
+      let result: Awaited<ReturnType<typeof api.externalAgents.createSession>>
+      try {
+        result = await api.externalAgents.createSession({ provider, cwd, ...(mode ? { mode } : {}) })
+      } catch (error) {
+        // Remove the failed provisional tab and restore focus cleanly.
+        const hadProvisional = get().openTabs.some((item) => item.id === provisionalTabId)
+        if (hadProvisional) await get().closeTab(provisionalTabId)
+        throw error
+      }
+
+      // If the user closed the provisional tab while `session/new` was still in-flight, tear down cleanly.
+      const stillOpen = get().openTabs.some((item) => item.id === provisionalTabId)
+      if (!stillOpen) {
+        void api.externalAgents.closeSession(result.tabId).catch(() => {})
+        return result.tabId
+      }
+
+      useExternalAgentsStore.getState().hydrateOpenResult(result)
+      const tab = makeExternalAgentTab({
+        id: result.tabId,
+        cwd: result.cwd,
+        title: result.title || providerInfo?.name || provider,
+        provider: result.provider,
+        externalSessionId: result.externalSessionId,
+        mode: result.mode,
+        skipPermissions: result.skipPermissions
+      })
+      useSplitLayoutStore.getState().renameTabId(provisionalTabId, tab.id)
+      const selected = selection === selectionVersion || get().activeTabId === provisionalTabId
+      set((current) => {
+        const replaced = current.openTabs.some((item) => item.id === tab.id)
+          ? current.openTabs.filter((item) => item.id !== provisionalTabId)
+          : current.openTabs.map((item) => (item.id === provisionalTabId ? tab : item))
+        const activeTabByCwd = { ...current.activeTabByCwd }
+        for (const [key, value] of Object.entries(activeTabByCwd)) {
+          if (value === provisionalTabId) activeTabByCwd[key] = tab.id
+        }
+        return {
+          openTabs: replaced,
+          activeTabByCwd,
+          ...(selected ? {
+            ...activeTabPatch({ ...current, activeTabByCwd }, tab.id, tab.cwd),
+            currentProjectCwd: tab.cwd
+          } : {})
+        }
+      })
+      if (selected) persistToolSelection(tab)
+      return tab.id
+    },
+
+    openExternalAgentSessionTab: async (session, mode = 'gui') => {
+      const id = externalAgentTabId(session.provider, session.sessionId)
+      const existing = get().openTabs.find((item) => item.id === id)
+      if (existing) {
+        await get().activateTab(id)
+        return id
+      }
+      ++selectionVersion
+      // Start local snapshot hydration before the tab renders so cached sessions paint on frame 1.
+      void useExternalAgentsStore.getState().prehydrateSnapshot({
+        tabId: id,
+        provider: session.provider,
+        externalSessionId: session.sessionId,
+        cwd: session.cwd,
+        mode
+      })
+      const tab = makeExternalAgentTab({
+        id,
+        cwd: session.cwd,
+        title: session.title || session.provider,
+        provider: session.provider,
+        externalSessionId: session.sessionId,
+        mode
+      })
+      set((current) => ({
+        openTabs: [...current.openTabs, tab],
+        ...activeTabPatch(current, tab.id, tab.cwd),
+        currentProjectCwd: tab.cwd
+      }))
+      persistToolSelection(tab)
+      return id
+    },
+
+    updateExternalAgentTab: (tabId, patch) => set((current) => {
+      let changed = false
+      const openTabs = current.openTabs.map((tab) => {
+        if (tab.id !== tabId || tab.kind !== 'external-agent' || !tab.externalAgent) return tab
+        const nextTitle = patch.title ?? tab.title
+        const nextMode = patch.mode ?? tab.externalAgent.mode
+        const nextSkip = patch.skipPermissions !== undefined ? patch.skipPermissions : Boolean(tab.externalAgent.skipPermissions)
+        if (
+          nextTitle === tab.title &&
+          nextMode === tab.externalAgent.mode &&
+          nextSkip === Boolean(tab.externalAgent.skipPermissions)
+        ) {
+          return tab
+        }
+        changed = true
+        return {
+          ...tab,
+          title: nextTitle,
+          externalAgent: {
+            provider: tab.externalAgent.provider,
+            externalSessionId: tab.externalAgent.externalSessionId,
+            mode: nextMode,
+            ...(nextSkip ? { skipPermissions: true } : {})
+          }
+        }
+      })
+      return changed ? { openTabs } : current
+    }),
 
     setBrowserTarget: (browserId, sessionId) => set((current) => ({
       openTabs: current.openTabs.map((tab) => tab.id === browserId && tab.kind === 'browser'
@@ -1281,7 +1464,7 @@ export const createTabsSlice: SessionSlice<
       const wasActive = state.activeTabId === tabId
       const fallback =
         splitFallback?.id ?? neighbourTab(state.openTabs, tab)?.id ??
-        (tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' ? state.activeSessionByCwd[tab.cwd] ?? null : null)
+        (tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent' ? state.activeSessionByCwd[tab.cwd] ?? null : null)
       const fallbackCwd = splitFallback
         ? (isStandaloneTab(splitFallback) ? null : splitFallback.cwd)
         : (isStandaloneTab(tab) ? null : tab.cwd)
@@ -1292,7 +1475,7 @@ export const createTabsSlice: SessionSlice<
           ? { activeSessionByCwd: { ...current.activeSessionByCwd, [splitFallback.cwd]: splitFallback.id } }
           : {})
       })
-      if (tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'turn-diff') {
+      if (tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'turn-diff' || tab.kind === 'external-agent') {
         if (wasActive) ++selectionVersion
         set((current) => ({
           openTabs: current.openTabs.filter((item) => item.id !== tabId),

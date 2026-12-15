@@ -35,7 +35,7 @@ export function WorktreeRow({
   const openTabs = useSessionsStore((s) => s.openTabs)
   const t = useT()
   const sessions = useMemo(
-    () => openTabs.filter((tab) => tab.kind === 'project' && tab.cwd === worktree.cwd),
+    () => openTabs.filter((tab) => (tab.kind === 'project' || tab.kind === 'external-agent') && tab.cwd === worktree.cwd),
     [openTabs, worktree.cwd]
   )
   const active = useSessionsStore((s) => s.currentProjectCwd === worktree.cwd)

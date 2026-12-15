@@ -58,6 +58,7 @@ if (!app.requestSingleInstanceLock()) {
 interface DeferredServices {
   ipc: typeof import('./ipc/index')
   terminal: typeof import('./ipc/terminal')
+  externalAgents: typeof import('./ipc/external-agents')
   processes: typeof import('./features/processes/index')
   quit: typeof import('./quit-confirmation')
   registry: typeof import('./pi/session-registry')
@@ -76,6 +77,7 @@ function loadDeferredServices(): Promise<DeferredServices> {
   servicesPromise ??= Promise.all([
     import('./ipc/index'),
     import('./ipc/terminal'),
+    import('./ipc/external-agents'),
     import('./features/processes/index'),
     import('./quit-confirmation'),
     import('./pi/session-registry'),
@@ -85,8 +87,8 @@ function loadDeferredServices(): Promise<DeferredServices> {
     import('./mcp/manager'),
     import('./mcp/settings'),
     import('./sandbox/service')
-  ]).then(([ipc, terminal, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox]) => {
-    services = { ipc, terminal, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox }
+  ]).then(([ipc, terminal, externalAgents, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox]) => {
+    services = { ipc, terminal, externalAgents, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox }
     return services
   })
   return servicesPromise
@@ -228,7 +230,12 @@ app.on('before-quit', (event) => {
     new Promise((resolve) => setTimeout(resolve, QUIT_DEADLINE_MS))
   ])
   const mandatory = loadDeferredServices()
-    .then((loaded) => Promise.allSettled([loaded.terminal.shutdownTerminals(), loaded.processes.shutdownProcesses(), sessionsStopped]))
+    .then((loaded) => Promise.allSettled([
+      loaded.terminal.shutdownTerminals(),
+      loaded.externalAgents.shutdownExternalAgents(),
+      loaded.processes.shutdownProcesses(),
+      sessionsStopped
+    ]))
     .then(async (results) => {
       const sandbox = services ? await Promise.allSettled([services.sandbox.shutdownSandbox()]) : []
       const errors = [...results, ...sandbox].flatMap((result) => result.status === 'rejected' ? [result.reason] : [])

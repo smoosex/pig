@@ -18,6 +18,7 @@ async function fixture(): Promise<void> {
     ['ShortcutsPane', 'shortcuts.title', 'shortcuts.description'],
     ['ThemePane', 'settings.sectionTheme', 'settings.sectionThemeDescription'],
     ['ProvidersPane', 'settings.sectionProviders', 'settings.sectionProvidersDescription'],
+    ['ExternalAgentsPane', 'settings.sectionExternalAgents', 'settings.sectionExternalAgentsDescription'],
     ['McpPane', 'mcp.title', 'mcp.description'],
     ['SkillsPane', 'skills.title', 'skills.description'],
     ['PermissionsPane', 'permissions.title', 'permissions.description']

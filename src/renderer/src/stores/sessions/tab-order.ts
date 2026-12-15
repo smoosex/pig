@@ -8,6 +8,10 @@
 import type { OpenTab } from './types'
 import type { OpenToolTabMembership } from '../../../../shared/api'
 
+function isProvisionalExternalAgentTab(tab: OpenTab): boolean {
+  return tab.kind === 'external-agent' && Boolean(tab.externalAgent?.externalSessionId.startsWith('creating-'))
+}
+
 /**
  * The tabs an order may be written for. A preview file tab is never part of what a worktree remembers
  * across launches, while pinned (non-preview) file tabs keep their strip order alongside sessions,
@@ -15,7 +19,7 @@ import type { OpenToolTabMembership } from '../../../../shared/api'
  */
 export function persistableIds(tabs: OpenTab[]): string[] {
   return tabs
-    .filter((tab) => (tab.kind !== 'file' || !tab.preview) && tab.kind !== 'turn-diff')
+    .filter((tab) => (tab.kind !== 'file' || !tab.preview) && tab.kind !== 'turn-diff' && !isProvisionalExternalAgentTab(tab))
     .map((tab) => tab.id)
 }
 
@@ -26,6 +30,18 @@ export function toolTabMemberships(tabs: OpenTab[]): OpenToolTabMembership[] {
     if (tab.kind === 'terminal') return [{ id: tab.id, kind: 'terminal', cwd: tab.cwd }]
     if (tab.kind === 'file' && !tab.preview && tab.cwd && tab.path) {
       return [{ id: tab.id, kind: 'file', cwd: tab.cwd, path: tab.path }]
+    }
+    if (tab.kind === 'external-agent' && tab.cwd && tab.externalAgent && !isProvisionalExternalAgentTab(tab)) {
+      return [{
+        id: tab.id,
+        kind: 'external-agent',
+        cwd: tab.cwd,
+        provider: tab.externalAgent.provider,
+        externalSessionId: tab.externalAgent.externalSessionId,
+        title: tab.title,
+        mode: tab.externalAgent.mode,
+        ...(tab.externalAgent.skipPermissions ? { skipPermissions: true } : {})
+      }]
     }
     return []
   })

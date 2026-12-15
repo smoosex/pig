@@ -1,6 +1,9 @@
 import type { StateCreator } from 'zustand'
 import type { BrowserPopupRequest } from '../../../../shared/browser'
 import type {
+  ExternalAgentProviderId,
+  ExternalAgentSessionSummary,
+  ExternalAgentViewMode,
   ForkPosition,
   BashExecutionResult,
   DiffScope,
@@ -87,7 +90,7 @@ export interface RuntimeState extends SessionControls {
   queuedEditText: string | null
 }
 
-export type TabKind = 'project' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal'
+export type TabKind = 'project' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal' | 'external-agent'
 export type TabLoadState = 'cold' | 'opening' | 'ready' | 'error'
 
 export interface OpenTab {
@@ -114,6 +117,13 @@ export interface OpenTab {
   turnDiff?: { sessionId: string; turnId: string }
   /** Optional real session that receives browser annotations; never the browser's own id. */
   browserTargetSessionId?: string
+  /** External CLI agent metadata when `kind === 'external-agent'`. */
+  externalAgent?: {
+    provider: ExternalAgentProviderId
+    externalSessionId: string
+    mode: ExternalAgentViewMode
+    skipPermissions?: boolean
+  }
 }
 
 export interface SessionsStore {
@@ -218,6 +228,19 @@ export interface SessionsStore {
   openBrowserTab: (cwd?: string | null, options?: { background?: boolean; targetSessionId?: string }) => Promise<string>
   /** Opens a terminal in the worktree, or the home directory when `cwd` is null; returns its tab id. */
   openTerminalTab: (cwd: string | null, options?: { background?: boolean }) => string
+  /** Creates a new external CLI agent session in the given worktree and opens its tab. */
+  createExternalAgentTab: (
+    provider: ExternalAgentProviderId,
+    cwd: string,
+    mode?: ExternalAgentViewMode
+  ) => Promise<string>
+  /** Opens (or focuses) an existing external CLI agent session from history. */
+  openExternalAgentSessionTab: (session: ExternalAgentSessionSummary, mode?: ExternalAgentViewMode) => Promise<string>
+  /** Updates cached title or active mode on an open external-agent tab. */
+  updateExternalAgentTab: (
+    tabId: string,
+    patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean }
+  ) => void
   setBrowserTarget: (browserId: string, sessionId: string) => void
   /** Follows a file the tree renamed: the tab keeps its place and takes the row's new name. */
   moveFileTab: (cwd: string, from: string, to: string) => void
