@@ -131,7 +131,7 @@ let pendingPermission = null
 
 const configOptions = () => [
   { id: 'model', name: 'Model', category: 'model', currentValue: currentModel, options: [{ value: 'model-a', name: 'Model A' }, { value: 'model-b', name: 'Model B' }] },
-  { id: 'mode', name: 'Mode', category: 'mode', currentValue: currentMode, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }
+  { id: 'mode', name: 'Mode', category: 'mode', currentValue: currentMode, options: [{ value: 'default', name: 'Default' }, { value: 'accept-edits', name: 'Accept edits' }, { value: 'plan', name: 'Plan' }] }
 ]
 const sendCommands = (sid) => upd(sid, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review diff' }] })
 
@@ -601,24 +601,39 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         const switchedToGui = await host.switchMode(winA, { tabId: opened.tabId, mode: 'gui' })
         expect(switchedToGui.mode).toBe('gui')
         expect(closedTerminals).toContain(opened.tabId)
-        expect(
-          switchedToGui.configOptions.find((o) => o.id === 'mode')?.options.some((c) => c.value === 'skip-permissions')
-        ).toBe(true)
+        const modeChoices = switchedToGui.configOptions.find((o) => o.id === 'mode')?.options.map((c) => c.value)
+        expect(modeChoices).toContain('skip-permissions')
+        expect(modeChoices).not.toContain('plan')
 
-        // Opting into `skip-permissions` re-attaches on an isolated `--dangerously-skip-permissions` daemon
-        // and carries the flag into Terminal View (`agy --resume <id> --dangerously-skip-permissions`).
-        const skipOpts = await host.setConfigOption(winA, opened.tabId, 'mode', 'skip-permissions')
+        // Opting into `skip-permissions` re-attaches in parallel on an isolated `--dangerously-skip-permissions` daemon.
+        // A prompt sent while the switch is in flight is queued and dispatched on the new daemon once ready.
+        const skipSwitch = host.setConfigOption(winA, opened.tabId, 'mode', 'skip-permissions')
+        await host.sendPrompt(winA, opened.tabId, { text: 'QUEUED_DURING_SKIP' })
+        const skipOpts = await skipSwitch
         expect(skipOpts.find((o) => o.id === 'mode')?.currentValue).toBe('skip-permissions')
+        // Wait for the queued prompt to settle on the skip-permissions daemon before switching to terminal.
+        await new Promise((r) => setTimeout(r, 120))
+        expect(eventsA.some((e) => e.kind === 'text-chunk' && e.text === 'Echo:QUEUED_DURING_SKIP')).toBe(true)
+
         const switchedSkipTerm = await host.switchMode(winA, { tabId: opened.tabId, mode: 'terminal', cols: 100, rows: 30 })
         expect(switchedSkipTerm.skipPermissions).toBe(true)
         expect(spawnedRequests[1].args).toEqual(['--resume', 'sess-new-1', '--dangerously-skip-permissions'])
 
         // Switching back to GUI + leaving `skip-permissions` returns to the normal daemon with the chosen mode.
+        // A prompt queued during the switch and cancelled before completion must never resurrect.
         await host.switchMode(winA, { tabId: opened.tabId, mode: 'gui' })
-        const backToPlan = await host.setConfigOption(winA, opened.tabId, 'mode', 'plan')
-        expect(backToPlan.find((o) => o.id === 'mode')?.currentValue).toBe('plan')
+        const promptsBeforeLeave = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        const leaveSwitch = host.setConfigOption(winA, opened.tabId, 'mode', 'accept-edits')
+        await host.sendPrompt(winA, opened.tabId, { text: 'CANCEL_WHILE_SWITCHING' })
+        await host.cancelTurn(winA, opened.tabId)
+        const backToAcceptEdits = await leaveSwitch
+        expect(backToAcceptEdits.find((o) => o.id === 'mode')?.currentValue).toBe('accept-edits')
+        await new Promise((r) => setTimeout(r, 80))
 
         const hostRpcs = readRpcLog(logPath)
+        const skipPrompts = hostRpcs.filter((r) => r.method === 'session/prompt' && r.args.includes('--dangerously-skip-permissions'))
+        expect(skipPrompts).toHaveLength(1)
+        expect(hostRpcs.filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeLeave)
         const normalPids = new Set(hostRpcs.filter((r) => !r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
         const skipPids = new Set(hostRpcs.filter((r) => r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
         expect(normalPids.size).toBe(1)

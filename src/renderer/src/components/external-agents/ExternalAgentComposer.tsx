@@ -158,6 +158,7 @@ function ExternalModelThinkingPicker({
         side="top"
         collisionPadding={8}
         className="max-h-[min(28rem,var(--radix-popover-content-available-height))] w-80 gap-1 p-1.5"
+        onCloseAutoFocus={(event) => event.preventDefault()}
         onKeyDown={navigation.onKeyDown}
       >
         {modelOption.options.length > 4 ? (
@@ -279,7 +280,12 @@ function ConfigOptionPicker({
           <span className="truncate">{label}</span>
         </InputGroupButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" className="max-h-72 min-w-56 overflow-y-auto">
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        className="max-h-72 min-w-56 overflow-y-auto"
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
         <DropdownMenuRadioGroup value={option.currentValue} onValueChange={handleChange}>
           {option.options.map((choice, index) => {
             const isSkipChoice = option.category === 'mode' && choice.value === EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE
@@ -328,7 +334,13 @@ function ExternalContextUsageButton({ usage }: { usage: ExternalAgentUsage }) {
         </TooltipTrigger>
         {!open ? <TooltipContent>{t('context.usage')}</TooltipContent> : null}
       </Tooltip>
-      <PopoverContent align="end" side="top" className="w-64" onOpenAutoFocus={(event) => event.preventDefault()}>
+      <PopoverContent
+        align="end"
+        side="top"
+        className="w-64"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
         <PopoverHeader>
           <PopoverTitle className="text-xs">{t('context.title')}</PopoverTitle>
         </PopoverHeader>

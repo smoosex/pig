@@ -323,6 +323,7 @@ export interface CreateAcpGuiSessionParams {
   allowResume?: boolean
   beforeSessionLoad?: () => Promise<void>
   classifyCommands?: AcpCommandClassifier
+  transformConfigOptions?: (options: ExternalAgentConfigOption[]) => ExternalAgentConfigOption[]
   callbacks: ExternalAgentGuiCallbacks
   pool?: AcpDaemonPool
 }
@@ -351,6 +352,9 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let initialTurnPage: ExternalAgentTurnPage | undefined
   let replayQueue: ExternalAgentEvent[] | null = null
   let fullLoadPromise: Promise<void> | null = null
+
+  const transformOptions = (options: ExternalAgentConfigOption[]) =>
+    params.transformConfigOptions ? params.transformConfigOptions(options) : options
 
   const emitEvent = (event: ExternalAgentEvent) => {
     if (replayQueue) {
@@ -433,7 +437,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         break
       }
       case 'config_option_update': {
-        const nextOptions = normalizeAcpConfigOptions(update.configOptions)
+        const nextOptions = transformOptions(normalizeAcpConfigOptions(update.configOptions))
         if (nextOptions.length > 0) {
           supportsConfigOptions = true
           configOptions = nextOptions
@@ -604,10 +608,10 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
 
     const resultRec = asRecord(sessionResult)
     if (Array.isArray(resultRec?.configOptions) && resultRec.configOptions.length > 0) supportsConfigOptions = true
-    const parsedConfig = normalizeAcpConfigOptions(sessionResult)
+    const parsedConfig = transformOptions(normalizeAcpConfigOptions(sessionResult))
     if (parsedConfig.length > 0) configOptions = parsedConfig
     else if (configOptions.length === 0 && params.cachedSnapshot?.configOptions.length) {
-      configOptions = params.cachedSnapshot.configOptions
+      configOptions = transformOptions(params.cachedSnapshot.configOptions)
     }
   } catch (error) {
     closing = true
@@ -674,7 +678,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     async setConfigOption(configId: string, value: string) {
       if (supportsConfigOptions) {
         const response = await daemon.request('session/set_config_option', { sessionId, configId, value }, INIT_TIMEOUT_MS)
-        const updated = normalizeAcpConfigOptions(response)
+        const updated = transformOptions(normalizeAcpConfigOptions(response))
         if (updated.length > 0) {
           configOptions = updated
           callbacks.onEvent({ tabId, kind: 'config-options', options: configOptions })
@@ -764,6 +768,7 @@ export interface AcpProviderSpec {
   loginArgs: string[]
   inspectEnvironment: (binaryPath: string) => Promise<ExternalAgentEnvironmentInfo>
   classifyCommands?: AcpCommandClassifier
+  transformConfigOptions?: (options: ExternalAgentConfigOption[]) => ExternalAgentConfigOption[]
 }
 
 /** Factory for ACP-native CLI agents (`agy` and future ACP providers) without parameter pass-through boilerplate. */
@@ -796,7 +801,8 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
         ...params,
         provider: spec.id,
         args: spec.acpArgs(params.skipPermissions),
-        classifyCommands: spec.classifyCommands
+        classifyCommands: spec.classifyCommands,
+        transformConfigOptions: spec.transformConfigOptions
       })
     },
     terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions }) {

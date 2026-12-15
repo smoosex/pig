@@ -3,7 +3,7 @@
  * Uses only public `agy acp` (ACP JSON-RPC over stdio), `agy --resume <id>` / `agy login` (PTY),
  * and `agy --version` / `agy mcp list` (read-only CLI). Never touches internal credentials or state.
  */
-import type { ExternalAgentCommand } from '../../../../shared/external-agents'
+import type { ExternalAgentCommand, ExternalAgentConfigOption } from '../../../../shared/external-agents'
 import { createAcpProvider, discoverStandardSkillNames } from '../../transports/acp-session'
 import { inspectAgyEnvironment } from './env'
 
@@ -42,6 +42,14 @@ export function classifyAgyCommands(
   })
 }
 
+export function filterAgyConfigOptions(options: ExternalAgentConfigOption[]): ExternalAgentConfigOption[] {
+  return options.map((opt) =>
+    opt.category === 'mode'
+      ? { ...opt, options: opt.options.filter((choice) => choice.value !== 'plan') }
+      : opt
+  )
+}
+
 export const agyProvider = createAcpProvider({
   id: 'agy',
   name: 'Antigravity',
@@ -63,5 +71,6 @@ export const agyProvider = createAcpProvider({
     skip ? ['--resume', sessionId, '--dangerously-skip-permissions'] : ['--resume', sessionId],
   loginArgs: ['login'],
   inspectEnvironment: inspectAgyEnvironment,
-  classifyCommands: classifyAgyCommands
+  classifyCommands: classifyAgyCommands,
+  transformConfigOptions: filterAgyConfigOptions
 })

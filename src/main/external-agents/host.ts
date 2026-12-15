@@ -60,6 +60,10 @@ interface ManagedSession {
   /** True when the tab was created purely to run an interactive login flow before an external session exists. */
   loginOnly: boolean
   busyOp: boolean
+  /** True while migrating the session across isolated normal / `--dangerously-skip-permissions` daemons. */
+  switchingPermissions: boolean
+  /** Prompt submitted during a permission-daemon switch; dispatched once the new daemon & mode are ready unless cancelled. */
+  queuedPrompt: { payload: ExternalAgentPromptPayload; cancelled: boolean } | null
 }
 
 function decorateConfigOptions(
@@ -219,7 +223,8 @@ export class ExternalAgentHost {
         const tabId = externalAgentTabId(provider.id, authSessionId)
         const session: ManagedSession = {
           tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
-          mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true, busyOp: false
+          mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true,
+          busyOp: false, switchingPermissions: false, queuedPrompt: null
         }
         this.sessions.set(tabId, session)
         this.emitErrorState(session, 'gui', error, true)
@@ -233,7 +238,8 @@ export class ExternalAgentHost {
     const session: ManagedSession = {
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
       title: snap.title || provider.name, mode: targetMode, skipPermissions,
-      state: 'ready', guiHandle: handle, loginOnly: false, busyOp: false
+      state: 'ready', guiHandle: handle, loginOnly: false,
+      busyOp: false, switchingPermissions: false, queuedPrompt: null
     }
     this.sessions.set(tabId, session)
 
@@ -279,7 +285,8 @@ export class ExternalAgentHost {
     const session: ManagedSession = {
       tabId: params.tabId, win, provider, externalSessionId: params.externalSessionId,
       cwd: resolve(params.cwd), title: provider.name, mode: params.mode, skipPermissions,
-      state: 'connecting', guiHandle: null, loginOnly: false, busyOp: true
+      state: 'connecting', guiHandle: null, loginOnly: false,
+      busyOp: true, switchingPermissions: false, queuedPrompt: null
     }
     this.sessions.set(params.tabId, session)
     this.emit(session, { tabId: params.tabId, kind: 'state', state: 'connecting', mode: params.mode })
@@ -386,39 +393,33 @@ export class ExternalAgentHost {
 
   async sendPrompt(win: ExternalAgentWindow, tabId: string, payload: ExternalAgentPromptPayload): Promise<void> {
     const session = this.owned(win, tabId)
-    if (session.mode !== 'gui' || !session.guiHandle) throw new Error('External agent is not active in GUI mode')
-    if (session.state === 'running' || session.busyOp) throw new Error('External agent is already processing a turn')
+    if (session.mode !== 'gui') throw new Error('External agent is not active in GUI mode')
+    if (session.state === 'running' || session.queuedPrompt) {
+      throw new Error('External agent is already processing a turn')
+    }
+    if (session.switchingPermissions) {
+      session.state = 'running'
+      session.queuedPrompt = { payload, cancelled: false }
+      this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
+      return
+    }
+    if (!session.guiHandle || session.busyOp) throw new Error('External agent is not active in GUI mode')
     session.state = 'running'
     this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
-    const handle = session.guiHandle
-    void handle.prompt(payload).then(
-      ({ stopReason }) => {
-        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
-        session.state = 'ready'
-        this.emit(session, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) })
-        this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
-        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
-      },
-      (error: unknown) => {
-        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
-        const message = error instanceof Error ? error.message : String(error)
-        const authRequired = isAcpAuthError(error)
-        session.state = authRequired ? 'error' : 'ready'
-        this.emit(session, { tabId, kind: 'turn-complete', error: message })
-        this.emit(session, {
-          tabId,
-          kind: 'state',
-          state: session.state,
-          mode: 'gui',
-          ...(authRequired ? { error: message, authRequired: true } : {})
-        })
-        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
-      }
-    )
+    this.dispatchPrompt(session, session.guiHandle, payload)
   }
 
   async cancelTurn(win: ExternalAgentWindow, tabId: string): Promise<void> {
-    await this.owned(win, tabId).guiHandle?.cancel()
+    const session = this.owned(win, tabId)
+    if (session.queuedPrompt) {
+      session.queuedPrompt.cancelled = true
+      session.queuedPrompt = null
+      session.state = 'ready'
+      this.emit(session, { tabId, kind: 'turn-complete', stopReason: 'cancelled' })
+      this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+      return
+    }
+    await session.guiHandle?.cancel()
   }
 
   async setConfigOption(
@@ -428,6 +429,7 @@ export class ExternalAgentHost {
     value: string
   ): Promise<ExternalAgentConfigOption[]> {
     const session = this.owned(win, tabId)
+    if (session.busyOp) throw new Error('Wait for the current operation to finish before changing settings')
     if (!session.guiHandle) throw new Error('External agent is not connected in GUI mode')
 
     const wantsSkip = configId === 'mode' && value === EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE
@@ -440,11 +442,10 @@ export class ExternalAgentHost {
       if (wantsSkip && session.skipPermissions) {
         return decorateConfigOptions(session.provider, session.guiHandle.snapshot.configOptions, true)
       }
-      if (session.state === 'running' || session.busyOp) {
+      if (session.state === 'running') {
         throw new Error('Wait for the current turn to finish before changing permission mode')
       }
 
-      const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
       const oldHandle = session.guiHandle
       const cached = oldHandle.getCachedHistory()
       const oldSnap = oldHandle.snapshot
@@ -460,24 +461,66 @@ export class ExternalAgentHost {
 
       const prevSkip = session.skipPermissions
       session.busyOp = true
+      session.switchingPermissions = true
+      let closeOldPromise: Promise<void> | null = null
       try {
+        const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+        if (this.sessions.get(tabId) !== session || this.shuttingDown) return []
+
+        // Close the old daemon's session in parallel with warming/initializing the target daemon;
+        // `beforeSessionLoad` waits for the old `session/close` right before `session/resume`.
         session.guiHandle = null
-        await oldHandle.close()
+        closeOldPromise = oldHandle.close().catch(() => {})
         session.skipPermissions = wantsSkip
-        const newHandle = await this.attachGui(session, binaryPath, { allowResume: true, carryOverHistory })
+        const newHandle = await this.attachGui(session, binaryPath, {
+          allowResume: true,
+          carryOverHistory,
+          beforeSessionLoad: () => closeOldPromise ?? Promise.resolve()
+        })
+        if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+          session.guiHandle = null
+          await newHandle.close().catch(() => {})
+          return []
+        }
+
         const rawOptions = leavingSkip ? await newHandle.setConfigOption('mode', value) : newHandle.snapshot.configOptions
+        if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+          session.guiHandle = null
+          await newHandle.close().catch(() => {})
+          return []
+        }
+
         const decorated = decorateConfigOptions(session.provider, rawOptions, session.skipPermissions)
         this.emit(session, { tabId: session.tabId, kind: 'session-meta', skipPermissions: session.skipPermissions })
         this.emit(session, { tabId: session.tabId, kind: 'config-options', options: decorated })
+
+        // Flush any prompt submitted during the switch only after the new daemon and target mode are active.
+        const queued = session.queuedPrompt
+        session.queuedPrompt = null
+        session.switchingPermissions = false
+        session.busyOp = false
+        if (queued && !queued.cancelled) {
+          this.dispatchPrompt(session, newHandle, queued.payload)
+        }
         return decorated
       } catch (error) {
+        if (closeOldPromise) await closeOldPromise
         session.skipPermissions = prevSkip
-        if (!session.guiHandle) {
-          session.state = 'error'
-          this.emitErrorState(session, 'gui', error, false)
+        const queued = session.queuedPrompt
+        session.queuedPrompt = null
+        if (this.sessions.get(tabId) === session) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (queued && !queued.cancelled) {
+            this.emit(session, { tabId: session.tabId, kind: 'turn-complete', error: message })
+          }
+          if (!session.guiHandle) {
+            session.state = 'error'
+            this.emitErrorState(session, 'gui', error, isAcpAuthError(error))
+          }
         }
         throw error
       } finally {
+        session.switchingPermissions = false
         session.busyOp = false
       }
     }
@@ -525,7 +568,8 @@ export class ExternalAgentHost {
     } else {
       session = {
         tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
-        mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true, busyOp: false
+        mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true,
+        busyOp: false, switchingPermissions: false, queuedPrompt: null
       }
       this.sessions.set(params.tabId, session)
     }
@@ -555,6 +599,12 @@ export class ExternalAgentHost {
     this.shuttingDown = true
     const all = [...this.sessions.values()]
     this.sessions.clear()
+    for (const session of all) {
+      if (session.queuedPrompt) {
+        session.queuedPrompt.cancelled = true
+        session.queuedPrompt = null
+      }
+    }
     await Promise.allSettled([
       ...all.map((session) => session.guiHandle?.close() ?? Promise.resolve()),
       this.terminalBridge.shutdown(),
@@ -562,7 +612,44 @@ export class ExternalAgentHost {
     ])
   }
 
+  private dispatchPrompt(
+    session: ManagedSession,
+    handle: ExternalAgentGuiHandle,
+    payload: ExternalAgentPromptPayload
+  ): void {
+    const { tabId } = session
+    session.state = 'running'
+    void handle.prompt(payload).then(
+      ({ stopReason }) => {
+        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
+        session.state = 'ready'
+        this.emit(session, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) })
+        this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+      },
+      (error: unknown) => {
+        if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
+        const message = error instanceof Error ? error.message : String(error)
+        const authRequired = isAcpAuthError(error)
+        session.state = authRequired ? 'error' : 'ready'
+        this.emit(session, { tabId, kind: 'turn-complete', error: message })
+        this.emit(session, {
+          tabId,
+          kind: 'state',
+          state: session.state,
+          mode: 'gui',
+          ...(authRequired ? { error: message, authRequired: true } : {})
+        })
+        this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+      }
+    )
+  }
+
   private async disposeSession(session: ManagedSession): Promise<void> {
+    if (session.queuedPrompt) {
+      session.queuedPrompt.cancelled = true
+      session.queuedPrompt = null
+    }
     await Promise.allSettled([
       session.guiHandle?.close() ?? Promise.resolve(),
       this.terminalBridge.close(session.tabId, 500)

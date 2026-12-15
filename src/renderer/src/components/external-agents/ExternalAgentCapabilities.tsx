@@ -78,7 +78,7 @@ export function ExternalAgentCapabilities({
         </TooltipTrigger>
         {!open ? <TooltipContent>{t('externalAgents.capabilities')}</TooltipContent> : null}
       </Tooltip>
-      <PopoverContent align="start" side="top" className="flex w-80 flex-col gap-3 p-3">
+      <PopoverContent align="start" side="top" className="flex w-80 flex-col gap-3 p-3" onCloseAutoFocus={(event) => event.preventDefault()}>
         <PopoverHeader className="flex-row items-center justify-between">
           <PopoverTitle className="text-xs">{t('externalAgents.capabilities')}</PopoverTitle>
           {tab === 'mcp' ? (
