@@ -13,7 +13,7 @@ export interface LiveSession {
   skillChoices: (overrides: Record<string, boolean>) => SessionCapability[]
   agentSession: AgentSession
   unsubscribe: () => void
-  featureIds: FeatureId[]
+  featureIds: readonly FeatureId[]
   win?: BrowserWindow
 }
 

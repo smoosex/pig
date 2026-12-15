@@ -1,11 +1,12 @@
 /* Permission modes and allowed hosts; only a window's UI main frame may change them. */
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { isMcpApproval, isPermissionDomain, isPermissionMode, type PermissionsSnapshot } from '../../shared/permissions'
 import { assertBrowserSender } from '../features/browser/validation'
 import {
   onPermissionsChanged, readPermissionSettings, saveSessionPermission, sessionPermission, updatePermissionSettings
 } from '../permissions/store'
 import { ensureSandbox, refreshSandboxHosts } from '../sandbox/service'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 
 function assertUi(event: IpcMainInvokeEvent): void {
@@ -23,9 +24,7 @@ async function snapshot(): Promise<PermissionsSnapshot> {
 
 export function registerPermissionsIpc(): void {
   onPermissionsChanged(() => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('permissions:changed')
-    }
+    sendToAllWindows('permissions:changed')
   })
   ipcMain.handle('permissions:get', (event) => {
     assertUi(event)

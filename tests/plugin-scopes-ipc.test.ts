@@ -29,6 +29,7 @@ async function fixture(): Promise<void> {
     getLive: () => undefined,
     hasBusyPluginSessions: () => false,
     refreshConversationFeatures: async () => { refreshes++ },
+    refreshPluginSessions: async () => {},
     sessionState: (sessionId: string) => {
       const session = sessions.get(sessionId)
       if (!session) throw new Error('Unknown session')
@@ -45,7 +46,9 @@ async function fixture(): Promise<void> {
   const invoke = async (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender: webContents, senderFrame: webContents.mainFrame }, ...args)
   try {
     const { registerConversationFeaturesIpc } = await import('../src/main/ipc/conversation-features')
+    const { registerFeatureIpc } = await import('../src/main/ipc/features')
     registerConversationFeaturesIpc()
+    registerFeatureIpc()
     assert.equal(handlers.has('conversation-features:get'), false)
     assert.equal(handlers.has('conversation-features:set-scopes'), false)
     assert.equal(handlers.has('plugins:memory-enabled'), false)

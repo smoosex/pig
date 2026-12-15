@@ -1,6 +1,7 @@
 /** Pig owns global configuration; Pi owns MCP transport, OAuth and tool execution. */
-import { BrowserWindow, ipcMain } from 'electron'
+import { ipcMain } from 'electron'
 import type { McpConfig, McpSettingsState } from '../../shared/api'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { pendingToolSessions, refreshToolSessions } from '../pi/session-registry'
 import {
@@ -53,9 +54,7 @@ function name(value: unknown): asserts value is string {
 }
 export function registerMcpIpc(): void {
   onToolSettingsChanged(() => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('mcp:changed')
-    }
+    sendToAllWindows('mcp:changed')
   })
   ipcMain.handle('mcp:get', () => mcpSettingsState())
   ipcMain.handle(

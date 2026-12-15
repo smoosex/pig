@@ -23,7 +23,7 @@ export function assertExtensionResources(loader: ResourceLoader): void {
 export async function createSessionRuntime(
   cwd: string,
   sessionManager: SessionManager,
-  featureIds: readonly FeatureId[],
+  featureIds: readonly FeatureId[] | (() => readonly FeatureId[]),
   appendSystemPrompt?: string[],
   options: Pick<NonNullable<Parameters<typeof createIsolatedResourceLoader>[1]>, 'onSkillBase'> & {
     /** Superset of built-in features that may become active on reload (e.g. after Bot takeover). */
@@ -56,17 +56,19 @@ export async function createSessionRuntime(
       : () => runtimePermissionMode(sessionId)
   }
   const permissions = permissionsExtension(permissionOptions)
+  const readFeatureIds = typeof featureIds === 'function' ? featureIds : () => featureIds
+  const initialFeatures = readFeatureIds()
   const candidates = options.candidateFeatures
-    ? [...new Set([...options.candidateFeatures, ...featureIds])]
-    : [...featureIds]
+    ? [...new Set([...options.candidateFeatures, ...initialFeatures])]
+    : [...initialFeatures]
   const docsSurface: PigDocsSurface =
-    options.identity === false ? 'subagent' : featureIds.includes('settings') ? 'bot' : 'workspace'
+    options.identity === false ? 'subagent' : initialFeatures.includes('settings') ? 'bot' : 'workspace'
   const resources = {
     onSkillBase: options.onSkillBase,
     settingsManager,
     sessionId,
     extensionsOverride: (base: ReturnType<ResourceLoader['getExtensions']>) => {
-      const activePaths = new Set(featureIds.map(inlineFeaturePath))
+      const activePaths = new Set(readFeatureIds().map(inlineFeaturePath))
       return {
         ...base,
         extensions: base.extensions.filter((ext) => !isBuiltInFeaturePath(ext.path) || activePaths.has(ext.path))
@@ -75,7 +77,7 @@ export async function createSessionRuntime(
     extensionFactories: [
       createPigDocsExtension(docsSurface),
       permissions,
-      ...buildFeatureExtensions(() => featureIds, candidates),
+      ...buildFeatureExtensions(readFeatureIds, candidates),
       ...(options.identity === false ? [] : [
         ...conversationFeatureFactories({ cwd, isolatedWorkspace: options.isolatedWorkspace, permissions: permissionOptions }).map((extension) => {
           const { name, factory } = typeof extension === 'function' ? { name: extension.name, factory: extension } : extension

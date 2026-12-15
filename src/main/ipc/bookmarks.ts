@@ -1,7 +1,8 @@
 /** Only the owning UI main frame may bookmark or locate a persisted reply. Lists span all chats. */
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { stat } from 'node:fs/promises'
 import { assertBrowserSender } from '../features/browser/validation'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { bookmarks } from '../bookmarks'
 import { sessionState, withSource } from '../pi/session-registry'
@@ -21,9 +22,7 @@ function ownedSession(event: IpcMainInvokeEvent, sessionId: string) {
 }
 
 function changed(): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send('bookmarks:changed')
-  }
+  sendToAllWindows('bookmarks:changed')
 }
 
 function requireId(value: unknown): asserts value is string {

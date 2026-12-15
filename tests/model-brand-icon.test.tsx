@@ -10,7 +10,8 @@ function model(provider: string): SessionModelInfo {
     id: 'model',
     name: 'Model',
     contextWindow: 1,
-    reasoning: false
+    reasoning: false,
+    thinkingLevels: []
   }
 }
 

@@ -1,9 +1,10 @@
 /** Background process snapshots for the composer's status button; only a UI main frame may stop or remove. */
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { BackgroundProcessUpdate } from '../../shared/processes'
 import { assertBrowserSender } from '../features/browser/validation'
 import { getLive } from '../pi/session-registry'
 import { backgroundProcesses, registerBackgroundProcesses } from '../features/processes'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { sessionPermission } from '../permissions/store'
 import { ensureSandbox, sandboxCommand, sessionWorkspace } from '../sandbox/service'
@@ -25,9 +26,7 @@ export function registerProcessIpc(): void {
   const publish = (sessionId: string) => {
     scheduled.delete(sessionId)
     const update: BackgroundProcessUpdate = { sessionId, processes: backgroundProcesses().snapshot(sessionId) }
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('processes:changed', update)
-    }
+    sendToAllWindows('processes:changed', update)
   }
   registerBackgroundProcesses({
     sessionDirectory: (id) => getLive(id)?.cwd,

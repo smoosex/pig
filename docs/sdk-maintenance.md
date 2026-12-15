@@ -29,6 +29,11 @@
 - `patches/bot-avatars@0.2.2.patch` 与 `patches/thinking-orbs@0.3.2.patch` 修复两者的 `IntersectionObserver` 回调只读取 `entries[0]` 的上游缺陷，改为读取批次末项 `entries[entries.length - 1]`；避免 Workspace → Bot 径向展开（`clip-path: circle(0px -> R)`）把 `[false, true]` 合并到同一批次时误停 `rAF` 循环。
 - 升级这两个包前核对上游是否已修复，并由 `tests/window-active-animations.test.ts` 守护回归。
 
+## 终端 WebGL 透明渲染补丁
+
+- `patches/@xterm%2Faddon-webgl@0.19.0.patch` 修复透明 glass 窗口下 xterm WebGL 渲染的两处 alpha 合成问题：`GlyphRenderer.ts` 将混合函数改为 `gl.blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)` 避免字形覆盖度 alpha 被二次预乘；`RectangleRenderer.ts` 对默认背景色的属性单元格（如 DIM）保留默认背景透明度而非强制 `$a = 1`。
+- 该补丁同时包含构建产物 `lib/addon-webgl.js` 与 `lib/addon-webgl.mjs`（因此补丁文件较大）；`@xterm/addon-webgl`、`bot-avatars`、`thinking-orbs` 与其余带补丁依赖一样在 `package.json` 固定精确版本，升级前需核对上游是否已合入修复。
+
 ## 身份前缀回归
 
 - preamble 实现见 `src/main/features/persona/preamble.ts`；唯一不包 XML 标签的系统章节由 SDK 补丁放行，`tests/sdk-preamble-patch.test.ts` 守护。不能因升级丢失这项补丁而强制重写整个系统前缀。

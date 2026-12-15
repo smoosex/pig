@@ -11,6 +11,7 @@ import { assertBrowserSender, isBrowserUrl, normalizeBrowserUrl } from '../featu
 import { saveBrowserTabUrl, forgetBrowserTabUrl } from '../open-project-sessions'
 import { browserHistory as history, BrowserHistoryRecorder } from '../features/browser/history'
 import { fetchFavicon } from '../features/browser/favicon'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { requestReply, type PendingReply } from './pending-reply'
 import { BROWSER_CLOSE_TAB_CHANNEL } from '../../shared/browser'
@@ -303,8 +304,6 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
     return history.setRecording(enabled)
   })
   history.onChange(() => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('browser:history-changed')
-    }
+    sendToAllWindows('browser:history-changed')
   })
 }

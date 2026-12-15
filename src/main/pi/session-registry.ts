@@ -56,6 +56,7 @@ import {
 } from './event-bridge'
 import { botManagedFeatureIds, enabledFeatureIds, featureToolProviders, inlineFeaturePath, type FeatureId } from '../features/registry'
 import { managedOverlays, runtimeSessionCapabilities } from './managed-overlay'
+import { canSendToWindow } from '../ipc/send'
 import { attachSystemUI, detachSystemUI, reportReviewError, resetSystemUI } from './system-plugin-ui'
 import { synchronizeModelCatalog } from './model-catalog'
 import {
@@ -222,21 +223,22 @@ async function build(
 ): Promise<LiveSession> {
   worktrees.assertAvailable(cwd)
   const sessionId = sessionManager.getSessionId()
-  const featureIds = runtimeFeatureIds(sessionId)
+  const initialFeatureIds = runtimeFeatureIds(sessionId)
   const candidateFeatures = enabledFeatureIds()
   let skillBase: Parameters<typeof sessionSkillChoices>[0] = { skills: [], diagnostics: [] }
-  const session = await createSessionRuntime(cwd, sessionManager, featureIds, undefined, {
+  let created: LiveSession | null = null
+  const session = await createSessionRuntime(cwd, sessionManager, () => created?.featureIds ?? initialFeatureIds, undefined, {
     candidateFeatures,
     onSkillBase: (base) => { skillBase = base },
     conversationFeatures: () => !managedOverlays.has(sessionId)
   })
-  const created: LiveSession = {
+  created = {
     sessionId: session.sessionId,
     cwd,
     agentSession: session,
     skillChoices: (overrides: Record<string, boolean>) => sessionSkillChoices(skillBase, false, overrides),
     unsubscribe: () => {},
-    featureIds,
+    featureIds: initialFeatureIds,
     win
   }
   try {
@@ -944,7 +946,6 @@ export async function restoreManagedOverlay(sessionId: string): Promise<void> {
 }
 
 async function refreshLivePlugins(session: LiveSession, force = false): Promise<void> {
-  const active = session.featureIds
   if (refreshingPlugins.has(session.sessionId)) {
     queuedPluginRefresh.set(session.sessionId, force || queuedPluginRefresh.get(session.sessionId) === true)
     return
@@ -962,24 +963,25 @@ async function refreshLivePlugins(session: LiveSession, force = false): Promise<
       }
       const next = runtimeFeatureIds(session.sessionId)
       if (live.get(session.sessionId) !== session || closing.has(session.sessionId)) return
-      if (!force && active.length === next.length && active.every((id, i) => id === next[i])) return
+      const current = session.featureIds
+      if (!force && current.length === next.length && current.every((id, i) => id === next[i])) return
       // Filesystem awaits above may let a prompt start. Once published, the reload promise gates
       // prepareSession so a new prompt cannot enter an extension runtime being replaced.
       if (!canReloadResources(session)) continue
       resetSystemUI(session.sessionId)
       cancelExtensionUI(session.sessionId, 'extension')
-      const previous = [...active]
-      active.splice(0, active.length, ...next)
+      const previous = session.featureIds
+      session.featureIds = next
       if (!resourceReloads.has(session.sessionId)) {
         resourceReloads.set(session.sessionId, new Promise<void>((resolve) => { releaseReload = resolve }))
       }
       try {
         await reloadSessionResources(session)
       } catch (error) {
-        active.splice(0, active.length, ...previous)
+        session.featureIds = previous
         throw error
       }
-      if (session.win && !session.win.isDestroyed()) session.win.webContents.send('plugins:changed')
+      if (canSendToWindow(session.win)) session.win.webContents.send('plugins:changed')
       return
     }
   } finally {

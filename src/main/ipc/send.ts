@@ -8,10 +8,10 @@ import * as electron from 'electron'
 export function canSendToWindow(win: electron.BrowserWindow | null | undefined): win is electron.BrowserWindow {
   if (!win || win.isDestroyed()) return false
   const contents = win.webContents
-  if (!contents || contents.isDestroyed()) return false
+  if (!contents || contents.isDestroyed?.()) return false
   if ('mainFrame' in contents) {
     const frame = contents.mainFrame
-    if (!frame || frame.isDestroyed()) return false
+    if (!frame || frame.isDestroyed?.()) return false
   }
   return true
 }

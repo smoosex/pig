@@ -1,5 +1,5 @@
 /** Skills IPC accepts inventory ids and opaque probe tokens, never arbitrary file-read or delete paths. */
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { dirname } from 'node:path'
 import {
   discardSkillProbe, installSkills, listSkills, probeSkills, readSkill,
@@ -7,11 +7,10 @@ import {
 } from '../skills/manager'
 import { searchSkillMarket } from '../skills/market'
 import { hasBusyPluginSessions, refreshToolSessions } from '../pi/session-registry'
+import { sendToAllWindows } from './send'
 
 async function changed(): Promise<void> {
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send('skills:changed')
-  }
+  sendToAllWindows('skills:changed')
   await refreshToolSessions()
 }
 

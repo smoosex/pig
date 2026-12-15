@@ -1,6 +1,7 @@
 /* Persona configuration is owned by Pig; only a window's UI main frame can edit its files. */
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { assertBrowserSender } from '../features/browser/validation'
+import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { refreshConversationFeatures } from '../pi/session-registry'
 import {
@@ -17,17 +18,11 @@ function assertUi(event: IpcMainInvokeEvent): void {
 export function registerPersonaIpc(): void {
   // Conversations change mood and persona documents through built-in tools too; open settings pages and idle sessions stay synced.
   onPersonaControlsChanged(() => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send('persona:changed')
-    }
+    sendToAllWindows('persona:changed')
   })
   onPersonaMoodChanged((moodEvent) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('persona:mood-changed', moodEvent)
-        if (moodEvent.source === 'observer') win.webContents.send('persona:changed')
-      }
-    }
+    sendToAllWindows('persona:mood-changed', moodEvent)
+    if (moodEvent.source === 'observer') sendToAllWindows('persona:changed')
   })
   onPersonaAgentFileSaved(() => {
     void refreshConversationFeatures()

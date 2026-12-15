@@ -111,7 +111,7 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 ## 内置扩展、工具分组与系统 UI
 
 - Pig 固定内置 9 项功能扩展，全部以具名内联 `extensionFactories`（`<inline:<id>>`）随主进程统一打包，不走 jiti 磁盘加载或 `extraResources` 拷 TS，不提供外部包安装或独立插件设置页，也不会自动加载 Pi CLI packages／extensions；空闲会话在配置变更后立即重载，运行中任务完成后重载；辅助 runtime 与子 agent 使用各自显式白名单。
-- 固定作用域：`review` 仅在项目工作区加载；`settings` 仅在 Bot 主会话加载（不暴露给项目工作区）；`web`、`subagents`、`browser`、`terminal`、`processes`、`kanban`、`widgets` 在项目工作区启用。`enabledFeatureIds(scope)` 按作用域过滤；Bot 与子 agent 的裁剪分别走 `botMainFeatureIds()`、`botManagedFeatureIds(overlay)` 与 `subagentFeatureIds()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
+- 固定作用域：`review` 仅在项目工作区加载；`settings` 仅在 Bot 主会话加载（不暴露给项目工作区）；`web`、`subagents`、`browser`、`terminal`、`processes`、`kanban`、`widgets` 在项目工作区启用。`enabledFeatureIds()` 返回项目工作区启用的功能集合；Bot 与子 agent 的裁剪分别走 `botMainFeatureIds()`、`botManagedFeatureIds(overlay)` 与 `subagentFeatureIds()`。Review、Web 与 Subagents 参数在「设置 → 通用设置 → 内置功能」配置；单会话内仍可在输入框能力菜单按需开关工具。
 - 人格与观测记忆由 `src/main/features/runtime.ts` 作为会话级内联工厂注入，不暴露为 Features 工具开关行。
 - 普通会话以 `rpc` 模式经 `src/main/pi/session-registry.ts` 的 `createExtensionUI` 绑定扩展，对话框与审批应答按窗口绑定，明确拒绝扩展驱动的 new-session／fork 替换。
 - 系统通知（`src/main/features/ui-bridge.ts` + `src/main/pi/system-plugin-ui.ts`）仅对活动会话展示、收到后 8 秒过期（非活动期间照常计时，切换会话不续期），每会话最多留 5 条、每窗口最多 20 条（超限丢弃旧条）；长消息不自动弹框，通过显式详情动作消费通知并保留正文。
