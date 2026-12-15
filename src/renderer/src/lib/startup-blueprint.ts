@@ -619,7 +619,7 @@ export function captureStartupBlueprint(
 
       // Pass 2: populate each pane's interior within the shared blueprint budget.
       for (const { pane, bodyClip } of paneBodies) {
-        const paneComposer = Array.from(pane.querySelectorAll('[data-tab-reference-target]')).find(
+        const paneComposer = Array.from(pane.querySelectorAll('[data-startup-composer], [data-tab-reference-target]')).find(
           (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
         )
         if (paneComposer) {
@@ -637,7 +637,7 @@ export function captureStartupBlueprint(
         }
       }
     } else {
-      const composers = Array.from(contentInner.querySelectorAll('[data-tab-reference-target]')).filter(
+      const composers = Array.from(contentInner.querySelectorAll('[data-startup-composer], [data-tab-reference-target]')).filter(
         (el) => !isHiddenElement(el) && el.getBoundingClientRect().width >= 80
       )
       const visiblePanels = Array.from(contentInner.querySelectorAll('[data-panel]')).filter(
@@ -678,7 +678,9 @@ export function captureStartupBlueprint(
         )
         if (scrollers.length > 0) {
           captureTranscript(scrollers.slice(0, 2), centerBox, multiPane ? 'box' : 'cb', 14)
-        } else if (composers.length === 0) {
+        } else if (composers.length > 0) {
+          captureGreeting(contentInner, centerBox, multiPane ? 'box' : 'cc')
+        } else {
           const kanbanColumns = Array.from(contentInner.querySelectorAll('[data-kanban-column]')).filter(
             (el) => !isHiddenElement(el)
           )

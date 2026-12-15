@@ -132,7 +132,7 @@ export default function ExternalAgentTerminalView({
   }, [active])
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2 pb-1">
+    <div data-terminal-panel className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2 pb-1">
       <div ref={hostRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
       {exited ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-glass-border px-2 py-2 text-xs solid:border-border">

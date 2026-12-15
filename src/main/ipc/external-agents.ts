@@ -6,7 +6,8 @@
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, ipcMain, utilityProcess, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, shell, utilityProcess, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import type { FileStamp } from '../../shared/api'
 import {
   isExternalAgentProviderId,
   type ExternalAgentPromptPayload,
@@ -211,7 +212,42 @@ export function registerExternalAgentsIpc(): void {
     })
   })
 
+  const assertArtifactPath = (value: unknown): string => {
+    if (typeof value !== 'string' || !value.trim() || value.length > 4096) throw new Error('Invalid artifact path')
+    return value
+  }
+
   handle('external-agent:close-session', (win, tabId: string) => host.closeSession(win, assertTabId(tabId)))
+  handle('external-agent:read-artifact', (win, tabId: string, path: string) =>
+    host.readArtifact(win, assertTabId(tabId), assertArtifactPath(path))
+  )
+  handle(
+    'external-agent:write-artifact',
+    (
+      win,
+      tabId: string,
+      path: string,
+      contents: string,
+      options?: { expected?: FileStamp; overwrite?: boolean }
+    ) => {
+      if (typeof contents !== 'string') throw new Error('Invalid artifact contents')
+      const opts = options && typeof options === 'object' ? options : undefined
+      return host.writeArtifact(win, assertTabId(tabId), assertArtifactPath(path), contents, opts)
+    }
+  )
+  handle('external-agent:watch-artifact', (win, tabId: string, path: string) =>
+    host.watchArtifact(win, assertTabId(tabId), assertArtifactPath(path))
+  )
+  handle('external-agent:unwatch-artifact', (win, tabId: string, path: string) => {
+    host.unwatchArtifact(win, assertTabId(tabId), assertArtifactPath(path))
+  })
+  handle('external-agent:open-artifact-externally', async (win, tabId: string, path: string) => {
+    const failure = await shell.openPath(await host.resolveOpenableArtifactPath(win, assertTabId(tabId), assertArtifactPath(path)))
+    if (failure) throw new Error(failure)
+  })
+  handle('external-agent:reveal-artifact-externally', async (win, tabId: string, path: string) => {
+    shell.showItemInFolder(await host.resolveArtifactPath(win, assertTabId(tabId), assertArtifactPath(path)))
+  })
   handle('external-agent:read-snapshot', (_win, provider: ExternalAgentProviderId, externalSessionId: string) => {
     if (typeof externalSessionId !== 'string' || !EXTERNAL_AGENT_SESSION_ID_PATTERN.test(externalSessionId)) {
       throw new Error('Invalid external agent session id')

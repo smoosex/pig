@@ -17,6 +17,11 @@ export function externalAgentTabId(provider: ExternalAgentProviderId, externalSe
   return `ext:${provider}:${externalSessionId}`
 }
 
+/** Transient tab id for an out-of-workspace plan/document created or referenced by an external agent session. */
+export function externalArtifactTabId(sourceTabId: string, absolutePath: string): string {
+  return `ext-doc:${sourceTabId}\u0000${absolutePath}`
+}
+
 export function parseExternalAgentTabId(
   id: string
 ): { provider: ExternalAgentProviderId; externalSessionId: string } | null {

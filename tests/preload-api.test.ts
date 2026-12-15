@@ -196,6 +196,15 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.externalAgents.warmProvider('agy')
   await api.externalAgents.getAccountQuota('agy', true)
   await api.externalAgents.getTurnWindow('ext:agy:sess-1', 0, 20)
+  await api.externalAgents.readArtifact('ext:agy:sess-1', '/outside/plan.md')
+  await api.externalAgents.writeArtifact('ext:agy:sess-1', '/outside/plan.md', '# Plan', {
+    expected: { mtimeMs: 123, size: 6 },
+    overwrite: false
+  })
+  await api.externalAgents.watchArtifact('ext:agy:sess-1', '/outside/plan.md')
+  await api.externalAgents.unwatchArtifact('ext:agy:sess-1', '/outside/plan.md')
+  await api.externalAgents.openArtifactExternally('ext:agy:sess-1', '/outside/plan.md')
+  await api.externalAgents.revealArtifactExternally('ext:agy:sess-1', '/outside/plan.md')
   api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
   api.terminal.onAgentOpenRequest(() => {})()
@@ -342,7 +351,16 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] },
     { channel: 'external-agent:warm-provider', args: ['agy'] },
     { channel: 'external-agent:get-account-quota', args: ['agy', true] },
-    { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] }
+    { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] },
+    { channel: 'external-agent:read-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    {
+      channel: 'external-agent:write-artifact',
+      args: ['ext:agy:sess-1', '/outside/plan.md', '# Plan', { expected: { mtimeMs: 123, size: 6 }, overwrite: false }]
+    },
+    { channel: 'external-agent:watch-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    { channel: 'external-agent:unwatch-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    { channel: 'external-agent:open-artifact-externally', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    { channel: 'external-agent:reveal-artifact-externally', args: ['ext:agy:sess-1', '/outside/plan.md'] }
   ])
   assert.ok(listeners.includes('external-agent:event'))
   assert.ok(listeners.includes('spaces:changed'))

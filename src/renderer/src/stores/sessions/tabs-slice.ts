@@ -5,10 +5,10 @@ import { fileKey, isDirty, useFilesStore } from '../files'
 import { renamedPath } from '../../lib/worktree-paths'
 import { useComposerDraftsStore } from '../composer-drafts'
 import { isSubagentActive, useSubagentStore } from '../subagents'
-import { useSplitLayoutStore, paneOfTab } from '../split-layout'
+import { useSplitLayoutStore, collectPaneNodes, paneOfTab } from '../split-layout'
 import { newSessionId } from '../../lib/session-id'
 import { resolveSpaceTargetCwd, resolveWorktreeSpaceId } from '../../../../shared/project-spaces'
-import { changesTabId, externalAgentTabId, fileTabId } from '../../../../shared/tab-ids'
+import { changesTabId, externalAgentTabId, externalArtifactTabId, fileTabId } from '../../../../shared/tab-ids'
 import { useExternalAgentsStore } from '../external-agents'
 import { useProjectSpacesStore } from '../project-spaces'
 import { t } from '../../lib/i18n'
@@ -100,6 +100,7 @@ export const createTabsSlice: SessionSlice<
   | 'createExternalAgentTab'
   | 'openExternalAgentSessionTab'
   | 'updateExternalAgentTab'
+  | 'openExternalArtifactTab'
   | 'setBrowserTarget'
   | 'moveFileTab'
   | 'setChangesScope'
@@ -497,8 +498,18 @@ export const createTabsSlice: SessionSlice<
         const restoredExternalTabs = [...restoredTabs, ...restoredStandaloneTabs].flatMap((tab) =>
           tab.kind === 'external-agent' && tab.externalAgent ? [{ id: tab.id, cwd: tab.cwd, externalAgent: tab.externalAgent }] : []
         )
+        const visibleRestoredIds = new Set<string>(restoredTabId ? [restoredTabId] : [])
+        if (restoredTabId && persisted.splits) {
+          for (const split of persisted.splits) {
+            const panes = collectPaneNodes(split.root)
+            if (panes.some((pane) => pane.tabId === restoredTabId)) {
+              for (const pane of panes) visibleRestoredIds.add(pane.tabId)
+              break
+            }
+          }
+        }
         await Promise.all([
-          useExternalAgentsStore.getState().prepareRestoredTabs(restoredExternalTabs, restoredTabId),
+          useExternalAgentsStore.getState().prepareRestoredTabs(restoredExternalTabs, visibleRestoredIds),
           ...[...restoredTabs, ...restoredStandaloneTabs]
             .filter((tab) => tab.kind === 'browser')
             .map((tab) => api.browser.create(tab.id, tab.cwd, savedUrls.get(tab.id)))
@@ -597,7 +608,14 @@ export const createTabsSlice: SessionSlice<
         persistChangesTab(tab.cwd)
         return
       }
-      if (tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent') {
+      if (
+        tab.kind === 'file' ||
+        tab.kind === 'turn-diff' ||
+        tab.kind === 'browser' ||
+        tab.kind === 'terminal' ||
+        tab.kind === 'external-agent' ||
+        tab.kind === 'external-doc'
+      ) {
         // These views load their own data, never Pi controls or history. A preview file or history diff tab's
         // selection lasts only this run; a pinned file, browser, terminal, or external agent comes back after a restart.
         ++selectionVersion
@@ -1083,6 +1101,37 @@ export const createTabsSlice: SessionSlice<
       return changed ? { openTabs } : current
     }),
 
+    openExternalArtifactTab: (cwd, sourceTabId, path) => {
+      const id = externalArtifactTabId(sourceTabId, path)
+      const name = path.slice(path.lastIndexOf('/') + 1) || path
+      ++selectionVersion
+      set((state) => {
+        const existing = state.openTabs.find((tab) => tab.id === id)
+        if (existing) {
+          const projectCwd = existing.cwd || null
+          return {
+            ...activeTabPatch(state, id, projectCwd),
+            currentProjectCwd: projectCwd
+          }
+        }
+        const nextTab: OpenTab = {
+          id,
+          cwd,
+          path,
+          title: name,
+          kind: 'external-doc',
+          loadState: 'ready',
+          externalDoc: { sourceTabId, path }
+        }
+        const projectCwd = cwd || null
+        return {
+          openTabs: [...state.openTabs, nextTab],
+          ...activeTabPatch(state, id, projectCwd),
+          currentProjectCwd: projectCwd
+        }
+      })
+    },
+
     setBrowserTarget: (browserId, sessionId) => set((current) => ({
       openTabs: current.openTabs.map((tab) => tab.id === browserId && tab.kind === 'browser'
         ? { ...tab, browserTargetSessionId: sessionId } : tab)
@@ -1451,6 +1500,11 @@ export const createTabsSlice: SessionSlice<
       if (tab.kind === 'project') {
         if (get().openTabs.some((item) => item.id === turnDiffTabId(tabId))) get().closeTab(turnDiffTabId(tabId))
       }
+      if (tab.kind === 'external-agent') {
+        for (const item of get().openTabs) {
+          if (item.kind === 'external-doc' && item.externalDoc?.sourceTabId === tabId) get().closeTab(item.id)
+        }
+      }
       useComposerDraftsStore.getState().discard(tabId)
       // All close entry points remove the pane and prefer the split's surviving selection.
       const layout = useSplitLayoutStore.getState()
@@ -1464,7 +1518,7 @@ export const createTabsSlice: SessionSlice<
       const wasActive = state.activeTabId === tabId
       const fallback =
         splitFallback?.id ?? neighbourTab(state.openTabs, tab)?.id ??
-        (tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent' ? state.activeSessionByCwd[tab.cwd] ?? null : null)
+        (tab.kind === 'diff' || tab.kind === 'file' || tab.kind === 'turn-diff' || tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'external-agent' || tab.kind === 'external-doc' ? state.activeSessionByCwd[tab.cwd] ?? null : null)
       const fallbackCwd = splitFallback
         ? (isStandaloneTab(splitFallback) ? null : splitFallback.cwd)
         : (isStandaloneTab(tab) ? null : tab.cwd)
@@ -1475,7 +1529,7 @@ export const createTabsSlice: SessionSlice<
           ? { activeSessionByCwd: { ...current.activeSessionByCwd, [splitFallback.cwd]: splitFallback.id } }
           : {})
       })
-      if (tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'turn-diff' || tab.kind === 'external-agent') {
+      if (tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'turn-diff' || tab.kind === 'external-agent' || tab.kind === 'external-doc') {
         if (wasActive) ++selectionVersion
         set((current) => ({
           openTabs: current.openTabs.filter((item) => item.id !== tabId),

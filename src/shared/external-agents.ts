@@ -3,6 +3,7 @@
  * Claude Code providers). All UI controls are capability- and configOption-driven so adding new
  * providers does not require UI branching.
  */
+import type { FileReadResult, FileStamp, FileWriteResult } from './api'
 
 export const EXTERNAL_AGENT_PROVIDERS = ['agy'] as const
 export type ExternalAgentProviderId = (typeof EXTERNAL_AGENT_PROVIDERS)[number]
@@ -207,6 +208,17 @@ export type ExternalAgentConnectionState =
   | 'exited'
   | 'error'
 
+export interface ExternalAgentArtifact {
+  /** Normalized absolute path outside the workspace (e.g. an agent-created plan or report). */
+  path: string
+  /** Display filename (`plan.md`, `implementation_plan.md`, etc.). */
+  name: string
+  /** Whether the path came from a write/edit tool call or an explicit link in an assistant reply. */
+  source: 'tool' | 'link'
+  /** Most recent 0-based turn index that wrote or referenced this artifact. */
+  turnIndex: number
+}
+
 export type ExternalAgentEvent =
   | {
       tabId: string
@@ -225,6 +237,8 @@ export type ExternalAgentEvent =
   | { tabId: string; kind: 'config-options'; options: ExternalAgentConfigOption[] }
   | { tabId: string; kind: 'commands'; commands: ExternalAgentCommand[] }
   | { tabId: string; kind: 'usage'; usage: ExternalAgentUsage }
+  | { tabId: string; kind: 'artifacts'; artifacts: ExternalAgentArtifact[] }
+  | { tabId: string; kind: 'artifact-changed'; path: string }
   | { tabId: string; kind: 'turn-complete'; stopReason?: string; error?: string }
   | { tabId: string; kind: 'permission-request'; request: ExternalAgentPermissionRequest }
   | { tabId: string; kind: 'permission-cleared'; requestId: string }
@@ -283,6 +297,7 @@ export interface ExternalAgentSessionSnapshot {
   configOptions: ExternalAgentConfigOption[]
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  artifacts?: ExternalAgentArtifact[]
 }
 
 export interface ExternalAgentOpenResult {
@@ -296,6 +311,7 @@ export interface ExternalAgentOpenResult {
   configOptions: ExternalAgentConfigOption[]
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  artifacts?: ExternalAgentArtifact[]
   /** Initial tail page of turns for GUI sessions (prevents multi-MB IPC replay transfers). */
   turnPage?: ExternalAgentTurnPage
   /** Exact ISO `updatedAt` of the remote session when known. */
@@ -354,6 +370,17 @@ export interface ExternalAgentsApi {
     rows: number
   }) => Promise<void>
   closeSession: (tabId: string) => Promise<void>
+  readArtifact: (tabId: string, path: string) => Promise<FileReadResult>
+  writeArtifact: (
+    tabId: string,
+    path: string,
+    contents: string,
+    options?: { expected?: FileStamp; overwrite?: boolean }
+  ) => Promise<FileWriteResult>
+  watchArtifact: (tabId: string, path: string) => Promise<void>
+  unwatchArtifact: (tabId: string, path: string) => Promise<void>
+  openArtifactExternally: (tabId: string, path: string) => Promise<void>
+  revealArtifactExternally: (tabId: string, path: string) => Promise<void>
   readSnapshot: (
     provider: ExternalAgentProviderId,
     externalSessionId: string

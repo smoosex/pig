@@ -4,6 +4,7 @@
  * (applying live streaming deltas and reconciling refreshed windows without dropping unchanged refs).
  */
 import type {
+  ExternalAgentArtifact,
   ExternalAgentEvent,
   ExternalAgentPlanEntry,
   ExternalAgentPromptPayload,
@@ -261,4 +262,178 @@ export function summarizeExternalTurns(turns: readonly ExternalAgentTurn[]): Ext
     bytes: Math.min(MAX_MINIMAP_BYTES, turn.userText.trim().length),
     hasImages: Boolean(turn.userImages && turn.userImages.length > 0)
   }))
+}
+
+const ARTIFACT_TEXT_EXTENSIONS = new Set([
+  '.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.toml', '.xml',
+  '.csv', '.log', '.html', '.css', '.js', '.ts', '.tsx', '.jsx', '.py', '.sh', '.sql'
+])
+
+const BLOCKED_ARTIFACT_SEGMENTS = new Set([
+  '.system_generated', '.ssh', '.gnupg', '.aws', '.kube', '.docker', '.npm', '.netrc',
+  'keychains', 'credentials', 'secrets'
+])
+
+const BLOCKED_ARTIFACT_BASENAMES = /^(?:\.env(?:\..+)?|auth\.json|credentials\.json|secrets?\..+|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\.(?:pem|key|p12|pfx|db|sqlite|sqlite3))$/i
+
+function normalizeSlashes(input: string): string {
+  return input.replace(/\\/g, '/')
+}
+
+function stripFragmentAndQuery(raw: string): string {
+  const hash = raw.indexOf('#')
+  const noHash = hash >= 0 ? raw.slice(0, hash) : raw
+  const query = noHash.indexOf('?')
+  return query >= 0 ? noHash.slice(0, query) : noHash
+}
+
+function decodeFileUrlToPath(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let candidate = trimmed
+  if (/^file:\/\//i.test(candidate)) {
+    try {
+      const url = new URL(candidate)
+      if (url.hostname && url.hostname !== 'localhost') return null
+      candidate = decodeURIComponent(url.pathname)
+      if (/^\/[a-zA-Z]:\//.test(candidate)) candidate = candidate.slice(1)
+    } catch {
+      return null
+    }
+  } else {
+    candidate = stripFragmentAndQuery(candidate)
+  }
+  const normalized = normalizeSlashes(candidate)
+  if (!normalized.startsWith('/') && !/^[a-zA-Z]:\//.test(normalized)) return null
+  const drive = /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 2) : ''
+  const rest = drive ? normalized.slice(2) : normalized
+  const out: string[] = []
+  for (const part of rest.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') return null
+    out.push(part)
+  }
+  if (out.length === 0) return null
+  return `${drive}/${out.join('/')}`
+}
+
+export function isSafeExternalArtifactPath(rawPath: string): string | null {
+  const normalized = decodeFileUrlToPath(rawPath)
+  if (!normalized || normalized.includes('\0') || normalized.length > 4096) return null
+  const segments = normalized.split('/').filter(Boolean)
+  if (segments.length < 2) return null
+  for (const segment of segments.slice(0, -1)) {
+    if (BLOCKED_ARTIFACT_SEGMENTS.has(segment.toLowerCase())) return null
+  }
+  const name = segments[segments.length - 1]
+  if (BLOCKED_ARTIFACT_BASENAMES.test(name)) return null
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return null
+  const ext = name.slice(dot).toLowerCase()
+  if (!ARTIFACT_TEXT_EXTENSIONS.has(ext)) return null
+  return normalized
+}
+
+function isInsideCwd(normalizedFile: string, cwd: string): boolean {
+  if (!cwd) return false
+  const root = normalizeSlashes(cwd).replace(/\/+$/, '')
+  if (!root) return false
+  return normalizedFile === root || normalizedFile.startsWith(`${root}/`)
+}
+
+function extractInputPathFromJson(inputText?: string): string | null {
+  if (!inputText) return null
+  try {
+    const parsed = JSON.parse(inputText) as Record<string, unknown> | null
+    if (!parsed || typeof parsed !== 'object') return null
+    for (const key of ['Path', 'path', 'TargetFile', 'file_path', 'filePath']) {
+      if (typeof parsed[key] === 'string' && parsed[key].trim()) return parsed[key]
+    }
+  } catch { /* non-JSON preview */ }
+  return null
+}
+
+const MARKDOWN_LINK_RE = /\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))\s*\)/g
+
+/**
+ * Extracts out-of-workspace document paths (plans, walkthroughs, notes) explicitly written by tool
+ * calls or linked in assistant replies, without ever scanning provider-internal directories.
+ */
+export function extractExternalArtifacts(
+  turns: readonly ExternalAgentTurn[],
+  cwd: string,
+  baseStartIndex = 0,
+  existing?: readonly ExternalAgentArtifact[]
+): ExternalAgentArtifact[] {
+  const byPath = new Map<string, ExternalAgentArtifact>()
+  if (existing) {
+    for (const item of existing) {
+      const safe = isSafeExternalArtifactPath(item.path)
+      if (!safe || isInsideCwd(safe, cwd)) continue
+      byPath.set(safe, { ...item, path: safe })
+    }
+  }
+
+  const record = (raw: string, source: 'tool' | 'link', turnIndex: number) => {
+    const safe = isSafeExternalArtifactPath(raw)
+    if (!safe || isInsideCwd(safe, cwd)) return
+    const name = safe.slice(safe.lastIndexOf('/') + 1)
+    const prev = byPath.get(safe)
+    if (!prev) {
+      byPath.set(safe, { path: safe, name, source, turnIndex })
+      return
+    }
+    byPath.set(safe, {
+      path: safe,
+      name,
+      source: prev.source === 'tool' || source === 'tool' ? 'tool' : 'link',
+      turnIndex: Math.max(prev.turnIndex, turnIndex)
+    })
+  }
+
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i]
+    const turnIndex = baseStartIndex + i
+    for (const block of turn.blocks) {
+      if (block.kind === 'tool') {
+        const tc = block.toolCall
+        if (tc.kind === 'edit' || /(?:write|edit|create|replace).*file/i.test(tc.name)) {
+          if (tc.locations) for (const loc of tc.locations) record(loc.path, 'tool', turnIndex)
+          for (const content of tc.content) {
+            if (content.type === 'diff') record(content.path, 'tool', turnIndex)
+          }
+          const fromInput = extractInputPathFromJson(tc.inputText)
+          if (fromInput) record(fromInput, 'tool', turnIndex)
+        }
+      } else if (block.kind === 'text' && block.text) {
+        MARKDOWN_LINK_RE.lastIndex = 0
+        let match: RegExpExecArray | null
+        while ((match = MARKDOWN_LINK_RE.exec(block.text)) !== null) {
+          const href = match[1] ?? match[2]
+          if (href && (/^file:\/\//i.test(href) || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href))) {
+            record(href, 'link', turnIndex)
+          }
+        }
+      }
+    }
+  }
+
+  return [...byPath.values()].sort((a, b) => b.turnIndex - a.turnIndex || a.name.localeCompare(b.name))
+}
+
+function stripMacPrivatePrefix(p: string): string {
+  return p.startsWith('/private/') ? p.slice('/private'.length) : p
+}
+
+export function matchExternalArtifact(
+  artifacts: readonly ExternalAgentArtifact[],
+  rawPath: string
+): ExternalAgentArtifact | null {
+  if (artifacts.length === 0) return null
+  const normalized = isSafeExternalArtifactPath(rawPath)
+  if (!normalized) return null
+  const direct = artifacts.find((item) => item.path === normalized)
+  if (direct) return direct
+  const folded = stripMacPrivatePrefix(normalized)
+  return artifacts.find((item) => stripMacPrivatePrefix(item.path) === folded) ?? null
 }

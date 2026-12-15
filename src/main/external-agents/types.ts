@@ -5,6 +5,7 @@
  */
 import type {
   ExternalAgentAccountQuota,
+  ExternalAgentArtifact,
   ExternalAgentCapabilities,
   ExternalAgentCommand,
   ExternalAgentConfigOption,
@@ -36,6 +37,7 @@ export interface ExternalAgentGuiSnapshot {
   configOptions: ExternalAgentConfigOption[]
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  artifacts?: ExternalAgentArtifact[]
   turnPage?: ExternalAgentTurnPage
   remoteUpdatedAt?: string
   authRequired?: boolean
@@ -53,6 +55,7 @@ export interface ExternalAgentCarryOverHistory {
   title?: string
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  artifacts?: ExternalAgentArtifact[]
   remoteUpdatedAt?: string
 }
 

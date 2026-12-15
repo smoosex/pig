@@ -8,7 +8,7 @@
  */
 import { describe, expect, mock, test } from 'bun:test'
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
@@ -30,7 +30,12 @@ import type { PtyHostMessage, PtyHostRequest } from '../src/shared/terminal'
 import { loadOpenProjectSessions, saveOpenToolTabs } from '../src/main/open-project-sessions'
 import type { ExternalAgentSessionState } from '../src/renderer/src/stores/external-agents'
 import type { ExternalAgentEvent, ExternalAgentSessionSnapshot, ExternalAgentTurn } from '../src/shared/external-agents'
-import { externalAgentTabId, parseExternalAgentTabId } from '../src/shared/tab-ids'
+import {
+  extractExternalArtifacts,
+  isSafeExternalArtifactPath,
+  matchExternalArtifact
+} from '../src/shared/external-agents-reducer'
+import { externalAgentTabId, externalArtifactTabId, parseExternalAgentTabId } from '../src/shared/tab-ids'
 
 interface RpcLogEntry {
   pid: number
@@ -212,6 +217,20 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     if (text.includes('HOLD_TURN')) {
       activePrompt = { id, sessionId: sid }
       return upd(sid, chunk('agent_thought_chunk', 'Working...'))
+    }
+    if (text.startsWith('WRITE_ARTIFACT:')) {
+      const artifactPath = text.slice('WRITE_ARTIFACT:'.length).trim()
+      upd(sid, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tool-artifact-1',
+        name: 'write_file',
+        title: 'Write plan',
+        kind: 'edit',
+        status: 'completed',
+        locations: [{ path: artifactPath }]
+      })
+      upd(sid, chunk('agent_message_chunk', 'Created [plan.md](file://' + artifactPath + ')'))
+      return ok(id, { stopReason: 'end_turn' })
     }
     upd(sid, chunk('agent_thought_chunk', 'Planning fix'))
     upd(sid, {
@@ -693,6 +712,69 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(skipPids.size).toBe(1)
         expect([...normalPids][0]).not.toBe([...skipPids][0])
 
+        // Out-of-workspace artifacts emitted via ACP enter the session allowlist for bounded read/write
+        // with conflict checks, while unauthorized paths, cross-window reads, and symlinks are refused.
+        const outsideDir = mkdtempSync(join(tmpdir(), 'pig-ext-outside-'))
+        try {
+          const planPath = join(outsideDir, 'implementation_plan.md')
+          const secretPath = join(outsideDir, 'unmentioned.md')
+          const linkPath = join(outsideDir, 'link_plan.md')
+          writeFileSync(planPath, '# Initial Plan\n', 'utf8')
+          writeFileSync(secretPath, 'not allowlisted', 'utf8')
+          symlinkSync(planPath, linkPath)
+
+          await host.sendPrompt(winA, opened.tabId, { text: `WRITE_ARTIFACT:${planPath}` })
+          await new Promise((r) => setTimeout(r, 100))
+          expect(eventsA.some((e) => e.kind === 'artifacts' && e.artifacts.some((a) => a.path === planPath))).toBe(true)
+
+          const initialRead = await host.readArtifact(winA, opened.tabId, planPath)
+          expect(initialRead.kind).toBe('text')
+          if (initialRead.kind === 'text') {
+            expect(initialRead.contents).toBe('# Initial Plan\n')
+            const saved = await host.writeArtifact(winA, opened.tabId, planPath, '# Updated Plan\n', {
+              expected: { mtimeMs: initialRead.mtimeMs, size: initialRead.size }
+            })
+            expect(saved.kind).toBe('written')
+            expect(readFileSync(planPath, 'utf8')).toBe('# Updated Plan\n')
+
+            // Stale stamp reports conflict instead of clobbering; overwrite=true forces write.
+            const conflict = await host.writeArtifact(winA, opened.tabId, planPath, '# Clobber\n', {
+              expected: { mtimeMs: initialRead.mtimeMs - 10_000, size: 1 }
+            })
+            expect(conflict.kind).toBe('conflict')
+            expect(readFileSync(planPath, 'utf8')).toBe('# Updated Plan\n')
+
+            const forced = await host.writeArtifact(winA, opened.tabId, planPath, '# Forced Plan\n', {
+              expected: { mtimeMs: initialRead.mtimeMs - 10_000, size: 1 },
+              overwrite: true
+            })
+            expect(forced.kind).toBe('written')
+            expect(readFileSync(planPath, 'utf8')).toBe('# Forced Plan\n')
+          }
+
+          // Single-file disk watcher emits `artifact-changed` on external modifications and cleans up on unwatch.
+          await host.watchArtifact(winA, opened.tabId, planPath)
+          const changeEventsBefore = eventsA.filter((e) => e.kind === 'artifact-changed' && e.path === planPath).length
+          writeFileSync(planPath, '# Externally Edited\n', 'utf8')
+          await new Promise((r) => setTimeout(r, 250))
+          expect(eventsA.filter((e) => e.kind === 'artifact-changed' && e.path === planPath).length).toBeGreaterThan(
+            changeEventsBefore
+          )
+          host.unwatchArtifact(winA, opened.tabId, planPath)
+
+          await expect(host.readArtifact(winA, opened.tabId, secretPath)).rejects.toThrow(/not authorized/i)
+          await expect(host.readArtifact(winB, opened.tabId, planPath)).rejects.toThrow(/another window/i)
+
+          // Even if an ACP event mentions a symlink, read/write/open refuse to follow it.
+          await host.sendPrompt(winA, opened.tabId, { text: `WRITE_ARTIFACT:${linkPath}` })
+          await new Promise((r) => setTimeout(r, 100))
+          expect((await host.readArtifact(winA, opened.tabId, linkPath)).kind).toBe('link')
+          await expect(host.writeArtifact(winA, opened.tabId, linkPath, 'nope')).rejects.toThrow()
+          await expect(host.resolveOpenableArtifactPath(winA, opened.tabId, linkPath)).rejects.toThrow()
+        } finally {
+          rmSync(outsideDir, { recursive: true, force: true })
+        }
+
         // Closing the window cleans up the managed session
         await host.closeWindow(winA)
         await expect(host.cancelTurn(winA, opened.tabId)).rejects.toThrow('Unknown external agent session')
@@ -728,6 +810,9 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
         loadOlderError: null,
         configOptions: [],
         commands: [],
+        artifacts: [],
+        artifactRevision: 0,
+        artifactFileRevisions: {},
         usage: null,
         pendingPermissions: [],
         terminalExit: null,
@@ -960,6 +1045,68 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(liveTools.tools[0].result).toBeUndefined()
       expect(liveTools.tools[0].partialResult?.content).toEqual([{ type: 'text', text: 'line 1' }])
     }
+  })
+
+  test('extractExternalArtifacts filters out-of-workspace documents and blocks sensitive or traversal paths', () => {
+    expect(isSafeExternalArtifactPath('/Users/alice/.gemini/antigravity-cli/brain/id/plan.md')).toBe(
+      '/Users/alice/.gemini/antigravity-cli/brain/id/plan.md'
+    )
+    expect(isSafeExternalArtifactPath('file:///Users/alice/.gemini/antigravity-cli/brain/id/plan.md#L10')).toBe(
+      '/Users/alice/.gemini/antigravity-cli/brain/id/plan.md'
+    )
+    expect(isSafeExternalArtifactPath('/Users/alice/.gemini/antigravity-cli/brain/id/.system_generated/log.txt')).toBeNull()
+    expect(isSafeExternalArtifactPath('/Users/alice/.ssh/config.txt')).toBeNull()
+    expect(isSafeExternalArtifactPath('/Users/alice/docs/.env.local')).toBeNull()
+    expect(isSafeExternalArtifactPath('/Users/alice/docs/key.pem')).toBeNull()
+    expect(isSafeExternalArtifactPath('/Users/alice/docs/data.db')).toBeNull()
+    expect(isSafeExternalArtifactPath('/Users/alice/docs/../secret.md')).toBeNull()
+
+    const turns: ExternalAgentTurn[] = [
+      {
+        id: 't0',
+        userText: 'Plan it',
+        streaming: false,
+        blocks: [
+          {
+            kind: 'tool',
+            toolCall: {
+              id: 'tc-1',
+              name: 'write_file',
+              title: 'Write plan',
+              kind: 'edit',
+              status: 'completed',
+              locations: [
+                { path: '/Users/alice/.gemini/antigravity-cli/brain/c1/plan.md' },
+                { path: '/repo/README.md' }
+              ],
+              content: []
+            }
+          },
+          {
+            kind: 'text',
+            text: 'See [walkthrough](file:///Users/alice/.gemini/antigravity-cli/brain/c1/walkthrough.md#L1) and [env](file:///Users/alice/.env) and [in-repo](file:///repo/docs/spec.md).'
+          }
+        ]
+      }
+    ]
+
+    const artifacts = extractExternalArtifacts(turns, '/repo', 0)
+    expect(artifacts).toEqual([
+      {
+        path: '/Users/alice/.gemini/antigravity-cli/brain/c1/plan.md',
+        name: 'plan.md',
+        source: 'tool',
+        turnIndex: 0
+      },
+      {
+        path: '/Users/alice/.gemini/antigravity-cli/brain/c1/walkthrough.md',
+        name: 'walkthrough.md',
+        source: 'link',
+        turnIndex: 0
+      }
+    ])
+    expect(matchExternalArtifact(artifacts, '/private/Users/alice/.gemini/antigravity-cli/brain/c1/plan.md')?.name).toBe('plan.md')
+    expect(externalArtifactTabId('ext:agy:c1', '/Users/alice/plan.md')).toBe('ext-doc:ext:agy:c1\u0000/Users/alice/plan.md')
   })
 
   test('tab-id helpers and open-project-sessions persist valid external-agent tabs and reject malformed ones', async () => {

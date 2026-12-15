@@ -5,9 +5,11 @@
  * completely isolated from Pi SDK session state.
  */
 import { create } from 'zustand'
+import { loadExternalAgentPane } from '../components/external-agents/pane-loader'
 import { api } from '../ipc/api'
 import type {
   ExternalAgentAccountQuota,
+  ExternalAgentArtifact,
   ExternalAgentCommand,
   ExternalAgentConfigOption,
   ExternalAgentConnectionState,
@@ -60,6 +62,9 @@ export interface ExternalAgentSessionState {
   configOptions: ExternalAgentConfigOption[]
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  artifacts: ExternalAgentArtifact[]
+  artifactRevision: number
+  artifactFileRevisions: Record<string, number>
   pendingPermissions: ExternalAgentPermissionRequest[]
   terminalExit: { exitCode: number; signal: number | null } | null
   unread: boolean
@@ -132,6 +137,9 @@ function emptySession(params: {
     configOptions: [],
     commands: [],
     usage: null,
+    artifacts: [],
+    artifactRevision: 0,
+    artifactFileRevisions: {},
     pendingPermissions: [],
     terminalExit: null,
     unread: false,
@@ -168,7 +176,8 @@ function applySnapshotToSession(
     hasMoreTurns: Boolean(snapshot.truncated || turnStart > 0),
     configOptions: cur.configOptions.length > 0 ? cur.configOptions : snapshot.configOptions,
     commands: cur.commands.length > 0 ? cur.commands : snapshot.commands,
-    usage: cur.usage ?? snapshot.usage
+    usage: mergeUsage(cur.usage, snapshot.usage),
+    artifacts: cur.artifacts.length > 0 ? cur.artifacts : (snapshot.artifacts ?? [])
   }
 }
 
@@ -220,6 +229,7 @@ export function reduceExternalAgentEvent(
         ...current,
         turns: nextTurns,
         totalTurns,
+        ...(event.kind === 'turn-complete' ? { artifactRevision: current.artifactRevision + 1 } : {}),
         ...(event.kind === 'turn-complete' && !isActiveTab ? { unread: true } : {})
       }
     }
@@ -232,6 +242,18 @@ export function reduceExternalAgentEvent(
 
     case 'usage':
       return { ...current, usage: mergeUsage(current.usage, event.usage) }
+
+    case 'artifacts':
+      return { ...current, artifacts: event.artifacts, artifactRevision: current.artifactRevision + 1 }
+
+    case 'artifact-changed':
+      return {
+        ...current,
+        artifactFileRevisions: {
+          ...current.artifactFileRevisions,
+          [event.path]: (current.artifactFileRevisions[event.path] ?? 0) + 1
+        }
+      }
 
     case 'permission-request':
       return current.pendingPermissions.some((p) => p.requestId === event.request.requestId)
@@ -275,7 +297,7 @@ interface ExternalAgentsStore {
       cwd: string
       externalAgent: { provider: ExternalAgentProviderId; externalSessionId: string; mode: ExternalAgentViewMode }
     }>,
-    activeTabId: string | null | undefined
+    visibleTabIds: ReadonlySet<string> | string | null | undefined
   ) => Promise<void>
   prehydrateSnapshot: (params: {
     tabId: string
@@ -477,22 +499,37 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       }
     },
 
-    prepareRestoredTabs: async (tabs, activeTabId) => {
+    prepareRestoredTabs: async (tabs, visibleTabIds) => {
       if (tabs.length === 0) return
-      void import('../components/external-agents/ExternalAgentPane').catch(() => {})
+      const visibleSet =
+        visibleTabIds instanceof Set
+          ? visibleTabIds
+          : typeof visibleTabIds === 'string' && visibleTabIds
+            ? new Set([visibleTabIds])
+            : new Set<string>()
       for (const provider of new Set(tabs.map((tab) => tab.externalAgent.provider))) {
         void api.externalAgents?.warmProvider?.(provider)?.catch(() => {})
       }
-      const active = tabs.find((tab) => tab.id === activeTabId)
-      if (active) {
-        await get().prehydrateSnapshot({
-          tabId: active.id,
-          provider: active.externalAgent.provider,
-          externalSessionId: active.externalAgent.externalSessionId,
-          cwd: active.cwd,
-          mode: active.externalAgent.mode
-        })
+      const visibleTabs = tabs.filter((tab) => visibleSet.has(tab.id))
+      if (visibleTabs.length === 0) {
+        void loadExternalAgentPane().catch(() => {})
+        return
       }
+      await Promise.all([
+        loadExternalAgentPane().catch(() => {}),
+        ...visibleTabs.map((tab) =>
+          get().prehydrateSnapshot({
+            tabId: tab.id,
+            provider: tab.externalAgent.provider,
+            externalSessionId: tab.externalAgent.externalSessionId,
+            cwd: tab.cwd,
+            mode: tab.externalAgent.mode
+          })
+        ),
+        ...(visibleTabs.some((tab) => tab.externalAgent.mode === 'terminal')
+          ? [import('../components/external-agents/ExternalAgentTerminalView').catch(() => {})]
+          : [])
+      ])
     },
 
     prehydrateSnapshot: async (params) => {
@@ -531,6 +568,8 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           configOptions: result.configOptions.length > 0 ? result.configOptions : base.configOptions,
           commands: result.commands.length > 0 ? result.commands : base.commands,
           usage: mergeUsage(base.usage, result.usage),
+          artifacts: result.artifacts?.length ? result.artifacts : base.artifacts,
+          artifactRevision: base.artifactRevision + (result.artifacts?.length ? 1 : 0),
           initialized: true
         }
         return result.turnPage ? applyTurnPageToSession(next, result.turnPage) : next

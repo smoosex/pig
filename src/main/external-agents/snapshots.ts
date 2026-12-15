@@ -103,7 +103,8 @@ function serializeCandidate(
     turns,
     configOptions: snapshot.configOptions,
     commands: snapshot.commands,
-    usage: snapshot.usage
+    usage: snapshot.usage,
+    ...(snapshot.artifacts?.length ? { artifacts: snapshot.artifacts } : {})
   }
   return JSON.stringify(candidate)
 }
@@ -199,7 +200,8 @@ export async function readExternalAgentSnapshot(
       turns,
       configOptions: Array.isArray(parsed.configOptions) ? parsed.configOptions : [],
       commands: Array.isArray(parsed.commands) ? parsed.commands : [],
-      usage: parsed.usage ?? null
+      usage: parsed.usage ?? null,
+      ...(Array.isArray(parsed.artifacts) && parsed.artifacts.length > 0 ? { artifacts: parsed.artifacts } : {})
     }
   } catch {
     return null

@@ -5,10 +5,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { watch, type FSWatcher } from 'node:fs'
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import type { FileReadResult, FileStamp, FileWriteResult } from '../../shared/api'
 import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
   type ExternalAgentAccountQuota,
+  type ExternalAgentArtifact,
   type ExternalAgentConfigOption,
   type ExternalAgentConnectionState,
   type ExternalAgentEvent,
@@ -23,7 +27,9 @@ import {
   type ExternalAgentTurnPage,
   type ExternalAgentViewMode
 } from '../../shared/external-agents'
+import { isSafeExternalArtifactPath } from '../../shared/external-agents-reducer'
 import { externalAgentTabId } from '../../shared/tab-ids'
+import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
 import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
 import { loadExternalAgentsSettings, updateExternalAgentProviderSettings } from './settings'
 import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from './snapshots'
@@ -47,6 +53,12 @@ export interface ExternalAgentWindow {
   webContents: { send(channel: 'external-agent:event', event: ExternalAgentEvent): void }
 }
 
+interface ArtifactWatchEntry {
+  refs: number
+  watcher: FSWatcher
+  timer: ReturnType<typeof setTimeout> | null
+}
+
 interface ManagedSession {
   tabId: string
   win: ExternalAgentWindow
@@ -65,6 +77,10 @@ interface ManagedSession {
   switchingPermissions: boolean
   /** Prompt submitted during a permission-daemon switch; dispatched once the new daemon & mode are ready unless cancelled. */
   queuedPrompt: { payload: ExternalAgentPromptPayload; cancelled: boolean } | null
+  /** Normalized out-of-workspace document paths explicitly created/referenced by this session (main-owned allowlist). */
+  allowedArtifacts: Set<string>
+  /** Active single-file disk watchers for open `external-doc` tabs belonging to this session. */
+  artifactWatches: Map<string, ArtifactWatchEntry>
 }
 
 function decorateConfigOptions(
@@ -244,7 +260,7 @@ export class ExternalAgentHost {
         const session: ManagedSession = {
           tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
           mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true,
-          busyOp: false, switchingPermissions: false, queuedPrompt: null
+          busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
         }
         this.sessions.set(tabId, session)
         this.emitErrorState(session, 'gui', error, true)
@@ -259,8 +275,9 @@ export class ExternalAgentHost {
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
       title: snap.title || provider.name, mode: targetMode, skipPermissions,
       state: 'ready', guiHandle: handle, loginOnly: false,
-      busyOp: false, switchingPermissions: false, queuedPrompt: null
+      busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
+    this.registerArtifacts(session, snap.artifacts)
     this.sessions.set(tabId, session)
 
     if (targetMode === 'terminal') {
@@ -306,7 +323,7 @@ export class ExternalAgentHost {
       tabId: params.tabId, win, provider, externalSessionId: params.externalSessionId,
       cwd: resolve(params.cwd), title: provider.name, mode: params.mode, skipPermissions,
       state: 'connecting', guiHandle: null, loginOnly: false,
-      busyOp: true, switchingPermissions: false, queuedPrompt: null
+      busyOp: true, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.sessions.set(params.tabId, session)
     this.emit(session, { tabId: params.tabId, kind: 'state', state: 'connecting', mode: params.mode })
@@ -314,6 +331,7 @@ export class ExternalAgentHost {
     try {
       if (params.mode === 'gui') {
         const cachedSnapshot = await readExternalAgentSnapshot(provider.id, params.externalSessionId)
+        this.registerArtifacts(session, cachedSnapshot?.artifacts)
         const handle = await this.attachGui(session, binaryPath, { cachedSnapshot, allowResume: true })
         const snap = handle.snapshot
         if (snap.title) session.title = snap.title
@@ -476,6 +494,7 @@ export class ExternalAgentHost {
         title: session.title,
         commands: oldSnap.commands,
         usage: oldSnap.usage,
+        ...(oldSnap.artifacts?.length ? { artifacts: oldSnap.artifacts } : {}),
         remoteUpdatedAt: cached.remoteUpdatedAt
       }
 
@@ -553,6 +572,97 @@ export class ExternalAgentHost {
     this.owned(win, tabId).guiHandle?.replyPermission(requestId, optionId)
   }
 
+  async resolveArtifactPath(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<string> {
+    const session = this.owned(win, tabId)
+    const normalized = isSafeExternalArtifactPath(rawPath)
+    if (!normalized || !session.allowedArtifacts.has(normalized)) {
+      throw new Error('Artifact path is not authorized for this external agent session')
+    }
+    const parent = dirname(normalized)
+    const resolvedParent = parent === normalized ? normalized : await realpath(parent).catch(() => null)
+    const resolved = resolvedParent ? join(resolvedParent, basename(normalized)) : normalized
+    if (!isSafeExternalArtifactPath(resolved)) {
+      throw new Error('Artifact path points to a restricted location')
+    }
+    return resolved
+  }
+
+  async resolveOpenableArtifactPath(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<string> {
+    const resolved = await this.resolveArtifactPath(win, tabId, rawPath)
+    return openableLocalPath(resolved)
+  }
+
+  async readArtifact(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<FileReadResult> {
+    const resolved = await this.resolveArtifactPath(win, tabId, rawPath)
+    return readBoundedAbsoluteFile(resolved)
+  }
+
+  async writeArtifact(
+    win: ExternalAgentWindow,
+    tabId: string,
+    rawPath: string,
+    contents: string,
+    options?: { expected?: FileStamp; overwrite?: boolean }
+  ): Promise<FileWriteResult> {
+    const resolved = await this.resolveArtifactPath(win, tabId, rawPath)
+    return writeBoundedAbsoluteFile(resolved, contents, options ?? {})
+  }
+
+  async watchArtifact(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<void> {
+    const session = this.owned(win, tabId)
+    const normalized = isSafeExternalArtifactPath(rawPath)
+    if (!normalized) throw new Error('Artifact path is not authorized for this external agent session')
+    const resolved = await this.resolveArtifactPath(win, tabId, normalized)
+    const existing = session.artifactWatches.get(normalized)
+    if (existing) {
+      existing.refs += 1
+      return
+    }
+    const parentDir = dirname(resolved)
+    const targetName = basename(resolved)
+    const entry: ArtifactWatchEntry = {
+      refs: 1,
+      timer: null,
+      watcher: watch(parentDir, { persistent: false }, (_eventType, filename) => {
+        if (filename !== null && filename !== undefined && String(filename) !== targetName) return
+        if (entry.timer) clearTimeout(entry.timer)
+        entry.timer = setTimeout(() => {
+          entry.timer = null
+          if (this.sessions.get(tabId) !== session) return
+          this.emit(session, { tabId, kind: 'artifact-changed', path: normalized })
+        }, 120)
+      })
+    }
+    entry.watcher.on('error', () => {
+      if (entry.timer) clearTimeout(entry.timer)
+      try { entry.watcher.close() } catch { /* ignore */ }
+      if (session.artifactWatches.get(normalized) === entry) session.artifactWatches.delete(normalized)
+    })
+    session.artifactWatches.set(normalized, entry)
+  }
+
+  unwatchArtifact(win: ExternalAgentWindow, tabId: string, rawPath: string): void {
+    const session = this.sessions.get(tabId)
+    if (!session || session.win !== win) return
+    const normalized = isSafeExternalArtifactPath(rawPath)
+    if (!normalized) return
+    const entry = session.artifactWatches.get(normalized)
+    if (!entry) return
+    entry.refs -= 1
+    if (entry.refs > 0) return
+    if (entry.timer) clearTimeout(entry.timer)
+    try { entry.watcher.close() } catch { /* ignore */ }
+    session.artifactWatches.delete(normalized)
+  }
+
+  private clearArtifactWatches(session: ManagedSession): void {
+    for (const entry of session.artifactWatches.values()) {
+      if (entry.timer) clearTimeout(entry.timer)
+      try { entry.watcher.close() } catch { /* ignore */ }
+    }
+    session.artifactWatches.clear()
+  }
+
   terminalWrite(win: ExternalAgentWindow, tabId: string, data: string, binary?: boolean): void {
     this.owned(win, tabId)
     this.terminalBridge.write(tabId, data, binary)
@@ -589,7 +699,7 @@ export class ExternalAgentHost {
       session = {
         tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
         mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true,
-        busyOp: false, switchingPermissions: false, queuedPrompt: null
+        busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
       }
       this.sessions.set(params.tabId, session)
     }
@@ -620,6 +730,7 @@ export class ExternalAgentHost {
     const all = [...this.sessions.values()]
     this.sessions.clear()
     for (const session of all) {
+      this.clearArtifactWatches(session)
       if (session.queuedPrompt) {
         session.queuedPrompt.cancelled = true
         session.queuedPrompt = null
@@ -666,6 +777,7 @@ export class ExternalAgentHost {
   }
 
   private async disposeSession(session: ManagedSession): Promise<void> {
+    this.clearArtifactWatches(session)
     if (session.queuedPrompt) {
       session.queuedPrompt.cancelled = true
       session.queuedPrompt = null
@@ -694,6 +806,7 @@ export class ExternalAgentHost {
       configOptions: snap ? decorateConfigOptions(session.provider, snap.configOptions, session.skipPermissions) : [],
       commands: snap?.commands ?? [],
       usage: snap?.usage ?? null,
+      ...(snap?.artifacts?.length ? { artifacts: snap.artifacts } : {}),
       ...(turnPage ? { turnPage } : {}),
       ...(snap?.remoteUpdatedAt ? { remoteUpdatedAt: snap.remoteUpdatedAt } : {}),
       ...(authRequired ? { authRequired: true } : {})
@@ -721,7 +834,8 @@ export class ExternalAgentHost {
         turns: cached.turns,
         configOptions: snap.configOptions,
         commands: snap.commands,
-        usage: snap.usage
+        usage: snap.usage,
+        ...(snap.artifacts?.length ? { artifacts: snap.artifacts } : {})
       })
     })().catch(() => {})
   }
@@ -753,7 +867,16 @@ export class ExternalAgentHost {
       }
     })
     session.guiHandle = handle
+    this.registerArtifacts(session, handle.snapshot.artifacts)
     return handle
+  }
+
+  private registerArtifacts(session: ManagedSession, artifacts?: readonly ExternalAgentArtifact[]): void {
+    if (!artifacts?.length) return
+    for (const item of artifacts) {
+      const safe = isSafeExternalArtifactPath(item.path)
+      if (safe) session.allowedArtifacts.add(safe)
+    }
   }
 
   private spawnSessionTerminal(session: ManagedSession, binaryPath: string, cols: number, rows: number): Promise<void> {
@@ -792,6 +915,7 @@ export class ExternalAgentHost {
 
   private forwardGuiEvent(session: ManagedSession, event: ExternalAgentEvent): void {
     if (event.kind === 'session-meta' && event.title) session.title = event.title
+    if (event.kind === 'artifacts') this.registerArtifacts(session, event.artifacts)
     this.emit(session, this.decorateEvent(session.provider, session.skipPermissions, event))
   }
 

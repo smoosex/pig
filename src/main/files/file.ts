@@ -29,7 +29,7 @@ const BLOCKED_EXTERNAL_EXTENSIONS = new Set([
 ])
 const WINDOWS_SCRIPT_EXTENSIONS = new Set(['.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.ps1'])
 
-async function readBoundedAbsoluteFile(absolute: string): Promise<FileReadResult> {
+export async function readBoundedAbsoluteFile(absolute: string): Promise<FileReadResult> {
   const imageMime = worktreeImageMimeType(absolute)
   const rasterImage = imageMime !== null && imageMime !== 'image/svg+xml'
   try {
@@ -93,6 +93,40 @@ export async function readFile(cwd: string, path: string): Promise<FileReadResul
   return readBoundedAbsoluteFile(target.absolute)
 }
 
+export async function writeBoundedAbsoluteFile(
+  absolute: string,
+  contents: string,
+  options: { expected?: FileStamp; overwrite?: boolean } = {}
+): Promise<FileWriteResult> {
+  const before = await lstat(absolute).catch((error: unknown) => {
+    if (isMissingError(error)) return null
+    throw error
+  })
+  if (before?.isSymbolicLink()) throw new Error(t('error.symlinkWrite'))
+  if (before && !before.isFile()) throw new Error(t('error.notAFile'))
+  if (!options.overwrite && options.expected && !sameStamp(before && stampOf(before), options.expected)) {
+    return { kind: 'conflict' }
+  }
+
+  // The temporary file is created beside the target so the rename stays within one filesystem, and it
+  // carries the target's own mode: a script that was executable has to stay executable after a save.
+  const temporary = join(dirname(absolute), `.pig-${randomUUID()}.tmp`)
+  const mode = before ? before.mode & 0o777 : 0o644
+  try {
+    const handle = await open(temporary, 'wx', mode)
+    try {
+      await handle.writeFile(contents, 'utf8')
+    } finally {
+      await handle.close()
+    }
+    await rename(temporary, absolute)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw writeFailure(error)
+  }
+  return { kind: 'written', ...stampOf(await lstat(absolute)) }
+}
+
 /**
  * Replaces a file with the draft the reader has been editing. `expected` is the stamp that draft was
  * read at: a file that has changed on disk since — or is gone — is not overwritten, it is reported as
@@ -106,34 +140,7 @@ export async function writeFile(
 ): Promise<FileWriteResult> {
   const target = await resolveWorktreePath(cwd, path, 'file')
   if (!target || target.relative === '') throw new Error(t('error.fileOutsideWorkspace'))
-
-  const before = await lstat(target.absolute).catch((error: unknown) => {
-    if (isMissingError(error)) return null
-    throw error
-  })
-  if (before?.isSymbolicLink()) throw new Error(t('error.symlinkWrite'))
-  if (before && !before.isFile()) throw new Error(t('error.notAFile'))
-  if (!options.overwrite && options.expected && !sameStamp(before && stampOf(before), options.expected)) {
-    return { kind: 'conflict' }
-  }
-
-  // The temporary file is created beside the target so the rename stays within one filesystem, and it
-  // carries the target's own mode: a script that was executable has to stay executable after a save.
-  const temporary = join(dirname(target.absolute), `.pig-${randomUUID()}.tmp`)
-  const mode = before ? before.mode & 0o777 : 0o644
-  try {
-    const handle = await open(temporary, 'wx', mode)
-    try {
-      await handle.writeFile(contents, 'utf8')
-    } finally {
-      await handle.close()
-    }
-    await rename(temporary, target.absolute)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw writeFailure(error)
-  }
-  return { kind: 'written', ...stampOf(await lstat(target.absolute)) }
+  return writeBoundedAbsoluteFile(target.absolute, contents, options)
 }
 
 /**

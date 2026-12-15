@@ -43,6 +43,10 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
    - 必须执行 `session/load`（首次打开历史会话或终端切回对话视图）时，主进程直接将回放流归约成 turns 缓存在内存，首包仅通过 IPC 推送尾部 20 轮与轻量 minimap 摘要（与 Pig 原生 `turnStart` / `loadOlderTurns` 一致），上滚再按页取更早轮次；终端退场使用 `SIGTERM` 并与 ACP 握手并行，渲染层以 Stale-While-Revalidate + `reconcileReplayedTurns` 尾部对账避免闪烁。
 3. **持久化与清理**：打开的外部 Agent 标签以 `kind: 'external-agent'` 随 `open-project-sessions.json` 持久化（仅记录 `provider`、`externalSessionId`、`cwd`、`title`、`mode` 及显式开启的 `skipPermissions`；乐观创建中的临时标签不落盘），重启后按需惰性连接；关闭标签、重载窗口或退出应用时由 main 主动回收会话、常驻 ACP 守护进程与 PTY。
 4. **认证引导**：若 ACP 返回认证错误，面板直接展示「在终端中登录」入口，在标签内运行官方登录命令（如 `agy login`），完成后点击重试即可恢复。
+5. **工作区外计划与文档（`external-doc` 标签）**：
+   - 仅从标准 ACP 写/改文件工具调用（`locations`、`diff`、`rawInput`）与助手回复里的 `file://` / 绝对路径 Markdown 链接中提取工作区外文本/文档路径，绝不主动扫描 `~/.gemini/antigravity-cli/` 或其他 provider 内部目录。
+   - 主进程为每个会话维护独立的只读/可写路径白名单（`allowedArtifacts`），并校验窗口归属、敏感目录/文件名黑名单（`.system_generated`、`.ssh`、密钥与数据库等）、符号链接拒绝（`O_NOFOLLOW` / `lstat`）及 2 MB 体积上限。
+   - 点击会话回复中的计划/文档链接，会以 `kind: 'external-doc'` 标签打开可预览、可切源码编辑保存（带 `mtime+size` 冲突检测、原子落盘与按需单文件磁盘监听自动刷新）且支持与对话分屏对照的工作区标签；所属外部 Agent 标签关闭时同步回收监听并关闭关联标签。
 
 ## 扩展新 Provider
 

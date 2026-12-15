@@ -1,4 +1,4 @@
-import { Activity, createElement, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, createElement, lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { PanelLeft, PanelRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useIsPresent } from 'motion/react'
@@ -84,6 +84,12 @@ import { findShortcut, HOST_SHORTCUT_ACTIONS, TAB_SELECT_ACTIONS, type HostShort
 import { failureMessage } from './lib/ipc-error'
 
 import { useSplitLayoutStore, allPanes, collectPaneNodes, groupOfTab, paneOfTab, type PaneNode } from './stores/split-layout'
+import {
+  getExternalAgentPane,
+  isExternalAgentPaneSettled,
+  loadExternalAgentPane,
+  subscribeExternalAgentPane
+} from './components/external-agents/pane-loader'
 import { SplitPaneContainer } from './components/chat/SplitPaneContainer'
 
 // Heavy tab kinds and secondary surfaces load on first open to keep cold-start JS parsing lean.
@@ -92,7 +98,15 @@ const TerminalPanel = lazy(() => import('./components/terminal/TerminalPanel'))
 const BrowserPanel = lazy(() => import('./components/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
 const ChangesView = lazy(() => import('./components/diff/ChangesView').then((m) => ({ default: m.ChangesView })))
 const TurnDiffPanel = lazy(() => import('./components/diff/TurnDiffPanel').then((m) => ({ default: m.TurnDiffPanel })))
-const ExternalAgentPane = lazy(() => import('./components/external-agents/ExternalAgentPane').then((m) => ({ default: m.ExternalAgentPane })))
+const ExternalDocView = lazy(() => import('./components/external-agents/ExternalDocView'))
+
+function ExternalAgentPaneHost({ tab, active }: { tab: OpenTab; active: boolean }) {
+  const Pane = useSyncExternalStore(subscribeExternalAgentPane, getExternalAgentPane)
+  useEffect(() => {
+    if (!Pane) void loadExternalAgentPane().catch(() => {})
+  }, [Pane])
+  return Pane ? <Pane tab={tab} active={active} /> : null
+}
 // Resolve full-page chunks outside React.lazy so opening or cold-start reveal never commits a blank Suspense frame.
 function createModuleLoader<T>(load: () => Promise<T>) {
   let resolved: T | null = null
@@ -244,6 +258,13 @@ function StartupBlueprintRecorder({
     }
     return sig
   })
+  const externalViewSignature = useExternalAgentsStore((s) => {
+    let sig = ''
+    for (const [id, ext] of Object.entries(s.sessions)) {
+      sig += `${id}:${ext.mode}:${ext.state}:${ext.turns.length};`
+    }
+    return sig
+  })
   const kanbanLoaded = useKanbanStore((s) => s.loaded)
   const kanbanItems = useKanbanStore((s) => s.items)
   const kanbanViewMode = useKanbanStore((s) => s.viewMode)
@@ -300,6 +321,7 @@ function StartupBlueprintRecorder({
     activeMessageCount,
     pinnedFilesCount,
     fileViewSignature,
+    externalViewSignature,
     kanbanLoaded,
     kanbanItems,
     kanbanViewMode,
@@ -440,6 +462,7 @@ export const PaneViewContent = memo(function PaneViewContent({
       paneTab.kind !== 'browser' &&
       paneTab.kind !== 'terminal' &&
       paneTab.kind !== 'external-agent' &&
+      paneTab.kind !== 'external-doc' &&
       paneTab.loadState === 'cold'
     ) {
       void useSessionsStore.getState().activateTab(node.tabId)
@@ -469,8 +492,16 @@ export const PaneViewContent = memo(function PaneViewContent({
       ) : paneTab?.kind === 'terminal' ? (
         <TerminalTabContent tab={paneTab} active={isActive && surfaceVisible} />
       ) : paneTab?.kind === 'external-agent' && paneTab.externalAgent ? (
-        <Suspense fallback={null}>
-          <ExternalAgentPane tab={paneTab} active={isActive && present && surfaceVisible} />
+        <ExternalAgentPaneHost tab={paneTab} active={isActive && present && surfaceVisible} />
+      ) : paneTab?.kind === 'external-doc' && paneTab.externalDoc ? (
+        <Suspense
+          fallback={<p className="px-3 py-2 text-xs text-muted-foreground">{t('app.openingFile')}</p>}
+        >
+          <ExternalDocView
+            cwd={paneTab.cwd}
+            sourceTabId={paneTab.externalDoc.sourceTabId}
+            path={paneTab.externalDoc.path}
+          />
         </Suspense>
       ) : isDiff ? (
         <Suspense fallback={null}>
@@ -1083,7 +1114,19 @@ export default function App() {
 
   const kanbanLoaded = useKanbanStore((s) => s.loaded)
   const kanbanError = useKanbanStore((s) => s.error)
-  const activeTabSettled = !activeTab || (activeTab.loadState !== 'cold' && activeTab.loadState !== 'opening')
+  const externalPaneSettled = useSyncExternalStore(subscribeExternalAgentPane, isExternalAgentPaneSettled)
+  const hasVisibleExternalAgent = Boolean(
+    activeTab?.kind === 'external-agent' ||
+      splitPaneNodes.some((pane) => openTabs.find((tab) => tab.id === pane.tabId)?.kind === 'external-agent')
+  )
+  useEffect(() => {
+    if (hasVisibleExternalAgent && !externalPaneSettled) {
+      void loadExternalAgentPane().catch(() => {})
+    }
+  }, [hasVisibleExternalAgent, externalPaneSettled])
+  const activeTabSettled =
+    (!activeTab || (activeTab.loadState !== 'cold' && activeTab.loadState !== 'opening')) &&
+    (!hasVisibleExternalAgent || externalPaneSettled)
   const kanbanSettled = sidebarTab !== 'kanban' || kanbanLoaded || Boolean(kanbanError)
   const startupSettled = Boolean(
     (workspaceRestoreReady || workspaceRestoreError) &&

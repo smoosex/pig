@@ -275,6 +275,13 @@ const api: SessionApi = {
     terminalAck: (tabId, length) => ipcRenderer.invoke('external-agent:terminal-ack', tabId, length),
     startLoginTerminal: (params) => ipcRenderer.invoke('external-agent:start-login-terminal', params),
     closeSession: (tabId) => ipcRenderer.invoke('external-agent:close-session', tabId),
+    readArtifact: (tabId, path) => ipcRenderer.invoke('external-agent:read-artifact', tabId, path),
+    writeArtifact: (tabId, path, contents, options) =>
+      ipcRenderer.invoke('external-agent:write-artifact', tabId, path, contents, options),
+    watchArtifact: (tabId, path) => ipcRenderer.invoke('external-agent:watch-artifact', tabId, path),
+    unwatchArtifact: (tabId, path) => ipcRenderer.invoke('external-agent:unwatch-artifact', tabId, path),
+    openArtifactExternally: (tabId, path) => ipcRenderer.invoke('external-agent:open-artifact-externally', tabId, path),
+    revealArtifactExternally: (tabId, path) => ipcRenderer.invoke('external-agent:reveal-artifact-externally', tabId, path),
     readSnapshot: (provider, externalSessionId) => ipcRenderer.invoke('external-agent:read-snapshot', provider, externalSessionId),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/external-agents').ExternalAgentEvent) => listener(event)

@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type {
   ExternalAgentAccountQuota,
+  ExternalAgentArtifact,
   ExternalAgentCapabilities,
   ExternalAgentCommand,
   ExternalAgentCommandCategory,
@@ -37,6 +38,7 @@ import type {
 } from '../../../shared/external-agents'
 import {
   buildTurnsFromReplayEvents,
+  extractExternalArtifacts,
   formatPromptDisplayText,
   reduceTurnEvent,
   summarizeExternalTurns
@@ -137,14 +139,26 @@ export function normalizeAcpConfigOptions(raw: unknown): ExternalAgentConfigOpti
   return result
 }
 
-function normalizeLocations(raw: unknown): ExternalAgentToolLocation[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const out = raw.flatMap((item): ExternalAgentToolLocation[] => {
-    const rec = asRecord(item)
-    if (!rec || typeof rec.path !== 'string' || !rec.path) return []
-    return [{ path: rec.path, ...(typeof rec.line === 'number' && Number.isFinite(rec.line) ? { line: rec.line } : {}) }]
-  })
-  return out.length > 0 ? out : undefined
+function extractRawInputLocation(raw: unknown): ExternalAgentToolLocation[] | undefined {
+  const rec = asRecord(raw)
+  if (!rec) return undefined
+  for (const key of ['Path', 'path', 'TargetFile', 'file_path', 'filePath']) {
+    const value = rec[key]
+    if (typeof value === 'string' && value.trim()) return [{ path: value.trim() }]
+  }
+  return undefined
+}
+
+function normalizeLocations(raw: unknown, rawInput?: unknown): ExternalAgentToolLocation[] | undefined {
+  if (Array.isArray(raw)) {
+    const out = raw.flatMap((item): ExternalAgentToolLocation[] => {
+      const rec = asRecord(item)
+      if (!rec || typeof rec.path !== 'string' || !rec.path) return []
+      return [{ path: rec.path, ...(typeof rec.line === 'number' && Number.isFinite(rec.line) ? { line: rec.line } : {}) }]
+    })
+    if (out.length > 0) return out
+  }
+  return extractRawInputLocation(rawInput)
 }
 
 function normalizeToolContent(raw: unknown, rawOutput?: unknown): ExternalAgentToolContent[] {
@@ -383,6 +397,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let configOptions: ExternalAgentConfigOption[] = []
   let commands: ExternalAgentCommand[] = []
   let usage: ExternalAgentUsage | null = params.carryOverHistory?.usage ?? params.cachedSnapshot?.usage ?? null
+  let artifacts: ExternalAgentArtifact[] = params.carryOverHistory?.artifacts ?? params.cachedSnapshot?.artifacts ?? []
   let tier: string | undefined = usage?.tier
   let supportsConfigOptions = false
   let closing = false
@@ -399,13 +414,26 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   const transformOptions = (options: ExternalAgentConfigOption[]) =>
     params.transformConfigOptions ? params.transformConfigOptions(options) : options
 
+  const sameArtifacts = (a: readonly ExternalAgentArtifact[], b: readonly ExternalAgentArtifact[]): boolean =>
+    a.length === b.length && a.every((x, i) => x.path === b[i].path && x.source === b[i].source && x.turnIndex === b[i].turnIndex)
+
+  const syncArtifacts = (notify: boolean): void => {
+    const next = extractExternalArtifacts(historyTurns, cwd, baseStartIndex, artifacts)
+    if (sameArtifacts(artifacts, next)) return
+    artifacts = next
+    if (notify) callbacks.onEvent({ tabId, kind: 'artifacts', artifacts })
+  }
+
   const emitEvent = (event: ExternalAgentEvent) => {
     if (replayQueue) {
       replayQueue.push(event)
       return
     }
     const updatedTurns = reduceTurnEvent(historyTurns, event, promptInFlight)
-    if (updatedTurns) historyTurns = updatedTurns
+    if (updatedTurns) {
+      historyTurns = updatedTurns
+      if (event.kind === 'tool-call' || event.kind === 'turn-complete') syncArtifacts(true)
+    }
     callbacks.onEvent(event)
   }
 
@@ -439,7 +467,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         if (!toolCallId) break
         const prev = toolCalls.get(toolCallId)
         const nextContent = normalizeToolContent(update.content, update.rawOutput)
-        const nextLocations = normalizeLocations(update.locations)
+        const nextLocations = normalizeLocations(update.locations, update.rawInput ?? update.args)
         const nextInput = formatInputPreview(update.rawInput ?? update.args)
         const kind = typeof update.kind === 'string' && TOOL_KINDS.has(update.kind as ExternalAgentToolKind)
           ? (update.kind as ExternalAgentToolKind)
@@ -580,6 +608,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       replayQueue = null
       baseStartIndex = 0
       fullHistoryLoaded = true
+      syncArtifacts(false)
       return result
     } catch (error) {
       replayQueue = null
@@ -600,6 +629,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
       if (!usage && seed.usage) usage = seed.usage
       if (seed.remoteUpdatedAt) remoteUpdatedAt = seed.remoteUpdatedAt
+      if (seed.artifacts?.length && artifacts.length === 0) artifacts = seed.artifacts
+      syncArtifacts(false)
       initialTurnPage = sliceTailTurnPage(historyTurns, total, fullHistoryLoaded, true)
       return result
     } catch (error) {
@@ -633,6 +664,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
               fullHistoryLoaded: !snap.truncated && total === snap.turns.length,
               commands: snap.commands,
               usage: snap.usage,
+              ...(snap.artifacts?.length ? { artifacts: snap.artifacts } : {}),
               remoteUpdatedAt
             })
           }
@@ -683,6 +715,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         configOptions,
         commands,
         usage,
+        ...(artifacts.length > 0 ? { artifacts } : {}),
         ...(initialTurnPage ? { turnPage: initialTurnPage } : {}),
         ...(remoteUpdatedAt ? { remoteUpdatedAt } : {})
       }
@@ -722,7 +755,10 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
           emitEvent({ tabId, kind: 'usage', usage })
         }
         const settled = reduceTurnEvent(historyTurns, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) }, false)
-        if (settled) historyTurns = settled
+        if (settled) {
+          historyTurns = settled
+          syncArtifacts(true)
+        }
         return { ...(stopReason ? { stopReason } : {}) }
       } catch (error) {
         const settled = reduceTurnEvent(
@@ -768,6 +804,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         if (promptInFlight) throw new Error('Wait for the current turn to finish before loading earlier history')
         fullLoadPromise ??= (async () => {
           await runSessionLoad(sessionId)
+          syncArtifacts(true)
           justLoadedFull = true
         })().finally(() => { fullLoadPromise = null })
         await fullLoadPromise

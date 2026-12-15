@@ -5,6 +5,7 @@
  * subscriptions so live streaming tokens never re-render the input bar.
  */
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { matchExternalArtifact } from '../../../../shared/external-agents-reducer'
 import type {
   ExternalAgentCapabilities,
   ExternalAgentCommand,
@@ -15,12 +16,14 @@ import type {
   TurnSummary
 } from '../../ipc/api'
 import { useExternalAgentsStore, type ExternalAgentTurn } from '../../stores/external-agents'
+import { useSessionsStore } from '../../stores/sessions'
 import { chatColumn } from '../../chat/layout'
 import { SCROLL_END, TURN_ALIGN, type ScrollSnapshot } from '../../chat/scroll-state'
 import type { Turn } from '../../chat/turns'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { MessageScrollerProvider } from '../ui/message-scroller'
+import { LocalFileOpenOverrideContext } from '../FileMentionChip'
 import { ConversationViewport } from '../chat/ConversationViewport'
 import { ExternalAgentComposer } from './ExternalAgentComposer'
 import { ExternalAgentIcon } from './ExternalAgentIcon'
@@ -59,6 +62,16 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
     (target?: number) => loadOlderTurns(tabId, target),
     [loadOlderTurns, tabId]
   )
+  const tryOpenArtifact = useCallback(
+    (absolutePath: string) => {
+      const artifacts = useExternalAgentsStore.getState().sessions[tabId]?.artifacts
+      const matched = artifacts ? matchExternalArtifact(artifacts, absolutePath) : null
+      if (!matched) return false
+      useSessionsStore.getState().openExternalArtifactTab(cwd, tabId, matched.path)
+      return true
+    },
+    [cwd, tabId]
+  )
   const scrollSnapshot = useRef<ScrollSnapshot | undefined>(undefined)
   const saveScrollState = useCallback((next: ScrollSnapshot) => {
     scrollSnapshot.current = next
@@ -96,7 +109,7 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
 
   if (turns.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+      <div data-slot="empty" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
         <div className="flex size-11 items-center justify-center rounded-2xl border border-glass-card-border bg-glass-composer-background/60 shadow-glass-card solid:border-border solid:bg-card solid:shadow-none">
           <ExternalAgentIcon provider={provider} className="size-5 text-foreground" />
         </div>
@@ -117,23 +130,25 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
         scrollEdgeThreshold={SCROLL_END}
         defaultScrollPosition={defaultScrollPosition}
       >
-        <ConversationViewport
-          active={active}
-          historical={historical}
-          live={live}
-          cwd={cwd}
-          sessionActions={false}
-          branchViewId={tabId}
-          windowStart={turnStart}
-          indexTrusted
-          hasMoreHistory={hasMoreTurns}
-          onLoadOlder={handleLoadOlder}
-          loadingOlder={loadingOlder}
-          loadError={loadOlderError}
-          summary={turnSummary}
-          initialScrollState={scrollSnapshot.current}
-          onSave={saveScrollState}
-        />
+        <LocalFileOpenOverrideContext.Provider value={tryOpenArtifact}>
+          <ConversationViewport
+            active={active}
+            historical={historical}
+            live={live}
+            cwd={cwd}
+            sessionActions={false}
+            branchViewId={tabId}
+            windowStart={turnStart}
+            indexTrusted
+            hasMoreHistory={hasMoreTurns}
+            onLoadOlder={handleLoadOlder}
+            loadingOlder={loadingOlder}
+            loadError={loadOlderError}
+            summary={turnSummary}
+            initialScrollState={scrollSnapshot.current}
+            onSave={saveScrollState}
+          />
+        </LocalFileOpenOverrideContext.Provider>
       </MessageScrollerProvider>
     </div>
   )

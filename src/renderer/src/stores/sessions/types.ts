@@ -90,7 +90,7 @@ export interface RuntimeState extends SessionControls {
   queuedEditText: string | null
 }
 
-export type TabKind = 'project' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal' | 'external-agent'
+export type TabKind = 'project' | 'diff' | 'file' | 'turn-diff' | 'browser' | 'terminal' | 'external-agent' | 'external-doc'
 export type TabLoadState = 'cold' | 'opening' | 'ready' | 'error'
 
 export interface OpenTab {
@@ -123,6 +123,11 @@ export interface OpenTab {
     externalSessionId: string
     mode: ExternalAgentViewMode
     skipPermissions?: boolean
+  }
+  /** Out-of-workspace document owned by an external agent session when `kind === 'external-doc'`. */
+  externalDoc?: {
+    sourceTabId: string
+    path: string
   }
 }
 
@@ -241,6 +246,8 @@ export interface SessionsStore {
     tabId: string,
     patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean }
   ) => void
+  /** Open an external-agent-produced document (e.g. plan.md) in a workspace tab beside the conversation. */
+  openExternalArtifactTab: (cwd: string, sourceTabId: string, path: string) => void
   setBrowserTarget: (browserId: string, sessionId: string) => void
   /** Follows a file the tree renamed: the tab keeps its place and takes the row's new name. */
   moveFileTab: (cwd: string, from: string, to: string) => void

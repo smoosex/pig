@@ -542,6 +542,54 @@ async function domFixture(): Promise<void> {
     fifthPaneItems.filter((it) => it.kind === 'bar').length >= 3,
     'captures Markdown file pane header and heading/body lines'
   )
+
+  // External CLI agent chat (uses `data-startup-composer` instead of Pi's `data-tab-reference-target`)
+  document.body.innerHTML = `
+    <div data-workspace-shell>
+      <header data-app-header></header>
+      <div data-workspace-left-rail></div>
+      <div data-content-surface>
+        <div data-content-inner>
+          <div data-slot="message-scroller-viewport" id="ext-scroller">
+            <div data-slot="bubble-content" id="ext-user">Hello agy</div>
+            <div data-slot="message-content"><p id="ext-reply">Ready to help.</p></div>
+          </div>
+          <div data-startup-composer id="ext-composer">
+            <div data-slot="input-group-addon">
+              <button id="ext-model"></button>
+              <button id="ext-send"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-workspace-right-rail></div>
+    </div>
+  `
+  assignRect(document.querySelector('[data-workspace-shell]')!, { x: 0, y: 0, width: 1100, height: 760 })
+  assignRect(document.querySelector('[data-content-inner]')!, { x: 256, y: 48, width: 836, height: 704 })
+  assignRect(document.querySelector('#ext-scroller')!, { x: 256, y: 48, width: 836, height: 576 })
+  assignRect(document.querySelector('#ext-user')!, { x: 760, y: 96, width: 180, height: 34 })
+  assignRect(document.querySelector('#ext-reply')!, { x: 320, y: 156, width: 320, height: 20 })
+  assignRect(document.querySelector('#ext-composer')!, { x: 314, y: 632, width: 720, height: 104 })
+  assignRect(document.querySelector('[data-slot="input-group-addon"]')!, { x: 314, y: 700, width: 720, height: 36 })
+  assignRect(document.querySelector('#ext-model')!, { x: 326, y: 706, width: 120, height: 22 })
+  assignRect(document.querySelector('#ext-send')!, { x: 998, y: 705, width: 24, height: 24 })
+
+  const extBp = captureStartupBlueprint(document, { leftOpen: true, rightOpen: false })
+  assert.ok(extBp, 'captures startup blueprint for external agent chat')
+  const extCenter = extBp.items.filter((it) => it.region === 2)
+  assert.ok(
+    extCenter.some((it) => it.kind === 'capsule' && it.anchor === 'cb' && it.w >= 700),
+    'captures bottom ComposerSurface capsule for external agent sessions'
+  )
+  assert.ok(
+    extCenter.some((it) => it.kind === 'orb' && it.anchor === 'cb'),
+    'captures send button orb inside external agent composer'
+  )
+  assert.ok(
+    extCenter.some((it) => it.kind === 'capsule' && it.w === 180),
+    'captures external agent transcript bubble alongside the composer'
+  )
 }
 
 if (process.argv[2] === '--dom-fixture') {

@@ -46,6 +46,13 @@ export interface FileMentionContextValue {
  */
 export const FileMentionContext = createContext<FileMentionContextValue>({ cwd: null, sessionId: null })
 
+/**
+ * Optional interceptor for out-of-workspace local file links (e.g. external agent plans/documents).
+ * Provided separately from `FileMentionContext` so per-turn `FileMentionProvider` wrappers do not
+ * clobber it; returning `true` handles the click inside Pig instead of launching the OS default app.
+ */
+export const LocalFileOpenOverrideContext = createContext<((absolutePath: string) => boolean) | null>(null)
+
 /** Suppresses nested inline-code file hover cards when `` [`window.ts`](src/main/window.ts) `` is already wrapped by `<a>`. */
 const InsideMarkdownLinkContext = createContext(false)
 
@@ -388,6 +395,7 @@ function isExplicitLocalPath(path: string): boolean {
  */
 export function FileMentionChip({ path, opensFile = false, className }: { path: string; opensFile?: boolean; className?: string }) {
   const { cwd, preferredCwds, onOpenWorkspaceFile } = useContext(FileMentionContext)
+  const localOpenOverride = useContext(LocalFileOpenOverrideContext)
   const projects = useOpenedProjects()
   const isExplicitLocal = isExplicitLocalPath(path)
   const matchedWorkspace = isExplicitLocal
@@ -428,7 +436,7 @@ export function FileMentionChip({ path, opensFile = false, className }: { path: 
                     if (matchedWorkspace) {
                       if (onOpenWorkspaceFile) onOpenWorkspaceFile(matchedWorkspace.cwd, matchedWorkspace.relativePath)
                       else void useSessionsStore.getState().openFileTab(matchedWorkspace.cwd, matchedWorkspace.relativePath, { preview: true })
-                    } else {
+                    } else if (!localOpenOverride?.(path)) {
                       void api.openLocalFileExternally(path).catch((error) => toast.error(failureMessage(error)))
                     }
                     return
@@ -464,6 +472,7 @@ function InteractiveFileReference({
 }) {
   const t = useT()
   const { cwd, preferredCwds, onOpenWorkspaceFile } = useContext(FileMentionContext)
+  const localOpenOverride = useContext(LocalFileOpenOverrideContext)
   const projects = useOpenedProjects()
   const [resolvedAbsPath, setResolvedAbsPath] = useState<string | null>(null)
 
@@ -555,6 +564,12 @@ function InteractiveFileReference({
                 )
                 if (matched && info.kind === 'file') {
                   await openInWorkspace(matched.cwd, matched.relativePath)
+                  return
+                }
+                if (
+                  info.kind === 'file' &&
+                  (localOpenOverride?.(info.absolutePath) || localOpenOverride?.(externalTargetPath))
+                ) {
                   return
                 }
                 await api.openLocalFileExternally(info.absolutePath)

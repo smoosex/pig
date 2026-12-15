@@ -18,7 +18,7 @@ export function TabKindIcon({
   className?: string
 }) {
   const classes = cn('size-3.5 shrink-0', className)
-  if (kind === 'file') return <FileTypeIcon path={path ?? ''} className={classes} />
+  if (kind === 'file' || kind === 'external-doc') return <FileTypeIcon path={path ?? ''} className={classes} />
   if (kind === 'external-agent' && externalProvider) {
     return <ExternalAgentIcon provider={externalProvider} className={classes} />
   }
