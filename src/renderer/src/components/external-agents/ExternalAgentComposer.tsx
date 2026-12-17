@@ -576,6 +576,7 @@ export function ExternalAgentComposer({
   isRunning,
   syncing = false,
   disabled,
+  controlsDisabled = disabled || isRunning,
   active = true,
   onSend,
   onCancel,
@@ -592,6 +593,8 @@ export function ExternalAgentComposer({
   isRunning: boolean
   syncing?: boolean
   disabled: boolean
+  /** Disables toolbar config/compact controls (e.g. while connecting) without locking text input. */
+  controlsDisabled?: boolean
   active?: boolean
   onSend: (payload: ExternalAgentPromptPayload, userDisplay?: PastedTextDisplayMetadata) => Promise<void>
   onCancel: () => Promise<void>
@@ -799,7 +802,7 @@ export function ExternalAgentComposer({
                         provider={provider}
                         modelOption={modelOption}
                         thoughtOption={thoughtOption}
-                        disabled={disabled || isRunning}
+                        disabled={controlsDisabled}
                         onSelect={onSetConfigOption}
                       />
                     ) : null}
@@ -807,7 +810,7 @@ export function ExternalAgentComposer({
                       <ConfigOptionPicker
                         key={option.id}
                         option={option}
-                        disabled={disabled || isRunning}
+                        disabled={controlsDisabled}
                         onSelect={(value) => onSetConfigOption(option.id, value)}
                       />
                     ))}
@@ -822,7 +825,7 @@ export function ExternalAgentComposer({
                         canCompact={commands.some((cmd) => cmd.name === 'compact')}
                         canQueryQuota={Boolean(capabilities.accountQuota)}
                         isRunning={isRunning}
-                        disabled={disabled}
+                        disabled={controlsDisabled}
                         onCompact={(instructions) => {
                           const command = instructions ? `/compact ${instructions}` : '/compact'
                           void onSend({ text: command })

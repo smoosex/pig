@@ -194,8 +194,12 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
 
   const isCreating = tabId.includes(':creating-')
   const isRunning = state === 'running'
-  const isSyncing = isCreating || state === 'connecting' || state === 'switching'
-  const composerDisabled = isCreating || (state !== 'ready' && state !== 'running')
+  const isConnecting = state === 'connecting'
+  const isSyncing = isCreating || state === 'switching'
+  // Keep the composer editable during background `connecting` so restored snapshots accept typing
+  // and immediate queued sends instead of blocking on a greyed-out box.
+  const composerDisabled = isCreating || (state !== 'ready' && state !== 'running' && !isConnecting)
+  const controlsDisabled = composerDisabled || isRunning || isConnecting
 
   return (
     <div className={cn(chatColumn, 'shrink-0 pb-4 pt-2 flex flex-col gap-2')}>
@@ -223,6 +227,7 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         isRunning={isRunning}
         syncing={isSyncing}
         disabled={composerDisabled}
+        controlsDisabled={controlsDisabled}
         active={active}
         onSend={handleSend}
         onCancel={handleCancel}

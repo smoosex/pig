@@ -546,6 +546,14 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
       const { binPath, logPath } = createFakeAcpExecutable(dir)
       const pool = new AcpDaemonPool()
       try {
+        // Overlapping daemon.warm() + getRemoteUpdatedAt() coalesces into a single session/list RPC.
+        const daemon = pool.acquire(binPath, ['acp'], '0.0.4-test')
+        const warmTask = daemon.warm('agy')
+        const updatedAt = await daemon.getRemoteUpdatedAt('agy', 'sess-big-35', dir)
+        await warmTask
+        expect(updatedAt).toBe('2026-12-15T06:00:00.000Z')
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/list')).toHaveLength(1)
+
         const tailTurns = Array.from({ length: 10 }, (_, idx) =>
           makeTurn(`turn-${26 + idx}`, `Question ${26 + idx}`, `Answer ${26 + idx}`)
         )
@@ -791,6 +799,43 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         // Closing the window cleans up the managed session
         await host.closeWindow(winA)
         await expect(host.cancelTurn(winA, opened.tabId)).rejects.toThrow('Unknown external agent session')
+
+        // Prompts submitted while `openSession` is still connecting queue and dispatch immediately on attach,
+        // while cancelling a queued prompt keeps the session in `connecting` and skips ACP dispatch.
+        const earlyTab = externalAgentTabId('agy', 'sess-alpha-1')
+        const promptsBeforeEarly = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        const openQueued = host.openSession(winA, {
+          tabId: earlyTab,
+          provider: 'agy',
+          externalSessionId: 'sess-alpha-1',
+          cwd: dir,
+          mode: 'gui'
+        })
+        await host.sendPrompt(winA, earlyTab, { text: 'QUEUED_DURING_CONNECT' })
+        const earlyOpened = await openQueued
+        expect(earlyOpened.running).toBe(true)
+        await new Promise((r) => setTimeout(r, 120))
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeEarly + 1)
+        await host.closeSession(winA, earlyTab)
+
+        const cancelTab = externalAgentTabId('agy', 'sess-big-35')
+        const eventsBeforeCancel = eventsA.length
+        const openCancelled = host.openSession(winA, {
+          tabId: cancelTab,
+          provider: 'agy',
+          externalSessionId: 'sess-big-35',
+          cwd: dir,
+          mode: 'gui'
+        })
+        await host.sendPrompt(winA, cancelTab, { text: 'CANCEL_DURING_CONNECT' })
+        await host.cancelTurn(winA, cancelTab)
+        expect(
+          eventsA.slice(eventsBeforeCancel).some((e) => e.tabId === cancelTab && e.kind === 'state' && e.state === 'connecting')
+        ).toBe(true)
+        const cancelOpened = await openCancelled
+        expect(cancelOpened.running).toBeUndefined()
+        await new Promise((r) => setTimeout(r, 80))
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeEarly + 1)
       } finally {
         await host.shutdown()
       }
@@ -929,6 +974,53 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       const preserved = reconcileReplayedTurns([withDisplay], [replayedUpdated])
       expect(preserved[0].userDisplay).toEqual(withDisplay.userDisplay)
       expect(preserved[0].blocks).toEqual(replayedUpdated.blocks)
+
+      // hydrateOpenResult keeps running state and trailing optimistic turn when a queued prompt ran on attach.
+      const { useExternalAgentsStore } = await import('../src/renderer/src/stores/external-agents')
+      const queuedTabId = 'ext:agy:queued-hydrate'
+      useExternalAgentsStore.setState((state) => ({
+        sessions: {
+          ...state.sessions,
+          [queuedTabId]: {
+            ...initial,
+            tabId: queuedTabId,
+            externalSessionId: 'queued-hydrate',
+            state: 'running',
+            initialized: false,
+            turns: [
+              makeTurn('turn-1', 'Old Q', 'Old A'),
+              { id: 'turn-2', userText: 'Early prompt', optimistic: true, blocks: [], streaming: true, startedAt: 5000 }
+            ],
+            totalTurns: 2
+          }
+        }
+      }))
+      useExternalAgentsStore.getState().hydrateOpenResult({
+        tabId: queuedTabId,
+        provider: 'agy',
+        externalSessionId: 'queued-hydrate',
+        cwd: '/repo',
+        title: 'Queued',
+        mode: 'gui',
+        running: true,
+        configOptions: [],
+        commands: [],
+        usage: null,
+        turnPage: {
+          turns: [makeTurn('turn-1', 'Old Q', 'Old A')],
+          startIndex: 0,
+          totalTurns: 1,
+          hasMore: false,
+          fromResume: true
+        }
+      })
+      const hydrated = useExternalAgentsStore.getState().sessions[queuedTabId]
+      expect(hydrated.state).toBe('running')
+      expect(hydrated.initialized).toBe(true)
+      expect(hydrated.turns).toHaveLength(2)
+      expect(hydrated.turns[1].userText).toBe('Early prompt')
+      expect(hydrated.turns[1].streaming).toBe(true)
+      useExternalAgentsStore.getState().disposeSession(queuedTabId)
     } finally {
       if (!hadWindow) delete (globalThis as Record<string, unknown>).window
       else (globalThis as Record<string, unknown>).window = prevWindow

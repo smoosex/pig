@@ -321,6 +321,8 @@ export interface ExternalAgentOpenResult {
   turnPage?: ExternalAgentTurnPage
   /** Exact ISO `updatedAt` of the remote session when known. */
   remoteUpdatedAt?: string
+  /** True when a prompt queued during connection was dispatched immediately upon attach. */
+  running?: boolean
   authRequired?: boolean
 }
 
@@ -335,7 +337,7 @@ export interface ExternalAgentsApi {
     provider: ExternalAgentProviderId,
     patch: ExternalAgentProviderSettingsPatch
   ) => Promise<ExternalAgentProviderStatus>
-  warmProvider: (provider: ExternalAgentProviderId) => Promise<void>
+  warmProvider: (provider: ExternalAgentProviderId, skipPermissions?: boolean) => Promise<void>
   listSessions: (provider: ExternalAgentProviderId, cwd?: string) => Promise<ExternalAgentSessionSummary[]>
   getAccountQuota: (provider: ExternalAgentProviderId, refresh?: boolean) => Promise<ExternalAgentAccountQuota>
   createSession: (

@@ -14,7 +14,7 @@ const LIST_TIMEOUT_MS = 15_000
 const IDLE_TTL_MS = 10 * 60 * 1000
 const MAX_PENDING_EARLY_NOTIFS_PER_SESSION = 16
 const MAX_PENDING_EARLY_SESSIONS = 16
-const DEFAULT_UPDATED_AT_CACHE_MS = 4_000
+const DEFAULT_UPDATED_AT_CACHE_MS = 10_000
 
 export interface AcpCapabilities {
   supportsResume: boolean
@@ -49,6 +49,7 @@ export class AcpDaemon {
   private initPromise: Promise<AcpCapabilities> | null = null
   private capabilities: AcpCapabilities | null = null
   private warmPromise: Promise<void> | null = null
+  private inFlightList: Promise<ExternalAgentSessionSummary[]> | null = null
   private warmed = false
   private idleTimer: NodeJS.Timeout | null = null
   private closed = false
@@ -156,27 +157,37 @@ export class AcpDaemon {
   }
 
   async listSessions(provider: ExternalAgentProviderId, cwd?: string): Promise<ExternalAgentSessionSummary[]> {
-    const response = await this.request<unknown>('session/list', cwd ? { cwd } : {}, LIST_TIMEOUT_MS)
-    const sessions = asRecord(response)?.sessions
-    if (!Array.isArray(sessions)) return []
-    const now = Date.now()
-    const out: ExternalAgentSessionSummary[] = []
-    for (const item of sessions) {
-      const rec = asRecord(item)
-      if (!rec) continue
-      const sessionId = asString(rec.sessionId)
-      if (!sessionId) continue
-      const updatedAt = asString(rec.updatedAt)
-      if (updatedAt) this.remoteUpdatedAt.set(sessionId, { updatedAt, at: now })
-      out.push({
-        provider,
-        sessionId,
-        cwd: asString(rec.cwd),
-        title: asString(rec.title) || sessionId.slice(0, 8),
-        updatedAt
+    if (!cwd && this.inFlightList) return this.inFlightList
+    const run = (async () => {
+      const response = await this.request<unknown>('session/list', cwd ? { cwd } : {}, LIST_TIMEOUT_MS)
+      const sessions = asRecord(response)?.sessions
+      if (!Array.isArray(sessions)) return []
+      const now = Date.now()
+      const out: ExternalAgentSessionSummary[] = []
+      for (const item of sessions) {
+        const rec = asRecord(item)
+        if (!rec) continue
+        const sessionId = asString(rec.sessionId)
+        if (!sessionId) continue
+        const updatedAt = asString(rec.updatedAt)
+        if (updatedAt) this.remoteUpdatedAt.set(sessionId, { updatedAt, at: now })
+        out.push({
+          provider,
+          sessionId,
+          cwd: asString(rec.cwd),
+          title: asString(rec.title) || sessionId.slice(0, 8),
+          updatedAt
+        })
+      }
+      return out
+    })()
+    if (!cwd) {
+      this.inFlightList = run.finally(() => {
+        if (this.inFlightList === run) this.inFlightList = null
       })
+      return this.inFlightList
     }
-    return out
+    return run
   }
 
   getCachedRemoteUpdatedAt(sessionId: string, maxAgeMs = DEFAULT_UPDATED_AT_CACHE_MS): string | undefined {
@@ -185,8 +196,8 @@ export class AcpDaemon {
   }
 
   /**
-   * Returns the remote session's exact ISO `updatedAt` timestamp (reusing a recent `session/list`
-   * entry when fresh, otherwise issuing a fast `session/list` on this daemon).
+   * Returns the remote session's exact ISO `updatedAt` timestamp (reusing a recent or in-flight
+   * `session/list` entry when available, otherwise issuing a fast `session/list` on this daemon).
    */
   async getRemoteUpdatedAt(
     provider: ExternalAgentProviderId,
@@ -196,6 +207,12 @@ export class AcpDaemon {
   ): Promise<string | undefined> {
     const cached = this.getCachedRemoteUpdatedAt(sessionId, maxAgeMs)
     if (cached) return cached
+    const pending = this.warmPromise ?? this.inFlightList
+    if (pending) {
+      await pending.catch(() => {})
+      const afterPending = this.getCachedRemoteUpdatedAt(sessionId, maxAgeMs)
+      if (afterPending) return afterPending
+    }
     try {
       const items = await this.listSessions(provider, cwd)
       return items.find((item) => item.sessionId === sessionId)?.updatedAt || undefined

@@ -259,7 +259,7 @@ const api: SessionApi = {
   externalAgents: {
     listProviders: (refresh) => ipcRenderer.invoke('external-agent:list-providers', refresh),
     updateProviderSettings: (provider, patch) => ipcRenderer.invoke('external-agent:update-provider-settings', provider, patch),
-    warmProvider: (provider) => ipcRenderer.invoke('external-agent:warm-provider', provider),
+    warmProvider: (provider, skipPermissions) => ipcRenderer.invoke('external-agent:warm-provider', provider, skipPermissions),
     listSessions: (provider, cwd) => ipcRenderer.invoke('external-agent:list-sessions', provider, cwd),
     getAccountQuota: (provider, refresh) => ipcRenderer.invoke('external-agent:get-account-quota', provider, refresh),
     createSession: (params) => ipcRenderer.invoke('external-agent:create-session', params),

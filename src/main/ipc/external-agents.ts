@@ -22,6 +22,8 @@ import { assertBrowserSender } from '../features/browser/validation'
 import type { PtyHostProcess } from '../features/terminal/host'
 import { ExternalAgentHost } from '../external-agents/host'
 import { readExternalAgentSnapshot } from '../external-agents/snapshots'
+import { getExternalAgentProvider } from '../external-agents/registry'
+import { loadExternalAgentsSettings } from '../external-agents/settings'
 import { ExternalTerminalBridge } from '../external-agents/transports/terminal-bridge'
 import { saveFileWithDialog } from '../files/save-as'
 import { windowForEvent } from './window'
@@ -83,6 +85,57 @@ function optionalSkipPermissions(value: unknown): { skipPermissions?: boolean } 
 
 let externalAgentHost: ExternalAgentHost | undefined
 
+/**
+ * Starts resident ACP daemons for restored GUI external-agent tabs as soon as the main process
+ * has the user's shell PATH, overlapping the ~2.5s CLI cold-start with renderer boot and git scans.
+ */
+export function prewarmExternalAgentTabs(
+  tools: ReadonlyArray<{
+    kind: string
+    provider?: ExternalAgentProviderId
+    mode?: ExternalAgentViewMode
+    skipPermissions?: boolean
+  }>
+): void {
+  const guiTabs = tools.filter(
+    (
+      tool
+    ): tool is {
+      kind: 'external-agent'
+      provider: ExternalAgentProviderId
+      mode?: ExternalAgentViewMode
+      skipPermissions?: boolean
+    } => tool.kind === 'external-agent' && isExternalAgentProviderId(tool.provider) && tool.mode !== 'terminal'
+  )
+  if (guiTabs.length === 0) return
+  void loadExternalAgentsSettings()
+    .then((settings) => {
+      const seen = new Set<string>()
+      const version = app.getVersion()
+      for (const tab of guiTabs) {
+        const provider = getExternalAgentProvider(tab.provider)
+        if (!provider.warm) continue
+        const pref = settings.providers[provider.id]
+        const skip = Boolean(
+          provider.capabilities.skipPermissions && (tab.skipPermissions ?? pref?.skipPermissions ?? false)
+        )
+        const key = `${provider.id}:${skip ? 'skip' : 'std'}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const located = provider.locateBinary ? provider.locateBinary(pref?.binaryPath) : null
+        if (located?.binaryPath) {
+          void provider.warm(located.binaryPath, version, skip).catch(() => {})
+        } else {
+          void provider
+            .resolveBinary(pref?.binaryPath)
+            .then(({ binaryPath }) => (binaryPath ? provider.warm?.(binaryPath, version, skip) : undefined))
+            .catch(() => {})
+        }
+      }
+    })
+    .catch(() => {})
+}
+
 export function shutdownExternalAgents(): Promise<void> {
   return externalAgentHost ? externalAgentHost.shutdown() : Promise.resolve()
 }
@@ -118,8 +171,8 @@ export function registerExternalAgentsIpc(): void {
   handle('external-agent:update-provider-settings', (_win, provider: ExternalAgentProviderId, patch: ExternalAgentProviderSettingsPatch) =>
     host.updateProviderSettings(assertProvider(provider), assertObject(patch, 'settings patch'))
   )
-  handle('external-agent:warm-provider', (_win, provider: ExternalAgentProviderId) =>
-    host.warmProvider(assertProvider(provider))
+  handle('external-agent:warm-provider', (_win, provider: ExternalAgentProviderId, skipPermissions?: boolean) =>
+    host.warmProvider(assertProvider(provider), optionalSkipPermissions(skipPermissions).skipPermissions)
   )
   handle('external-agent:list-sessions', (_win, provider: ExternalAgentProviderId, cwd?: string) =>
     host.listSessions(assertProvider(provider), cwd !== undefined ? assertDirectory(cwd) : undefined)

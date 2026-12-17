@@ -73,9 +73,11 @@ interface ManagedSession {
   /** True when the tab was created purely to run an interactive login flow before an external session exists. */
   loginOnly: boolean
   busyOp: boolean
+  /** True while the initial GUI ACP connection is in flight so early prompts can queue cleanly. */
+  connectingGui: boolean
   /** True while migrating the session across isolated normal / `--dangerously-skip-permissions` daemons. */
   switchingPermissions: boolean
-  /** Prompt submitted during a permission-daemon switch; dispatched once the new daemon & mode are ready unless cancelled. */
+  /** Prompt submitted while connecting or switching permission daemons; dispatched once ready unless cancelled. */
   queuedPrompt: { payload: ExternalAgentPromptPayload; cancelled: boolean } | null
   /** Normalized out-of-workspace document paths explicitly created/referenced by this session (main-owned allowlist). */
   allowedArtifacts: Set<string>
@@ -167,7 +169,7 @@ export class ExternalAgentHost {
     return toProviderStatus(provider, pref, resolved)
   }
 
-  async warmProvider(providerId: ExternalAgentProviderId): Promise<void> {
+  async warmProvider(providerId: ExternalAgentProviderId, skipPermissions?: boolean): Promise<void> {
     if (this.shuttingDown) return
     const provider = getExternalAgentProvider(providerId)
     if (!provider.warm) return
@@ -176,7 +178,10 @@ export class ExternalAgentHost {
       ? provider.locateBinary(pref?.binaryPath)
       : await provider.resolveBinary(pref?.binaryPath)
     if (!located.binaryPath) return
-    await provider.warm(located.binaryPath, this.appVersion, Boolean(pref?.skipPermissions && provider.capabilities.skipPermissions))
+    const skip = Boolean(
+      provider.capabilities.skipPermissions && (skipPermissions ?? pref?.skipPermissions ?? false)
+    )
+    await provider.warm(located.binaryPath, this.appVersion, skip)
   }
 
   async listSessions(providerId: ExternalAgentProviderId, cwd?: string): Promise<ExternalAgentSessionSummary[]> {
@@ -260,7 +265,7 @@ export class ExternalAgentHost {
         const session: ManagedSession = {
           tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
           mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true,
-          busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+          busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
         }
         this.sessions.set(tabId, session)
         this.emitErrorState(session, 'gui', error, true)
@@ -275,7 +280,7 @@ export class ExternalAgentHost {
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
       title: snap.title || provider.name, mode: targetMode, skipPermissions,
       state: 'ready', guiHandle: handle, loginOnly: false,
-      busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+      busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.registerArtifacts(session, snap.artifacts)
     this.sessions.set(tabId, session)
@@ -315,30 +320,55 @@ export class ExternalAgentHost {
       return this.switchMode(win, { tabId: existing.tabId, mode: params.mode, cols: params.cols, rows: params.rows })
     }
 
-    const { provider, pref, binaryPath } = await this.resolveProviderBinary(params.provider)
-    const skipPermissions = Boolean(
-      provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
-    )
+    const provider = getExternalAgentProvider(params.provider)
     const session: ManagedSession = {
       tabId: params.tabId, win, provider, externalSessionId: params.externalSessionId,
-      cwd: resolve(params.cwd), title: provider.name, mode: params.mode, skipPermissions,
+      cwd: resolve(params.cwd), title: provider.name, mode: params.mode,
+      skipPermissions: Boolean(provider.capabilities.skipPermissions && params.skipPermissions),
       state: 'connecting', guiHandle: null, loginOnly: false,
-      busyOp: true, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+      busyOp: true, connectingGui: params.mode === 'gui', switchingPermissions: false, queuedPrompt: null,
+      allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.sessions.set(params.tabId, session)
     this.emit(session, { tabId: params.tabId, kind: 'state', state: 'connecting', mode: params.mode })
 
     try {
+      const { pref, binaryPath } = await this.resolveProviderBinary(params.provider)
+      if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+        throw new Error('External agent session closed while connecting')
+      }
+      session.skipPermissions = Boolean(
+        provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
+      )
+
       if (params.mode === 'gui') {
         const cachedSnapshot = await readExternalAgentSnapshot(provider.id, params.externalSessionId)
+        if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+          throw new Error('External agent session closed while connecting')
+        }
         this.registerArtifacts(session, cachedSnapshot?.artifacts)
         const handle = await this.attachGui(session, binaryPath, { cachedSnapshot, allowResume: true })
+        if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+          session.guiHandle = null
+          await handle.close().catch(() => {})
+          throw new Error('External agent session closed while connecting')
+        }
         const snap = handle.snapshot
         if (snap.title) session.title = snap.title
-        session.state = 'ready'
-        this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        const queued = session.queuedPrompt
+        session.queuedPrompt = null
+        session.connectingGui = false
+        session.busyOp = false
         if (!snap.turnPage?.fromResume || !snap.remoteUpdatedAt) {
           this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: !snap.remoteUpdatedAt })
+        }
+        if (queued && !queued.cancelled) {
+          session.state = 'running'
+          this.emit(session, { tabId: session.tabId, kind: 'state', state: 'running', mode: 'gui' })
+          this.dispatchPrompt(session, handle, queued.payload)
+        } else {
+          session.state = 'ready'
+          this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
         }
         return this.toOpenResult(session, snap)
       }
@@ -349,11 +379,20 @@ export class ExternalAgentHost {
       return this.toOpenResult(session)
     } catch (error) {
       const authRequired = isAcpAuthError(error)
-      session.state = 'error'
-      this.emitErrorState(session, params.mode, error, authRequired)
-      if (!authRequired) this.sessions.delete(params.tabId)
+      const queued = session.queuedPrompt
+      session.queuedPrompt = null
+      if (this.sessions.get(params.tabId) === session) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (queued && !queued.cancelled) {
+          this.emit(session, { tabId: session.tabId, kind: 'turn-complete', error: message })
+        }
+        session.state = 'error'
+        this.emitErrorState(session, params.mode, error, authRequired)
+        if (!authRequired) this.sessions.delete(params.tabId)
+      }
       throw error
     } finally {
+      session.connectingGui = false
       session.busyOp = false
     }
   }
@@ -435,7 +474,7 @@ export class ExternalAgentHost {
     if (session.state === 'running' || session.queuedPrompt) {
       throw new Error('External agent is already processing a turn')
     }
-    if (session.switchingPermissions) {
+    if (session.switchingPermissions || session.connectingGui) {
       session.state = 'running'
       session.queuedPrompt = { payload, cancelled: false }
       this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
@@ -452,9 +491,10 @@ export class ExternalAgentHost {
     if (session.queuedPrompt) {
       session.queuedPrompt.cancelled = true
       session.queuedPrompt = null
-      session.state = 'ready'
+      const nextState: ExternalAgentConnectionState = session.connectingGui ? 'connecting' : 'ready'
+      session.state = nextState
       this.emit(session, { tabId, kind: 'turn-complete', stopReason: 'cancelled' })
-      this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+      this.emit(session, { tabId, kind: 'state', state: nextState, mode: 'gui' })
       return
     }
     await session.guiHandle?.cancel()
@@ -699,7 +739,7 @@ export class ExternalAgentHost {
       session = {
         tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
         mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true,
-        busyOp: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+        busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
       }
       this.sessions.set(params.tabId, session)
     }
@@ -814,6 +854,7 @@ export class ExternalAgentHost {
       ...(snap?.artifacts?.length ? { artifacts: snap.artifacts } : {}),
       ...(turnPage ? { turnPage } : {}),
       ...(snap?.remoteUpdatedAt ? { remoteUpdatedAt: snap.remoteUpdatedAt } : {}),
+      ...(session.state === 'running' ? { running: true } : {}),
       ...(authRequired ? { authRequired: true } : {})
     }
   }

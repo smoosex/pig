@@ -135,6 +135,13 @@ app.whenReady().then(async () => {
   startup.window.show()
 
   const [loaded] = await duringStartup(Promise.all([deferredReady, shellEnvironment]))
+  // Start warming any restored GUI external-agent daemons immediately once PATH is imported so
+  // their ~2.5s CLI/MCP cold-start overlaps settings, renderer boot, and workspace scanning.
+  void loadOpenProjectSessions()
+    .then(({ tools }) => {
+      if (!isDisposing) loaded.externalAgents.prewarmExternalAgentTabs(tools)
+    })
+    .catch(() => {})
   nativeTheme.on('updated', () => syncWindowTitleBarOverlay())
   const settings = await duringStartup(loadPigSettings())
   nativeTheme.themeSource = settings.appearance

@@ -299,7 +299,12 @@ interface ExternalAgentsStore {
     tabs: Array<{
       id: string
       cwd: string
-      externalAgent: { provider: ExternalAgentProviderId; externalSessionId: string; mode: ExternalAgentViewMode }
+      externalAgent: {
+        provider: ExternalAgentProviderId
+        externalSessionId: string
+        mode: ExternalAgentViewMode
+        skipPermissions?: boolean
+      }
     }>,
     visibleTabIds: ReadonlySet<string> | string | null | undefined
   ) => Promise<void>
@@ -526,8 +531,13 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           : typeof visibleTabIds === 'string' && visibleTabIds
             ? new Set([visibleTabIds])
             : new Set<string>()
-      for (const provider of new Set(tabs.map((tab) => tab.externalAgent.provider))) {
-        void api.externalAgents?.warmProvider?.(provider)?.catch(() => {})
+      const warmedPairs = new Set<string>()
+      for (const tab of tabs) {
+        if (tab.externalAgent.mode === 'terminal') continue
+        const key = `${tab.externalAgent.provider}:${tab.externalAgent.skipPermissions ? 'skip' : 'std'}`
+        if (warmedPairs.has(key)) continue
+        warmedPairs.add(key)
+        void api.externalAgents?.warmProvider?.(tab.externalAgent.provider, tab.externalAgent.skipPermissions)?.catch(() => {})
       }
       const visibleTabs = tabs.filter((tab) => visibleSet.has(tab.id))
       if (visibleTabs.length === 0) {
@@ -549,6 +559,18 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           ? [import('../components/external-agents/ExternalAgentTerminalView').catch(() => {})]
           : [])
       ])
+      // Start connecting visible GUI tabs immediately in the background instead of waiting for React mount.
+      for (const tab of visibleTabs) {
+        if (tab.externalAgent.mode !== 'gui' || isSyntheticExternalId(tab.externalAgent.externalSessionId)) continue
+        void get().ensureConnected({
+          tabId: tab.id,
+          provider: tab.externalAgent.provider,
+          externalSessionId: tab.externalAgent.externalSessionId,
+          cwd: tab.cwd,
+          mode: tab.externalAgent.mode,
+          ...(tab.externalAgent.skipPermissions ? { skipPermissions: true } : {})
+        })
+      }
     },
 
     prehydrateSnapshot: async (params) => {
@@ -579,10 +601,12 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           cwd: result.cwd,
           mode: result.mode
         })
+        const tail = base.turns.at(-1)
+        const pendingQueuedTurn = result.running && tail?.optimistic && tail.streaming ? tail : undefined
         const next: ExternalAgentSessionState = {
           ...base,
           mode: result.mode,
-          state: result.authRequired ? 'error' : 'ready',
+          state: result.authRequired ? 'error' : result.running ? 'running' : 'ready',
           authRequired: Boolean(result.authRequired),
           configOptions: result.configOptions.length > 0 ? result.configOptions : base.configOptions,
           commands: result.commands.length > 0 ? result.commands : base.commands,
@@ -591,7 +615,15 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           artifactRevision: base.artifactRevision + (result.artifacts?.length ? 1 : 0),
           initialized: true
         }
-        return result.turnPage ? applyTurnPageToSession(next, result.turnPage) : next
+        if (!result.turnPage) return next
+        const paged = applyTurnPageToSession(next, result.turnPage)
+        if (!pendingQueuedTurn || paged.turns.at(-1) === pendingQueuedTurn) return paged
+        const turns = [...paged.turns, pendingQueuedTurn]
+        return {
+          ...paged,
+          turns,
+          totalTurns: Math.max(paged.totalTurns, paged.turnStart + turns.length)
+        }
       })
     },
 
