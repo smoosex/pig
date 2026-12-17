@@ -9,6 +9,7 @@ import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   ExternalAgentProviderId,
+  ExternalAgentSavedConfig,
   ExternalAgentSessionSnapshot,
   ExternalAgentToolContent,
   ExternalAgentTurn,
@@ -89,12 +90,32 @@ function sanitizeTurnForSnapshot(turn: ExternalAgentTurn, tier: CompactTier): Ex
   }
 }
 
+function safeConfigValue(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 200 || trimmed.startsWith('-') || /[\0\r\n]/.test(trimmed)) return undefined
+  return trimmed
+}
+
+export function normalizeSavedConfig(raw: unknown): ExternalAgentSavedConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const model = safeConfigValue(rec.model)
+  const thoughtLevel = safeConfigValue(rec.thoughtLevel)
+  if (!model && !thoughtLevel) return undefined
+  return {
+    ...(model ? { model } : {}),
+    ...(thoughtLevel ? { thoughtLevel } : {})
+  }
+}
+
 function serializeCandidate(
   snapshot: ExternalAgentSessionSnapshot,
   turns: ExternalAgentTurn[],
   totalTurns: number
 ): string {
   const truncated = Boolean(snapshot.truncated || totalTurns > turns.length)
+  const savedConfig = normalizeSavedConfig(snapshot.savedConfig)
   const candidate: ExternalAgentSessionSnapshot = {
     version: 1,
     updatedAt: snapshot.updatedAt,
@@ -105,7 +126,8 @@ function serializeCandidate(
     configOptions: snapshot.configOptions,
     commands: snapshot.commands,
     usage: snapshot.usage,
-    ...(snapshot.artifacts?.length ? { artifacts: snapshot.artifacts } : {})
+    ...(snapshot.artifacts?.length ? { artifacts: snapshot.artifacts } : {}),
+    ...(savedConfig ? { savedConfig } : {})
   }
   return JSON.stringify(candidate)
 }
@@ -113,7 +135,12 @@ function serializeCandidate(
 function fitSnapshotPayload(snapshot: ExternalAgentSessionSnapshot): string | null {
   const totalTurns = Math.max(snapshot.totalTurns ?? snapshot.turns.length, snapshot.turns.length)
   const tail = snapshot.turns.slice(-MAX_SNAPSHOT_TURNS)
-  if (tail.length === 0) return null
+  const savedConfig = normalizeSavedConfig(snapshot.savedConfig)
+  if (tail.length === 0) {
+    if (!savedConfig) return null
+    const configOnly = serializeCandidate(snapshot, [], 0)
+    return Buffer.byteLength(configOnly, 'utf8') <= MAX_SNAPSHOT_BYTES ? configOnly : null
+  }
 
   // First tighten per-block caps so large tool outputs/diffs don't evict recent turns.
   for (const tier of COMPACT_TIERS) {
@@ -191,6 +218,7 @@ export async function readExternalAgentSnapshot(
       typeof parsed.totalTurns === 'number' && Number.isFinite(parsed.totalTurns) && parsed.totalTurns >= turns.length
         ? Math.floor(parsed.totalTurns)
         : turns.length
+    const savedConfig = normalizeSavedConfig(parsed.savedConfig)
     return {
       version: 1,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
@@ -203,23 +231,39 @@ export async function readExternalAgentSnapshot(
       configOptions: Array.isArray(parsed.configOptions) ? parsed.configOptions : [],
       commands: Array.isArray(parsed.commands) ? parsed.commands : [],
       usage: parsed.usage ?? null,
-      ...(Array.isArray(parsed.artifacts) && parsed.artifacts.length > 0 ? { artifacts: parsed.artifacts } : {})
+      ...(Array.isArray(parsed.artifacts) && parsed.artifacts.length > 0 ? { artifacts: parsed.artifacts } : {}),
+      ...(savedConfig ? { savedConfig } : {})
     }
   } catch {
     return null
   }
 }
 
+const writeQueues = new Map<string, Promise<void>>()
+
 export async function writeExternalAgentSnapshot(
   provider: ExternalAgentProviderId,
   externalSessionId: string,
   snapshot: ExternalAgentSessionSnapshot
 ): Promise<void> {
-  if (!Array.isArray(snapshot.turns) || snapshot.turns.length === 0) return
+  const hasSavedConfig = Boolean(normalizeSavedConfig(snapshot.savedConfig))
+  if (!Array.isArray(snapshot.turns) || (snapshot.turns.length === 0 && !hasSavedConfig)) return
   const payload = fitSnapshotPayload(snapshot)
   if (!payload) return
-  const dir = snapshotsDir()
-  await mkdir(dir, { recursive: true })
-  await writeFileAtomic(snapshotFilePath(provider, externalSessionId), payload)
-  void pruneOldSnapshots(dir)
+  const filePath = snapshotFilePath(provider, externalSessionId)
+  const previous = writeQueues.get(filePath) ?? Promise.resolve()
+  const next = previous
+    .catch(() => {})
+    .then(async () => {
+      const dir = snapshotsDir()
+      await mkdir(dir, { recursive: true })
+      await writeFileAtomic(filePath, payload)
+      void pruneOldSnapshots(dir)
+    })
+  writeQueues.set(filePath, next)
+  try {
+    await next
+  } finally {
+    if (writeQueues.get(filePath) === next) writeQueues.delete(filePath)
+  }
 }

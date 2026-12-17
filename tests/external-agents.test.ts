@@ -32,7 +32,12 @@ import type { PtyHostProcess } from '../src/main/features/terminal/host'
 import type { PtyHostMessage, PtyHostRequest } from '../src/shared/terminal'
 import { loadOpenProjectSessions, saveOpenToolTabs } from '../src/main/open-project-sessions'
 import type { ExternalAgentSessionState } from '../src/renderer/src/stores/external-agents'
-import type { ExternalAgentEvent, ExternalAgentSessionSnapshot, ExternalAgentTurn } from '../src/shared/external-agents'
+import {
+  EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
+  type ExternalAgentEvent,
+  type ExternalAgentSessionSnapshot,
+  type ExternalAgentTurn
+} from '../src/shared/external-agents'
 import {
   coalesceExternalStreamEvent,
   extractExternalArtifacts,
@@ -147,12 +152,14 @@ const logRpc = (method, extra = {}) =>
   appendFileSync(LOG_PATH, JSON.stringify({ pid: process.pid, args, method, ...extra }) + '\\n', 'utf8')
 
 let currentModel = 'model-a'
+let currentThought = 'high'
 let currentMode = 'default'
 let activePrompt = null
 let pendingPermission = null
 
 const configOptions = () => [
   { id: 'model', name: 'Model', category: 'model', currentValue: currentModel, options: [{ value: 'model-a', name: 'Model A' }, { value: 'model-b', name: 'Model B' }] },
+  { id: 'thought_level', name: 'Thinking Level', category: 'thought_level', currentValue: currentThought, options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
   { id: 'mode', name: 'Mode', category: 'mode', currentValue: currentMode, options: [{ value: 'default', name: 'Default' }, { value: 'accept-edits', name: 'Accept edits' }, { value: 'plan', name: 'Plan' }] }
 ]
 const sendCommands = (sid) => upd(sid, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review diff' }] })
@@ -188,10 +195,14 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     })
   }
   if (method === 'session/resume') {
+    currentModel = 'model-a'
+    currentThought = 'high'
     sendCommands(params.sessionId)
     return ok(id, { sessionId: params.sessionId, configOptions: configOptions() })
   }
   if (method === 'session/new' || method === 'session/load') {
+    currentModel = 'model-a'
+    currentThought = 'high'
     const sid = method === 'session/load' ? params.sessionId : 'sess-new-1'
     if (method === 'session/load') {
       if (sid === 'sess-big-35') {
@@ -212,7 +223,12 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     })
   }
   if (method === 'session/set_config_option') {
-    if (params.configId === 'model') currentModel = params.value
+    if (params.configId === 'model') {
+      currentModel = params.value
+      // Mimic real agy ACP resetting thought_level back to default when model changes.
+      currentThought = 'high'
+    }
+    if (params.configId === 'thought_level') currentThought = params.value
     if (params.configId === 'mode') currentMode = params.value
     return ok(id, { configOptions: configOptions() })
   }
@@ -836,6 +852,62 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(cancelOpened.running).toBeUndefined()
         await new Promise((r) => setTimeout(r, 80))
         expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeEarly + 1)
+        await host.closeSession(winA, cancelTab)
+
+        // Session-scoped model & thought_level persist per session (surviving model switch, skipPermissions
+        // daemon swap, terminal <-> GUI switch with --model/--effort, and reopen), while brand-new sessions
+        // keep agy's own defaults untouched.
+        const prefTab = externalAgentTabId('agy', 'sess-alpha-1')
+        await host.openSession(winA, {
+          tabId: prefTab,
+          provider: 'agy',
+          externalSessionId: 'sess-alpha-1',
+          cwd: dir,
+          mode: 'gui'
+        })
+        const afterThought = await host.setConfigOption(winA, prefTab, 'thought_level', 'xhigh')
+        expect(afterThought.find((o) => o.id === 'thought_level')?.currentValue).toBe('xhigh')
+
+        // Switching models preserves the session's selected thought_level even though ACP resets it.
+        const afterModel = await host.setConfigOption(winA, prefTab, 'model', 'model-b')
+        expect(afterModel.find((o) => o.id === 'model')?.currentValue).toBe('model-b')
+        expect(afterModel.find((o) => o.id === 'thought_level')?.currentValue).toBe('xhigh')
+
+        // Switching to skip-permissions daemon reapplies both model and thought_level.
+        const afterSkip = await host.setConfigOption(winA, prefTab, 'mode', EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE)
+        expect(afterSkip.find((o) => o.id === 'model')?.currentValue).toBe('model-b')
+        expect(afterSkip.find((o) => o.id === 'thought_level')?.currentValue).toBe('xhigh')
+
+        // Switching to terminal passes official --model and --effort flags, and returning to GUI restores them.
+        const spawnsBeforePrefTerm = spawnedRequests.length
+        await host.switchMode(winA, { tabId: prefTab, mode: 'terminal' })
+        const termArgs = spawnedRequests[spawnsBeforePrefTerm]?.args ?? []
+        expect(termArgs).toContain('--model')
+        expect(termArgs[termArgs.indexOf('--model') + 1]).toBe('model-b')
+        expect(termArgs).toContain('--effort')
+        expect(termArgs[termArgs.indexOf('--effort') + 1]).toBe('xhigh')
+
+        const backToGui = await host.switchMode(winA, { tabId: prefTab, mode: 'gui' })
+        expect(backToGui.configOptions.find((o) => o.id === 'model')?.currentValue).toBe('model-b')
+        expect(backToGui.configOptions.find((o) => o.id === 'thought_level')?.currentValue).toBe('xhigh')
+
+        // Wait briefly for background snapshot write, close session, and reopen: saved model & effort load back.
+        await new Promise((r) => setTimeout(r, 80))
+        await host.closeSession(winA, prefTab)
+        const reopenedPref = await host.openSession(winA, {
+          tabId: prefTab,
+          provider: 'agy',
+          externalSessionId: 'sess-alpha-1',
+          cwd: dir,
+          mode: 'gui'
+        })
+        expect(reopenedPref.configOptions.find((o) => o.id === 'model')?.currentValue).toBe('model-b')
+        expect(reopenedPref.configOptions.find((o) => o.id === 'thought_level')?.currentValue).toBe('xhigh')
+
+        // Creating a fresh session still starts with provider defaults (never inherits another session's overrides).
+        const fresh = await host.createSession(winA, { provider: 'agy', cwd: dir, mode: 'gui' })
+        expect(fresh.configOptions.find((o) => o.id === 'model')?.currentValue).toBe('model-a')
+        expect(fresh.configOptions.find((o) => o.id === 'thought_level')?.currentValue).toBe('high')
       } finally {
         await host.shutdown()
       }
@@ -1101,6 +1173,31 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
         ])
       )
       expect((await readExternalAgentSnapshot('agy', 'sess-giant-single'))?.turns).toHaveLength(1)
+
+      // Config-only snapshots persist session model/effort even before the first turn, and reject flag-like values.
+      await writeExternalAgentSnapshot('agy', 'sess-config-only', {
+        version: 1,
+        updatedAt: Date.now(),
+        turns: [],
+        configOptions: [],
+        commands: [],
+        usage: null,
+        savedConfig: { model: 'gemini-4-neon', thoughtLevel: 'xhigh' }
+      })
+      expect((await readExternalAgentSnapshot('agy', 'sess-config-only'))?.savedConfig).toEqual({
+        model: 'gemini-4-neon',
+        thoughtLevel: 'xhigh'
+      })
+      await writeExternalAgentSnapshot('agy', 'sess-bad-config', {
+        version: 1,
+        updatedAt: Date.now(),
+        turns: [],
+        configOptions: [],
+        commands: [],
+        usage: null,
+        savedConfig: { model: '--inject', thoughtLevel: '--danger' }
+      })
+      expect(await readExternalAgentSnapshot('agy', 'sess-bad-config')).toBeNull()
     })
   })
 

@@ -132,8 +132,13 @@ export const agyProvider = createAcpProvider({
     accountQuota: true
   },
   acpArgs: (skip) => (skip ? ['acp', '--dangerously-skip-permissions'] : ['acp']),
-  terminalArgs: (sessionId, skip) =>
-    skip ? ['--resume', sessionId, '--dangerously-skip-permissions'] : ['--resume', sessionId],
+  terminalArgs: (sessionId, { skipPermissions, model, thoughtLevel } = {}) => [
+    '--resume',
+    sessionId,
+    ...(skipPermissions ? ['--dangerously-skip-permissions'] : []),
+    ...(model ? ['--model', model] : []),
+    ...(thoughtLevel ? ['--effort', thoughtLevel] : [])
+  ],
   loginArgs: ['login'],
   getAccountQuota: fetchAgyAccountQuota,
   classifyCommands: classifyAgyCommands,

@@ -24,7 +24,7 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 
 ## 合规与隔离边界
 
-- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`、`agy login`、`agy --version`、`agy usage --json`。
+- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`（可附带官方 `--model` / `--effort` 还原该会话记录的模型与思考强度）、`agy login`、`agy --version`、`agy usage --json`。
 - **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
 - **环境净化**：子进程统一通过 `sanitizedExternalEnv` 剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`）。
 - **与 Pi 运行时隔离**：

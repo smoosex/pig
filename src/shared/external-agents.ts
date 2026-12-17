@@ -289,6 +289,11 @@ export interface ExternalAgentTurnPage {
   fromResume?: boolean
 }
 
+export interface ExternalAgentSavedConfig {
+  model?: string
+  thoughtLevel?: string
+}
+
 export interface ExternalAgentSessionSnapshot {
   version: 1
   updatedAt: number
@@ -303,6 +308,8 @@ export interface ExternalAgentSessionSnapshot {
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
   artifacts?: ExternalAgentArtifact[]
+  /** Session-scoped model / thought-level choices explicitly selected by the user in Pig. */
+  savedConfig?: ExternalAgentSavedConfig
 }
 
 export interface ExternalAgentOpenResult {

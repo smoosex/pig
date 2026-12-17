@@ -22,6 +22,7 @@ import {
   type ExternalAgentProviderSettings,
   type ExternalAgentProviderSettingsPatch,
   type ExternalAgentProviderStatus,
+  type ExternalAgentSavedConfig,
   type ExternalAgentSessionSnapshot,
   type ExternalAgentSessionSummary,
   type ExternalAgentTurnPage,
@@ -32,7 +33,7 @@ import { externalAgentTabId } from '../../shared/tab-ids'
 import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
 import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
 import { loadExternalAgentsSettings, updateExternalAgentProviderSettings } from './settings'
-import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from './snapshots'
+import { normalizeSavedConfig, readExternalAgentSnapshot, writeExternalAgentSnapshot } from './snapshots'
 import { isAcpAuthError, sliceTailTurnPage } from './transports/acp-session'
 import type { ExternalTerminalBridge } from './transports/terminal-bridge'
 import type {
@@ -79,10 +80,34 @@ interface ManagedSession {
   switchingPermissions: boolean
   /** Prompt submitted while connecting or switching permission daemons; dispatched once ready unless cancelled. */
   queuedPrompt: { payload: ExternalAgentPromptPayload; cancelled: boolean } | null
+  /** Session-scoped model / thought-level overrides explicitly chosen by the user in Pig. */
+  savedConfig: ExternalAgentSavedConfig
   /** Normalized out-of-workspace document paths explicitly created/referenced by this session (main-owned allowlist). */
   allowedArtifacts: Set<string>
   /** Active single-file disk watchers for open `external-doc` tabs belonging to this session. */
   artifactWatches: Map<string, ArtifactWatchEntry>
+}
+
+const THOUGHT_LEVEL_ORDER = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+function resolveThoughtChoice(option: ExternalAgentConfigOption, desired: string): string | null {
+  if (option.options.some((c) => c.value === desired)) return desired
+  const targetRank = THOUGHT_LEVEL_ORDER.indexOf(desired as (typeof THOUGHT_LEVEL_ORDER)[number])
+  if (targetRank < 0) return null
+  let bestLower: { value: string; rank: number } | null = null
+  let bestNearest: { value: string; dist: number } | null = null
+  for (const choice of option.options) {
+    const rank = THOUGHT_LEVEL_ORDER.indexOf(choice.value as (typeof THOUGHT_LEVEL_ORDER)[number])
+    if (rank < 0) continue
+    if (rank <= targetRank && (!bestLower || rank > bestLower.rank)) {
+      bestLower = { value: choice.value, rank }
+    }
+    const dist = Math.abs(rank - targetRank)
+    if (!bestNearest || dist < bestNearest.dist) {
+      bestNearest = { value: choice.value, dist }
+    }
+  }
+  return bestLower?.value ?? bestNearest?.value ?? null
 }
 
 function decorateConfigOptions(
@@ -265,7 +290,7 @@ export class ExternalAgentHost {
         const session: ManagedSession = {
           tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
           mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true,
-          busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+          busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
         }
         this.sessions.set(tabId, session)
         this.emitErrorState(session, 'gui', error, true)
@@ -280,7 +305,7 @@ export class ExternalAgentHost {
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
       title: snap.title || provider.name, mode: targetMode, skipPermissions,
       state: 'ready', guiHandle: handle, loginOnly: false,
-      busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+      busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.registerArtifacts(session, snap.artifacts)
     this.sessions.set(tabId, session)
@@ -327,7 +352,7 @@ export class ExternalAgentHost {
       skipPermissions: Boolean(provider.capabilities.skipPermissions && params.skipPermissions),
       state: 'connecting', guiHandle: null, loginOnly: false,
       busyOp: true, connectingGui: params.mode === 'gui', switchingPermissions: false, queuedPrompt: null,
-      allowedArtifacts: new Set(), artifactWatches: new Map()
+      savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.sessions.set(params.tabId, session)
     this.emit(session, { tabId: params.tabId, kind: 'state', state: 'connecting', mode: params.mode })
@@ -341,13 +366,23 @@ export class ExternalAgentHost {
         provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
       )
 
+      const cachedSnapshot = await readExternalAgentSnapshot(provider.id, params.externalSessionId)
+      if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+        throw new Error('External agent session closed while connecting')
+      }
+      if (cachedSnapshot?.savedConfig) {
+        session.savedConfig = { ...cachedSnapshot.savedConfig }
+      }
+
       if (params.mode === 'gui') {
-        const cachedSnapshot = await readExternalAgentSnapshot(provider.id, params.externalSessionId)
-        if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
-          throw new Error('External agent session closed while connecting')
-        }
         this.registerArtifacts(session, cachedSnapshot?.artifacts)
         const handle = await this.attachGui(session, binaryPath, { cachedSnapshot, allowResume: true })
+        if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+          session.guiHandle = null
+          await handle.close().catch(() => {})
+          throw new Error('External agent session closed while connecting')
+        }
+        await this.reapplySavedConfig(session, handle)
         if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
           session.guiHandle = null
           await handle.close().catch(() => {})
@@ -430,6 +465,7 @@ export class ExternalAgentHost {
           allowResume: false,
           ...(closeTerminalPromise ? { beforeSessionLoad: () => closeTerminalPromise } : {})
         })
+        await this.reapplySavedConfig(session, handle)
         const snap = handle.snapshot
         if (snap.title) session.title = snap.title
         session.state = 'ready'
@@ -562,6 +598,13 @@ export class ExternalAgentHost {
           return []
         }
 
+        await this.reapplySavedConfig(session, newHandle)
+        if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+          session.guiHandle = null
+          await newHandle.close().catch(() => {})
+          return []
+        }
+
         const rawOptions = leavingSkip ? await newHandle.setConfigOption('mode', value) : newHandle.snapshot.configOptions
         if (this.sessions.get(tabId) !== session || this.shuttingDown) {
           session.guiHandle = null
@@ -572,6 +615,7 @@ export class ExternalAgentHost {
         const decorated = decorateConfigOptions(session.provider, rawOptions, session.skipPermissions)
         this.emit(session, { tabId: session.tabId, kind: 'session-meta', skipPermissions: session.skipPermissions })
         this.emit(session, { tabId: session.tabId, kind: 'config-options', options: decorated })
+        this.persistSnapshotInBackground(session, newHandle, { refreshRemoteUpdatedAt: false })
 
         // Flush any prompt submitted during the switch only after the new daemon and target mode are active.
         const queued = session.queuedPrompt
@@ -604,7 +648,34 @@ export class ExternalAgentHost {
       }
     }
 
-    const updated = await session.guiHandle.setConfigOption(configId, value)
+    const handle = session.guiHandle
+    const prevOptions = handle.snapshot.configOptions
+    const targetCategory = prevOptions.find((opt) => opt.id === configId)?.category
+    const prevThought = prevOptions.find((opt) => opt.category === 'thought_level')?.currentValue
+    let updated = await handle.setConfigOption(configId, value)
+
+    if (targetCategory === 'thought_level') {
+      const effective = updated.find((opt) => opt.category === 'thought_level')?.currentValue || value
+      session.savedConfig = normalizeSavedConfig({ ...session.savedConfig, thoughtLevel: effective }) ?? {}
+      this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: false })
+    } else if (targetCategory === 'model') {
+      const effectiveModel = updated.find((opt) => opt.category === 'model')?.currentValue || value
+      session.savedConfig = normalizeSavedConfig({ ...session.savedConfig, model: effectiveModel }) ?? {}
+      // Keep the session's active thought level when switching models (clamping if the new model lacks it).
+      const desiredThought = session.savedConfig.thoughtLevel ?? prevThought
+      const thoughtOpt = updated.find((opt) => opt.category === 'thought_level')
+      if (desiredThought && thoughtOpt && thoughtOpt.currentValue !== desiredThought) {
+        const clamped = resolveThoughtChoice(thoughtOpt, desiredThought)
+        if (clamped && clamped !== thoughtOpt.currentValue) {
+          try {
+            updated = await handle.setConfigOption(thoughtOpt.id, clamped)
+          } catch {
+            // Keep the model change even if the provider rejects the follow-up thought level.
+          }
+        }
+      }
+      this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: false })
+    }
     return decorateConfigOptions(session.provider, updated, session.skipPermissions)
   }
 
@@ -739,7 +810,7 @@ export class ExternalAgentHost {
       session = {
         tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
         mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true,
-        busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, allowedArtifacts: new Set(), artifactWatches: new Map()
+        busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
       }
       this.sessions.set(params.tabId, session)
     }
@@ -869,7 +940,8 @@ export class ExternalAgentHost {
       if (options?.refreshRemoteUpdatedAt) await handle.refreshRemoteUpdatedAt().catch(() => undefined)
       if (this.shuttingDown) return
       const cached = handle.getCachedHistory()
-      if (cached.turns.length === 0 || cached.turns.some((turn) => turn.streaming)) return
+      const savedConfig = normalizeSavedConfig(session.savedConfig)
+      if ((cached.turns.length === 0 && !savedConfig) || cached.turns.some((turn) => turn.streaming)) return
       const snap = handle.snapshot
       await writeExternalAgentSnapshot(session.provider.id, session.externalSessionId, {
         version: 1,
@@ -881,7 +953,8 @@ export class ExternalAgentHost {
         configOptions: snap.configOptions,
         commands: snap.commands,
         usage: snap.usage,
-        ...(snap.artifacts?.length ? { artifacts: snap.artifacts } : {})
+        ...(snap.artifacts?.length ? { artifacts: snap.artifacts } : {}),
+        ...(savedConfig ? { savedConfig } : {})
       })
     })().catch(() => {})
   }
@@ -925,13 +998,45 @@ export class ExternalAgentHost {
     }
   }
 
+  private async reapplySavedConfig(session: ManagedSession, handle: ExternalAgentGuiHandle): Promise<void> {
+    const saved = normalizeSavedConfig(session.savedConfig)
+    if (!saved) return
+    let options = handle.snapshot.configOptions
+    if (saved.model) {
+      const modelOpt = options.find((opt) => opt.category === 'model')
+      if (modelOpt && modelOpt.currentValue !== saved.model && modelOpt.options.some((c) => c.value === saved.model)) {
+        try {
+          options = await handle.setConfigOption(modelOpt.id, saved.model)
+        } catch {
+          // Ignore unavailable/retired models rather than blocking session attach.
+        }
+      }
+    }
+    if (saved.thoughtLevel) {
+      const thoughtOpt = options.find((opt) => opt.category === 'thought_level')
+      if (thoughtOpt) {
+        const target = resolveThoughtChoice(thoughtOpt, saved.thoughtLevel)
+        if (target && target !== thoughtOpt.currentValue) {
+          try {
+            await handle.setConfigOption(thoughtOpt.id, target)
+          } catch {
+            // Ignore unsupported effort levels rather than blocking session attach.
+          }
+        }
+      }
+    }
+  }
+
   private spawnSessionTerminal(session: ManagedSession, binaryPath: string, cols: number, rows: number): Promise<void> {
+    const saved = normalizeSavedConfig(session.savedConfig)
     const spec = session.provider.terminalLaunchSpec({
       binaryPath,
       cwd: session.cwd,
       externalSessionId: session.externalSessionId,
       appVersion: this.appVersion,
-      skipPermissions: session.skipPermissions
+      skipPermissions: session.skipPermissions,
+      ...(saved?.model ? { model: saved.model } : {}),
+      ...(saved?.thoughtLevel ? { thoughtLevel: saved.thoughtLevel } : {})
     })
     return this.spawnPty(session, spec, cols, rows)
   }

@@ -115,6 +115,8 @@ export interface ExternalAgentProvider {
     externalSessionId: string
     appVersion: string
     skipPermissions?: boolean
+    model?: string
+    thoughtLevel?: string
   }): ExternalAgentTerminalLaunchSpec
   loginLaunchSpec(params: {
     binaryPath: string

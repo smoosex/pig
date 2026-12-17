@@ -997,7 +997,10 @@ export interface AcpProviderSpec {
   defaultBinaryName: string
   capabilities: ExternalAgentCapabilities
   acpArgs: (skipPermissions?: boolean) => string[]
-  terminalArgs: (externalSessionId: string, skipPermissions?: boolean) => string[]
+  terminalArgs: (
+    externalSessionId: string,
+    options?: { skipPermissions?: boolean; model?: string; thoughtLevel?: string }
+  ) => string[]
   loginArgs: string[]
   getAccountQuota?: (binaryPath: string) => Promise<ExternalAgentAccountQuota>
   classifyCommands?: AcpCommandClassifier
@@ -1038,10 +1041,14 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
         transformConfigOptions: spec.transformConfigOptions
       })
     },
-    terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions }) {
+    terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions, model, thoughtLevel }) {
       return {
         file: binaryPath,
-        args: spec.terminalArgs(externalSessionId, skipPermissions),
+        args: spec.terminalArgs(externalSessionId, {
+          ...(skipPermissions ? { skipPermissions: true } : {}),
+          ...(model ? { model } : {}),
+          ...(thoughtLevel ? { thoughtLevel } : {})
+        }),
         env: externalAgentTerminalEnv(appVersion)
       }
     },
