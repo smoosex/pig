@@ -171,7 +171,9 @@ export function KanbanIssueDialog({
   const [labelMenuOpen, setLabelMenuOpen] = useState(false)
   const [labelQuery, setLabelQuery] = useState('')
   const [images, setImages] = useState<DialogImageItem[]>([])
-  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const imageUrls = useMemo(() => images.map((img) => img.url), [images])
+  const previewSrc = previewIndex !== null ? (imageUrls[previewIndex] ?? null) : null
   const [dragActive, setDragActive] = useState(false)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -200,7 +202,7 @@ export function KanbanIssueDialog({
     setLabelMenuOpen(false)
     setLabelQuery('')
     setDragActive(false)
-    setPreviewSrc(null)
+    setPreviewIndex(null)
     revokeBlobs()
 
     if (!dialog) return
@@ -296,10 +298,12 @@ export function KanbanIssueDialog({
         URL.revokeObjectURL(target.url)
         blobUrlsRef.current.delete(target.url)
       }
-      if (target && previewSrc === target.url) {
-        setPreviewSrc(null)
-      }
       return prev.filter((_, i) => i !== index)
+    })
+    setPreviewIndex((prev) => {
+      if (prev === null) return null
+      if (prev === index) return null
+      return prev > index ? prev - 1 : prev
     })
   }
 
@@ -712,7 +716,7 @@ export function KanbanIssueDialog({
                       >
                         <button
                           type="button"
-                          onClick={() => setPreviewSrc(img.url)}
+                          onClick={() => setPreviewIndex(idx)}
                           className="block cursor-zoom-in outline-none"
                         >
                           <img
@@ -1050,7 +1054,7 @@ export function KanbanIssueDialog({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={dialog !== null && previewSrc !== null} onOpenChange={(open) => { if (!open) setPreviewSrc(null) }}>
+      <Dialog open={dialog !== null && previewSrc !== null} onOpenChange={(open) => { if (!open) setPreviewIndex(null) }}>
         <DialogContent
           data-image-preview-surface
           data-kanban-image-preview-dialog
@@ -1059,7 +1063,12 @@ export function KanbanIssueDialog({
           className="h-[calc(100vh-5rem)] w-[calc(100vw-3rem)] max-w-none gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
         >
           <DialogTitle className="sr-only">{t('composer.imagePreview')}</DialogTitle>
-          <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} />
+          <ImagePreview
+            src={previewSrc}
+            images={imageUrls}
+            initialIndex={previewIndex ?? 0}
+            onClose={() => setPreviewIndex(null)}
+          />
         </DialogContent>
       </Dialog>
 

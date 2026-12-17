@@ -472,4 +472,140 @@ describe('ImagePreview in-pane viewer', () => {
       host.remove()
     }
   })
+
+  test('Answer scopes left/right image gallery strictly to images inside the same message', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+    const { Answer } = await import('../src/renderer/src/components/turn/TurnMessages')
+
+    const surface = document.createElement('div')
+    surface.setAttribute('data-image-preview-surface', '')
+    document.body.append(surface)
+    const root = createRoot(surface)
+
+    const imgA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const imgB = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    const imgC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const otherMsgImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            TooltipProvider,
+            null,
+            h(Answer, {
+              blocks: [
+                { type: 'text', text: `![first](${imgA})\n\n![second](${imgB})` },
+                { type: 'image', image: { type: 'image', mimeType: 'image/png', data: imgC.split(',')[1]! } }
+              ]
+            }),
+            h(Answer, {
+              blocks: [{ type: 'text', text: `![other](${otherMsgImg})` }]
+            })
+          )
+        )
+      })
+
+      const imgs = [...surface.querySelectorAll<HTMLImageElement>('img[data-gallery-image-src]')]
+      assert.equal(imgs.length, 4)
+
+      await act(async () => {
+        imgs[0]!.click()
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '1 / 3')
+      assert.equal(surface.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), imgA)
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '2 / 3')
+      assert.equal(surface.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), imgB)
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+      })
+      assert.equal(surface.querySelector('[data-image-preview-counter]')?.textContent, '3 / 3')
+      assert.equal(surface.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), imgC)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      surface.remove()
+    }
+  })
+
+  test('KanbanIssueDialog switches across all images attached to the same issue with left/right navigation', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+    const { kanbanImageUrl } = await import('../src/shared/kanban')
+    const { useKanbanStore } = await import('../src/renderer/src/stores/kanban')
+    const { KanbanIssueDialog } = await import('../src/renderer/src/components/kanban/KanbanIssueDialog')
+
+    const img1 = kanbanImageUrl('img-1')
+    const img2 = kanbanImageUrl('img-2')
+    useKanbanStore.setState({
+      items: [
+        {
+          id: 'issue-1',
+          number: 42,
+          title: 'Multi-image issue',
+          description: '',
+          status: 'todo',
+          priority: 'none',
+          labels: [],
+          projectCwd: null,
+          images: [
+            { id: 'img-1', mimeType: 'image/png', size: 128, name: 'issue-1.png' },
+            { id: 'img-2', mimeType: 'image/png', size: 256, name: 'issue-2.png' }
+          ],
+          linkedSessions: [],
+          linkedBotTaskIds: [],
+          sortOrder: 0,
+          createdAt: 1000,
+          updatedAt: 1000,
+          completedAt: null
+        }
+      ],
+      dialog: { mode: 'edit', number: 42 }
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+
+    try {
+      await act(async () => {
+        root.render(h(TooltipProvider, null, h(KanbanIssueDialog)))
+      })
+
+      const thumbs = [...document.body.querySelectorAll<HTMLButtonElement>('button.cursor-zoom-in')]
+      assert.equal(thumbs.length, 2, 'renders both issue image thumbnails')
+
+      await act(async () => {
+        thumbs[1]!.click()
+      })
+
+      const previewDialog = document.body.querySelector<HTMLElement>('[data-kanban-image-preview-dialog]')
+      assert.ok(previewDialog, 'opens kanban image preview dialog')
+      assert.equal(previewDialog.querySelector('[data-image-preview-counter]')?.textContent, '2 / 2')
+      assert.equal(previewDialog.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), img2)
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+      })
+      assert.equal(previewDialog.querySelector('[data-image-preview-counter]')?.textContent, '1 / 2')
+      assert.equal(previewDialog.querySelector<HTMLImageElement>('[data-image-preview-img]')?.getAttribute('src'), img1)
+    } finally {
+      await act(async () => {
+        useKanbanStore.setState({ dialog: null })
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
 })

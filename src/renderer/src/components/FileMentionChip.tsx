@@ -21,7 +21,7 @@ import { useSessionFileChanges } from '../stores/file-changes'
 import { useFilesStore } from '../stores/files'
 import { useSessionsStore, type ProjectGroup } from '../stores/sessions'
 import { FileTypeIcon } from './files/FileTypeIcon'
-import { ImagePreview } from './ImagePreview'
+import { ImageGalleryContext, ImagePreview } from './ImagePreview'
 import {
   INLINE_CODE_CLASS,
   MarkdownImageContext,
@@ -653,6 +653,7 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
 }) {
   const t = useT()
   const insideLink = useContext(InsideMarkdownLinkContext)
+  const gallery = useContext(ImageGalleryContext)
   const { cwd, preferredCwds } = useContext(FileMentionContext)
   const projects = useOpenedProjects()
   const [preview, setPreview] = useState<string | null>(null)
@@ -677,10 +678,16 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
     )
   }
 
+  const openPreview = (triggerEl: HTMLElement | null) => {
+    if (gallery) gallery.open(resolvedSrc, triggerEl)
+    else setPreview(resolvedSrc)
+  }
+
   return (
     <>
       <img
         src={resolvedSrc}
+        data-gallery-image-src={resolvedSrc}
         alt={alt ?? ''}
         title={title}
         width={width}
@@ -690,16 +697,16 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
         role="button"
         tabIndex={0}
         aria-label={alt || t('composer.previewImage')}
-        onClick={() => setPreview(resolvedSrc)}
+        onClick={(event) => openPreview(event.currentTarget)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            setPreview(resolvedSrc)
+            openPreview(event.currentTarget)
           }
         }}
         className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
       />
-      {preview ? <ImagePreview src={preview} onClose={() => setPreview(null)} /> : null}
+      {!gallery && preview ? <ImagePreview src={preview} onClose={() => setPreview(null)} /> : null}
     </>
   )
 }

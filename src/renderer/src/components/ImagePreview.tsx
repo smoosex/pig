@@ -6,7 +6,7 @@
  * - Top-right pinned high-contrast Copy (`Mod+C`) + Close (`Esc`) pills
  * - Bottom-center Minus / Scale% / Plus / `100%` ↔ `Fit` toolbar + bottom-right interactive minimap when zoomed
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, Copy, Minus, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -797,5 +797,72 @@ export function ImagePreview({
           )
         : null}
     </>
+  )
+}
+
+export interface ImageGalleryContextValue {
+  open: (src: string, triggerEl?: HTMLElement | null) => void
+}
+
+/**
+ * Shared gallery scope for a single message (assistant reply, Bot bubble + attachments, etc.).
+ * Any descendant marking `[data-gallery-image-src]` joins the same left/right navigable preview in
+ * DOM order while deduplicating identical URLs (e.g. inline Markdown image + attachment chip).
+ */
+export const ImageGalleryContext = createContext<ImageGalleryContextValue | null>(null)
+
+export function ImageGalleryScope({
+  children,
+  className
+}: {
+  children: ReactNode
+  className?: string
+}) {
+  const scopeRef = useRef<HTMLDivElement>(null)
+  const [preview, setPreview] = useState<{ images: string[]; index: number } | null>(null)
+
+  const open = useCallback((src: string, triggerEl?: HTMLElement | null) => {
+    const container = scopeRef.current
+    if (!container) {
+      setPreview({ images: [src], index: 0 })
+      return
+    }
+    const nodes = [...container.querySelectorAll<HTMLElement>('[data-gallery-image-src]')]
+    const images: string[] = []
+    const indexByUrl = new Map<string, number>()
+    let matchedIndex = -1
+    for (const node of nodes) {
+      const itemSrc = node.dataset.galleryImageSrc
+      if (!itemSrc) continue
+      let idx = indexByUrl.get(itemSrc)
+      if (idx === undefined) {
+        idx = images.length
+        indexByUrl.set(itemSrc, idx)
+        images.push(itemSrc)
+      }
+      if (triggerEl && node === triggerEl) matchedIndex = idx
+    }
+    if (images.length === 0) {
+      setPreview({ images: [src], index: 0 })
+      return
+    }
+    if (matchedIndex < 0) matchedIndex = indexByUrl.get(src) ?? 0
+    setPreview({ images, index: matchedIndex })
+  }, [])
+
+  const contextValue = useMemo(() => ({ open }), [open])
+
+  return (
+    <ImageGalleryContext.Provider value={contextValue}>
+      <div ref={scopeRef} className={className ?? 'contents'}>
+        {children}
+      </div>
+      <ImagePreview
+        src={preview ? (preview.images[preview.index] ?? null) : null}
+        images={preview?.images}
+        initialIndex={preview?.index ?? 0}
+        onClose={() => setPreview(null)}
+      />
+    </ImageGalleryContext.Provider>
   )
 }

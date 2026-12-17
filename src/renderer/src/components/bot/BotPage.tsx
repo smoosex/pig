@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -65,7 +65,7 @@ import { botColumn } from '../../chat/layout'
 import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { FileMentionChip, FileMentionContext, FileMentionProvider } from '../FileMentionChip'
-import { ImagePreview } from '../ImagePreview'
+import { ImageGalleryContext, ImageGalleryScope, ImagePreview } from '../ImagePreview'
 import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { IssueMentionChip, renderTextWithIssueChips } from '../IssueMentionNode'
 import { MarkdownText } from '../MarkdownText'
@@ -1132,9 +1132,11 @@ const BotStreamingAssistantRow = memo(function BotStreamingAssistantRow({
             className={botBubbleSurface}
           >
             <BubbleContent data-bot-assistant-body className="max-w-full">
-              <FileMentionProvider value={mentionContext}>
-                <MarkdownText text={reply.content} streaming />
-              </FileMentionProvider>
+              <ImageGalleryScope>
+                <FileMentionProvider value={mentionContext}>
+                  <MarkdownText text={reply.content} streaming />
+                </FileMentionProvider>
+              </ImageGalleryScope>
             </BubbleContent>
           </Bubble>
         </MessageContent>
@@ -1347,51 +1349,53 @@ const BotTimelineRow = memo(function BotTimelineRow({
         </div>
 
         <MessageContent className="gap-1.5">
-          <Bubble
-            variant="muted"
-            align="start"
-            data-bot-assistant-bubble
-            className={cn(
-              botBubbleSurface,
-              hasReactions && 'mb-3.5'
-            )}
-          >
-            <div
-              data-bot-bubble-anchor
-              style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
-              className={cn('relative w-fit max-w-full min-w-0', hasReactions && 'min-w-18')}
-            >
-              {hasReactions ? (
-                <div data-bot-bubble-cutout style={cutoutStyle} className="pointer-events-none box-content w-full p-7 -m-7">
-                  {assistantBubbleContent}
-                </div>
-              ) : (
-                assistantBubbleContent
+          <ImageGalleryScope>
+            <Bubble
+              variant="muted"
+              align="start"
+              data-bot-assistant-bubble
+              className={cn(
+                botBubbleSurface,
+                hasReactions && 'mb-3.5'
               )}
+            >
+              <div
+                data-bot-bubble-anchor
+                style={hasReactions && reactionPillSize ? { minWidth: reactionPillSize.width + 24 } : undefined}
+                className={cn('relative w-fit max-w-full min-w-0', hasReactions && 'min-w-18')}
+              >
+                {hasReactions ? (
+                  <div data-bot-bubble-cutout style={cutoutStyle} className="pointer-events-none box-content w-full p-7 -m-7">
+                    {assistantBubbleContent}
+                  </div>
+                ) : (
+                  assistantBubbleContent
+                )}
 
-              <BotBubbleReactions
-                messageId={item.id}
-                tone="assistant"
-                reactions={item.reactions}
-                onSizeChange={setReactionPillSize}
-                onToggleReaction={onToggleReaction}
-                onOpenPicker={() => setReactionOpen(true)}
-              />
-            </div>
-          </Bubble>
-
-          {item.attachments?.length ? (
-            <div className="flex flex-wrap gap-1.5">
-              {item.attachments.map((att) => (
-                <BotAttachmentChip
-                  key={att.path}
-                  attachment={att}
-                  target={resolveWorkspaceFileTarget(att.path, preferredCwds, projects, tasks)}
-                  onOpenFile={onOpenAttachmentFile}
+                <BotBubbleReactions
+                  messageId={item.id}
+                  tone="assistant"
+                  reactions={item.reactions}
+                  onSizeChange={setReactionPillSize}
+                  onToggleReaction={onToggleReaction}
+                  onOpenPicker={() => setReactionOpen(true)}
                 />
-              ))}
-            </div>
-          ) : null}
+              </div>
+            </Bubble>
+
+            {item.attachments?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {item.attachments.map((att) => (
+                  <BotAttachmentChip
+                    key={att.path}
+                    attachment={att}
+                    target={resolveWorkspaceFileTarget(att.path, preferredCwds, projects, tasks)}
+                    onOpenFile={onOpenAttachmentFile}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </ImageGalleryScope>
 
           {linkedTasks.length === 1 ? (
             <div className="w-full max-w-xl">
@@ -1505,9 +1509,11 @@ function BotAttachmentChip({
   onOpenFile: (cwd: string, relativePath: string) => void
 }) {
   const t = useT()
+  const gallery = useContext(ImageGalleryContext)
   const [previewSrc, setPreviewSrc] = useState<string | null>(null)
   const missing = !attachment.exists
   const isLocalImage = !target && worktreeImageMimeType(attachment.path) !== null
+  const localImageSrc = !missing && isLocalImage ? localImageFileUrl(attachment.path) : null
   const tooltipText = missing
     ? `${t('fileMention.missing')} · ${attachment.path}`
     : target
@@ -1516,14 +1522,15 @@ function BotAttachmentChip({
         ? `${t('composer.previewImage')} · ${attachment.path}`
         : `${t('file.openDefault')} · ${attachment.path}`
 
-  const handleClick = async () => {
+  const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
     if (missing) return
     if (target) {
       onOpenFile(target.cwd, target.relativePath)
       return
     }
-    if (isLocalImage) {
-      setPreviewSrc(localImageFileUrl(attachment.path))
+    if (localImageSrc) {
+      if (gallery) gallery.open(localImageSrc, event.currentTarget)
+      else setPreviewSrc(localImageSrc)
       return
     }
     try {
@@ -1542,9 +1549,10 @@ function BotAttachmentChip({
             variant="secondary"
             size="xs"
             data-bot-attachment={attachment.path}
+            data-gallery-image-src={localImageSrc ?? undefined}
             aria-disabled={missing || undefined}
             aria-label={attachment.name}
-            onClick={() => void handleClick()}
+            onClick={(event) => void handleClick(event)}
             className="h-6 max-w-72 gap-1.5 rounded-lg px-2 text-xs font-normal aria-disabled:cursor-default aria-disabled:opacity-60"
           >
             <FileTypeIcon path={attachment.name} className="size-3.5 shrink-0" />
@@ -1565,7 +1573,7 @@ function BotAttachmentChip({
           {tooltipText}
         </TooltipContent>
       </Tooltip>
-      {previewSrc ? <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} /> : null}
+      {!gallery && previewSrc ? <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} /> : null}
     </>
   )
 }

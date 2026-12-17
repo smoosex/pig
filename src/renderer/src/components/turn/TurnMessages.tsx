@@ -10,7 +10,7 @@ import { useSessionsStore } from '../../stores/sessions'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Button } from '../ui/button'
 import { Message, MessageContent } from '../ui/message'
-import { ImagePreview } from '../ImagePreview'
+import { ImageGalleryContext, ImageGalleryScope, ImagePreview } from '../ImagePreview'
 import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { MarkdownImageContext, MarkdownInlineCodeContext, MarkdownLinkContext, MarkdownText } from '../MarkdownText'
 import {
@@ -214,6 +214,31 @@ export const UserBubble = memo(function UserBubble({
   )
 })
 
+function AnswerImage({ src }: { src: string }) {
+  const t = useT()
+  const gallery = useContext(ImageGalleryContext)
+  return (
+    <img
+      className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
+      src={src}
+      data-gallery-image-src={src}
+      loading="lazy"
+      decoding="async"
+      role="button"
+      tabIndex={0}
+      aria-label={t('composer.previewImage')}
+      onClick={(event) => gallery?.open(src, event.currentTarget)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          gallery?.open(src, event.currentTarget)
+        }
+      }}
+      alt=""
+    />
+  )
+}
+
 export const Answer = memo(function Answer({
   blocks,
   errorMessage,
@@ -223,42 +248,21 @@ export const Answer = memo(function Answer({
   errorMessage?: string
   streaming?: boolean
 }) {
-  const t = useT()
   const linkRenderer = useContext(MarkdownLinkContext)
-  const [preview, setPreview] = useState<string | null>(null)
   if (blocks.length === 0 && !errorMessage) return null
   const content = (
     <Message align="start" className="mb-4">
       <MessageContent className="w-fit max-w-9/10 gap-1.5 px-1">
-        {blocks.map((block, i) => {
-          if (block.type === 'text') {
-            return <MarkdownText key={i} text={block.text} streaming={streaming && i === blocks.length - 1} />
-          }
-          const src = turnImageSrc(block.image)
-          if (!src) return null
-          return (
-            <img
-              key={i}
-              className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
-              src={src}
-              loading="lazy"
-              decoding="async"
-              role="button"
-              tabIndex={0}
-              aria-label={t('composer.previewImage')}
-              onClick={() => setPreview(src)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  setPreview(src)
-                }
-              }}
-              alt=""
-            />
-          )
-        })}
-        {errorMessage ? <div className="mt-1.5 text-xs text-destructive">{errorMessage}</div> : null}
-        {preview ? <ImagePreview src={preview} onClose={() => setPreview(null)} /> : null}
+        <ImageGalleryScope>
+          {blocks.map((block, i) => {
+            if (block.type === 'text') {
+              return <MarkdownText key={i} text={block.text} streaming={streaming && i === blocks.length - 1} />
+            }
+            const src = turnImageSrc(block.image)
+            return src ? <AnswerImage key={i} src={src} /> : null
+          })}
+          {errorMessage ? <div className="mt-1.5 text-xs text-destructive">{errorMessage}</div> : null}
+        </ImageGalleryScope>
       </MessageContent>
     </Message>
   )
