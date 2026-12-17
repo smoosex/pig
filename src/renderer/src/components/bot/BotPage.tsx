@@ -48,6 +48,7 @@ import {
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { useT } from '../../hooks/useT'
 import { useWindowActive } from '../../hooks/useWindowActive'
+import { localImageFileUrl, worktreeImageMimeType } from '../../../../shared/worktree-files'
 import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
 import { markdownToPlainText } from '../../lib/markdown-plain-text'
@@ -160,26 +161,67 @@ export interface BotWorkspaceJumpOptions {
 export function resolveWorkspaceFileTarget(
   filePath: string,
   preferredCwds: readonly string[],
-  projects: readonly { cwd: string; worktrees?: readonly { cwd: string; missing: boolean }[] }[],
+  projects: readonly { cwd: string; missing?: boolean; worktrees?: readonly { cwd: string; missing: boolean }[] }[],
   tasks: readonly BotTask[]
 ): { cwd: string; relativePath: string } | null {
+  const openedProjectRoots: string[] = []
+  const openedProjectSet = new Set<string>()
+  const openedRootSet = new Set<string>()
   const candidates: string[] = []
   const seen = new Set<string>()
+  const normalize = (cwd: string) => cwd.replace(/[\\/]+$/, '').replace(/\\/g, '/')
   const push = (cwd: string | undefined) => {
     if (!cwd) return
     const trimmed = cwd.replace(/[\\/]+$/, '')
-    if (!trimmed || seen.has(trimmed)) return
-    seen.add(trimmed)
+    const norm = trimmed.replace(/\\/g, '/')
+    if (!trimmed || seen.has(norm)) return
+    seen.add(norm)
     candidates.push(trimmed)
   }
 
-  for (const cwd of preferredCwds) push(cwd)
+  for (const proj of projects) {
+    if (!proj.missing) {
+      const norm = normalize(proj.cwd)
+      if (norm) {
+        openedProjectRoots.push(norm)
+        openedProjectSet.add(norm)
+        openedRootSet.add(norm)
+      }
+    }
+    for (const wt of proj.worktrees ?? []) {
+      if (!wt.missing) {
+        const norm = normalize(wt.cwd)
+        if (norm) openedRootSet.add(norm)
+      }
+    }
+  }
+  if (openedRootSet.size === 0) return null
+
+  const taskWorktreeRoots = new Set<string>()
   for (const task of tasks) {
+    if (!task.workspace.cleanedUpAt && openedProjectSet.has(normalize(task.projectCwd))) {
+      const norm = normalize(task.workspace.cwd)
+      if (norm) taskWorktreeRoots.add(norm)
+    }
+  }
+
+  const isOpenedOrNestedWorktree = (cwd: string): boolean => {
+    const norm = normalize(cwd)
+    if (!norm) return false
+    if (openedRootSet.has(norm) || taskWorktreeRoots.has(norm)) return true
+    return openedProjectRoots.some((root) => norm.startsWith(`${root}/`))
+  }
+
+  for (const cwd of preferredCwds) {
+    if (isOpenedOrNestedWorktree(cwd)) push(cwd)
+  }
+  for (const task of tasks) {
+    if (!openedProjectSet.has(normalize(task.projectCwd))) continue
     if (!task.workspace.cleanedUpAt) push(task.workspace.cwd)
     push(task.projectCwd)
   }
   for (const proj of projects) {
-    push(proj.cwd)
+    if (!proj.missing) push(proj.cwd)
     for (const wt of proj.worktrees ?? []) {
       if (!wt.missing) push(wt.cwd)
     }
@@ -1463,15 +1505,16 @@ function BotAttachmentChip({
   onOpenFile: (cwd: string, relativePath: string) => void
 }) {
   const t = useT()
-  const { copied, copy } = useCopyFeedback(attachment.path)
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
   const missing = !attachment.exists
+  const isLocalImage = !target && worktreeImageMimeType(attachment.path) !== null
   const tooltipText = missing
     ? `${t('fileMention.missing')} · ${attachment.path}`
     : target
       ? `${t('turnChanges.openFile')} · ${attachment.path}`
-      : copied
-        ? t('common.copied')
-        : `${t('fileMention.copyPath')} · ${attachment.path}`
+      : isLocalImage
+        ? `${t('composer.previewImage')} · ${attachment.path}`
+        : `${t('file.openDefault')} · ${attachment.path}`
 
   const handleClick = async () => {
     if (missing) return
@@ -1479,48 +1522,51 @@ function BotAttachmentChip({
       onOpenFile(target.cwd, target.relativePath)
       return
     }
+    if (isLocalImage) {
+      setPreviewSrc(localImageFileUrl(attachment.path))
+      return
+    }
     try {
-      await copy(attachment.path)
+      await api.openLocalFileExternally(attachment.path)
     } catch (error) {
       toast.error(t('turn.messageActionFailed'), { description: failureMessage(error) })
     }
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          data-bot-attachment={attachment.path}
-          aria-disabled={missing || undefined}
-          aria-label={attachment.name}
-          onClick={() => void handleClick()}
-          className="h-6 max-w-72 gap-1.5 rounded-lg px-2 text-xs font-normal aria-disabled:cursor-default aria-disabled:opacity-60"
-        >
-          {copied ? (
-            <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
-          ) : (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            data-bot-attachment={attachment.path}
+            aria-disabled={missing || undefined}
+            aria-label={attachment.name}
+            onClick={() => void handleClick()}
+            className="h-6 max-w-72 gap-1.5 rounded-lg px-2 text-xs font-normal aria-disabled:cursor-default aria-disabled:opacity-60"
+          >
             <FileTypeIcon path={attachment.name} className="size-3.5 shrink-0" />
-          )}
-          <span className={cn('min-w-0 truncate font-medium', missing && 'text-muted-foreground line-through')}>
-            {attachment.name}
-          </span>
-          {attachment.size !== undefined ? (
-            <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-              {formatPastedTextSize(attachment.size)}
+            <span className={cn('min-w-0 truncate font-medium', missing && 'text-muted-foreground line-through')}>
+              {attachment.name}
             </span>
-          ) : null}
-          {!missing && target ? (
-            <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          ) : null}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4} className="max-w-md break-all">
-        {tooltipText}
-      </TooltipContent>
-    </Tooltip>
+            {attachment.size !== undefined ? (
+              <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
+                {formatPastedTextSize(attachment.size)}
+              </span>
+            ) : null}
+            {!missing ? (
+              <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            ) : null}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={4} className="max-w-md break-all">
+          {tooltipText}
+        </TooltipContent>
+      </Tooltip>
+      {previewSrc ? <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} /> : null}
+    </>
   )
 }
 

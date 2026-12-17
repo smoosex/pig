@@ -125,6 +125,30 @@ describe('parseMarkdownFileLink', () => {
     expect(resolveChatMarkdownImageSrc('/tmp/generated-chart.png', { cwd })).toBe(
       localImageFileUrl('/tmp/generated-chart.png')
     )
+    // Unopened project directories (e.g. Bot-created projects not added to Pig) must resolve via
+    // `pig-file://local/...` instead of `pig-file://worktree/...` (which main rejects with 404).
+    const unopenedProjectCwd = '/Users/smoose/pig_projects/ordinary-days-wallpapers'
+    expect(
+      resolveChatMarkdownImageSrc('phone.png', {
+        cwd: unopenedProjectCwd,
+        preferredCwds: [unopenedProjectCwd],
+        projects: [{ cwd }]
+      })
+    ).toBe(localImageFileUrl(`${unopenedProjectCwd}/phone.png`))
+    expect(
+      resolveChatMarkdownImageSrc(`file://${unopenedProjectCwd}/desktop.png`, {
+        cwd: unopenedProjectCwd,
+        preferredCwds: [unopenedProjectCwd],
+        projects: [{ cwd }]
+      })
+    ).toBe(localImageFileUrl(`${unopenedProjectCwd}/desktop.png`))
+    expect(
+      matchOpenedWorkspaceFile(
+        `${unopenedProjectCwd}/phone.png`,
+        [unopenedProjectCwd],
+        [{ cwd }]
+      )
+    ).toBeNull()
     expect(resolveChatMarkdownImageSrc('https://example.com/avatar?size=64', { cwd })).toBe(
       'https://example.com/avatar?size=64'
     )

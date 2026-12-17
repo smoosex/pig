@@ -1223,11 +1223,22 @@ export default function App() {
     if (sidebarTabRef.current !== 'projects') closeKanban(undefined, { silent: true })
     void (async () => {
       const rootCwd = projectCwd ?? cwd
-      const initialProject = useSessionsStore.getState().projects.find(
-        (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
-      )
+      const findOpenedProject = () =>
+        useSessionsStore.getState().projects.find(
+          (proj) => proj.cwd === rootCwd || proj.worktrees?.some((wt) => wt.cwd === cwd)
+        )
+      let initialProject = findOpenedProject()
+      if (!initialProject) {
+        try {
+          await useSessionsStore.getState().openProject(rootCwd)
+        } catch (error) {
+          toast.error(failureMessage(error))
+          return
+        }
+        initialProject = findOpenedProject()
+        if (!initialProject) return
+      }
       if (
-        initialProject &&
         initialProject.cwd !== cwd &&
         !initialProject.worktrees?.some((wt) => wt.cwd === cwd)
       ) {

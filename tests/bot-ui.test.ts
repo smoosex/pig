@@ -202,9 +202,13 @@ async function fixture() {
   }
 
   const openProjectCalls: string[] = []
+  const openedExternalFiles: string[] = []
   Object.assign(window, {
     api: {
       bot: mockBotApi,
+      openLocalFileExternally: async (path: string) => {
+        openedExternalFiles.push(path)
+      },
       openProject: async (path: string) => {
         openProjectCalls.push(path)
         return {
@@ -937,6 +941,7 @@ async function fixture() {
           attachments: [
             { path: '/wt/perm-1/src/export.ts', name: 'export.ts', exists: true, size: 2048 },
             { path: '/tmp/external.md', name: 'external.md', exists: true, size: 512 },
+            { path: '/Users/smoose/pig_projects/unadded/phone.png', name: 'phone.png', exists: true, size: 1024 },
             { path: '/repo/pig/deleted.ts', name: 'deleted.ts', exists: false }
           ],
           createdAt: 2000
@@ -1073,11 +1078,22 @@ async function fixture() {
     null,
     'skips missing worktrees when resolving attachment targets'
   )
+  assert.equal(
+    resolveWorkspaceFileTarget(
+      '/Users/smoose/pig_projects/unadded/phone.png',
+      ['/Users/smoose/pig_projects/unadded'],
+      useSessionsStore.getState().projects,
+      [makeTask({ taskId: 'unadded-1', status: 'completed', projectCwd: '/Users/smoose/pig_projects/unadded', workspace: { kind: 'project', cwd: '/Users/smoose/pig_projects/unadded' } })]
+    ),
+    null,
+    'does not treat unopened Bot task projects as workspace tabs'
+  )
 
   const worktreeAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/wt/perm-1/src/export.ts"]')!
   const externalAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/tmp/external.md"]')!
+  const externalImgAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/Users/smoose/pig_projects/unadded/phone.png"]')!
   const missingAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/repo/pig/deleted.ts"]')!
-  assert.ok(worktreeAttBtn && externalAttBtn && missingAttBtn, 'renders interactive attachment chips')
+  assert.ok(worktreeAttBtn && externalAttBtn && externalImgAttBtn && missingAttBtn, 'renders interactive attachment chips')
   assert.ok(worktreeAttBtn.textContent?.includes('2 KB'), 'formats attachment byte size')
   assert.equal(missingAttBtn.getAttribute('aria-disabled'), 'true', 'marks missing attachment aria-disabled')
   assert.ok(missingAttBtn.innerHTML.includes('line-through'), 'strikes through missing attachment filename')
@@ -1085,8 +1101,20 @@ async function fixture() {
   await act(async () => { missingAttBtn.click() })
   assert.equal(jumpCalls.length, 0, 'clicking missing attachment does not navigate')
 
+  await act(async () => { externalImgAttBtn.click() })
+  assert.equal(useBotStore.getState().open, true, 'clicking unopened-project image attachment stays in Bot')
+  assert.equal(jumpCalls.length, 0, 'clicking unopened-project image attachment does not jump to workspace')
+  assert.ok(
+    document.body.querySelector('img[src^="pig-file://local/"]'),
+    'opens inline ImagePreview for image attachments outside opened workspaces'
+  )
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+
   await act(async () => { externalAttBtn.click() })
-  assert.equal(copiedClipboard, '/tmp/external.md', 'clicking attachment outside workspace copies its path')
+  assert.deepEqual(openedExternalFiles, ['/tmp/external.md'], 'clicking non-image attachment outside workspace opens it externally')
+  assert.equal(useBotStore.getState().open, true, 'opening external attachment keeps Bot open')
   assert.equal(jumpCalls.length, 0)
 
   await act(async () => { worktreeAttBtn.click() })

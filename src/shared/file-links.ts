@@ -22,7 +22,27 @@ export type ParsedMarkdownLink =
 
 export interface WorkspaceCandidate {
   cwd: string
+  missing?: boolean
   worktrees?: readonly { cwd: string; missing: boolean }[]
+}
+
+function normalizeRoot(cwd: string): string {
+  return cwd.replace(/[\\/]+$/, '').replace(/\\/g, '/')
+}
+
+/** True only when `candidate` is an opened project or one of its non-missing worktrees. */
+export function isOpenedWorkspaceRoot(
+  candidate: string | null | undefined,
+  projects: readonly WorkspaceCandidate[]
+): boolean {
+  if (!candidate) return false
+  const target = normalizeRoot(candidate)
+  if (!target) return false
+  return projects.some(
+    (proj) =>
+      (!proj.missing && normalizeRoot(proj.cwd) === target) ||
+      Boolean(proj.worktrees?.some((wt) => !wt.missing && normalizeRoot(wt.cwd) === target))
+  )
 }
 
 const EXTERNAL_SCHEME = /^(https?:|mailto:)/i
@@ -111,15 +131,9 @@ export function resolveChatMarkdownImageSrc(
   const parsed = parseMarkdownFileLink(raw, baseCwd)
   if (parsed.kind !== 'file' || !hasImageFileExtension(parsed.path)) return undefined
 
-  const isOpenRoot = (candidate: string): boolean =>
-    (Boolean(cwd) && candidate === cwd) ||
-    projects.some(
-      (proj) => proj.cwd === candidate || proj.worktrees?.some((wt) => !wt.missing && wt.cwd === candidate)
-    )
-
   if (parsed.relativeToCwd) {
     if (!baseCwd) return undefined
-    if (isOpenRoot(baseCwd)) return worktreeFileUrl(baseCwd, parsed.path)
+    if (isOpenedWorkspaceRoot(baseCwd, projects)) return worktreeFileUrl(baseCwd, parsed.path)
     return localImageFileUrl(`${baseCwd.replace(/[\\/]+$/, '')}/${parsed.path}`)
   }
 
@@ -283,23 +297,41 @@ export function matchOpenedWorkspaceFile(
   preferredCwds: readonly (string | null | undefined)[],
   projects: readonly WorkspaceCandidate[]
 ): { cwd: string; relativePath: string } | null {
+  const openedRoots = new Set<string>()
+  const openedList: string[] = []
+  const registerOpened = (cwd: string | null | undefined) => {
+    if (!cwd) return
+    const trimmed = cwd.replace(/[\\/]+$/, '')
+    if (!trimmed) return
+    const norm = trimmed.replace(/\\/g, '/')
+    if (openedRoots.has(norm)) return
+    openedRoots.add(norm)
+    openedList.push(trimmed)
+  }
+
+  for (const proj of projects) {
+    if (!proj.missing) registerOpened(proj.cwd)
+    for (const wt of proj.worktrees ?? []) {
+      if (!wt.missing) registerOpened(wt.cwd)
+    }
+  }
+  if (openedList.length === 0) return null
+
+  // `preferredCwds` only prioritizes among opened workspaces; unopened directories stay local.
   const candidates: string[] = []
   const seen = new Set<string>()
   const push = (cwd: string | null | undefined) => {
     if (!cwd) return
     const trimmed = cwd.replace(/[\\/]+$/, '')
-    if (!trimmed || seen.has(trimmed)) return
-    seen.add(trimmed)
+    if (!trimmed) return
+    const norm = trimmed.replace(/\\/g, '/')
+    if (!openedRoots.has(norm) || seen.has(norm)) return
+    seen.add(norm)
     candidates.push(trimmed)
   }
 
   for (const cwd of preferredCwds) push(cwd)
-  for (const proj of projects) {
-    push(proj.cwd)
-    for (const wt of proj.worktrees ?? []) {
-      if (!wt.missing) push(wt.cwd)
-    }
-  }
+  for (const cwd of openedList) push(cwd)
 
   const normalizedFile = filePath.replace(/\\/g, '/')
   let best: { cwd: string; relativePath: string; rootLen: number } | null = null

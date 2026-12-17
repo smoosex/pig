@@ -4,6 +4,7 @@ import type { Components } from 'react-markdown'
 import { Check, Copy, Folder } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  isOpenedWorkspaceRoot,
   matchOpenedWorkspaceFile,
   parseInlineCodeFileLink,
   parseMarkdownFileLink,
@@ -398,25 +399,28 @@ export function FileMentionChip({ path, opensFile = false, className }: { path: 
   const localOpenOverride = useContext(LocalFileOpenOverrideContext)
   const projects = useOpenedProjects()
   const isExplicitLocal = isExplicitLocalPath(path)
+  const cwdIsOpen = isOpenedWorkspaceRoot(cwd, projects)
+  const resolvedRelativeLocal = !isExplicitLocal && cwd && !cwdIsOpen ? `${cwd.replace(/[\\/]+$/, '')}/${path}` : null
   const matchedWorkspace = isExplicitLocal
     ? matchOpenedWorkspaceFile(path, cwd ? [cwd, ...(preferredCwds ?? [])] : (preferredCwds ?? []), projects)
-    : null
-  const canLoad = isExplicitLocal || Boolean(cwd)
-  const editsCwd = isExplicitLocal ? (matchedWorkspace?.cwd ?? null) : cwd
-  const editsRelativePath = isExplicitLocal ? (matchedWorkspace?.relativePath ?? null) : path
+    : cwd && cwdIsOpen
+      ? { cwd, relativePath: path }
+      : null
+  const localPath = isExplicitLocal ? path : resolvedRelativeLocal
+  const canLoad = Boolean(localPath || matchedWorkspace)
+  const editsCwd = matchedWorkspace?.cwd ?? null
+  const editsRelativePath = matchedWorkspace?.relativePath ?? null
 
   return (
     <FileHoverCard
-      displayPath={path}
+      displayPath={localPath ?? path}
       editsCwd={editsCwd}
       editsRelativePath={editsRelativePath}
       canLoad={canLoad}
       loadInfo={() =>
-        isExplicitLocal
-          ? matchedWorkspace
-            ? api.fileMentionInfo(matchedWorkspace.cwd, matchedWorkspace.relativePath)
-            : api.localFileMentionInfo(path)
-          : api.fileMentionInfo(cwd!, path)
+        matchedWorkspace
+          ? api.fileMentionInfo(matchedWorkspace.cwd, matchedWorkspace.relativePath)
+          : api.localFileMentionInfo(localPath!)
       }
     >
       {({ missing, dismiss, triggerProps }) => (
@@ -431,20 +435,17 @@ export function FileMentionChip({ path, opensFile = false, className }: { path: 
             opensFile
               ? () => {
                   if (missing) return
-                  if (isExplicitLocal) {
+                  if (matchedWorkspace) {
                     dismiss()
-                    if (matchedWorkspace) {
-                      if (onOpenWorkspaceFile) onOpenWorkspaceFile(matchedWorkspace.cwd, matchedWorkspace.relativePath)
-                      else void useSessionsStore.getState().openFileTab(matchedWorkspace.cwd, matchedWorkspace.relativePath, { preview: true })
-                    } else if (!localOpenOverride?.(path)) {
-                      void api.openLocalFileExternally(path).catch((error) => toast.error(failureMessage(error)))
-                    }
+                    if (onOpenWorkspaceFile) onOpenWorkspaceFile(matchedWorkspace.cwd, matchedWorkspace.relativePath)
+                    else void useSessionsStore.getState().openFileTab(matchedWorkspace.cwd, matchedWorkspace.relativePath, { preview: true })
                     return
                   }
-                  if (!cwd) return
+                  if (!localPath) return
                   dismiss()
-                  if (onOpenWorkspaceFile) onOpenWorkspaceFile(cwd, path)
-                  else void useSessionsStore.getState().openFileTab(cwd, path, { preview: true })
+                  if (!localOpenOverride?.(localPath)) {
+                    void api.openLocalFileExternally(localPath).catch((error) => toast.error(failureMessage(error)))
+                  }
                 }
               : undefined
           }
@@ -481,14 +482,8 @@ function InteractiveFileReference({
   }, [resetKey])
 
   const baseCwd = cwd ?? preferredCwds?.[0] ?? null
-  const isOpenWorkspace = (candidate: string): boolean =>
-    (Boolean(cwd) && candidate === cwd) ||
-    projects.some(
-      (proj) => proj.cwd === candidate || proj.worktrees?.some((wt) => !wt.missing && wt.cwd === candidate)
-    )
-
   const directWorkspace = target.relativeToCwd
-    ? baseCwd && isOpenWorkspace(baseCwd)
+    ? baseCwd && isOpenedWorkspaceRoot(baseCwd, projects)
       ? { cwd: baseCwd, relativePath: target.path }
       : null
     : matchOpenedWorkspaceFile(target.path, cwd ? [cwd] : [], projects)
