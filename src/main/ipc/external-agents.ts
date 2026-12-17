@@ -23,6 +23,7 @@ import type { PtyHostProcess } from '../features/terminal/host'
 import { ExternalAgentHost } from '../external-agents/host'
 import { readExternalAgentSnapshot } from '../external-agents/snapshots'
 import { ExternalTerminalBridge } from '../external-agents/transports/terminal-bridge'
+import { saveFileWithDialog } from '../files/save-as'
 import { windowForEvent } from './window'
 
 function forkExternalPtyHost(): PtyHostProcess {
@@ -247,6 +248,10 @@ export function registerExternalAgentsIpc(): void {
   })
   handle('external-agent:reveal-artifact-externally', async (win, tabId: string, path: string) => {
     shell.showItemInFolder(await host.resolveArtifactPath(win, assertTabId(tabId), assertArtifactPath(path)))
+  })
+  handle('external-agent:save-artifact-as', async (win, tabId: string, path: string) => {
+    const resolved = await host.resolveArtifactPath(win, assertTabId(tabId), assertArtifactPath(path))
+    return saveFileWithDialog(win, resolved)
   })
   handle('external-agent:read-snapshot', (_win, provider: ExternalAgentProviderId, externalSessionId: string) => {
     if (typeof externalSessionId !== 'string' || !EXTERNAL_AGENT_SESSION_ID_PATTERN.test(externalSessionId)) {

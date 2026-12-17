@@ -8,16 +8,30 @@
  */
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronLeft, ChevronRight, Copy, Minus, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Minus, Plus, SquareArrowOutUpRight, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { parseKanbanImageUrl } from '../../../shared/kanban'
 import { SESSION_IMAGE_SCHEME } from '../../../shared/session-images'
-import { WORKTREE_FILE_SCHEME } from '../../../shared/worktree-files'
+import {
+  parseLocalImageFileUrl,
+  parseWorktreeFileUrl,
+  WORKTREE_FILE_SCHEME
+} from '../../../shared/worktree-files'
 import { useT } from '../hooks/useT'
+import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import { IS_MAC, shortcutLabel } from '../lib/shortcuts'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from './ui/dropdown-menu'
 import { Kbd } from './ui/kbd'
+import { Separator } from './ui/separator'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 
 const MAX_SCALE = 8
@@ -154,8 +168,51 @@ async function imageToPngBlob(src: string, imgEl: HTMLImageElement | null): Prom
   throw new Error('Failed to read image')
 }
 
+async function imageToRawBytes(src: string, imgEl: HTMLImageElement | null): Promise<Uint8Array> {
+  if (src.startsWith('data:')) {
+    const blob = decodeDataUrl(src)
+    if (blob && blob.size > 0) return new Uint8Array(await blob.arrayBuffer())
+  } else {
+    try {
+      const res = await fetch(src)
+      if (res.ok) {
+        const bytes = new Uint8Array(await res.arrayBuffer())
+        if (bytes.byteLength > 0) return bytes
+      }
+    } catch {}
+  }
+  if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+    const png = await renderImageToPng(imgEl)
+    if (png) return new Uint8Array(await png.arrayBuffer())
+  }
+  throw new Error('Failed to read image')
+}
+
+function hasLocalBackingFile(src: string): boolean {
+  return Boolean(parseWorktreeFileUrl(src) || parseLocalImageFileUrl(src) !== null || parseKanbanImageUrl(src))
+}
+
+function inferSaveAsFileName(src: string, format: string | null): string {
+  const worktree = parseWorktreeFileUrl(src)
+  if (worktree) return worktree.path.split('/').pop() || 'image.png'
+  const localPath = parseLocalImageFileUrl(src)
+  if (localPath) return localPath.replace(/\\/g, '/').split('/').pop() || 'image.png'
+  const clean = src.split(/[?#]/, 1)[0] ?? ''
+  if (/^https?:/i.test(clean)) {
+    try {
+      const base = decodeURIComponent(new URL(clean).pathname.split('/').pop() ?? '')
+      if (base && inferExtensionFormat(base)) return base
+    } catch {}
+  }
+  const normalizedExt = format?.toLowerCase() === 'jpeg' ? 'jpg' : format?.toLowerCase()
+  return `image.${normalizedExt && /^[a-z0-9]{2,6}$/.test(normalizedExt) ? normalizedExt : 'png'}`
+}
+
 const PILL_SURFACE_CLASS =
   'bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] shadow-glass-popover ring-1 ring-glass-card-border solid:bg-popover/95 solid:bg-none solid:shadow-sm solid:ring-border'
+
+const TOP_ACTION_SURFACE_CLASS =
+  'border border-glass-button-border bg-glass-button-background bg-[image:var(--glass-button-sheen)] shadow-glass-button solid:border-border solid:bg-background solid:bg-none solid:shadow-none solid:dark:border-input solid:dark:bg-input/30'
 
 function ImagePreviewSurface({
   src,
@@ -198,6 +255,8 @@ function ImagePreviewSurface({
   const [dragging, setDragging] = useState(false)
   const [meta, setMeta] = useState<ImageMeta>(() => parseDataUrlMeta(activeSrc) ?? { format: inferExtensionFormat(activeSrc), byteSize: null })
   const [copied, setCopied] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const canOpenExternally = hasLocalBackingFile(activeSrc)
 
   const dragRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null)
   const miniDragRef = useRef(false)
@@ -208,6 +267,7 @@ function ImagePreviewSurface({
     setManualView(null)
     setDragging(false)
     setCopied(false)
+    setMenuOpen(false)
     dragRef.current = null
     miniDragRef.current = false
 
@@ -372,10 +432,39 @@ function ImagePreviewSurface({
     }
   }, [activeSrc])
 
+  const handleOpenExternally = useCallback(async () => {
+    try {
+      await api.openPreviewImageExternally(activeSrc)
+    } catch (error) {
+      toast.error(t('file.openFailed', { error: failureMessage(error) }))
+    }
+  }, [activeSrc, t])
+
+  const handleRevealExternally = useCallback(async () => {
+    try {
+      await api.revealPreviewImageExternally(activeSrc)
+    } catch (error) {
+      toast.error(t('file.openFailed', { error: failureMessage(error) }))
+    }
+  }, [activeSrc, t])
+
+  const handleSaveAs = useCallback(async () => {
+    try {
+      if (canOpenExternally) {
+        await api.savePreviewImageAs({ url: activeSrc })
+        return
+      }
+      const bytes = await imageToRawBytes(activeSrc, imgRef.current)
+      await api.savePreviewImageAs({ bytes, suggestedName: inferSaveAsFileName(activeSrc, meta.format) })
+    } catch (error) {
+      toast.error(t('file.saveFailed', { error: failureMessage(error) }))
+    }
+  }, [activeSrc, canOpenExternally, meta.format, t])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const overlay = overlayRef.current
-      if (!overlay || overlay.closest('[hidden], [inert]')) return
+      if (!overlay || overlay.closest('[hidden], [inert]') || menuOpen) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -410,7 +499,7 @@ function ImagePreviewSurface({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose, handleCopy, hasGallery, gallery.length])
+  }, [onClose, handleCopy, hasGallery, gallery.length, menuOpen])
 
   const panFromMinimap = (clientX: number, clientY: number) => {
     const mini = minimapRef.current
@@ -486,47 +575,122 @@ function ImagePreviewSurface({
         </div>
       ) : null}
 
-      {/* Top-right pinned Copy + Close controls */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-        <div className={cn('flex items-center rounded-full p-0.5', PILL_SURFACE_CLASS)}>
+      {/* Top-right compact Open/Save + Copy + Close controls aligned to h-6 */}
+      <div className="absolute top-3.5 right-3.5 z-20 flex items-center gap-1.5">
+        {canOpenExternally ? (
+          <div className={cn('inline-flex h-6 shrink-0 items-center rounded-full', TOP_ACTION_SURFACE_CLASS)}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-image-preview-open-default
+                  aria-label={t('file.openDefault')}
+                  className="h-full rounded-l-full rounded-r-none border-0 pl-2 pr-1.5 text-glass-prompt-foreground active:translate-y-0 solid:text-foreground"
+                  onClick={() => void handleOpenExternally()}
+                >
+                  <SquareArrowOutUpRight className="size-3" />
+                </Button>
+              </TooltipTrigger>
+              {!menuOpen ? <TooltipContent side="bottom">{t('file.openDefault')}</TooltipContent> : null}
+            </Tooltip>
+            <Separator orientation="vertical" className="my-1 bg-glass-border solid:bg-border" />
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-image-preview-open-menu
+                      aria-label={t('file.openWith')}
+                      className="h-full rounded-l-none rounded-r-full border-0 pl-1 pr-1.5 text-muted-foreground"
+                    >
+                      <ChevronDown className="size-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                {!menuOpen ? <TooltipContent side="bottom">{t('file.openWith')}</TooltipContent> : null}
+              </Tooltip>
+              <DropdownMenuContent align="end" className="z-[60]" onCloseAutoFocus={(event) => event.preventDefault()}>
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onSelect={() => void handleOpenExternally()}>
+                    {t('file.openDefault')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void handleRevealExternally()}>
+                    {t('file.reveal')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void handleSaveAs()}>
+                    {t('file.saveAs')}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                data-image-preview-copy
-                aria-label={copied ? t('common.copied') : t('common.copy')}
-                onClick={() => void handleCopy()}
-                className="size-7.5 rounded-full text-foreground/85 hover:text-foreground"
+                size="icon-xs"
+                data-image-preview-save-as
+                aria-label={t('file.saveAs')}
+                onClick={() => void handleSaveAs()}
+                className={cn(
+                  'size-6 rounded-full text-glass-prompt-foreground hover:text-foreground solid:text-foreground',
+                  TOP_ACTION_SURFACE_CLASS
+                )}
               >
-                {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+                <Download className="size-3" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <span className="inline-flex items-center gap-1.5">
-                <span>{copied ? t('common.copied') : t('common.copy')}</span>
-                <Kbd className="bg-transparent!">{shortcutLabel('Mod+KeyC').join(IS_MAC ? ' ' : '+')}</Kbd>
-              </span>
-            </TooltipContent>
+            <TooltipContent side="bottom">{t('file.saveAs')}</TooltipContent>
           </Tooltip>
-        </div>
+        )}
 
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon-xs"
+              data-image-preview-copy
+              aria-label={copied ? t('common.copied') : t('common.copy')}
+              onClick={() => void handleCopy()}
+              className={cn(
+                'size-6 rounded-full text-glass-prompt-foreground hover:text-foreground solid:text-foreground',
+                TOP_ACTION_SURFACE_CLASS
+              )}
+            >
+              {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            <span className="inline-flex items-center gap-1.5">
+              <span>{copied ? t('common.copied') : t('common.copy')}</span>
+              <Kbd className="bg-transparent!">{shortcutLabel('Mod+KeyC').join(IS_MAC ? ' ' : '+')}</Kbd>
+            </span>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
               data-image-preview-close
               aria-label={t('common.close')}
               onClick={onClose}
               className={cn(
-                'size-8.5 rounded-full text-foreground/85 hover:bg-accent hover:text-foreground',
-                PILL_SURFACE_CLASS
+                'size-6 rounded-full text-glass-prompt-foreground hover:text-foreground solid:text-foreground',
+                TOP_ACTION_SURFACE_CLASS
               )}
             >
-              <X className="size-4" />
+              <X className="size-3.5" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">
@@ -540,38 +704,42 @@ function ImagePreviewSurface({
 
       {hasGallery ? (
         <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-image-preview-prev
-            disabled={!canPrev}
-            aria-label={t('common.previousImage')}
-            title={t('common.previousImage')}
-            onClick={() => setActiveIndex((prev) => Math.max(0, prev - 1))}
-            className={cn(
-              'absolute top-1/2 left-3.5 z-20 size-8.5 -translate-y-1/2 rounded-full text-foreground/85 hover:bg-accent hover:text-foreground disabled:opacity-35',
-              PILL_SURFACE_CLASS
-            )}
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-image-preview-next
-            disabled={!canNext}
-            aria-label={t('common.nextImage')}
-            title={t('common.nextImage')}
-            onClick={() => setActiveIndex((prev) => Math.min(gallery.length - 1, prev + 1))}
-            className={cn(
-              'absolute top-1/2 right-3.5 z-20 size-8.5 -translate-y-1/2 rounded-full text-foreground/85 hover:bg-accent hover:text-foreground disabled:opacity-35',
-              PILL_SURFACE_CLASS
-            )}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
+          <div className="pointer-events-none absolute top-1/2 left-3.5 z-20 -translate-y-1/2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              data-image-preview-prev
+              disabled={!canPrev}
+              aria-label={t('common.previousImage')}
+              title={t('common.previousImage')}
+              onClick={() => setActiveIndex((prev) => Math.max(0, prev - 1))}
+              className={cn(
+                'pointer-events-auto size-6 rounded-full text-glass-prompt-foreground hover:text-foreground active:translate-y-0! disabled:opacity-35 solid:text-foreground',
+                TOP_ACTION_SURFACE_CLASS
+              )}
+            >
+              <ChevronLeft className="size-3.5" />
+            </Button>
+          </div>
+          <div className="pointer-events-none absolute top-1/2 right-3.5 z-20 -translate-y-1/2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              data-image-preview-next
+              disabled={!canNext}
+              aria-label={t('common.nextImage')}
+              title={t('common.nextImage')}
+              onClick={() => setActiveIndex((prev) => Math.min(gallery.length - 1, prev + 1))}
+              className={cn(
+                'pointer-events-auto size-6 rounded-full text-glass-prompt-foreground hover:text-foreground active:translate-y-0! disabled:opacity-35 solid:text-foreground',
+                TOP_ACTION_SURFACE_CLASS
+              )}
+            >
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
         </>
       ) : null}
 

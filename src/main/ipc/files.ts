@@ -10,6 +10,7 @@ import {
   writeFile
 } from '../files/file'
 import { absolutePath, createEntry, renameEntry } from '../files/mutations'
+import { resolvePreviewImageFile, saveBytesWithDialog, saveFileWithDialog } from '../files/save-as'
 import { suggestFiles } from '../files/suggest'
 import { readDirectory } from '../files/tree'
 import { searchFiles } from '../files/search'
@@ -94,6 +95,43 @@ export function registerFilesIpc(): void {
   ipcMain.handle('files:reveal-externally', async (_event, cwd: string, path: string) => {
     shell.showItemInFolder(await externalPath(await requireWorktree(cwd), path))
   })
+  ipcMain.handle('files:save-as', async (event, cwd: string, path: string) => {
+    const win = windowForEvent(event)
+    assertBrowserSender(event, win)
+    const source = await externalPath(await requireWorktree(cwd), path)
+    return saveFileWithDialog(win, source)
+  })
+  ipcMain.handle('files:open-preview-image-externally', async (event, url: string) => {
+    assertBrowserSender(event, windowForEvent(event))
+    const resolved = await resolvePreviewImageFile(url)
+    if (!resolved) throw new Error('Image file cannot be opened externally')
+    const failure = await shell.openPath(resolved.path)
+    if (failure) throw new Error(failure)
+  })
+  ipcMain.handle('files:reveal-preview-image-externally', async (event, url: string) => {
+    assertBrowserSender(event, windowForEvent(event))
+    const resolved = await resolvePreviewImageFile(url)
+    if (!resolved) throw new Error('Image file cannot be revealed in file manager')
+    shell.showItemInFolder(resolved.path)
+  })
+  ipcMain.handle(
+    'files:save-preview-image-as',
+    async (event, payload: { url?: string; bytes?: Uint8Array; suggestedName?: string }) => {
+      const win = windowForEvent(event)
+      assertBrowserSender(event, win)
+      if (!payload || typeof payload !== 'object') throw new Error('Invalid image save payload')
+      if (typeof payload.url === 'string' && payload.url.trim()) {
+        const resolved = await resolvePreviewImageFile(payload.url)
+        if (resolved) {
+          return saveFileWithDialog(win, resolved.path, payload.suggestedName ?? resolved.name)
+        }
+      }
+      if (payload.bytes instanceof Uint8Array) {
+        return saveBytesWithDialog(win, payload.bytes, payload.suggestedName)
+      }
+      throw new Error('No image data available to save')
+    }
+  )
   ipcMain.handle('files:create-file', async (_event, cwd: string, path: string) =>
     createEntry(await requireWorktree(cwd), path, 'file')
   )

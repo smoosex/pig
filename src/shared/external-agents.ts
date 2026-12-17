@@ -3,7 +3,7 @@
  * Claude Code providers). All UI controls are capability- and configOption-driven so adding new
  * providers does not require UI branching.
  */
-import type { FileReadResult, FileStamp, FileWriteResult } from './api'
+import type { FileReadResult, FileStamp, FileWriteResult, SaveFileAsResult } from './api'
 
 export const EXTERNAL_AGENT_PROVIDERS = ['agy'] as const
 export type ExternalAgentProviderId = (typeof EXTERNAL_AGENT_PROVIDERS)[number]
@@ -381,6 +381,7 @@ export interface ExternalAgentsApi {
   unwatchArtifact: (tabId: string, path: string) => Promise<void>
   openArtifactExternally: (tabId: string, path: string) => Promise<void>
   revealArtifactExternally: (tabId: string, path: string) => Promise<void>
+  saveArtifactAs: (tabId: string, path: string) => Promise<SaveFileAsResult>
   readSnapshot: (
     provider: ExternalAgentProviderId,
     externalSessionId: string

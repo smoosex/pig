@@ -282,6 +282,7 @@ const api: SessionApi = {
     unwatchArtifact: (tabId, path) => ipcRenderer.invoke('external-agent:unwatch-artifact', tabId, path),
     openArtifactExternally: (tabId, path) => ipcRenderer.invoke('external-agent:open-artifact-externally', tabId, path),
     revealArtifactExternally: (tabId, path) => ipcRenderer.invoke('external-agent:reveal-artifact-externally', tabId, path),
+    saveArtifactAs: (tabId, path) => ipcRenderer.invoke('external-agent:save-artifact-as', tabId, path),
     readSnapshot: (provider, externalSessionId) => ipcRenderer.invoke('external-agent:read-snapshot', provider, externalSessionId),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/external-agents').ExternalAgentEvent) => listener(event)
@@ -447,6 +448,14 @@ const api: SessionApi = {
     ipcRenderer.invoke('files:open-local-externally', path),
   revealFileExternally: (cwd: string, path: string) =>
     ipcRenderer.invoke('files:reveal-externally', cwd, path),
+  saveFileAs: (cwd: string, path: string) =>
+    ipcRenderer.invoke('files:save-as', cwd, path),
+  openPreviewImageExternally: (url: string) =>
+    ipcRenderer.invoke('files:open-preview-image-externally', url),
+  revealPreviewImageExternally: (url: string) =>
+    ipcRenderer.invoke('files:reveal-preview-image-externally', url),
+  savePreviewImageAs: (payload) =>
+    ipcRenderer.invoke('files:save-preview-image-as', payload),
   createFile: (cwd: string, path: string) => ipcRenderer.invoke('files:create-file', cwd, path),
   createDirectory: (cwd: string, path: string) =>
     ipcRenderer.invoke('files:create-directory', cwd, path),

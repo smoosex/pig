@@ -1088,6 +1088,17 @@ export interface DefaultProjectsLocation {
   homeDir: string
 }
 
+export interface SaveFileAsResult {
+  saved: boolean
+  path?: string
+}
+
+export interface SavePreviewImageAsPayload {
+  url?: string
+  bytes?: Uint8Array
+  suggestedName?: string
+}
+
 export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilitiesApi, SettingsEventsApi, QuitApi, CustomModelsApi {
   bookmarks: BookmarksApi
   kanban: KanbanApi
@@ -1217,6 +1228,10 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   openFileExternally: (cwd: string, path: string) => Promise<void>
   openLocalFileExternally: (path: string) => Promise<void>
   revealFileExternally: (cwd: string, path: string) => Promise<void>
+  saveFileAs: (cwd: string, path: string) => Promise<SaveFileAsResult>
+  openPreviewImageExternally: (url: string) => Promise<void>
+  revealPreviewImageExternally: (url: string) => Promise<void>
+  savePreviewImageAs: (payload: SavePreviewImageAsPayload) => Promise<SaveFileAsResult>
   /** The file tree's own writes, asked for from a row's context menu. */
   createFile: (cwd: string, path: string) => Promise<{ path: string }>
   createDirectory: (cwd: string, path: string) => Promise<{ path: string }>

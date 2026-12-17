@@ -524,6 +524,9 @@ export default function FileView({ cwd, path }: { cwd: string; path: string }) {
                 <DropdownMenuItem onSelect={() => runExternal(() => api.revealFileExternally(cwd, path))}>
                   {t('file.reveal')}
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => runExternal(() => api.saveFileAs(cwd, path))}>
+                  {t('file.saveAs')}
+                </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>

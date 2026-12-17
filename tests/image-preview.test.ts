@@ -608,4 +608,75 @@ describe('ImagePreview in-pane viewer', () => {
       host.remove()
     }
   })
+
+  test('ImagePreview top-right bar shows compact open/reveal/save-as split pill for file-backed images and save-as for data URLs', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ImagePreview } = await import('../src/renderer/src/components/ImagePreview')
+
+    const { api } = await import('../src/renderer/src/ipc/api')
+    const openedExternally: string[] = []
+    const savedPayloads: Array<{ url?: string; bytes?: Uint8Array; suggestedName?: string }> = []
+    const mutableApi = api as unknown as Record<string, unknown>
+    const prevOpen = mutableApi.openPreviewImageExternally
+    const prevReveal = mutableApi.revealPreviewImageExternally
+    const prevSave = mutableApi.savePreviewImageAs
+    mutableApi.openPreviewImageExternally = async (url: string) => {
+      openedExternally.push(url)
+    }
+    mutableApi.revealPreviewImageExternally = async () => {}
+    mutableApi.savePreviewImageAs = async (payload: { url?: string; bytes?: Uint8Array; suggestedName?: string }) => {
+      savedPayloads.push(payload)
+      return { saved: true, path: '/tmp/saved.png' }
+    }
+
+    const surface = document.createElement('div')
+    surface.setAttribute('data-image-preview-surface', '')
+    document.body.append(surface)
+    const root = createRoot(surface)
+
+    try {
+      const localUrl = 'pig-file://local/%2Ftmp%2Fwallpaper.png'
+      await act(async () => {
+        root.render(h(ImagePreview, { src: localUrl, onClose: () => {} }))
+      })
+
+      const openDefaultBtn = surface.querySelector<HTMLButtonElement>('[data-image-preview-open-default]')
+      const openMenuBtn = surface.querySelector<HTMLButtonElement>('[data-image-preview-open-menu]')
+      const copyBtn = surface.querySelector<HTMLButtonElement>('[data-image-preview-copy]')
+      const closeBtn = surface.querySelector<HTMLButtonElement>('[data-image-preview-close]')
+      assert.ok(openDefaultBtn && openMenuBtn, 'renders FileView-style split open/menu pill for file-backed image')
+      assert.ok(copyBtn?.className.includes('size-6') && closeBtn?.className.includes('size-6'), 'uses compact size-6 controls')
+
+      await act(async () => {
+        openDefaultBtn.click()
+      })
+      assert.deepEqual(openedExternally, [localUrl])
+
+      const dataUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+      await act(async () => {
+        root.render(h(ImagePreview, { src: dataUrl, onClose: () => {} }))
+      })
+
+      assert.equal(surface.querySelector('[data-image-preview-open-default]'), null, 'omits external file open for embedded data URL')
+      const saveAsBtn = surface.querySelector<HTMLButtonElement>('[data-image-preview-save-as]')
+      assert.ok(saveAsBtn, 'renders direct Save As button for embedded data URL')
+      await act(async () => {
+        saveAsBtn.click()
+      })
+      assert.equal(savedPayloads.length, 1)
+      assert.ok(savedPayloads[0]?.bytes instanceof Uint8Array && savedPayloads[0].bytes.byteLength > 0)
+      assert.equal(savedPayloads[0]?.suggestedName, 'image.png')
+    } finally {
+      mutableApi.openPreviewImageExternally = prevOpen
+      mutableApi.revealPreviewImageExternally = prevReveal
+      mutableApi.savePreviewImageAs = prevSave
+      await act(async () => {
+        root.unmount()
+      })
+      surface.remove()
+    }
+  })
 })

@@ -476,6 +476,7 @@ export const en: Messages = {
     showPreview: 'Show preview',
     openDefault: 'Open with the default app',
     reveal: 'Reveal in the file manager',
+    saveAs: 'Save as…',
     changedOnDisk: 'The file changed on disk',
     reload: 'Reload',
     overwrite: 'Overwrite',

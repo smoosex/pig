@@ -337,6 +337,18 @@ export class KanbanStore {
     }
   }
 
+  async resolveImagePath(imageId: string): Promise<{ path: string; name: string } | null> {
+    if (!isSafeKanbanImageId(imageId)) return null
+    const snapshot = await this.getSnapshot()
+    for (const issue of snapshot.items) {
+      const found = issue.images.find((img) => img.id === imageId)
+      if (found) {
+        return { path: join(this.imagesDir(), found.id), name: found.name || found.id }
+      }
+    }
+    return null
+  }
+
   async readIssueImageBlocks(issue: KanbanIssue): Promise<Array<{ mimeType: string; data: string }>> {
     if (issue.images.length === 0) return []
     const blocks: Array<{ mimeType: string; data: string }> = []

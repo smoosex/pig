@@ -473,6 +473,7 @@ export const zh = {
     showPreview: '查看预览',
     openDefault: '用默认应用打开',
     reveal: '在文件管理器中显示',
+    saveAs: '另存为…',
     changedOnDisk: '文件已在磁盘上变化',
     reload: '重新加载',
     overwrite: '覆盖',

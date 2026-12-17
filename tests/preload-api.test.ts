@@ -205,6 +205,11 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.externalAgents.unwatchArtifact('ext:agy:sess-1', '/outside/plan.md')
   await api.externalAgents.openArtifactExternally('ext:agy:sess-1', '/outside/plan.md')
   await api.externalAgents.revealArtifactExternally('ext:agy:sess-1', '/outside/plan.md')
+  await api.externalAgents.saveArtifactAs('ext:agy:sess-1', '/outside/plan.md')
+  await api.saveFileAs('/repo', 'src/entry.ts')
+  await api.openPreviewImageExternally('pig-file://local/%2Ftmp%2Fshot.png')
+  await api.revealPreviewImageExternally('pig-file://local/%2Ftmp%2Fshot.png')
+  await api.savePreviewImageAs({ url: 'pig-file://local/%2Ftmp%2Fshot.png' })
   api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
   api.terminal.onAgentOpenRequest(() => {})()
@@ -360,7 +365,12 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'external-agent:watch-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
     { channel: 'external-agent:unwatch-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
     { channel: 'external-agent:open-artifact-externally', args: ['ext:agy:sess-1', '/outside/plan.md'] },
-    { channel: 'external-agent:reveal-artifact-externally', args: ['ext:agy:sess-1', '/outside/plan.md'] }
+    { channel: 'external-agent:reveal-artifact-externally', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    { channel: 'external-agent:save-artifact-as', args: ['ext:agy:sess-1', '/outside/plan.md'] },
+    { channel: 'files:save-as', args: ['/repo', 'src/entry.ts'] },
+    { channel: 'files:open-preview-image-externally', args: ['pig-file://local/%2Ftmp%2Fshot.png'] },
+    { channel: 'files:reveal-preview-image-externally', args: ['pig-file://local/%2Ftmp%2Fshot.png'] },
+    { channel: 'files:save-preview-image-as', args: [{ url: 'pig-file://local/%2Ftmp%2Fshot.png' }] }
   ])
   assert.ok(listeners.includes('external-agent:event'))
   assert.ok(listeners.includes('spaces:changed'))

@@ -365,6 +365,11 @@ export default function ExternalDocView({
                   >
                     {t('file.reveal')}
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => runAction(() => api.externalAgents.saveArtifactAs(sourceTabId, path))}
+                  >
+                    {t('file.saveAs')}
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onSelect={() => {
