@@ -14,6 +14,7 @@ import type {
   ExternalAgentProviderId,
   ExternalAgentSessionSnapshot,
   ExternalAgentSessionSummary,
+  ExternalAgentTokenTotals,
   ExternalAgentTurn,
   ExternalAgentTurnPage,
   ExternalAgentUsage
@@ -62,7 +63,7 @@ export interface ExternalAgentCarryOverHistory {
 export interface ExternalAgentGuiHandle {
   readonly externalSessionId: string
   readonly snapshot: ExternalAgentGuiSnapshot
-  prompt(payload: ExternalAgentPromptPayload): Promise<{ stopReason?: string }>
+  prompt(payload: ExternalAgentPromptPayload): Promise<{ stopReason?: string; usage?: ExternalAgentTokenTotals }>
   cancel(): Promise<void>
   setConfigOption(configId: string, value: string): Promise<ExternalAgentConfigOption[]>
   replyPermission(requestId: string, optionId: string | null): void

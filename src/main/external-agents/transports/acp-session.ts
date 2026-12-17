@@ -41,6 +41,7 @@ import {
   coalesceExternalStreamEvent,
   extractExternalArtifacts,
   formatPromptDisplayText,
+  reconcileReplayedTurns,
   reduceTurnEvent,
   summarizeExternalTurns
 } from '../../../shared/external-agents-reducer'
@@ -715,7 +716,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     replayQueue = []
     try {
       const result = await daemon.request('session/load', { sessionId: sid, cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
-      historyTurns = buildTurnsFromReplayEvents(replayQueue)
+      const priorTurns =
+        historyTurns.length > 0
+          ? historyTurns
+          : (params.carryOverHistory?.turns ?? params.cachedSnapshot?.turns ?? [])
+      const loaded = buildTurnsFromReplayEvents(replayQueue)
+      historyTurns = priorTurns.length > 0 ? reconcileReplayedTurns(priorTurns, loaded) : loaded
       replayQueue = null
       baseStartIndex = 0
       fullHistoryLoaded = true
@@ -866,12 +872,21 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
           }
           emitEvent({ tabId, kind: 'usage', usage })
         }
-        const settled = reduceTurnEvent(historyTurns, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) }, false)
+        const settled = reduceTurnEvent(
+          historyTurns,
+          {
+            tabId,
+            kind: 'turn-complete',
+            ...(stopReason ? { stopReason } : {}),
+            ...(turnUsage ? { usage: turnUsage } : {})
+          },
+          false
+        )
         if (settled) {
           historyTurns = settled
           syncArtifacts(true, true)
         }
-        return { ...(stopReason ? { stopReason } : {}) }
+        return { ...(stopReason ? { stopReason } : {}), ...(turnUsage ? { usage: turnUsage } : {}) }
       } catch (error) {
         flushStreamQueue()
         const settled = reduceTurnEvent(

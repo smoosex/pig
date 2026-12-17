@@ -8,6 +8,7 @@ import type {
   ExternalAgentEvent,
   ExternalAgentPlanEntry,
   ExternalAgentPromptPayload,
+  ExternalAgentTokenTotals,
   ExternalAgentToolCall,
   ExternalAgentToolLocation,
   ExternalAgentTurn,
@@ -96,9 +97,23 @@ export function sameTurnContent(a: ExternalAgentTurn, b: ExternalAgentTurn): boo
   return true
 }
 
+function sameTokenTotals(a?: ExternalAgentTokenTotals, b?: ExternalAgentTokenTotals): boolean {
+  if (!a && !b) return true
+  if (!a || !b) return false
+  return (
+    a.input === b.input &&
+    a.cacheRead === b.cacheRead &&
+    a.cacheWrite === b.cacheWrite &&
+    a.output === b.output &&
+    a.total === b.total &&
+    (a.thought ?? 0) === (b.thought ?? 0)
+  )
+}
+
 /**
  * Reuses existing settled turn references when an incoming turn window matches by id (or prefix /
- * trailing alignment when snapshot ids differ), preserving live timestamps and avoiding re-renders.
+ * trailing alignment when snapshot ids differ), preserving live timestamps, per-turn usage, and
+ * avoiding re-renders.
  */
 export function reconcileReplayedTurns(
   existing: ExternalAgentTurn[],
@@ -116,6 +131,10 @@ export function reconcileReplayedTurns(
         ? existing[index - suffixOffset]
         : undefined)
     if (match) {
+      if (turn.usage && !sameTokenTotals(match.usage, turn.usage)) {
+        allSame = false
+        return { ...match, usage: turn.usage }
+      }
       if (allSame && existing[index] !== match) allSame = false
       return match
     }
@@ -232,6 +251,7 @@ function applyTurnEventMutable(
         last.streaming = false
         last.optimistic = false
         last.endedAt = end
+        if (event.usage) last.usage = event.usage
         if (event.error) last.error = event.error
       }
       return true

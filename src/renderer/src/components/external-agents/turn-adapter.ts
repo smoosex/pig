@@ -248,6 +248,17 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
       ? Math.max(1000, turn.endedAt - turn.startedAt)
       : undefined
 
+  const usage = turn.usage
+    ? {
+        input: turn.usage.input,
+        output: turn.usage.output,
+        cacheRead: turn.usage.cacheRead,
+        cacheWrite: turn.usage.cacheWrite,
+        total: turn.usage.total,
+        calls: 0
+      }
+    : undefined
+
   return {
     id: turn.id,
     renderKey: turn.id,
@@ -260,6 +271,7 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
     streaming: turn.streaming,
     waitingForModel,
     hasProcess: process.length > 0,
-    ...(workedMs !== undefined ? { workedMs } : {})
+    ...(workedMs !== undefined ? { workedMs } : {}),
+    ...(usage ? { usage } : {})
   }
 }

@@ -81,6 +81,7 @@ function sanitizeTurnForSnapshot(turn: ExternalAgentTurn, tier: CompactTier): Ex
     userText: capString(turn.userText, tier.text),
     blocks: turn.blocks.map((block) => compactBlock(block, tier)),
     ...(turn.plan?.length ? { plan: turn.plan } : {}),
+    ...(turn.usage ? { usage: turn.usage } : {}),
     streaming: false,
     ...(turn.startedAt !== undefined ? { startedAt: turn.startedAt } : {}),
     ...(turn.endedAt !== undefined ? { endedAt: turn.endedAt } : {}),
@@ -144,6 +145,7 @@ function fitSnapshotPayload(snapshot: ExternalAgentSessionSnapshot): string | nu
         ? { kind: 'tool', toolCall: { ...b.toolCall, inputText: undefined, content: [] } }
         : { ...b, text: capString(b.text, 4_000) }
     ),
+    ...(last.usage ? { usage: last.usage } : {}),
     streaming: false,
     ...(last.startedAt !== undefined ? { startedAt: last.startedAt } : {}),
     ...(last.endedAt !== undefined ? { endedAt: last.endedAt } : {}),

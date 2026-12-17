@@ -505,7 +505,15 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
             tier: 'Google AI Ultra',
             tokens: { input: 800, cacheRead: 300, cacheWrite: 0, output: 100, thought: 40, total: 1200 }
           })
-          await handle.prompt({ text: 'Second turn' })
+          const secondTurn = await handle.prompt({ text: 'Second turn' })
+          expect(secondTurn.usage).toEqual({
+            input: 200,
+            cacheRead: 50,
+            cacheWrite: 0,
+            output: 30,
+            total: 280
+          })
+          expect(handle.getCachedHistory().turns.at(-1)?.usage).toEqual(secondTurn.usage)
           expect(handle.snapshot.usage?.tokens).toEqual({
             input: 1000,
             cacheRead: 350,
@@ -858,15 +866,22 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(next.pendingPermissions).toHaveLength(0)
 
       next = reduceExternalAgentEvent(next, { kind: 'state', tabId: 'ext:agy:s1', state: 'ready', mode: 'gui' }, false)
-      next = reduceExternalAgentEvent(next, { kind: 'turn-complete', tabId: 'ext:agy:s1', stopReason: 'end_turn' }, false)
+      next = reduceExternalAgentEvent(next, {
+        kind: 'turn-complete',
+        tabId: 'ext:agy:s1',
+        stopReason: 'end_turn',
+        usage: { input: 500, cacheRead: 200, cacheWrite: 0, output: 80, total: 780 }
+      }, false)
       expect(next.state).toBe('ready')
       expect(next.unread).toBe(true)
       expect(next.turns[0].streaming).toBe(false)
+      expect(next.turns[0].usage).toEqual({ input: 500, cacheRead: 200, cacheWrite: 0, output: 80, total: 780 })
 
-      // Reconciliation preserves live timestamps when content matches, appends new turns, and detects plan/location changes.
+      // Reconciliation preserves live timestamps and per-turn usage when content matches, appends new turns, and detects plan/location changes.
       const settledA = makeTurn('t-local-1', 'Hello', 'World', {
         startedAt: 1000,
         endedAt: 2000,
+        usage: { input: 300, cacheRead: 100, cacheWrite: 0, output: 50, total: 450 },
         blocks: [
           { kind: 'thought', text: 'Think', startedAt: 1000, endedAt: 1500 },
           { kind: 'text', text: 'World' }
@@ -878,6 +893,7 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       const replayedNew = makeTurn('turn-2', 'From terminal', 'Reply from terminal')
       const sameList = [settledA]
       expect(reconcileReplayedTurns(sameList, [replayedSame])).toBe(sameList)
+      expect(reconcileReplayedTurns(sameList, [replayedSame])[0].usage).toEqual(settledA.usage)
       const appended = reconcileReplayedTurns(sameList, [replayedSame, replayedNew])
       expect(appended).toHaveLength(2)
       expect(appended[0]).toBe(settledA)
@@ -929,6 +945,7 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
           [
             makeTurn('t1', 'With image', 'Cached answer', {
               userImages: [{ data: 'AAAA', mimeType: 'image/png' }],
+              usage: { input: 400, cacheRead: 150, cacheWrite: 10, output: 90, total: 650 },
               streaming: true,
               startedAt: 1000,
               endedAt: 2000
@@ -940,6 +957,7 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       const loaded = await readExternalAgentSnapshot('agy', 'sess-snap-1')
       expect(loaded?.turns).toHaveLength(1)
       expect(loaded?.turns[0].userImages).toBeUndefined()
+      expect(loaded?.turns[0].usage).toEqual({ input: 400, cacheRead: 150, cacheWrite: 10, output: 90, total: 650 })
       expect(loaded?.turns[0].streaming).toBe(false)
       expect(loaded?.turns[0].blocks).toEqual([{ kind: 'text', text: 'Cached answer' }])
       expect(loaded?.commands).toEqual([{ name: 'review', description: 'Review diff' }])
@@ -1151,7 +1169,7 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
     expect(structuredPromoted.answer).toEqual([{ type: 'text', text: '检查结果如下：\n- 后端测试通过\n- 前端验证通过' }])
     expect(structuredPromoted.waitingForModel).toBe(false)
 
-    // Inline chip display metadata propagates into PigUserMessage.pastedText only when body matches userText.
+    // Inline chip display metadata and per-turn usage propagate into PigUserMessage / Turn.usage.
     const chipTurn = externalTurnToPigTurn({
       id: 'ext-turn-7',
       userText: '/grill-me @src/app.ts',
@@ -1164,11 +1182,20 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
           { type: 'file', path: 'src/app.ts', text: '@src/app.ts' }
         ]
       },
+      usage: { input: 800, cacheRead: 300, cacheWrite: 0, output: 100, total: 1200 },
       startedAt: 70_000,
       streaming: false,
       blocks: [{ kind: 'text', text: 'Done' }]
     })
     expect(chipTurn.user?.pastedText?.segments).toHaveLength(3)
+    expect(chipTurn.usage).toEqual({
+      input: 800,
+      cacheRead: 300,
+      cacheWrite: 0,
+      output: 100,
+      total: 1200,
+      calls: 0
+    })
   })
 
   test('normalizeToolContent caps oversized tool outputs/diffs and stream coalescing deduplicates bursts', () => {

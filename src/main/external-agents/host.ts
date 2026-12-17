@@ -751,10 +751,15 @@ export class ExternalAgentHost {
     const { tabId } = session
     session.state = 'running'
     void handle.prompt(payload).then(
-      ({ stopReason }) => {
+      ({ stopReason, usage }) => {
         if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
         session.state = 'ready'
-        this.emit(session, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) })
+        this.emit(session, {
+          tabId,
+          kind: 'turn-complete',
+          ...(stopReason ? { stopReason } : {}),
+          ...(usage ? { usage } : {})
+        })
         this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
         this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
       },

@@ -240,7 +240,7 @@ export type ExternalAgentEvent =
   | { tabId: string; kind: 'usage'; usage: ExternalAgentUsage }
   | { tabId: string; kind: 'artifacts'; artifacts: ExternalAgentArtifact[] }
   | { tabId: string; kind: 'artifact-changed'; path: string }
-  | { tabId: string; kind: 'turn-complete'; stopReason?: string; error?: string }
+  | { tabId: string; kind: 'turn-complete'; stopReason?: string; error?: string; usage?: ExternalAgentTokenTotals }
   | { tabId: string; kind: 'permission-request'; request: ExternalAgentPermissionRequest }
   | { tabId: string; kind: 'permission-cleared'; requestId: string }
   | { tabId: string; kind: 'terminal-output'; data: string }
@@ -261,6 +261,8 @@ export interface ExternalAgentTurn {
   optimistic?: boolean
   blocks: ExternalAgentTurnBlock[]
   plan?: ExternalAgentPlanEntry[]
+  /** Per-turn token totals reported by the provider when settled in Pig (persisted in local snapshots). */
+  usage?: ExternalAgentTokenTotals
   streaming: boolean
   startedAt?: number
   endedAt?: number

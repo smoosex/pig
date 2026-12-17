@@ -56,7 +56,7 @@ export function UsagePopover({
         [t('turn.usageCacheWrite'), numbers.format(usage.cacheWrite)],
         ...(hitRate === null ? [] : [[t('turn.usageCacheHitRate'), percent.format(hitRate)] as [string, string]]),
         [t('turn.usageTotal'), numbers.format(usage.total)],
-        [t('turn.usageCalls'), t('turn.usageCallCount', { count: usage.calls })],
+        ...(usage.calls > 0 ? [[t('turn.usageCalls'), t('turn.usageCallCount', { count: usage.calls })] as [string, string]] : []),
         ...(tps ? [[t('turn.usageSpeed'), tps] as [string, string]] : [])
       ]
     : []

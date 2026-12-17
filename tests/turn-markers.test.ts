@@ -1120,6 +1120,11 @@ async function runFixture(name: string): Promise<void> {
       await act(async () => { useSettingsStore.setState({ localeSetting: 'en', locale: 'en' }) })
       await render({ ...turn, id: 'tps-en', usage, workedMs: 3_000 })
       assert.ok((await openUsagePopover('Usage')).includes('Tokens/sec40.0'))
+
+      await render({ ...turn, id: 'ext-no-calls', usage: { ...usage, calls: 0 }, workedMs: 3_000 })
+      const externalUsageText = await openUsagePopover('Usage')
+      assert.ok(externalUsageText.includes('Total'), externalUsageText)
+      assert.equal(externalUsageText.includes('Calls'), false, externalUsageText)
     } else if (name === 'user-timestamp') {
       const timestamp = new Date(2026, 8, 28, 22, 57, 11).getTime()
       await render(makeTurn({
