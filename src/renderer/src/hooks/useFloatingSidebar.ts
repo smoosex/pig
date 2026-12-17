@@ -32,10 +32,13 @@ export function useFloatingSidebar() {
     const dismiss = () => leave(previewSide)
     // Native window transitions can miss the sidebar's React mouseleave event.
     const checkPointer = (event: MouseEvent) => {
-      // Radix modal menus disable body hit testing. The resulting background
-      // events do not describe the pointer's position relative to the sidebar.
+      // Radix modal menus disable body hit testing, and non-modal sidebar menus can sit across a
+      // narrow gap from the preview; do not collapse the floating sidebar while a menu is open.
       if (document.body.style.pointerEvents === 'none' &&
         (event.target === document.body || event.target === document.documentElement)) return
+      if (document.querySelector('[data-slot="context-menu-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]')) {
+        return
+      }
       // React capture includes sidebar-owned Portals, unlike DOM ancestry checks.
       const inside = insideMove.current
       if (inside?.event !== event || inside.side !== previewSide) dismiss()

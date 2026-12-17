@@ -30,9 +30,11 @@ import type {
   ExternalAgentViewMode
 } from '../ipc/api'
 import {
+  coalesceExternalStreamEvent,
   formatPromptDisplayText,
   reconcileReplayedTurns,
-  reduceTurnEvent
+  reduceTurnEvent,
+  reduceTurnEvents
 } from '../../../shared/external-agents-reducer'
 import { failureMessage } from '../lib/ipc-error'
 
@@ -357,24 +359,35 @@ function dedupe<T>(map: Map<string, Promise<T>>, key: string, run: () => Promise
   return promise
 }
 
-// Per-frame coalescer for high-frequency live `thought-chunk` / `text-chunk` streaming events.
+// Per-frame coalescer for high-frequency live `thought-chunk` / `text-chunk` / `tool-call` updates.
 const pendingStreamEvents = new Map<string, ExternalAgentEvent[]>()
 let streamFlushHandle: number | null = null
+
+function reduceCoalescedStreamBatch(
+  current: ExternalAgentSessionState,
+  events: readonly ExternalAgentEvent[]
+): ExternalAgentSessionState {
+  if (events.length === 0) return current
+  const nextTurns = reduceTurnEvents(current.turns, events, current.state === 'running')
+  if (!nextTurns) return current
+  return {
+    ...current,
+    turns: nextTurns,
+    totalTurns: Math.max(current.totalTurns, current.turnStart + nextTurns.length)
+  }
+}
 
 function flushStreamEvents(): void {
   streamFlushHandle = null
   if (pendingStreamEvents.size === 0) return
   const batches = [...pendingStreamEvents.entries()]
   pendingStreamEvents.clear()
-  const activeId = activeTabReader?.() ?? null
   useExternalAgentsStore.setState((state) => {
     let sessions: Record<string, ExternalAgentSessionState> | null = null
     for (const [tabId, events] of batches) {
       const current = (sessions ?? state.sessions)[tabId]
       if (!current) continue
-      let next = current
-      const isActive = activeId === tabId
-      for (const item of events) next = reduceExternalAgentEvent(next, item, isActive)
+      const next = reduceCoalescedStreamBatch(current, events)
       if (next !== current) {
         sessions ??= { ...state.sessions }
         sessions[tabId] = next
@@ -762,13 +775,13 @@ if (typeof window !== 'undefined' && window.api?.externalAgents?.onEvent) {
       tabMetaSync?.(event.tabId, { mode: event.mode })
     }
 
-    if (event.kind === 'thought-chunk' || event.kind === 'text-chunk') {
+    if (event.kind === 'thought-chunk' || event.kind === 'text-chunk' || event.kind === 'tool-call') {
       let queue = pendingStreamEvents.get(event.tabId)
       if (!queue) {
         queue = []
         pendingStreamEvents.set(event.tabId, queue)
       }
-      queue.push(event)
+      coalesceExternalStreamEvent(queue, event)
       scheduleStreamFlush()
       return
     }
@@ -780,8 +793,7 @@ if (typeof window !== 'undefined' && window.api?.externalAgents?.onEvent) {
     useExternalAgentsStore.setState((state) => {
       const current = state.sessions[event.tabId]
       if (!current) return state
-      let next = current
-      if (queued) for (const item of queued) next = reduceExternalAgentEvent(next, item, isActive)
+      let next = queued ? reduceCoalescedStreamBatch(current, queued) : current
       next = reduceExternalAgentEvent(next, event, isActive)
       return next === current ? state : { sessions: { ...state.sessions, [event.tabId]: next } }
     })

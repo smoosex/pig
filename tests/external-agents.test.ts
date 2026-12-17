@@ -21,8 +21,11 @@ import {
   extractAcpTurnUsage,
   isAcpAuthError,
   listAcpSessions,
+  MAX_TOOL_DIFF_CHARS,
+  MAX_TOOL_TEXT_CHARS,
   normalizeAcpCommands,
-  normalizeAcpConfigOptions
+  normalizeAcpConfigOptions,
+  normalizeToolContent
 } from '../src/main/external-agents/transports/acp-session'
 import { ExternalTerminalBridge } from '../src/main/external-agents/transports/terminal-bridge'
 import type { PtyHostProcess } from '../src/main/features/terminal/host'
@@ -31,9 +34,11 @@ import { loadOpenProjectSessions, saveOpenToolTabs } from '../src/main/open-proj
 import type { ExternalAgentSessionState } from '../src/renderer/src/stores/external-agents'
 import type { ExternalAgentEvent, ExternalAgentSessionSnapshot, ExternalAgentTurn } from '../src/shared/external-agents'
 import {
+  coalesceExternalStreamEvent,
   extractExternalArtifacts,
   isSafeExternalArtifactPath,
-  matchExternalArtifact
+  matchExternalArtifact,
+  reduceTurnEvents
 } from '../src/shared/external-agents-reducer'
 import { externalAgentTabId, externalArtifactTabId, parseExternalAgentTabId } from '../src/shared/tab-ids'
 
@@ -1045,6 +1050,102 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(liveTools.tools[0].result).toBeUndefined()
       expect(liveTools.tools[0].partialResult?.content).toEqual([{ type: 'text', text: 'line 1' }])
     }
+
+    // Unchanged tool calls retain identical ToolStep/args/result references across streaming deltas
+    // so ToolRow memo skips re-rendering and EditDiffBody skips re-diffing on unrelated chunks.
+    const settledEdit = {
+      id: 'tc-settled-edit', name: 'edit_file', title: 'Edit a.ts', kind: 'edit' as const, status: 'completed' as const,
+      locations: [{ path: 'src/a.ts' }],
+      content: [{ type: 'diff' as const, path: 'src/a.ts', oldText: 'a', newText: 'b' }]
+    }
+    const frame1 = externalTurnToPigTurn({
+      id: 'ext-turn-3',
+      userText: 'Refactor',
+      startedAt: 30_000,
+      streaming: true,
+      blocks: [
+        { kind: 'tool', toolCall: settledEdit },
+        { kind: 'thought', text: 'Step 1' }
+      ]
+    })
+    const frame2 = externalTurnToPigTurn({
+      id: 'ext-turn-3',
+      userText: 'Refactor',
+      startedAt: 30_000,
+      streaming: true,
+      blocks: [
+        { kind: 'tool', toolCall: settledEdit },
+        { kind: 'thought', text: 'Step 1 continues' }
+      ]
+    })
+    expect(frame1.process[0].kind === 'tools' && frame2.process[0].kind === 'tools').toBe(true)
+    if (frame1.process[0].kind === 'tools' && frame2.process[0].kind === 'tools') {
+      expect(frame2.process[0].tools[0]).toBe(frame1.process[0].tools[0])
+      expect(frame2.process[0].tools[0].args).toBe(frame1.process[0].tools[0].args)
+      expect(frame2.process[0].tools[0].result).toBe(frame1.process[0].tools[0].result)
+    }
+  })
+
+  test('normalizeToolContent caps oversized tool outputs/diffs and stream coalescing deduplicates bursts', () => {
+    const hugeExec = 'HEAD\n' + 'x'.repeat(MAX_TOOL_TEXT_CHARS + 5000) + '\nTAIL'
+    const execContent = normalizeToolContent([{ type: 'text', text: hugeExec }], undefined, 'execute')
+    expect(execContent).toHaveLength(1)
+    expect(execContent[0].type).toBe('text')
+    if (execContent[0].type === 'text') {
+      expect(execContent[0].text.length).toBeLessThanOrEqual(MAX_TOOL_TEXT_CHARS + 64)
+      expect(execContent[0].text.endsWith('\nTAIL')).toBe(true)
+    }
+
+    const hugeRead = 'START\n' + 'y'.repeat(MAX_TOOL_TEXT_CHARS + 5000) + '\nEND'
+    const readContent = normalizeToolContent([{ type: 'text', text: hugeRead }], undefined, 'read')
+    expect(readContent[0].type).toBe('text')
+    if (readContent[0].type === 'text') {
+      expect(readContent[0].text.startsWith('START\n')).toBe(true)
+      expect(readContent[0].text.length).toBeLessThanOrEqual(MAX_TOOL_TEXT_CHARS + 64)
+    }
+
+    const hugeDiff = normalizeToolContent(
+      [{ type: 'diff', path: 'big.ts', oldText: 'a'.repeat(MAX_TOOL_DIFF_CHARS + 1000), newText: 'b'.repeat(MAX_TOOL_DIFF_CHARS + 1000) }],
+      undefined,
+      'edit'
+    )
+    expect(hugeDiff[0].type).toBe('diff')
+    if (hugeDiff[0].type === 'diff') {
+      expect((hugeDiff[0].oldText ?? '').length).toBeLessThanOrEqual(MAX_TOOL_DIFF_CHARS + 64)
+      expect(hugeDiff[0].newText.length).toBeLessThanOrEqual(MAX_TOOL_DIFF_CHARS + 64)
+    }
+
+    // Stream coalescing merges adjacent thought/text chunks and collapses repeated tool updates by id.
+    const queue: ExternalAgentEvent[] = []
+    const tabId = 'ext:agy:s1'
+    expect(coalesceExternalStreamEvent(queue, { tabId, kind: 'thought-chunk', text: 'A' })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, { tabId, kind: 'thought-chunk', text: 'B' })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, {
+      tabId, kind: 'tool-call',
+      toolCall: { id: 'tc1', name: 'run', title: 'Run', kind: 'execute', status: 'in_progress', content: [{ type: 'text', text: '1' }] }
+    })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, {
+      tabId, kind: 'tool-call',
+      toolCall: { id: 'tc1', name: 'run', title: 'Run', kind: 'execute', status: 'completed', content: [{ type: 'text', text: '123' }] }
+    })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, { tabId, kind: 'text-chunk', text: 'Hi ' })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, { tabId, kind: 'text-chunk', text: 'there' })).toBe(true)
+    expect(coalesceExternalStreamEvent(queue, { tabId, kind: 'turn-complete' })).toBe(false)
+    expect(queue).toHaveLength(3)
+    expect(queue[0]).toEqual({ tabId, kind: 'thought-chunk', text: 'AB' })
+    expect(queue[1].kind === 'tool-call' && queue[1].toolCall.status === 'completed').toBe(true)
+    expect(queue[2]).toEqual({ tabId, kind: 'text-chunk', text: 'Hi there' })
+
+    const batchTurns = reduceTurnEvents(
+      [{ id: 't1', userText: 'Go', blocks: [], streaming: true, startedAt: 100 }],
+      queue,
+      true
+    )
+    expect(batchTurns?.[0].blocks).toMatchObject([
+      { kind: 'thought', text: 'AB' },
+      { kind: 'tool', toolCall: { id: 'tc1', status: 'completed' } },
+      { kind: 'text', text: 'Hi there' }
+    ])
   })
 
   test('extractExternalArtifacts filters out-of-workspace documents and blocks sensitive or traversal paths', () => {

@@ -249,6 +249,75 @@ export function reduceTurnEvent(
   return applyTurnEventMutable(next, event, isRunning) ? next : null
 }
 
+/**
+ * Immutable batch turn reducer cloning `turns` and `tail.blocks` once for a coalesced batch,
+ * avoiding per-chunk array copies when flushing queued streaming deltas.
+ */
+export function reduceTurnEvents(
+  currentTurns: ExternalAgentTurn[],
+  events: readonly ExternalAgentEvent[],
+  isRunning: boolean
+): ExternalAgentTurn[] | null {
+  if (events.length === 0) return null
+  if (events.length === 1) return reduceTurnEvent(currentTurns, events[0], isRunning)
+  const next = currentTurns.slice()
+  if (next.length > 0) {
+    const tail = next[next.length - 1]
+    next[next.length - 1] = { ...tail, blocks: tail.blocks.slice() }
+  }
+  let changed = false
+  for (const event of events) {
+    if (applyTurnEventMutable(next, event, event.kind !== 'turn-complete' && isRunning)) {
+      changed = true
+    }
+  }
+  return changed ? next : null
+}
+
+/**
+ * Enqueues a high-frequency streaming event (`thought-chunk`, `text-chunk`, `tool-call`) into a
+ * pending coalescing queue by merging adjacent text/thought chunks and deduplicating updates for
+ * the same `toolCall.id` within the current window. Returns `false` for non-coalesceable events.
+ */
+export function coalesceExternalStreamEvent(
+  queue: ExternalAgentEvent[],
+  event: ExternalAgentEvent
+): boolean {
+  if (event.kind === 'thought-chunk') {
+    const prev = queue.at(-1)
+    if (prev?.kind === 'thought-chunk') {
+      queue[queue.length - 1] = { ...prev, text: prev.text + event.text }
+    } else {
+      queue.push(event)
+    }
+    return true
+  }
+  if (event.kind === 'text-chunk') {
+    const prev = queue.at(-1)
+    if (prev?.kind === 'text-chunk' && prev.messageId === event.messageId) {
+      queue[queue.length - 1] = { ...prev, text: prev.text + event.text }
+    } else {
+      queue.push(event)
+    }
+    return true
+  }
+  if (event.kind === 'tool-call') {
+    // Replace an earlier pending snapshot for the same tool call unless an intervening thought
+    // chunk arrived, which must be settled when this later tool update is reduced.
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const item = queue[i]
+      if (item.kind === 'thought-chunk') break
+      if (item.kind === 'tool-call' && item.toolCall.id === event.toolCall.id) {
+        queue[i] = event
+        return true
+      }
+    }
+    queue.push(event)
+    return true
+  }
+  return false
+}
+
 /** Fast batch accumulator used in main process while ingesting `session/load` streams. */
 export function buildTurnsFromReplayEvents(events: readonly ExternalAgentEvent[]): ExternalAgentTurn[] {
   const turns: ExternalAgentTurn[] = []

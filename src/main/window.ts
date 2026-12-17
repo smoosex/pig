@@ -60,6 +60,15 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
   })
 
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
+  mainWindow.on('unresponsive', () => {
+    console.error('[Pig] Main window renderer became unresponsive')
+  })
+  mainWindow.on('responsive', () => {
+    console.info('[Pig] Main window renderer became responsive again')
+  })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error(`[Pig] Main window renderer process gone (${details.reason}, exitCode=${details.exitCode})`)
+  })
 
   // The preload bridge is attached to whatever document this window shows, so navigation is limited
   // to the app itself.

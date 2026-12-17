@@ -34,9 +34,117 @@ export const MarkdownInlineCodeContext = createContext<
 const MarkdownStreamingContext = createContext(false)
 const STREAMING_MERMAID_DEBOUNCE_MS = 350
 
-function fastPreprocessLaTeX(text: string): string {
+const MAX_LATEX_PROSE_SEGMENT_CHARS = 16_384
+
+function preprocessSmallProse(segment: string): string {
+  if (!segment || segment.length > MAX_LATEX_PROSE_SEGMENT_CHARS) return segment
+  if (!segment.includes('$') && !segment.includes('\\')) return segment
+  return preprocessLaTeX(segment)
+}
+
+function preprocessProseSegment(segment: string): string {
+  if (!segment || (!segment.includes('$') && !segment.includes('\\'))) return segment
+  if (segment.length <= MAX_LATEX_PROSE_SEGMENT_CHARS) return preprocessLaTeX(segment)
+  // Split oversized prose on blank lines outside `$$` so valid multi-paragraph replies still
+  // render LaTeX while a single >16KB unbroken blob cannot trigger V8 quadratic regex backtracking.
+  let out = ''
+  let chunkStart = 0
+  let inDisplayMath = false
+  let i = 0
+  const n = segment.length
+  while (i < n) {
+    const nl = segment.indexOf('\n', i)
+    const lineEnd = nl === -1 ? n : nl
+    for (let k = i; k < lineEnd - 1; k++) {
+      if (segment.charCodeAt(k) === 36 && segment.charCodeAt(k + 1) === 36 && (k === 0 || segment.charCodeAt(k - 1) !== 92)) {
+        inDisplayMath = !inDisplayMath
+        k++
+      }
+    }
+    if (nl !== -1 && nl + 1 < n && segment.charCodeAt(nl + 1) === 10 && !inDisplayMath) {
+      const end = nl + 2
+      out += preprocessSmallProse(segment.slice(chunkStart, end))
+      chunkStart = end
+      i = end
+      continue
+    }
+    if (nl === -1) break
+    i = nl + 1
+  }
+  if (chunkStart < n) out += preprocessSmallProse(segment.slice(chunkStart))
+  return out
+}
+
+function isValidFenceOpen(text: string, marker: '`' | '~', afterMarker: number, lineEnd: number): boolean {
+  if (marker !== '`') return true
+  for (let k = afterMarker; k < lineEnd; k++) {
+    if (text.charCodeAt(k) === 96) return false
+  }
+  return true
+}
+
+/**
+ * Runs `preprocessLaTeX` only on prose outside fenced code blocks (both closed and still-open
+ * streaming fences). `@lobehub/streamdown`'s `escapeCurrencyDollars` only skips closed backtick
+ * fences and backtracks quadratically in V8 when an unclosed code block contains `$` and `\`.
+ */
+export function fastPreprocessLaTeX(text: string): string {
   if (!text.includes('$') && !text.includes('\\')) return text
-  return preprocessLaTeX(text)
+  if (!text.includes('```') && !text.includes('~~~')) return preprocessProseSegment(text)
+  let out = ''
+  let proseStart = 0
+  let inFence = false
+  let fenceChar: '`' | '~' = '`'
+  let fenceLen = 0
+  let fenceStart = 0
+  let i = 0
+  const n = text.length
+  while (i < n) {
+    const nl = text.indexOf('\n', i)
+    const lineEnd = nl === -1 ? n : nl
+    const nextLine = nl === -1 ? n : nl + 1
+    let p = i
+    while (p < lineEnd && (text.charCodeAt(p) === 32 || text.charCodeAt(p) === 9)) p++
+    const ch = p < lineEnd ? text.charCodeAt(p) : 0
+    if (ch === 96 || ch === 126) {
+      const marker: '`' | '~' = ch === 96 ? '`' : '~'
+      let count = 0
+      while (p + count < lineEnd && text[p + count] === marker) count++
+      if (count >= 3) {
+        if (!inFence) {
+          if (isValidFenceOpen(text, marker, p + count, lineEnd)) {
+            if (i > proseStart) out += preprocessProseSegment(text.slice(proseStart, i))
+            inFence = true
+            fenceChar = marker
+            fenceLen = count
+            fenceStart = i
+          }
+        } else if (marker === fenceChar && count >= fenceLen) {
+          let restBlank = true
+          for (let k = p + count; k < lineEnd; k++) {
+            const c = text.charCodeAt(k)
+            if (c !== 32 && c !== 9 && c !== 13) {
+              restBlank = false
+              break
+            }
+          }
+          if (restBlank) {
+            out += text.slice(fenceStart, nextLine)
+            inFence = false
+            proseStart = nextLine
+          }
+        }
+      }
+    }
+    if (nl === -1) break
+    i = nextLine
+  }
+  if (inFence) {
+    out += text.slice(fenceStart)
+  } else if (proseStart < n) {
+    out += preprocessProseSegment(text.slice(proseStart))
+  }
+  return out
 }
 
 /**
@@ -61,14 +169,16 @@ function findSafePreprocessSplit(text: string, fromOffset: number): number {
     while (p < lineEnd && (text.charCodeAt(p) === 32 || text.charCodeAt(p) === 9)) p++
     const ch = p < lineEnd ? text.charCodeAt(p) : 0
     if (ch === 96 || ch === 126) {
-      const marker = ch === 96 ? '`' : '~'
+      const marker: '`' | '~' = ch === 96 ? '`' : '~'
       let count = 0
       while (p + count < lineEnd && text[p + count] === marker) count++
       if (count >= 3) {
         if (!inFence) {
-          inFence = true
-          fenceChar = marker
-          fenceLen = count
+          if (isValidFenceOpen(text, marker, p + count, lineEnd)) {
+            inFence = true
+            fenceChar = marker
+            fenceLen = count
+          }
         } else if (marker === fenceChar && count >= fenceLen) {
           let restBlank = true
           for (let k = p + count; k < lineEnd; k++) {

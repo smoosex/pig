@@ -26,17 +26,128 @@ const FONT_SIZE = 13
 const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 
 /**
- * Release GPU WebGL contexts from parked terminals only after the switch frame has painted and
- * xterm's IntersectionObserver has paused RenderService; synchronous disposal during unmount would
- * fall back to DomRenderer while still unpaused and thrash layout via WidthCache on every glyph.
+ * Release GPU WebGL contexts from parked terminals after a brief warm-reuse grace window,
+ * swapping xterm's RenderService onto a zero-cost no-op renderer instead of DomRenderer.
+ * Falling back to DomRenderer while parked would enqueue `DomRenderer.handleResize` into
+ * xterm's `_pausedResizeTask` (`requestIdleCallback`), which runs `WidthCache._measure()`
+ * (`offsetWidth` forced reflow per unique glyph) and stalls the active tab for several seconds.
  */
 const DEFAULT_PARKED_WEBGL_GRACE_MS = 2_000
 const MAX_PARKED_WEBGL = 2
+
+interface XtermDimensions {
+  css: { canvas: { width: number; height: number }; cell: { width: number; height: number } }
+  device: {
+    canvas: { width: number; height: number }
+    cell: { width: number; height: number }
+    char: { width: number; height: number; left: number; top: number }
+  }
+}
+
+interface XtermRenderer {
+  dimensions: XtermDimensions
+  onRequestRedraw: (listener: unknown) => { dispose: () => void }
+  dispose: () => void
+  clear: () => void
+  renderRows: (start: number, end: number) => void
+  clearTextureAtlas?: () => void
+  handleDevicePixelRatioChange: () => void
+  handleResize: (cols: number, rows: number) => void
+  handleCharSizeChanged: () => void
+  handleBlur: () => void
+  handleFocus: () => void
+  handleSelectionChanged: (start: unknown, end: unknown, columnSelectMode: boolean) => void
+  handleCursorMove: () => void
+}
+
+interface XtermCoreInternal {
+  _renderService?: {
+    dimensions?: XtermDimensions
+    setRenderer?: (renderer: XtermRenderer) => void
+    handleResize?: (cols: number, rows: number) => void
+  }
+  _createRenderer?: () => XtermRenderer
+}
+
+const FALLBACK_DIMENSIONS: XtermDimensions = {
+  css: { canvas: { width: 0, height: 0 }, cell: { width: 8, height: 16 } },
+  device: { canvas: { width: 0, height: 0 }, cell: { width: 8, height: 16 }, char: { width: 8, height: 16, left: 0, top: 0 } }
+}
+
+const NOOP = () => {}
+const NOOP_DISPOSABLE = { dispose: NOOP }
+
+function getXtermCore(term: Terminal): XtermCoreInternal | undefined {
+  return (term as unknown as { _core?: XtermCoreInternal })._core
+}
+
+function snapshotRendererDimensions(core: XtermCoreInternal | undefined): XtermDimensions {
+  try {
+    return core?._renderService?.dimensions ?? FALLBACK_DIMENSIONS
+  } catch {
+    return FALLBACK_DIMENSIONS
+  }
+}
+
+function createParkedNoopRenderer(dimensions: XtermDimensions): XtermRenderer {
+  return {
+    dimensions,
+    onRequestRedraw: () => NOOP_DISPOSABLE,
+    dispose: NOOP,
+    clear: NOOP,
+    renderRows: NOOP,
+    clearTextureAtlas: NOOP,
+    handleDevicePixelRatioChange: NOOP,
+    handleResize: NOOP,
+    handleCharSizeChanged: NOOP,
+    handleBlur: NOOP,
+    handleFocus: NOOP,
+    handleSelectionChanged: NOOP,
+    handleCursorMove: NOOP
+  }
+}
+
+/**
+ * Runs an xterm operation (`term.open` or `webgl.dispose`) while parked/hidden so xterm installs
+ * our zero-cost no-op renderer instead of instantiating `DomRenderer` and thrashing layout.
+ */
+export function runWithoutDomRendererFallback(term: Terminal, run: () => void): boolean {
+  const core = getXtermCore(term)
+  const originalCreate = core?._createRenderer
+  if (!core || typeof originalCreate !== 'function') {
+    run()
+    return false
+  }
+  const dimensions = snapshotRendererDimensions(core)
+  let intercepted = false
+  core._createRenderer = () => {
+    intercepted = true
+    return createParkedNoopRenderer(dimensions)
+  }
+  try {
+    run()
+  } finally {
+    core._createRenderer = originalCreate
+  }
+  return intercepted
+}
+
+/** Restores xterm's real DOM renderer when a visible terminal cannot acquire WebGL. */
+export function restoreDomRenderer(term: Terminal): void {
+  const core = getXtermCore(term)
+  if (!core?._renderService?.setRenderer || typeof core._createRenderer !== 'function') return
+  core._renderService.setRenderer(core._createRenderer())
+  core._renderService.handleResize?.(term.cols, term.rows)
+}
 
 interface Entry {
   term: Terminal
   fit: FitAddon
   webgl: WebglAddon | null
+  /** True while `RenderService` holds the zero-cost parked no-op renderer instead of WebGL/DOM. */
+  parkedNoop: boolean
+  /** True when the document theme changed while parked and must be synced on next attach. */
+  themeDirty: boolean
   /** Pending deferred WebGL release while parked; cancelled if re-attached in time. */
   cancelWebglDetach: (() => void) | null
   /** True once two animation frames have elapsed after parking (past paint and IO pause). */
@@ -114,14 +225,23 @@ function receive(event: TerminalEvent): void {
 }
 
 let installed = false
+let lastThemeKey = ''
 function install(): void {
   if (installed) return
   installed = true
   api.terminal.onEvent(receive)
   // One observer for every instance: palette, appearance and surface style all live on <html>.
+  // Skip redundant writes and avoid waking parked terminals (they sync on re-attach).
+  lastThemeKey = JSON.stringify(readTerminalTheme())
   new MutationObserver(() => {
     const theme = readTerminalTheme()
-    for (const entry of entries.values()) entry.term.options.theme = theme
+    const key = JSON.stringify(theme)
+    if (key === lastThemeKey) return
+    lastThemeKey = key
+    for (const entry of entries.values()) {
+      if (isParked(entry)) entry.themeDirty = true
+      else entry.term.options.theme = theme
+    }
   }).observe(document.documentElement, { attributes: true, attributeFilter: [...TERMINAL_THEME_ATTRIBUTES] })
   // Tabs leave the strip through many paths (close, project removal, window restore); all end here.
   useSessionsStore.subscribe((state, previous) => {
@@ -190,10 +310,18 @@ function scheduleWebglDetach(entry: Entry): void {
   })
 }
 
+function installParkedNoopRenderer(entry: Entry): void {
+  if (entry.parkedNoop || !entry.term.element) return
+  const core = getXtermCore(entry.term)
+  if (!core?._renderService?.setRenderer) return
+  core._renderService.setRenderer(createParkedNoopRenderer(snapshotRendererDimensions(core)))
+  entry.parkedNoop = true
+}
+
 /**
  * Keep GPU WebGL contexts only for visible (and briefly parked) terminals: parked tabs release
- * WebGL after paint and xterm's IntersectionObserver pause, while still parsing PTY output and
- * ACKing normally, then re-attach WebGL when brought back on screen.
+ * WebGL onto a zero-cost no-op renderer while still parsing PTY output and ACKing normally, then
+ * re-attach WebGL (or fall back to DOM only once visible) when brought back on screen.
  */
 function attachWebgl(entry: Entry): void {
   cancelWebglDetach(entry)
@@ -206,8 +334,13 @@ function attachWebgl(entry: Entry): void {
     })
     entry.term.loadAddon(webgl)
     entry.webgl = webgl
+    entry.parkedNoop = false
   } catch (error) {
-    // No WebGL context (GPU blocklist, too many contexts): xterm keeps its DOM renderer.
+    // No WebGL context (GPU blocklist, too many contexts): restore DOM renderer now that it is visible.
+    if (entry.parkedNoop) {
+      entry.parkedNoop = false
+      restoreDomRenderer(entry.term)
+    }
     console.warn('Terminal WebGL renderer unavailable:', error)
   }
 }
@@ -215,7 +348,14 @@ function attachWebgl(entry: Entry): void {
 function detachWebgl(entry: Entry, target = entry.webgl): void {
   if (!target || entry.webgl !== target) return
   entry.webgl = null
-  if (typeof target.dispose === 'function') target.dispose()
+  if (typeof target.dispose !== 'function') return
+  if (isParked(entry)) {
+    if (runWithoutDomRendererFallback(entry.term, () => target.dispose())) {
+      entry.parkedNoop = true
+    }
+    return
+  }
+  target.dispose()
 }
 
 function dispose(id: string): void {
@@ -282,7 +422,7 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
   })
   term.resize(120, 30)
   const entry: Entry = {
-    term, fit, webgl: null, cancelWebglDetach: null, webglReadyToDetach: false,
+    term, fit, webgl: null, parkedNoop: false, themeDirty: false, cancelWebglDetach: null, webglReadyToDetach: false,
     element, status: 'starting', focusOnOpen: false, ready: Promise.resolve()
   }
   entries.set(id, entry)
@@ -316,7 +456,14 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
   }).then(async (fontError) => {
     if (entries.get(id) !== entry) throw new Error('Terminal closed during startup')
     // The grid is measured from the font, so the shell must not start before it settled.
-    term.open(element)
+    // Parked background terminals open with the zero-cost no-op renderer so they never build DomRenderer offscreen.
+    if (isParked(entry)) {
+      if (runWithoutDomRendererFallback(term, () => term.open(element))) {
+        entry.parkedNoop = true
+      }
+    } else {
+      term.open(element)
+    }
     // xterm falls back to the next monospace family; the failure is shown rather than leaving a blank pane.
     if (fontError) notice(term, t('terminal.fontFailed', { message: fontError instanceof Error ? fontError.message : String(fontError) }))
     attachWebgl(entry)
@@ -368,6 +515,10 @@ export function attachTerminal(id: string, cwd: string | null, host: HTMLElement
   install()
   const entry = entries.get(id) ?? create(id, cwd, host)
   host.append(entry.element)
+  if (entry.themeDirty) {
+    entry.themeDirty = false
+    entry.term.options.theme = readTerminalTheme()
+  }
   attachWebgl(entry)
   fitVisible(entry)
   let frame = 0
@@ -382,7 +533,8 @@ export function attachTerminal(id: string, cwd: string | null, host: HTMLElement
     if (entries.get(id) === entry && entry.element.parentElement === host) {
       entry.focusOnOpen = false
       parking!.append(entry.element)
-      scheduleWebglDetach(entry)
+      if (entry.webgl) scheduleWebglDetach(entry)
+      else installParkedNoopRenderer(entry)
     }
   }
 }

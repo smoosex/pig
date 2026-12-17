@@ -12,7 +12,7 @@
 - shell 取 `shellCandidates()` 首个并加 `-l`（Windows 为 powershell）；环境以已导入登录 shell 环境的 `process.env` 为底，去掉启动终端的 `TERM*`/`COLORTERM`/各终端标识、`NO_COLOR`/`FORCE_COLOR`、`ELECTRON_RUN_AS_NODE` 和 **`PIG_DIR`**（否则在该终端里起的开发实例会共用安装版数据目录），固定 `TERM=xterm-256color`、`COLORTERM=truecolor`、`TERM_PROGRAM=Pig`，无任何 locale 时补 `LANG=en_US.UTF-8`。
 - 输出在 worker 内按 16ms／128K 合批，renderer 在 xterm 解析完成后按 UTF-16 长度 ack；未确认超过 100K 暂停 PTY，降到 5K 恢复，10 秒无 ack 强制恢复。
 - renderer 的 xterm 实例随标签存活（`src/renderer/src/terminal/runtime.ts`），切换标签只把元素挪进屏外 `contain: strict` 的 parking 容器，标签从 store 消失时先 dispose 终端再清理 WebGL 并关闭 shell；`TerminalPanel` 懒加载。
-- 停放后的终端不直接在 `useLayoutEffect` 清理中同步释放 WebGL（否则会在 xterm 的 `IntersectionObserver` 暂停渲染前退回 `DomRenderer` 并在切换帧触发大量 `WidthCache` 强制回流导致卡顿），而是等待 2 个动画帧（跨过首帧绘制与 `RenderService` 暂停）加短暂宽限期后再释放，快速切回直接复用暖上下文，最多保留 2 个停放态 WebGL 上下文。
+- 停放后的终端等待 2 个动画帧加短暂宽限期后再释放 WebGL（快速切回直接复用暖上下文，最多保留 2 个停放态 WebGL 上下文）；释放时以及 `ensureTerminal` 后台初始化、隐藏态丢上下文时，均把 xterm 的 `RenderService` 切到零开销空渲染器而非退回 `DomRenderer`（否则 xterm 会把 `DomRenderer.handleResize` 排进 `_pausedResizeTask` 的 `requestIdleCallback`，在切到其他大 DOM 标签后逐字符触发 `WidthCache._measure()` 强制回流并锁死主线程数秒）；切回可见时再重挂 WebGL（WebGL 不可用时才恢复 `DomRenderer`）。`<html>` 主题变更跳过未变值且不唤醒停放终端，切回时补同步。
 - 字体只给终端用 Nerd Fonts v3.5.1 的 Lilex Nerd Font Mono（四个字重 woff2，OFL，`src/renderer/src/assets/fonts/lilex-nerd-font-mono/`），等字体加载后才 open/测量并启动 shell；聊天与代码块仍用 `@fontsource-variable/lilex`。
 - WebGL 渲染失败或丢失上下文时退回 DOM 渲染。
 - 背景透明，前景、光标、选区与 16 色来自各主题的 `--terminal-*`，随 `<html>` 属性变化同步。

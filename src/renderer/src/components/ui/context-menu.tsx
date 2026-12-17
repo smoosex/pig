@@ -4,9 +4,10 @@ import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
 function ContextMenu({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+  return <ContextMenuPrimitive.Root data-slot="context-menu" modal={modal} {...props} />
 }
 
 function ContextMenuTrigger({
@@ -57,6 +58,7 @@ function ContextMenuRadioGroup({
 
 function ContextMenuContent({
   className,
+  onFocusOutside,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -66,6 +68,10 @@ function ContextMenuContent({
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
         className={cn("z-50 max-h-(--radix-context-menu-content-available-height) min-w-36 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
+        onFocusOutside={(event) => {
+          onFocusOutside?.(event)
+          event.preventDefault()
+        }}
         {...props}
       />
     </ContextMenuPrimitive.Portal>

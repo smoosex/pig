@@ -74,14 +74,14 @@ test('hover previews recover from window transitions while pinned sidebars stay 
       })))
       const menu = document.querySelector<HTMLElement>('[data-slot="context-menu-content"]')!
       assert.ok(menu, 'real Radix context menu opens')
-      assert.equal(document.body.style.pointerEvents, 'none', 'modal menu disables background hit testing')
-      // Chromium retargets the pointer away from the now-disabled sidebar on opening.
+      assert.notEqual(document.body.style.pointerEvents, 'none', 'non-modal context menu never locks body hit testing')
+      // Moving off the trigger toward the portaled menu must not collapse the floating sidebar.
       await act(async () => child.dispatchEvent(new MouseEvent('mouseout', {
         bubbles: true, relatedTarget: document.documentElement,
       })))
-      assert.equal(floating.side, side, 'opening a modal context menu must not collapse its sidebar')
+      assert.equal(floating.side, side, 'opening a context menu must not collapse its sidebar')
       await act(async () => document.documentElement.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })))
-      assert.equal(floating.side, side, 'disabled background hit testing is not a sidebar exit')
+      assert.equal(floating.side, side, 'background pointer movement while a context menu is open is not a sidebar exit')
       await act(async () => menu.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })))
       assert.equal(floating.side, side, 'real context menu remains owned by the sidebar')
       await act(async () => menu.querySelector<HTMLElement>('[data-slot="context-menu-item"]')!.click())

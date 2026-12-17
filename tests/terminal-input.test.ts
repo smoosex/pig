@@ -260,6 +260,39 @@ if (process.argv.includes('--terminal-input-fixture')) {
   await assert.rejects(ensureTerminal('terminal:failure', null), /shell create failed/)
   await assert.rejects(ensureTerminal('terminal:failure', null), /shell create failed/, 'readiness failures remain observable')
   assert.equal(closedTabs.length, 2, 'startup failures keep the pane open for diagnosis')
+    let domRendererCreations = 0
+    let activeRenderer: { dimensions?: unknown; handleResize?: (cols: number, rows: number) => void } = {
+      dimensions: { css: { canvas: { width: 800, height: 600 }, cell: { width: 8, height: 16 } }, device: { canvas: { width: 1600, height: 1200 }, cell: { width: 16, height: 32 }, char: { width: 16, height: 32, left: 0, top: 0 } } }
+    }
+    const fakeTerm = {
+      cols: 120,
+      rows: 30,
+      _core: {
+        _renderService: {
+          get dimensions() { return activeRenderer.dimensions },
+          setRenderer(next: typeof activeRenderer) { activeRenderer = next },
+          handleResize(cols: number, rows: number) { activeRenderer.handleResize?.(cols, rows) }
+        },
+        _createRenderer() {
+          domRendererCreations++
+          return { dimensions: activeRenderer.dimensions, handleResize() {} }
+        }
+      }
+    }
+    const { runWithoutDomRendererFallback, restoreDomRenderer } = await import('../src/renderer/src/terminal/runtime')
+    const intercepted = runWithoutDomRendererFallback(fakeTerm as never, () => {
+      // Simulate WebglAddon.dispose() falling back to _createRenderer() + handleResize().
+      fakeTerm._core._renderService.setRenderer(fakeTerm._core._createRenderer())
+      fakeTerm._core._renderService.handleResize(120, 30)
+    })
+    assert.equal(intercepted, true, 'parked WebGL disposal intercepts _createRenderer')
+    assert.equal(domRendererCreations, 0, 'parked WebGL disposal must never construct DomRenderer')
+    assert.deepEqual(fakeTerm._core._renderService.dimensions, {
+      css: { canvas: { width: 800, height: 600 }, cell: { width: 8, height: 16 } },
+      device: { canvas: { width: 1600, height: 1200 }, cell: { width: 16, height: 32 }, char: { width: 16, height: 32, left: 0, top: 0 } }
+    }, 'no-op renderer preserves last known dimensions for background xterm writes')
+    restoreDomRenderer(fakeTerm as never)
+    assert.equal(domRendererCreations, 1, 'visible fallback restores real DomRenderer when WebGL is unavailable')
   GlobalRegistrator.unregister()
 } else {
   test('terminal clamps measured sizes, forwards binary mouse events and chunks oversized pastes', async () => {

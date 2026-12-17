@@ -16,6 +16,8 @@ import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import {
   readTerminalTheme,
+  restoreDomRenderer,
+  runWithoutDomRendererFallback,
   TERMINAL_FONT_FAMILY,
   TERMINAL_THEME_ATTRIBUTES
 } from '../../terminal/runtime'
@@ -43,6 +45,7 @@ export default function ExternalAgentTerminalView({
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const syncSizeRef = useRef<(() => void) | null>(null)
+  const ensureVisibleRendererRef = useRef<(() => void) | null>(null)
   const sizeRef = useRef({ cols: 120, rows: 36 })
 
   useEffect(() => {
@@ -68,8 +71,36 @@ export default function ExternalAgentTerminalView({
     }))
 
     let webgl: WebglAddon | null = null
+    let parkedNoop = false
+    const isHidden = () => !container.isConnected || container.clientWidth === 0 || container.clientHeight === 0
+    const attachWebgl = () => {
+      if (disposed || webgl || !term.element || isHidden()) return
+      try {
+        const next = new WebglAddon()
+        next.onContextLoss(() => {
+          if (webgl !== next) return
+          webgl = null
+          if (isHidden()) {
+            if (runWithoutDomRendererFallback(term, () => next.dispose())) parkedNoop = true
+          } else {
+            next.dispose()
+          }
+        })
+        term.loadAddon(next)
+        webgl = next
+        parkedNoop = false
+      } catch {
+        webgl = null
+        if (parkedNoop) {
+          parkedNoop = false
+          restoreDomRenderer(term)
+        }
+      }
+    }
+    ensureVisibleRendererRef.current = attachWebgl
+
     const syncSize = () => {
-      if (disposed || !container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) return
+      if (disposed || isHidden()) return
       fit.fit()
       const cols = Math.max(2, term.cols)
       const rows = Math.max(1, term.rows)
@@ -80,14 +111,12 @@ export default function ExternalAgentTerminalView({
 
     const mount = () => {
       if (disposed) return
-      term.open(container)
-      try {
-        webgl = new WebglAddon()
-        webgl.onContextLoss(() => { webgl?.dispose(); webgl = null })
-        term.loadAddon(webgl)
-      } catch {
-        webgl = null
+      if (isHidden()) {
+        if (runWithoutDomRendererFallback(term, () => term.open(container))) parkedNoop = true
+      } else {
+        term.open(container)
       }
+      attachWebgl()
       syncSize()
       if (active) term.focus()
     }
@@ -115,18 +144,22 @@ export default function ExternalAgentTerminalView({
       disposed = true
       termRef.current = null
       syncSizeRef.current = null
+      ensureVisibleRendererRef.current = null
       unsubscribe()
       onData.dispose()
       onBinary.dispose()
       observer.disconnect()
       themeObserver.disconnect()
-      try { webgl?.dispose() } catch { /* ignore */ }
+      // Dispose the terminal before WebGL cleanup so WebglAddon sees `_isDisposed` and skips creating a throwaway DomRenderer.
       term.dispose()
+      try { webgl?.dispose() } catch { /* ignore */ }
+      webgl = null
     }
   }, [tabId])
 
   useEffect(() => {
     if (!active) return
+    ensureVisibleRendererRef.current?.()
     syncSizeRef.current?.()
     termRef.current?.focus()
   }, [active])

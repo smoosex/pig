@@ -38,6 +38,7 @@ import type {
 } from '../../../shared/external-agents'
 import {
   buildTurnsFromReplayEvents,
+  coalesceExternalStreamEvent,
   extractExternalArtifacts,
   formatPromptDisplayText,
   reduceTurnEvent,
@@ -56,6 +57,11 @@ import { JsonRpcRemoteError } from './jsonrpc-stdio'
 const INIT_TIMEOUT_MS = 15_000
 const SESSION_TIMEOUT_MS = 25_000
 const MAX_INPUT_PREVIEW_CHARS = 2_000
+export const MAX_TOOL_TEXT_CHARS = 64 * 1024
+export const MAX_TOOL_DIFF_CHARS = 128 * 1024
+const MAX_TOOL_CONTENT_ITEMS = 16
+const MAX_TOOL_TOTAL_CHARS = 256 * 1024
+const STREAM_COALESCE_MS = 16
 export const INITIAL_TAIL_TURNS = 20
 
 const TOOL_KINDS = new Set<ExternalAgentToolKind>([
@@ -161,32 +167,66 @@ function normalizeLocations(raw: unknown, rawInput?: unknown): ExternalAgentTool
   return extractRawInputLocation(rawInput)
 }
 
-function normalizeToolContent(raw: unknown, rawOutput?: unknown): ExternalAgentToolContent[] {
+function capToolText(text: string, limit: number, keepTail: boolean): string {
+  if (limit <= 0) return ''
+  if (text.length <= limit) return text
+  const omitted = text.length - limit
+  return keepTail
+    ? `… (truncated ${omitted} chars)\n${text.slice(-limit)}`
+    : `${text.slice(0, limit)}\n… (truncated ${omitted} chars)`
+}
+
+export function normalizeToolContent(
+  raw: unknown,
+  rawOutput?: unknown,
+  kind: ExternalAgentToolKind = 'other'
+): ExternalAgentToolContent[] {
   const out: ExternalAgentToolContent[] = []
+  const keepTail = kind === 'execute'
+  let remainingChars = MAX_TOOL_TOTAL_CHARS
+
+  const pushText = (text: string) => {
+    if (!text || out.length >= MAX_TOOL_CONTENT_ITEMS || remainingChars <= 0) return
+    const budget = Math.min(MAX_TOOL_TEXT_CHARS, remainingChars)
+    const bounded = capToolText(text, budget, keepTail)
+    remainingChars -= bounded.length
+    out.push({ type: 'text', text: bounded })
+  }
+
   if (Array.isArray(raw)) {
     for (const item of raw) {
+      if (out.length >= MAX_TOOL_CONTENT_ITEMS || remainingChars <= 0) break
       const rec = asRecord(item)
       if (!rec) continue
       if (rec.type === 'diff' && typeof rec.path === 'string' && typeof rec.newText === 'string') {
+        const hasOld = typeof rec.oldText === 'string'
+        const sideBudget = Math.min(
+          MAX_TOOL_DIFF_CHARS,
+          hasOld ? Math.floor(remainingChars / 2) : remainingChars
+        )
+        if (sideBudget <= 0) break
+        const oldText = hasOld ? capToolText(rec.oldText as string, sideBudget, false) : undefined
+        const newText = capToolText(rec.newText, sideBudget, false)
+        remainingChars -= (oldText?.length ?? 0) + newText.length
         out.push({
           type: 'diff',
           path: rec.path,
-          ...(typeof rec.oldText === 'string' ? { oldText: rec.oldText } : {}),
-          newText: rec.newText
+          ...(oldText !== undefined ? { oldText } : {}),
+          newText
         })
       } else if (rec.type === 'content') {
         const inner = asRecord(rec.content)
         if (inner?.type === 'text' && typeof inner.text === 'string' && inner.text) {
-          out.push({ type: 'text', text: inner.text })
+          pushText(inner.text)
         }
       } else if (rec.type === 'text' && typeof rec.text === 'string' && rec.text) {
-        out.push({ type: 'text', text: rec.text })
+        pushText(rec.text)
       }
     }
   }
   if (out.length === 0 && rawOutput !== undefined && rawOutput !== null) {
     const output = typeof rawOutput === 'string' ? rawOutput : asString(asRecord(rawOutput)?.output)
-    if (output.trim()) out.push({ type: 'text', text: output })
+    if (output.trim()) pushText(output)
   }
   return out
 }
@@ -417,11 +457,75 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   const sameArtifacts = (a: readonly ExternalAgentArtifact[], b: readonly ExternalAgentArtifact[]): boolean =>
     a.length === b.length && a.every((x, i) => x.path === b[i].path && x.source === b[i].source && x.turnIndex === b[i].turnIndex)
 
-  const syncArtifacts = (notify: boolean): void => {
-    const next = extractExternalArtifacts(historyTurns, cwd, baseStartIndex, artifacts)
+  const syncArtifactsForTurns = (
+    notify: boolean,
+    turns: readonly ExternalAgentTurn[],
+    startIndex: number
+  ): void => {
+    if (turns.length === 0) return
+    const next = extractExternalArtifacts(turns, cwd, startIndex, artifacts)
     if (sameArtifacts(artifacts, next)) return
     artifacts = next
     if (notify) callbacks.onEvent({ tabId, kind: 'artifacts', artifacts })
+  }
+
+  const syncArtifacts = (notify: boolean, onlyLastTurn = false): void => {
+    if (onlyLastTurn && historyTurns.length > 0) {
+      syncArtifactsForTurns(notify, [historyTurns[historyTurns.length - 1]], baseStartIndex + historyTurns.length - 1)
+      return
+    }
+    syncArtifactsForTurns(notify, historyTurns, baseStartIndex)
+  }
+
+  // Leading + 16ms trailing coalescer for live streaming deltas and repeated tool_call_update
+  // snapshots so high-frequency bursts never flood Electron IPC or starve the renderer.
+  let streamQueue: ExternalAgentEvent[] = []
+  let streamCooldownTimer: NodeJS.Timeout | null = null
+
+  const clearStreamCooldown = (): void => {
+    if (streamCooldownTimer !== null) {
+      clearTimeout(streamCooldownTimer)
+      streamCooldownTimer = null
+    }
+  }
+
+  const applyAndDeliver = (event: ExternalAgentEvent): void => {
+    const updatedTurns = reduceTurnEvent(historyTurns, event, promptInFlight)
+    if (updatedTurns) {
+      historyTurns = updatedTurns
+      if (event.kind === 'tool-call' && historyTurns.length > 0) {
+        const turnIndex = baseStartIndex + historyTurns.length - 1
+        syncArtifactsForTurns(
+          true,
+          [{ id: historyTurns[historyTurns.length - 1].id, userText: '', blocks: [{ kind: 'tool', toolCall: event.toolCall }], streaming: true }],
+          turnIndex
+        )
+      } else if (event.kind === 'turn-complete') {
+        syncArtifacts(true, true)
+      }
+    }
+    callbacks.onEvent(event)
+  }
+
+  const flushStreamQueue = (): void => {
+    clearStreamCooldown()
+    if (streamQueue.length === 0) return
+    const queued = streamQueue
+    streamQueue = []
+    for (const item of queued) applyAndDeliver(item)
+  }
+
+  const startStreamCooldown = (): void => {
+    clearStreamCooldown()
+    streamCooldownTimer = setTimeout(() => {
+      streamCooldownTimer = null
+      if (closing || streamQueue.length === 0) return
+      const queued = streamQueue
+      streamQueue = []
+      for (const item of queued) applyAndDeliver(item)
+      if (!closing) startStreamCooldown()
+    }, STREAM_COALESCE_MS)
+    streamCooldownTimer.unref?.()
   }
 
   const emitEvent = (event: ExternalAgentEvent) => {
@@ -429,12 +533,17 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       replayQueue.push(event)
       return
     }
-    const updatedTurns = reduceTurnEvent(historyTurns, event, promptInFlight)
-    if (updatedTurns) {
-      historyTurns = updatedTurns
-      if (event.kind === 'tool-call' || event.kind === 'turn-complete') syncArtifacts(true)
+    if (closing) return
+    const isCoalesceable =
+      event.kind === 'thought-chunk' || event.kind === 'text-chunk' || event.kind === 'tool-call'
+    if (streamCooldownTimer !== null) {
+      if (isCoalesceable && coalesceExternalStreamEvent(streamQueue, event)) return
+      flushStreamQueue()
+      applyAndDeliver(event)
+      return
     }
-    callbacks.onEvent(event)
+    applyAndDeliver(event)
+    if (isCoalesceable) startStreamCooldown()
   }
 
   const emitUpdate = (rawParams: unknown) => {
@@ -466,12 +575,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         const toolCallId = asString(update.toolCallId)
         if (!toolCallId) break
         const prev = toolCalls.get(toolCallId)
-        const nextContent = normalizeToolContent(update.content, update.rawOutput)
-        const nextLocations = normalizeLocations(update.locations, update.rawInput ?? update.args)
-        const nextInput = formatInputPreview(update.rawInput ?? update.args)
         const kind = typeof update.kind === 'string' && TOOL_KINDS.has(update.kind as ExternalAgentToolKind)
           ? (update.kind as ExternalAgentToolKind)
           : (prev?.kind ?? 'other')
+        const nextContent = normalizeToolContent(update.content, update.rawOutput, kind)
+        const nextLocations = normalizeLocations(update.locations, update.rawInput ?? update.args)
+        const nextInput = formatInputPreview(update.rawInput ?? update.args)
         const status = typeof update.status === 'string' && TOOL_STATUSES.has(update.status as ExternalAgentToolStatus)
           ? (update.status as ExternalAgentToolStatus)
           : (prev?.status ?? 'pending')
@@ -577,6 +686,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     }
 
     return new Promise((resolve) => {
+      flushStreamQueue()
       pendingPermissions.set(requestId, (optionId) => {
         pendingPermissions.delete(requestId)
         callbacks.onEvent({ tabId, kind: 'permission-cleared', requestId })
@@ -594,6 +704,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     onUpdate: emitUpdate,
     onPermissionRequest: handlePermissionRequest,
     onExit: (reason) => {
+      flushStreamQueue()
       cancelAllPermissions()
       if (!closing) callbacks.onExit(reason)
     }
@@ -742,6 +853,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       ]
       try {
         const response = await daemon.request('session/prompt', { sessionId, prompt: blocks })
+        flushStreamQueue()
         const stopReason = asString(asRecord(response)?.stopReason) || undefined
         const turnUsage = extractAcpTurnUsage(response)
         if (turnUsage) {
@@ -757,10 +869,11 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         const settled = reduceTurnEvent(historyTurns, { tabId, kind: 'turn-complete', ...(stopReason ? { stopReason } : {}) }, false)
         if (settled) {
           historyTurns = settled
-          syncArtifacts(true)
+          syncArtifacts(true, true)
         }
         return { ...(stopReason ? { stopReason } : {}) }
       } catch (error) {
+        flushStreamQueue()
         const settled = reduceTurnEvent(
           historyTurns,
           { tabId, kind: 'turn-complete', error: error instanceof Error ? error.message : String(error) },
@@ -821,6 +934,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
     },
     getCachedHistory() {
+      flushStreamQueue()
       return {
         turns: historyTurns,
         totalTurns: baseStartIndex + historyTurns.length,
@@ -837,6 +951,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     async close() {
       if (closing) return
       closing = true
+      clearStreamCooldown()
+      streamQueue = []
       cancelAllPermissions()
       daemon.unregisterSession(sessionId, receiver)
       if (daemon.isAlive && sessionId) {

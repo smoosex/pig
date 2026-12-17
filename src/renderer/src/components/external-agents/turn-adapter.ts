@@ -32,7 +32,12 @@ function firstString(obj: Record<string, unknown>, keys: readonly string[]): str
   return undefined
 }
 
+const adaptedToolCallCache = new WeakMap<ExternalAgentToolCall, { timestamp: number; step: ToolStep }>()
+
 function adaptToolCall(toolCall: ExternalAgentToolCall, timestamp: number): ToolStep {
+  const cached = adaptedToolCallCache.get(toolCall)
+  if (cached && cached.timestamp === timestamp) return cached.step
+
   const rawArgs = parseInputObject(toolCall.inputText)
   const diffs = toolCall.content.filter(
     (block): block is Extract<ExternalAgentToolCall['content'][number], { type: 'diff' }> =>
@@ -112,6 +117,7 @@ function adaptToolCall(toolCall: ExternalAgentToolCall, timestamp: number): Tool
     step.partialResult = { content: [{ type: 'text', text: outputText }] }
   }
 
+  adaptedToolCallCache.set(toolCall, { timestamp, step })
   return step
 }
 

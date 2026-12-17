@@ -3,10 +3,11 @@
  * Reusable across ACP (`agy`) and future JSON-RPC stdio providers (e.g. `codex app-server`).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createInterface, type Interface } from 'node:readline'
+import { StringDecoder } from 'node:string_decoder'
 
 const KILL_GRACE_MS = 1_000
 const MAX_STDERR_CHARS = 4_096
+const MAX_LINE_CHARS = 16 * 1024 * 1024
 
 export interface JsonRpcError {
   code: number
@@ -44,9 +45,11 @@ export interface JsonRpcStdioOptions {
 
 export class JsonRpcStdioClient {
   private readonly child: ChildProcess
-  private readonly rl: Interface | null
+  private readonly stdoutDecoder = new StringDecoder('utf8')
   private readonly pending = new Map<number, PendingRequest>()
   private readonly exitedPromise: Promise<void>
+  private stdoutBuffer = ''
+  private droppingOversizedLine = false
   private nextId = 1
   private stderrTail = ''
   private closed = false
@@ -64,12 +67,17 @@ export class JsonRpcStdioClient {
     let resolveExited!: () => void
     this.exitedPromise = new Promise<void>((resolve) => { resolveExited = resolve })
 
-    this.rl = this.child.stdout
-      ? createInterface({ input: this.child.stdout, crlfDelay: Infinity })
-      : null
-    this.rl?.on('line', (line) => {
-      const trimmed = line.trim()
-      if (trimmed) this.handleLine(trimmed)
+    this.child.stdout?.on('data', (chunk: Buffer) => {
+      this.consumeStdout(this.stdoutDecoder.write(chunk))
+    })
+    this.child.stdout?.on('end', () => {
+      this.consumeStdout(this.stdoutDecoder.end())
+      if (!this.droppingOversizedLine) {
+        const trimmed = this.stdoutBuffer.trim()
+        if (trimmed) this.handleLine(trimmed)
+      }
+      this.stdoutBuffer = ''
+      this.droppingOversizedLine = false
     })
 
     this.child.stderr?.on('data', (chunk: Buffer) => {
@@ -79,7 +87,6 @@ export class JsonRpcStdioClient {
     this.child.on('error', (error: Error) => this.failPending(error))
     this.child.on('exit', (code, signal) => {
       this.exited = true
-      this.rl?.close()
       const detail = this.stderrTail.trim().split(/\r?\n/).slice(-3).join(' ')
       const reason = new Error(
         detail
@@ -125,7 +132,8 @@ export class JsonRpcStdioClient {
     if (this.closed) return this.exitedPromise
     this.closed = true
     this.failPending(new Error('External agent connection closed'))
-    this.rl?.close()
+    this.stdoutBuffer = ''
+    this.droppingOversizedLine = false
     if (this.exited) return
     try { this.child.stdin?.end() } catch { /* ignore */ }
     this.signalTree('SIGTERM')
@@ -156,6 +164,41 @@ export class JsonRpcStdioClient {
       stdin.write(`${JSON.stringify(message)}\n`, 'utf8', (err) => { if (err) onError?.(err) })
     } catch (error) {
       onError?.(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+
+  private consumeStdout(text: string): void {
+    if (!text) return
+    let start = 0
+    while (start < text.length) {
+      const nl = text.indexOf('\n', start)
+      if (nl === -1) {
+        if (!this.droppingOversizedLine) {
+          if (this.stdoutBuffer.length + (text.length - start) > MAX_LINE_CHARS) {
+            this.stdoutBuffer = ''
+            this.droppingOversizedLine = true
+            console.warn(`[ExternalAgent] Dropped oversized JSON-RPC line (>${MAX_LINE_CHARS} chars)`)
+          } else {
+            this.stdoutBuffer += text.slice(start)
+          }
+        }
+        return
+      }
+      if (this.droppingOversizedLine) {
+        this.droppingOversizedLine = false
+        this.stdoutBuffer = ''
+      } else {
+        const segment = text.slice(start, nl)
+        if (this.stdoutBuffer.length + segment.length > MAX_LINE_CHARS) {
+          this.stdoutBuffer = ''
+          console.warn(`[ExternalAgent] Dropped oversized JSON-RPC line (>${MAX_LINE_CHARS} chars)`)
+        } else {
+          const line = (this.stdoutBuffer + segment).trim()
+          this.stdoutBuffer = ''
+          if (line) this.handleLine(line)
+        }
+      }
+      start = nl + 1
     }
   }
 

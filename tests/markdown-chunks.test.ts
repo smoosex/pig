@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import { splitMarkdown } from '../src/renderer/src/lib/markdown-chunks'
+import { fastPreprocessLaTeX } from '../src/renderer/src/components/MarkdownText'
 
 test('long Markdown splits on blank lines and never inside fenced code', () => {
   const fence = ['```ts', 'const a = 1', '', 'const b = 2', '```'].join('\n')
@@ -48,4 +49,23 @@ test('a piece with no blank line ends at a line break that cannot continue the b
   const chunks = splitMarkdown(lines.join('\n'), 2)
   assert.equal(chunks.join('\n'), lines.join('\n'))
   assert.deepEqual(chunks, ['aaaa', 'bbbb\n  cont\n| t |', 'cccc\n----', 'dddd', 'eeee'])
+})
+
+test('fastPreprocessLaTeX preserves closed and unclosed code fences without quadratic backtracking', () => {
+  assert.equal(fastPreprocessLaTeX('Cost $20 and \\[x^2\\]'), 'Cost \\$20 and $$x^2$$')
+
+  const closed = 'Cost $20\n```ts\nconst a = "$20\\n"\n```\nAfter $30'
+  assert.equal(fastPreprocessLaTeX(closed), 'Cost \\$20\n```ts\nconst a = "$20\\n"\n```\nAfter \\$30')
+
+  const tilde = 'Cost $20\n~~~\nconst a = "$20\\n"\n~~~\nAfter $30'
+  assert.equal(fastPreprocessLaTeX(tilde), 'Cost \\$20\n~~~\nconst a = "$20\\n"\n~~~\nAfter \\$30')
+
+  // Unclosed 100KB code fence with `$` and thousands of backslashes must stay linear and verbatim.
+  const openFence = '```ts\nconst a = "$x";\n' + 'const b = "\\\\n\\\\t";\n'.repeat(5_000)
+  const input = `Price $20\n${openFence}`
+  const start = performance.now()
+  const out = fastPreprocessLaTeX(input)
+  const elapsed = performance.now() - start
+  assert.equal(out, `Price \\$20\n${openFence}`)
+  assert.ok(elapsed < 100, `expected linear preprocessing, took ${elapsed.toFixed(1)}ms`)
 })
