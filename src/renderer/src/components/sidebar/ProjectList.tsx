@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { closestCenter, DndContext, DragOverlay } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { DEFAULT_SPACE_ID } from '../../../../shared/project-spaces'
@@ -96,14 +97,21 @@ export function ProjectList() {
           </div>
         </div>
       </SortableContext>
-      <DragOverlay dropAnimation={null}>
-        {activeProject ? (
-          <div className="flex h-9 w-56 items-center gap-1.5 rounded-md bg-sidebar-accent px-1.5 shadow-md">
-            <ProjectAvatar name={activeProject.name} index={activeIndex} />
-            <span className="min-w-0 truncate text-xs font-normal">{activeProject.name}</span>
-          </div>
-        ) : null}
-      </DragOverlay>
+      {typeof document !== 'undefined'
+        ? createPortal(
+            // Portal to document.body so Sidebar's `contain: layout` does not hijack `position: fixed`
+            // and offset the overlay downward by the header height.
+            <DragOverlay dropAnimation={null} className="pointer-events-none z-50">
+              {activeProject ? (
+                <div className="flex h-9 w-56 items-center gap-1.5 rounded-md bg-sidebar-accent px-1.5 shadow-md">
+                  <ProjectAvatar name={activeProject.name} index={activeIndex} />
+                  <span className="min-w-0 truncate text-xs font-normal">{activeProject.name}</span>
+                </div>
+              ) : null}
+            </DragOverlay>,
+            document.body
+          )
+        : null}
     </DndContext>
   )
 }
