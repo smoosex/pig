@@ -46,7 +46,7 @@ bun run build
 - 组件只使用语义色，字面颜色留在 `themes/theme-*.css`；`styles.css` 只注册 token。验证亮暗模式和实际背景上的对比度。
 - 输入框复用 `ui/input-surface.ts`，不要各写背景；对话框复用 DialogFooter／AlertDialogFooter，取消用 ghost，二次确认不自动选中操作。
 - glass 的磨砂来自原生材质，不用 backdrop-filter 模糊透明窗口中的控件；原生网页的遮挡／裁剪走浏览器生命周期，不靠 DOM z-index 或 overflow。
-- 列表悬停复用现有平滑高亮；切换动画尊重 reduced-motion，避免整块内容横移。消息滚动复用 MessageScroller，不另建状态机。
+- 列表悬停复用现有平滑高亮；高频结构操作（舞台、边栏、折叠、菜单、材质切换）保持瞬切，禁止布局属性过渡、全屏蒙版动画和列表行宽订阅，详见 [性能规范](docs/performance.md)。消息滚动复用 MessageScroller，不另建状态机。
 - IME 组字时 Enter 不发送。IPC 错误用 `lib/ipc-error.ts` 的 `failureMessage`；新增界面文案同步中英文 i18n。
 - 工具 schema 用 `@earendil-works/pi-schema`，不新引入 TypeBox；SDK 升级必须核对本地补丁，详见 [SDK 维护](docs/sdk-maintenance.md)。
 - 模块开头说明职责；只为复杂逻辑说明生命周期、数据归属和时序，不写复述函数名的注释。避免无必要的防御编码和重复抽象。
@@ -67,6 +67,7 @@ bun run build
 | --- | --- |
 | 会话、投影、分支、书签、内置扩展与工具分组、Skills、数据路径与 IPC | [架构与会话](docs/architecture.md) |
 | 组件、主题、输入框、对话框、glass 合成 | [UI 规范](docs/ui-conventions.md) |
+| 交互响应、渲染管线、状态订阅与 Glass 性能红线 | [性能规范](docs/performance.md) |
 | 文件／变更面板、设置轨道、目录选择、快捷键、标签与分屏恢复 | [工作区](docs/workspace.md) |
 | 设置服务、模型强度、Review 模型及恢复 | [应用设置](docs/settings.md) |
 | 人格前缀、心情、情绪观察员与用量 | [人格](docs/persona.md) |
