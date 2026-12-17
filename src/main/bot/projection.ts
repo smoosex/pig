@@ -109,6 +109,32 @@ export async function resolveBotAttachments(paths: readonly string[]): Promise<B
   return results
 }
 
+const ERROR_SECRET_RE = /\b(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}|(?:sk|sk-ant|sk-proj|gsk|xai|ghp|gho|github_pat)_[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g
+
+/**
+ * Inspects messages newly appended by a non-steer `session.prompt()` call and returns a sanitized
+ * error string if the trailing assistant outcome failed with `stopReason === 'error'`.
+ * Pi SDK records provider/OAuth failures onto the assistant message rather than rejecting the prompt
+ * promise, so checking here prevents BotDispatcher from misclassifying failures as silent turns.
+ */
+export function extractTrailingAssistantError(
+  messages: readonly unknown[],
+  prevLastMessage: unknown
+): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const entry = messages[i]
+    if (entry === prevLastMessage) break
+    if (!entry || typeof entry !== 'object') continue
+    const msg = entry as { role?: unknown; stopReason?: unknown; errorMessage?: unknown }
+    if (msg.role !== 'assistant') continue
+    if (msg.stopReason !== 'error') return null
+    const raw = typeof msg.errorMessage === 'string' ? msg.errorMessage.trim() : ''
+    if (!raw) return 'The model request failed'
+    return raw.replace(ERROR_SECRET_RE, '[redacted]')
+  }
+  return null
+}
+
 export function projectTimelineItemToPeek(
   item: Extract<BotTimelineItem, { kind: 'assistant' | 'system_fallback' }>,
   meta?: { statusBadge?: string; projectName?: string; taskId?: string }

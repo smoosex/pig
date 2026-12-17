@@ -92,7 +92,12 @@ import { BotProgressMonitor } from './progress-monitor'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
 import { BotDispatcher, BotSteerExpiredError, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
-import { projectTimelineItemToPeek, stripHiddenBotTags, stripStreamingBotTags } from './projection'
+import {
+  extractTrailingAssistantError,
+  projectTimelineItemToPeek,
+  stripHiddenBotTags,
+  stripStreamingBotTags
+} from './projection'
 import { awaitCompactionBeforePrompt } from '../features/memory/proactive-compaction'
 import { extractIssueMentionNumbers } from '../../shared/kanban'
 import { kanban } from '../features/kanban/service'
@@ -835,6 +840,7 @@ export class BotService {
     if (req.streamingBehavior === 'steer' && !session.isStreaming) {
       throw new BotSteerExpiredError()
     }
+    const prevLastMessage = session.messages.at(-1)
     await session.prompt(text, {
       ...(images?.length ? { images } : {}),
       ...(req.streamingBehavior ? { streamingBehavior: req.streamingBehavior } : {}),
@@ -848,6 +854,10 @@ export class BotService {
           }
         : {})
     })
+    if (!req.streamingBehavior) {
+      const assistantError = extractTrailingAssistantError(session.messages, prevLastMessage)
+      if (assistantError) throw new Error(assistantError)
+    }
   }
 
   private notificationWindow(): BrowserWindow | undefined {

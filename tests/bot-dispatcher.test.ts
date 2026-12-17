@@ -1341,4 +1341,33 @@ describe('Bot speaking timing, piggybacking, and urgency tiers', () => {
     expect(abortCalls).toBe(2)
     expect(progressEndedCalls).toBeGreaterThanOrEqual(4)
   })
+
+  test('extractTrailingAssistantError surfaces Pi assistant error outcomes without leaking credentials or stale errors', async () => {
+    const { extractTrailingAssistantError } = await import('../src/main/bot/projection')
+    const priorFailed = { role: 'assistant', stopReason: 'error', errorMessage: 'old error' }
+    const userMsg = { role: 'user', content: [{ type: 'text', text: 'hello' }] }
+
+    // Unchanged history must not re-report a previous turn's error.
+    expect(extractTrailingAssistantError([priorFailed], priorFailed)).toBeNull()
+
+    // A failed assistant outcome appended during this turn surfaces its sanitized message.
+    const oauthErr = {
+      role: 'assistant',
+      stopReason: 'error',
+      errorMessage: 'OAuth refresh failed (401) using Bearer eyJhbGciOiJIUzI1NiJ9.secret and sk-1234567890abcdef1234'
+    }
+    const surfaced = extractTrailingAssistantError([priorFailed, userMsg, oauthErr], priorFailed)
+    expect(surfaced).toContain('OAuth refresh failed (401)')
+    expect(surfaced).not.toContain('eyJhbGciOiJIUzI1NiJ9.secret')
+    expect(surfaced).not.toContain('sk-1234567890abcdef1234')
+
+    // If Pi retried after an error and the final assistant message succeeded, return null.
+    const recovered = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '' }] }
+    expect(extractTrailingAssistantError([priorFailed, userMsg, oauthErr, recovered], priorFailed)).toBeNull()
+
+    // Fallback text when provider omits errorMessage.
+    expect(extractTrailingAssistantError([userMsg, { role: 'assistant', stopReason: 'error' }], undefined)).toBe(
+      'The model request failed'
+    )
+  })
 })
