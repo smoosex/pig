@@ -1,9 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, ChevronUp } from 'lucide-react'
+import { ThinkingOrb } from 'thinking-orbs'
 import { formatElapsed, renderKeyForTurn, type CompactionItem, type ProcessItem, type Turn } from '../chat/turns'
 import { MIN_GENERATION_DURATION_MS, MAX_REALISTIC_TPS } from '../../../shared/api'
 import type { DisplayBranchSummary } from '../../../shared/api'
 import { useT } from '../hooks/useT'
+import { useWindowActive } from '../hooks/useWindowActive'
+import { useDarkMode } from '../lib/useDarkMode'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
@@ -71,6 +74,40 @@ function turnTps(turn: Turn): string | null {
   if (!generation || generation.measuredCalls === 0 || generation.outputTokens < 8 || generation.durationMs < MIN_GENERATION_DURATION_MS) return null
   const tps = generation.outputTokens / (generation.durationMs / 1_000)
   return Number.isFinite(tps) && tps > 0 && tps <= MAX_REALISTIC_TPS ? tps.toFixed(1) : null
+}
+
+const ANSWER_STALL_ORB_DELAY_MS = 1_200
+
+/**
+ * Mounted only while a turn is actively streaming promoted answer text so settled historical
+ * turns carry zero theme/window subscriptions. Appears immediately when `waitingForModel` is true
+ * or after a brief silence (e.g. external agent waiting on background commands after posting a
+ * progress summary) without cluttering active token streaming.
+ */
+function StreamingAnswerIndicator({
+  answerKey,
+  waitingForModel
+}: {
+  answerKey: string
+  waitingForModel: boolean
+}) {
+  const theme = useDarkMode() ? 'dark' : 'light'
+  const windowActive = useWindowActive()
+  const [stalled, setStalled] = useState(false)
+
+  useEffect(() => {
+    if (waitingForModel) return
+    setStalled(false)
+    const id = window.setTimeout(() => setStalled(true), ANSWER_STALL_ORB_DELAY_MS)
+    return () => window.clearTimeout(id)
+  }, [answerKey, waitingForModel])
+
+  if (!waitingForModel && !stalled) return null
+  return (
+    <div data-slot="assistant-streaming-indicator" className="-mt-2 flex h-7 items-center px-1">
+      <ThinkingOrb state="composing" size={20} theme={theme} paused={!windowActive} className="shrink-0" />
+    </div>
+  )
 }
 
 function WorkedLabel({
@@ -245,6 +282,8 @@ function AgentTurnView({
     setOpen((current) => ({ ...current, [index]: next }))
   }
 
+  const lastAnswer = turn.answer.at(-1)
+  const streamingAnswerKey = `${turn.answer.length}:${lastAnswer?.type === 'text' ? lastAnswer.text.length : 0}`
   const showActions = actions && !turn.streaming &&
     (turn.answer.length > 0 || Boolean(turn.uiCards?.length) || Boolean(turn.errorMessage) || Boolean(turn.usage))
 
@@ -343,6 +382,12 @@ function AgentTurnView({
             {turn.streaming && turn.answer.length === 0 ? null : (
               <Answer blocks={turn.answer} errorMessage={turn.errorMessage} streaming={turn.streaming} />
             )}
+            {answering && !turn.errorMessage ? (
+              <StreamingAnswerIndicator
+                answerKey={streamingAnswerKey}
+                waitingForModel={turn.waitingForModel}
+              />
+            ) : null}
             {turn.streaming || !sessionId || !turn.id ? null : <TurnFileChanges sessionId={sessionId} turnId={turn.id} />}
             {/* The footer's negative margin is meant to eat an answer's bottom spacing, not these rows. */}
             {trailing.length ? (

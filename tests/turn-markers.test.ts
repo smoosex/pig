@@ -1704,6 +1704,22 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(processTrigger().getAttribute('aria-expanded'), 'false',
         'structured pending answer promotes to <Answer> and collapses reasoning mid-stream')
       assert.ok(container.textContent?.includes('第一项正常'))
+      assert.equal(container.querySelector('[data-slot="assistant-streaming-indicator"]'), null,
+        'active token streaming does not show a redundant orb immediately')
+      await render({
+        ...groupTurns([sourceUser, streamStep1, streamRes1, { ...pendingStructuredFinal, streamEvent: { type: 'text_end', contentIndex: 0 } }], true)[0],
+        id: 'live:pending-stream'
+      })
+      const answerOrb = container.querySelector('[data-slot="assistant-streaming-indicator"] [data-testid="thinking-orb"]')
+      assert.equal(answerOrb?.getAttribute('data-state'), 'composing',
+        'waiting after a promoted streaming answer keeps an active orb until the turn settles')
+      assert.equal(answerOrb?.getAttribute('data-paused'), 'false')
+      await render({
+        ...groupTurns([sourceUser, streamStep1, streamRes1, { ...pendingStructuredFinal, stopReason: 'stop' }], false)[0],
+        id: 'live:pending-stream'
+      })
+      assert.equal(container.querySelector('[data-slot="assistant-streaming-indicator"]'), null,
+        'streaming answer indicator clears once the turn completes')
     } else {
       assert.fail(`Unknown fixture: ${name}`)
     }

@@ -4,7 +4,7 @@
  * Pig's `TurnView`, `ProcessOutline`, `ThinkingOrb`, `ToolRow`, `EditDiffBody`, and `UserBubble`.
  */
 import type { ExternalAgentToolCall } from '../../../../shared/external-agents'
-import type { AnswerBlock, ProcessItem, ToolStep, Turn } from '../../chat/turns'
+import { shouldPromoteStreamingText, type AnswerBlock, type ProcessItem, type ToolStep, type Turn } from '../../chat/turns'
 import type { PigUserMessage, ToolResultMessage } from '../../pi/types'
 import type { ExternalAgentTurn } from '../../stores/external-agents'
 
@@ -161,8 +161,13 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
   const startedAt = turn.startedAt ?? 0
   const endedAt = turn.endedAt ?? startedAt
 
+  const hasActiveTool = turn.blocks.some(
+    (block) => block.kind === 'tool' && (block.toolCall.status === 'pending' || block.toolCall.status === 'in_progress')
+  )
+
   // Match Pig's rule: everything up to and including the last thought/tool belongs to `process`;
-  // trailing text blocks after the last work step form the final `answer`.
+  // trailing text blocks form `answer` once settled, or while streaming only when no tool is
+  // running and the text looks like a final reply rather than brief mid-work progress commentary.
   let lastWorkIndex = -1
   for (let i = turn.blocks.length - 1; i >= 0; i--) {
     if (turn.blocks[i].kind !== 'text') {
@@ -171,12 +176,24 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
     }
   }
 
+  let trailingText = ''
+  if (turn.streaming && !hasActiveTool) {
+    for (let i = lastWorkIndex + 1; i < turn.blocks.length; i++) {
+      const block = turn.blocks[i]
+      if (block.kind === 'text' && block.text) {
+        trailingText = trailingText ? `${trailingText}\n\n${block.text}` : block.text
+      }
+    }
+  }
+  const promoteTrailingToAnswer = !turn.streaming || (!hasActiveTool && shouldPromoteStreamingText(trailingText))
+  const processLimit = promoteTrailingToAnswer ? lastWorkIndex : turn.blocks.length - 1
+
   const process: ProcessItem[] = []
   const answer: AnswerBlock[] = []
 
   for (let i = 0; i < turn.blocks.length; i++) {
     const block = turn.blocks[i]
-    if (i <= lastWorkIndex) {
+    if (i <= processLimit) {
       if (block.kind === 'thought') {
         const live = turn.streaming && i === turn.blocks.length - 1
         const durationMs =
@@ -219,9 +236,6 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
     }
   }
 
-  const hasActiveTool = turn.blocks.some(
-    (block) => block.kind === 'tool' && (block.toolCall.status === 'pending' || block.toolCall.status === 'in_progress')
-  )
   const lastBlock = turn.blocks.at(-1)
   const hasLiveThought = Boolean(turn.streaming && lastBlock?.kind === 'thought')
   const waitingForModel = Boolean(turn.streaming && answer.length === 0 && !hasActiveTool && !hasLiveThought)

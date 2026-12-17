@@ -1084,6 +1084,56 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(frame2.process[0].tools[0].args).toBe(frame1.process[0].tools[0].args)
       expect(frame2.process[0].tools[0].result).toBe(frame1.process[0].tools[0].result)
     }
+
+    // Brief progress commentary emitted while still running stays in `process` with `waitingForModel: true`
+    // so ProcessOutline stays open and ThinkingOrb keeps animating instead of collapsing like a settled turn.
+    const waitingCommentary = externalTurnToPigTurn({
+      id: 'ext-turn-4',
+      userText: 'Remove feature and verify',
+      startedAt: 40_000,
+      streaming: true,
+      blocks: [
+        { kind: 'tool', toolCall: settledEdit },
+        { kind: 'text', text: '已删除相关代码，正在等待后端单测与前端 verify 结束。' }
+      ]
+    })
+    expect(waitingCommentary.answer).toEqual([])
+    expect(waitingCommentary.waitingForModel).toBe(true)
+    expect(waitingCommentary.process).toHaveLength(2)
+    expect(waitingCommentary.process[1]).toEqual({ kind: 'text', text: '已删除相关代码，正在等待后端单测与前端 verify 结束。' })
+
+    // Structured trailing text promotes to `answer` only when no tool is still active.
+    const structuredWhileActive = externalTurnToPigTurn({
+      id: 'ext-turn-5',
+      userText: 'Run checks',
+      startedAt: 50_000,
+      streaming: true,
+      blocks: [
+        {
+          kind: 'tool',
+          toolCall: {
+            id: 'tc-running', name: 'run_shell', title: 'bun run verify', kind: 'execute', status: 'in_progress',
+            content: []
+          }
+        },
+        { kind: 'text', text: '检查进展：\n- 第一项完成\n- 第二项进行中' }
+      ]
+    })
+    expect(structuredWhileActive.answer).toEqual([])
+    expect(structuredWhileActive.waitingForModel).toBe(false)
+
+    const structuredPromoted = externalTurnToPigTurn({
+      id: 'ext-turn-6',
+      userText: 'Summarize',
+      startedAt: 60_000,
+      streaming: true,
+      blocks: [
+        { kind: 'tool', toolCall: settledEdit },
+        { kind: 'text', text: '检查结果如下：\n- 后端测试通过\n- 前端验证通过' }
+      ]
+    })
+    expect(structuredPromoted.answer).toEqual([{ type: 'text', text: '检查结果如下：\n- 后端测试通过\n- 前端验证通过' }])
+    expect(structuredPromoted.waitingForModel).toBe(false)
   })
 
   test('normalizeToolContent caps oversized tool outputs/diffs and stream coalescing deduplicates bursts', () => {

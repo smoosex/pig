@@ -254,6 +254,21 @@ function hasFinalAnswerSignature(content: AssistantMessage['content']): boolean 
 }
 
 /**
+ * Heuristic for streams without an explicit `final_answer` / `stopReason: 'stop'` marker:
+ * promote trailing text out of `process` into `<Answer>` once length or Markdown structure
+ * rules out brief mid-work progress commentary.
+ */
+export function shouldPromoteStreamingText(trailingText: string): boolean {
+  const trimmed = trailingText.trim()
+  if (!trimmed) return false
+  if (trimmed.length >= 220) return true
+  if (/^(?:#{1,6}\s|```)/m.test(trimmed)) return true
+  if (/\n\s*(?:[-*+]|\d+\.)\s+\S/.test(trimmed)) return true
+  if (/\n\s*\n\S/.test(trimmed) && trimmed.length >= 120) return true
+  return false
+}
+
+/**
  * Providers with explicit message phases (OpenAI / Codex Responses) mark `stopReason: 'stop'`
  * as soon as `final_answer` starts. For `pending` streams (Anthropic / Gemini / Completions),
  * promote once Markdown block structure or multi-paragraph length rules out brief commentary.
@@ -263,13 +278,7 @@ function shouldPromoteStreamingAnswer(message: AssistantMessage, trailingText: s
     return true
   }
   if (message.stopReason !== 'pending') return false
-  const trimmed = trailingText.trim()
-  if (!trimmed) return false
-  if (trimmed.length >= 220) return true
-  if (/^(?:#{1,6}\s|```)/m.test(trimmed)) return true
-  if (/\n\s*(?:[-*+]|\d+\.)\s+\S/.test(trimmed)) return true
-  if (/\n\s*\n\S/.test(trimmed) && trimmed.length >= 120) return true
-  return false
+  return shouldPromoteStreamingText(trailingText)
 }
 
 function consumeAssistant(
