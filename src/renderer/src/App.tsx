@@ -330,7 +330,7 @@ function ThemeSync() {
   const darkTheme = useSettingsStore((s) => s.darkTheme)
   const surfaceStyle = useSettingsStore((s) => s.surfaceStyle)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyDocumentTheme({ appearance, lightTheme, darkTheme, surfaceStyle })
     if (appearance !== 'system') return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -1424,7 +1424,7 @@ export default function App() {
       <div
         data-app-surface
         data-modal-blur-root
-        className="relative flex h-full flex-col overflow-hidden transition-[background-color,filter] duration-200 ease-in-out motion-reduce:transition-none solid:bg-background"
+        className="relative flex h-full flex-col overflow-hidden solid:bg-background"
       >
         <div
           data-workspace-shell
@@ -1557,7 +1557,7 @@ export default function App() {
             <div
               data-content-surface
               // One material backplate for every tab kind; panes and reading views paint nothing over it in glass.
-              className="m-2 flex min-w-96 flex-1 flex-col rounded-xl bg-glass-content-background bg-(image:--glass-content-sheen) shadow-glass-content ring-1 ring-glass-content-border transition-[background-color,box-shadow] duration-200 ease-in-out motion-reduce:transition-none solid:bg-chat-background solid:bg-none solid:shadow-md solid:ring-0"
+              className="m-2 flex min-w-96 flex-1 flex-col rounded-xl bg-glass-content-background bg-(image:--glass-content-sheen) shadow-glass-content ring-1 ring-glass-content-border solid:bg-chat-background solid:bg-none solid:shadow-md solid:ring-0"
             >
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
                 <div

@@ -427,32 +427,11 @@ body,
   background-color: var(--scrollbar-thumb-active);
 }
 
-/* Solid owns the circle, glass its inverse: expand for solid, contract for glass. The complementary
-   mask removes the old opaque pixels instead of letting them show through translucent glass. */
-@property --surface-reveal-radius {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-html[data-surface-reveal] [data-app-surface] {
-  transition: none;
-}
-
-html[data-surface-reveal]::view-transition-old(root),
-html[data-surface-reveal]::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
-html[data-surface-reveal='solid']::view-transition-new(root),
-html[data-surface-reveal='glass']::view-transition-old(root) {
-  clip-path: circle(var(--surface-reveal-radius) at var(--surface-reveal-x) var(--surface-reveal-y));
-}
-
-html[data-surface-reveal='solid']::view-transition-old(root),
-html[data-surface-reveal='glass']::view-transition-new(root) {
-  mask-image: radial-gradient(circle at var(--surface-reveal-x) var(--surface-reveal-y), transparent var(--surface-reveal-radius), #000 calc(var(--surface-reveal-radius) + 1px));
+/* Suppress all CSS transitions during the single synchronous style flush of a Glass <-> Solid swap. */
+html[data-surface-switching] *,
+html[data-surface-switching] *::before,
+html[data-surface-switching] *::after {
+  transition: none !important;
 }
 
 @keyframes bot-orb-pulse {
