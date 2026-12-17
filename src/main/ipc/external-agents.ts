@@ -7,7 +7,7 @@ import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, ipcMain, shell, utilityProcess, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import type { FileStamp } from '../../shared/api'
+import type { FileStamp, FollowUpAction, PromptStreamingBehavior } from '../../shared/api'
 import {
   isExternalAgentProviderId,
   type ExternalAgentPromptPayload,
@@ -227,10 +227,23 @@ export function registerExternalAgentsIpc(): void {
     })
   })
 
-  handle('external-agent:send-prompt', (win, tabId: string, prompt: ExternalAgentPromptPayload) => {
-    const p = assertObject<ExternalAgentPromptPayload>(prompt, 'prompt payload')
-    if (typeof p.text !== 'string') throw new Error('Invalid prompt payload')
-    return host.sendPrompt(win, assertTabId(tabId), p)
+  handle(
+    'external-agent:send-prompt',
+    (win, tabId: string, prompt: ExternalAgentPromptPayload, behavior?: PromptStreamingBehavior) => {
+      const p = assertObject<ExternalAgentPromptPayload>(prompt, 'prompt payload')
+      if (typeof p.text !== 'string') throw new Error('Invalid prompt payload')
+      if (behavior !== undefined && behavior !== 'followUp' && behavior !== 'steer') {
+        throw new Error('Invalid prompt streaming behavior')
+      }
+      return host.sendPrompt(win, assertTabId(tabId), p, behavior)
+    }
+  )
+  handle('external-agent:queue-action', (win, tabId: string, queueId: string, action: FollowUpAction) => {
+    if (typeof queueId !== 'string' || !queueId) throw new Error('Invalid queue item id')
+    if (action !== 'steer' && action !== 'edit' && action !== 'dismiss') {
+      throw new Error('Invalid follow-up action')
+    }
+    return host.queueAction(win, assertTabId(tabId), queueId, action)
   })
   handle('external-agent:cancel-turn', (win, tabId: string) => host.cancelTurn(win, assertTabId(tabId)))
   handle('external-agent:set-config-option', (win, tabId: string, configId: string, value: string) => {

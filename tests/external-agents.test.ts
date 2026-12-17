@@ -239,6 +239,18 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
       activePrompt = { id, sessionId: sid }
       return upd(sid, chunk('agent_thought_chunk', 'Working...'))
     }
+    if (text.includes('DELAY_TURN')) {
+      activePrompt = { id, sessionId: sid }
+      upd(sid, chunk('agent_thought_chunk', 'Running delayed step'))
+      setTimeout(() => {
+        if (activePrompt?.id === id) {
+          activePrompt = null
+          upd(sid, chunk('agent_message_chunk', 'Delayed done'))
+          ok(id, { stopReason: 'end_turn' })
+        }
+      }, 90)
+      return
+    }
     if (text.startsWith('WRITE_ARTIFACT:')) {
       const artifactPath = text.slice('WRITE_ARTIFACT:'.length).trim()
       upd(sid, {
@@ -908,6 +920,56 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         const fresh = await host.createSession(winA, { provider: 'agy', cwd: dir, mode: 'gui' })
         expect(fresh.configOptions.find((o) => o.id === 'model')?.currentValue).toBe('model-a')
         expect(fresh.configOptions.find((o) => o.id === 'thought_level')?.currentValue).toBe('high')
+
+        // Follow-up queueing (FIFO drain + dismiss/edit), interrupting steer (cancel + immediate dispatch),
+        // and explicit user Stop (pauses auto-drain without discarding queued rows).
+        const qTab = fresh.tabId
+        const promptsBeforeQueue = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        const delayRes = await host.sendPrompt(winA, qTab, { text: 'DELAY_TURN' })
+        expect(delayRes.status).toBe('dispatched')
+        const f1 = await host.sendPrompt(winA, qTab, { text: 'FOLLOW_1' }, 'followUp')
+        const fDrop = await host.sendPrompt(winA, qTab, { text: 'DROP_ME' }, 'followUp')
+        const fEdit = await host.sendPrompt(winA, qTab, { text: 'EDIT_ME' }, 'followUp')
+        expect(f1.status).toBe('queued')
+        expect(fDrop.status).toBe('queued')
+        expect(fEdit.status).toBe('queued')
+        expect(await host.queueAction(winA, qTab, fDrop.queueId!, 'dismiss')).toBeNull()
+        expect(await host.queueAction(winA, qTab, fEdit.queueId!, 'edit')).toEqual({ text: 'EDIT_ME' })
+
+        // Wait for DELAY_TURN -> FOLLOW_1 automatic drain.
+        await new Promise((r) => setTimeout(r, 220))
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeQueue + 2)
+        expect(eventsA.some((e) => e.tabId === qTab && e.kind === 'queue-dispatched' && e.queueId === f1.queueId)).toBe(true)
+
+        // Interrupting steer cancels active HOLD_TURN, dispatches steer first, then drains queued followUp.
+        const promptsBeforeSteer = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        await host.sendPrompt(winA, qTab, { text: 'HOLD_TURN' })
+        await new Promise((r) => setTimeout(r, 40))
+        const afterSteer = await host.sendPrompt(winA, qTab, { text: 'AFTER_STEER' }, 'followUp')
+        const urgentSteer = await host.sendPrompt(winA, qTab, { text: 'URGENT_STEER' }, 'steer')
+        expect(afterSteer.status).toBe('queued')
+        expect(urgentSteer.status).toBe('queued')
+        await new Promise((r) => setTimeout(r, 180))
+        const dispatchedOrder = eventsA
+          .filter((e): e is Extract<ExternalAgentEvent, { kind: 'queue-dispatched' }> =>
+            e.tabId === qTab && e.kind === 'queue-dispatched' && (e.queueId === urgentSteer.queueId || e.queueId === afterSteer.queueId)
+          )
+          .map((e) => e.payload.text)
+        expect(dispatchedOrder).toEqual(['URGENT_STEER', 'AFTER_STEER'])
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeSteer + 3)
+
+        // Explicit user Stop cancels active turn and pauses auto-drain, leaving queued rows actionable.
+        const promptsBeforeStop = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        await host.sendPrompt(winA, qTab, { text: 'HOLD_TURN' })
+        await new Promise((r) => setTimeout(r, 40))
+        const kept = await host.sendPrompt(winA, qTab, { text: 'STAY_QUEUED' }, 'followUp')
+        await host.cancelTurn(winA, qTab)
+        await new Promise((r) => setTimeout(r, 100))
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeStop + 1)
+        // Clicking steer on the retained row while idle dispatches it immediately.
+        await host.queueAction(winA, qTab, kept.queueId!, 'steer')
+        await new Promise((r) => setTimeout(r, 100))
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeStop + 2)
       } finally {
         await host.shutdown()
       }
@@ -945,6 +1007,8 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
         artifactFileRevisions: {},
         usage: null,
         pendingPermissions: [],
+        steeringQueue: [],
+        followUpQueue: [],
         terminalExit: null,
         unread: false,
         initialized: true
@@ -993,6 +1057,24 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(next.unread).toBe(true)
       expect(next.turns[0].streaming).toBe(false)
       expect(next.turns[0].usage).toEqual({ input: 500, cacheRead: 200, cacheWrite: 0, output: 80, total: 780 })
+
+      next = reduceExternalAgentEvent(next, {
+        kind: 'queue-update',
+        tabId: 'ext:agy:s1',
+        steering: [{ id: 's-1', text: 'Steer now' }],
+        followUp: [{ id: 'f-1', text: 'Then do this' }]
+      }, false)
+      expect(next.steeringQueue).toEqual([{ id: 's-1', text: 'Steer now' }])
+      expect(next.followUpQueue).toEqual([{ id: 'f-1', text: 'Then do this' }])
+      next = reduceExternalAgentEvent(next, {
+        kind: 'queue-dispatched',
+        tabId: 'ext:agy:s1',
+        queueId: 's-1',
+        payload: { text: 'Steer now' }
+      }, false)
+      expect(next.turns).toHaveLength(2)
+      expect(next.turns[1].userText).toBe('Steer now')
+      expect(next.turns[1].streaming).toBe(true)
 
       // Reconciliation preserves live timestamps and per-turn usage when content matches, appends new turns, and detects plan/location changes.
       const settledA = makeTurn('t-local-1', 'Hello', 'World', {

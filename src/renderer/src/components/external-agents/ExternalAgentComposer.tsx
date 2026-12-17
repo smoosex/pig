@@ -5,7 +5,7 @@
  * rendering only the provider's live `configOptions` / `commands` / `usage` toolbar controls.
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { EditorContent } from '@tiptap/react'
+import { EditorContent, type JSONContent } from '@tiptap/react'
 import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE } from '../../../../shared/external-agents'
@@ -19,7 +19,10 @@ import type {
   ExternalAgentPromptImage,
   ExternalAgentPromptPayload,
   ExternalAgentProviderId,
+  ExternalAgentQueuedItem,
   ExternalAgentUsage,
+  FollowUpAction,
+  PromptStreamingBehavior,
   SlashCommand
 } from '../../ipc/api'
 import { useModelNavigation } from '../../hooks/useModelNavigation'
@@ -49,6 +52,7 @@ import { SmoothHoverHighlight } from '../ui/smooth-hover-highlight'
 import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { FileMentionContext } from '../FileMentionChip'
+import { QueuedMessagesBar } from '../FollowUpQueue'
 import { ImagePreview } from '../ImagePreview'
 import { useWorkspaceVisible } from '../WorkspaceLayout'
 import { ComposerDropHint } from '../composer/ComposerDropHint'
@@ -60,6 +64,7 @@ import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../
 import { MentionSuggestions } from '../composer/MentionSuggestions'
 import { inferModelBrandProvider, ModelBrandIcon } from '../composer/ModelBrandIcon'
 import { SlashSuggestions } from '../composer/SlashSuggestions'
+import { SteerHint } from '../composer/SteerHint'
 import { useComposerEditor } from '../composer/useComposerEditor'
 import { useComposerImages } from '../composer/useComposerImages'
 import { useFileMentions } from '../composer/useFileMentions'
@@ -68,6 +73,7 @@ import { SteppedLevelSlider } from '../settings/ModelThinkingPicker'
 import { ExternalAgentIcon } from './ExternalAgentIcon'
 
 const NOOP_PASTE_IMAGES = async () => {}
+const EMPTY_QUEUE_ITEMS: ExternalAgentQueuedItem[] = []
 
 const CATEGORY_ORDER: Record<ExternalAgentConfigCategory, number> = {
   model: 0,
@@ -573,12 +579,15 @@ export function ExternalAgentComposer({
   configOptions,
   commands,
   usage,
+  steeringQueue = EMPTY_QUEUE_ITEMS,
+  followUpQueue = EMPTY_QUEUE_ITEMS,
   isRunning,
   syncing = false,
   disabled,
   controlsDisabled = disabled || isRunning,
   active = true,
   onSend,
+  onQueueAction,
   onCancel,
   onSetConfigOption
 }: {
@@ -590,13 +599,23 @@ export function ExternalAgentComposer({
   configOptions: ExternalAgentConfigOption[]
   commands: ExternalAgentCommand[]
   usage: ExternalAgentUsage | null
+  steeringQueue?: ExternalAgentQueuedItem[]
+  followUpQueue?: ExternalAgentQueuedItem[]
   isRunning: boolean
   syncing?: boolean
   disabled: boolean
   /** Disables toolbar config/compact controls (e.g. while connecting) without locking text input. */
   controlsDisabled?: boolean
   active?: boolean
-  onSend: (payload: ExternalAgentPromptPayload, userDisplay?: PastedTextDisplayMetadata) => Promise<void>
+  onSend: (
+    payload: ExternalAgentPromptPayload,
+    options?: {
+      behavior?: PromptStreamingBehavior
+      userDisplay?: PastedTextDisplayMetadata
+      draftJson?: JSONContent
+    }
+  ) => Promise<void>
+  onQueueAction?: (queueId: string, action: FollowUpAction) => Promise<void>
   onCancel: () => Promise<void>
   onSetConfigOption: (configId: string, value: string) => Promise<void>
 }) {
@@ -702,14 +721,19 @@ export function ExternalAgentComposer({
     attachments.images.length > 0
   )
 
-  const submit = useCallback(async () => {
-    if (disabled || isRunning || !editor) return
+  const steeringTexts = useMemo(() => steeringQueue.map((item) => item.text), [steeringQueue])
+  const followUpTexts = useMemo(() => followUpQueue.map((item) => item.text), [followUpQueue])
+
+  const submit = useCallback(async (behavior: PromptStreamingBehavior = 'followUp') => {
+    if (disabled || !editor) return
     const serialized = document.getDraft()
     const currentImages = attachments.getImages()
     const prompt = trimComposer(serialized)
     if (!prompt.text && prompt.attachments.length === 0 && currentImages.length === 0) return
 
-    const promptImages: ExternalAgentPromptImage[] = currentImages.map(({ data, mimeType }) => ({ data, mimeType }))
+    const draftJson = editor.getJSON()
+    const savedImages = currentImages.map(({ id, mimeType, data }) => ({ id, mimeType, data }))
+    const promptImages: ExternalAgentPromptImage[] = savedImages.map(({ data, mimeType }) => ({ data, mimeType }))
     const payload: ExternalAgentPromptPayload = {
       text: prompt.text,
       ...(promptImages.length > 0 ? { images: promptImages } : {})
@@ -725,8 +749,16 @@ export function ExternalAgentComposer({
 
     document.clear()
     attachments.clear()
-    await onSend(payload, userDisplay)
-  }, [disabled, isRunning, editor, document, attachments, onSend])
+    try {
+      await onSend(payload, { behavior, userDisplay, draftJson })
+    } catch (error) {
+      if (!document.getDraft().text && attachments.getImages().length === 0) {
+        document.restore(draftJson)
+        if (savedImages.length > 0) attachments.restore(savedImages)
+      }
+      toast.error(failureMessage(error))
+    }
+  }, [disabled, editor, document, attachments, onSend])
 
   useLayoutEffect(() => {
     keyHandlerRef.current = (event: KeyboardEvent): boolean => {
@@ -737,19 +769,40 @@ export function ExternalAgentComposer({
       }
       if (slashCommands.handleKeyDown(event)) return true
       if (mentions.handleKeyDown(event)) return true
+      if (
+        event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
+        isRunning && hasContent
+      ) {
+        event.preventDefault()
+        void submit('steer')
+        return true
+      }
       if (event.key !== 'Enter') return false
       const sendNow = sendShortcut === 'enter'
         ? !event.shiftKey && !event.metaKey && !event.ctrlKey
         : event.shiftKey && !event.metaKey && !event.ctrlKey
       if (!sendNow) return false
       event.preventDefault()
-      if (!isRunning) void submit()
+      void submit('followUp')
       return true
     }
   })
 
   return (
     <>
+      {onQueueAction ? (
+        <QueuedMessagesBar
+          steering={steeringTexts}
+          followUp={followUpTexts}
+          allowSendSteering={!isRunning}
+          onAction={async (index, action, mode) => {
+            const list = mode === 'steer' ? steeringQueue : followUpQueue
+            const target = list[index]
+            if (!target) return
+            await onQueueAction(target.id, action)
+          }}
+        />
+      ) : null}
       <Popover
         open={visible && !dragKind && (slashCommands.open || mentions.open)}
         onOpenChange={(open) => {
@@ -762,7 +815,12 @@ export function ExternalAgentComposer({
         <PopoverAnchor asChild>
           <ComposerSurface
             ref={boxRef}
-            before={<ComposerDropHint kind={dragKind} />}
+            before={(
+              <>
+                <ComposerDropHint kind={dragKind} />
+                <SteerHint visible={!dragKind && !disabled && isRunning && hasContent && !slashCommands.open && !mentions.open} />
+              </>
+            )}
             dragOver={dragKind !== null}
             onDragOver={(event) => {
               const native = event.nativeEvent
@@ -832,7 +890,7 @@ export function ExternalAgentComposer({
                         }}
                       />
                     ) : null}
-                    {isRunning ? (
+                    {isRunning && !hasContent ? (
                       <InputGroupButton
                         size="icon-xs"
                         variant="secondary"
@@ -857,9 +915,9 @@ export function ExternalAgentComposer({
                         size="icon-xs"
                         variant="default"
                         className="rounded-full"
-                        aria-label={t('composer.send')}
+                        aria-label={isRunning ? t('composer.queue') : t('composer.send')}
                         disabled={disabled || !hasContent}
-                        onClick={() => void submit()}
+                        onClick={() => void submit('followUp')}
                       >
                         <ArrowUp />
                       </InputGroupButton>

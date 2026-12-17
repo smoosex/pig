@@ -4,8 +4,10 @@
  * paginated turn windows, snapshot pre-hydration, history caching, and daemon pre-warming —
  * completely isolated from Pi SDK session state.
  */
+import type { JSONContent } from '@tiptap/core'
 import { create } from 'zustand'
 import { loadExternalAgentPane } from '../components/external-agents/pane-loader'
+import { textToComposerDocument } from '../components/composer/document'
 import { api } from '../ipc/api'
 import type {
   ExternalAgentAccountQuota,
@@ -20,6 +22,7 @@ import type {
   ExternalAgentProviderId,
   ExternalAgentProviderSettingsPatch,
   ExternalAgentProviderStatus,
+  ExternalAgentQueuedItem,
   ExternalAgentSessionSnapshot,
   ExternalAgentSessionSummary,
   ExternalAgentTurn,
@@ -27,7 +30,9 @@ import type {
   ExternalAgentTurnPage,
   ExternalAgentTurnSummary,
   ExternalAgentUsage,
-  ExternalAgentViewMode
+  ExternalAgentViewMode,
+  FollowUpAction,
+  PromptStreamingBehavior
 } from '../ipc/api'
 import {
   coalesceExternalStreamEvent,
@@ -70,6 +75,8 @@ export interface ExternalAgentSessionState {
   artifactRevision: number
   artifactFileRevisions: Record<string, number>
   pendingPermissions: ExternalAgentPermissionRequest[]
+  steeringQueue: ExternalAgentQueuedItem[]
+  followUpQueue: ExternalAgentQueuedItem[]
   terminalExit: { exitCode: number; signal: number | null } | null
   unread: boolean
   initialized: boolean
@@ -119,6 +126,19 @@ function dispatchTerminalEvent(tabId: string, event: ExternalTerminalStreamEvent
   if (buf.length > MAX_BUFFERED_TERMINAL_EVENTS) buf.shift()
 }
 
+// Renderer-only editor metadata for queued prompts so dispatched bubbles keep inline chips
+// and clicking Edit on a queued row restores the original Tiptap document.
+const queuedDraftMeta = new Map<
+  string,
+  { tabId: string; draftJson?: JSONContent; userDisplay?: PastedTextDisplayMetadata }
+>()
+
+function clearQueuedMetaForTab(tabId: string): void {
+  for (const [id, entry] of queuedDraftMeta) {
+    if (entry.tabId === tabId) queuedDraftMeta.delete(id)
+  }
+}
+
 function emptySession(params: {
   tabId: string
   provider: ExternalAgentProviderId
@@ -145,6 +165,8 @@ function emptySession(params: {
     artifactRevision: 0,
     artifactFileRevisions: {},
     pendingPermissions: [],
+    steeringQueue: [],
+    followUpQueue: [],
     terminalExit: null,
     unread: false,
     initialized: false
@@ -259,6 +281,36 @@ export function reduceExternalAgentEvent(
         }
       }
 
+    case 'queue-update':
+      return { ...current, steeringQueue: event.steering, followUpQueue: event.followUp }
+
+    case 'queue-dispatched': {
+      const meta = queuedDraftMeta.get(event.queueId)
+      if (meta) queuedDraftMeta.delete(event.queueId)
+      const userText = formatPromptDisplayText(event.payload)
+      const display = meta?.userDisplay && meta.userDisplay.body === userText ? meta.userDisplay : undefined
+      const turns: ExternalAgentTurn[] = [
+        ...current.turns,
+        {
+          id: `turn-${current.turnStart + current.turns.length + 1}`,
+          userText,
+          ...(event.payload.images?.length ? { userImages: event.payload.images } : {}),
+          ...(display ? { userDisplay: display } : {}),
+          optimistic: true,
+          blocks: [],
+          streaming: true,
+          startedAt: Date.now()
+        }
+      ]
+      return {
+        ...current,
+        state: 'running',
+        error: null,
+        turns,
+        totalTurns: Math.max(current.totalTurns, current.turnStart + turns.length)
+      }
+    }
+
     case 'permission-request':
       return current.pendingPermissions.some((p) => p.requestId === event.request.requestId)
         ? current
@@ -331,8 +383,13 @@ interface ExternalAgentsStore {
   sendPrompt: (
     tabId: string,
     payload: ExternalAgentPromptPayload,
-    userDisplay?: PastedTextDisplayMetadata
+    options?: {
+      behavior?: PromptStreamingBehavior
+      userDisplay?: PastedTextDisplayMetadata
+      draftJson?: JSONContent
+    }
   ) => Promise<void>
+  queueAction: (tabId: string, queueId: string, action: FollowUpAction) => Promise<void>
   cancelTurn: (tabId: string) => Promise<void>
   setConfigOption: (tabId: string, configId: string, value: string) => Promise<void>
   replyPermission: (tabId: string, requestId: string, optionId: string | null) => Promise<void>
@@ -715,41 +772,138 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       }
     },
 
-    sendPrompt: async (tabId, payload, userDisplay) => {
-      if (!get().sessions[tabId]) return
+    sendPrompt: async (tabId, payload, options) => {
+      const current = get().sessions[tabId]
+      if (!current) return
+      const behavior = options?.behavior ?? 'followUp'
       const userText = formatPromptDisplayText(payload)
-      const startedAt = Date.now()
-      const display = userDisplay && userDisplay.body === userText ? userDisplay : undefined
-      patchSession(tabId, (cur) => {
-        const turns = [
-          ...cur.turns,
-          {
-            id: `turn-${cur.turnStart + cur.turns.length + 1}`,
-            userText,
-            ...(payload.images?.length ? { userImages: payload.images } : {}),
-            ...(display ? { userDisplay: display } : {}),
-            optimistic: true,
-            blocks: [],
-            streaming: true,
-            startedAt
+      const display = options?.userDisplay && options.userDisplay.body === userText ? options.userDisplay : undefined
+      const optimisticId = `turn-opt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const dispatchImmediately = current.state === 'ready'
+
+      if (dispatchImmediately) {
+        const startedAt = Date.now()
+        patchSession(tabId, (cur) => {
+          const turns = [
+            ...cur.turns,
+            {
+              id: optimisticId,
+              userText,
+              ...(payload.images?.length ? { userImages: payload.images } : {}),
+              ...(display ? { userDisplay: display } : {}),
+              optimistic: true,
+              blocks: [],
+              streaming: true,
+              startedAt
+            }
+          ]
+          return {
+            ...cur,
+            state: 'running',
+            error: null,
+            turns,
+            totalTurns: Math.max(cur.totalTurns, cur.turnStart + turns.length)
           }
-        ]
-        return {
-          ...cur,
-          state: 'running',
-          error: null,
-          turns,
-          totalTurns: Math.max(cur.totalTurns, cur.turnStart + turns.length)
-        }
-      })
+        })
+      }
+
       try {
-        await api.externalAgents.sendPrompt(tabId, payload)
+        const result = await api.externalAgents.sendPrompt(tabId, payload, behavior)
+        if (result?.status === 'queued') {
+          if (dispatchImmediately) {
+            patchSession(tabId, (cur) => {
+              const idx = cur.turns.findIndex((item) => item.id === optimisticId)
+              if (idx < 0) return null
+              const turns = [...cur.turns.slice(0, idx), ...cur.turns.slice(idx + 1)]
+              return { ...cur, turns, totalTurns: Math.max(cur.turnStart + turns.length, cur.totalTurns - 1) }
+            })
+          }
+          if (result.queueId && (options?.draftJson || display)) {
+            const latest = get().sessions[tabId]
+            const stillQueued = Boolean(
+              latest?.steeringQueue.some((item) => item.id === result.queueId) ||
+              latest?.followUpQueue.some((item) => item.id === result.queueId)
+            )
+            if (stillQueued) {
+              queuedDraftMeta.set(result.queueId, {
+                tabId,
+                ...(options?.draftJson ? { draftJson: options.draftJson } : {}),
+                ...(display ? { userDisplay: display } : {})
+              })
+            } else if (display) {
+              // If `queue-dispatched` already fired before IPC returned, attach display metadata in place.
+              patchSession(tabId, (cur) => {
+                const last = cur.turns.at(-1)
+                if (!last || !last.streaming || last.userText !== userText || last.userDisplay) return null
+                const turns = cur.turns.slice()
+                turns[turns.length - 1] = { ...last, userDisplay: display }
+                return { ...cur, turns }
+              })
+            }
+          }
+        } else if (!dispatchImmediately) {
+          const startedAt = Date.now()
+          patchSession(tabId, (cur) => {
+            const last = cur.turns.at(-1)
+            if (last && last.streaming && last.userText === userText) {
+              if (!display || last.userDisplay) return null
+              const turns = cur.turns.slice()
+              turns[turns.length - 1] = { ...last, userDisplay: display }
+              return { ...cur, state: 'running', error: null, turns }
+            }
+            const turns = [
+              ...cur.turns,
+              {
+                id: `turn-${cur.turnStart + cur.turns.length + 1}`,
+                userText,
+                ...(payload.images?.length ? { userImages: payload.images } : {}),
+                ...(display ? { userDisplay: display } : {}),
+                optimistic: true,
+                blocks: [],
+                streaming: true,
+                startedAt
+              }
+            ]
+            return {
+              ...cur,
+              state: 'running',
+              error: null,
+              turns,
+              totalTurns: Math.max(cur.totalTurns, cur.turnStart + turns.length)
+            }
+          })
+        }
       } catch (error) {
         const message = failureMessage(error)
-        patchSession(tabId, (cur) => {
-          const turns = cur.turns.slice()
-          if (turns.length > 0) turns[turns.length - 1] = { ...turns[turns.length - 1], streaming: false, error: message }
-          return { ...cur, state: 'ready', error: message, turns }
+        if (dispatchImmediately) {
+          patchSession(tabId, (cur) => {
+            const turns = cur.turns.slice()
+            const idx = turns.findIndex((item) => item.id === optimisticId)
+            if (idx >= 0) turns[idx] = { ...turns[idx], streaming: false, error: message }
+            return { ...cur, state: 'ready', error: message, turns }
+          })
+        } else {
+          throw error
+        }
+      }
+    },
+
+    queueAction: async (tabId, queueId, action) => {
+      const restored = await api.externalAgents.queueAction(tabId, queueId, action)
+      if (action === 'dismiss') {
+        queuedDraftMeta.delete(queueId)
+        return
+      }
+      if (action === 'edit' && restored) {
+        const meta = queuedDraftMeta.get(queueId)
+        queuedDraftMeta.delete(queueId)
+        useComposerDraftsStore.getState().restoreDraft(tabId, {
+          content: meta?.draftJson ?? textToComposerDocument(restored.text),
+          images: (restored.images ?? []).map((img) => ({
+            id: crypto.randomUUID(),
+            mimeType: img.mimeType,
+            data: img.data
+          }))
         })
       }
     },
@@ -783,6 +937,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       inFlightConnect.delete(tabId)
       inFlightSnapshot.delete(tabId)
       inFlightOlder.delete(tabId)
+      clearQueuedMetaForTab(tabId)
       useComposerDraftsStore.getState().discard(tabId)
       set((state) => {
         if (!(tabId in state.sessions)) return state

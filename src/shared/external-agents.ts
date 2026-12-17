@@ -3,7 +3,7 @@
  * Claude Code providers). All UI controls are capability- and configOption-driven so adding new
  * providers does not require UI branching.
  */
-import type { FileReadResult, FileStamp, FileWriteResult, SaveFileAsResult } from './api'
+import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior, SaveFileAsResult } from './api'
 import type { PastedTextDisplayMetadata } from './pasted-text'
 
 export const EXTERNAL_AGENT_PROVIDERS = ['agy'] as const
@@ -200,6 +200,16 @@ export interface ExternalAgentPromptPayload {
   files?: string[]
 }
 
+export interface ExternalAgentQueuedItem {
+  id: string
+  text: string
+}
+
+export interface ExternalAgentSendResult {
+  status: 'dispatched' | 'queued'
+  queueId?: string
+}
+
 export type ExternalAgentConnectionState =
   | 'idle'
   | 'connecting'
@@ -241,6 +251,8 @@ export type ExternalAgentEvent =
   | { tabId: string; kind: 'artifacts'; artifacts: ExternalAgentArtifact[] }
   | { tabId: string; kind: 'artifact-changed'; path: string }
   | { tabId: string; kind: 'turn-complete'; stopReason?: string; error?: string; usage?: ExternalAgentTokenTotals }
+  | { tabId: string; kind: 'queue-update'; steering: ExternalAgentQueuedItem[]; followUp: ExternalAgentQueuedItem[] }
+  | { tabId: string; kind: 'queue-dispatched'; queueId: string; payload: ExternalAgentPromptPayload }
   | { tabId: string; kind: 'permission-request'; request: ExternalAgentPermissionRequest }
   | { tabId: string; kind: 'permission-cleared'; requestId: string }
   | { tabId: string; kind: 'terminal-output'; data: string }
@@ -369,7 +381,16 @@ export interface ExternalAgentsApi {
   switchMode: (
     params: { tabId: string; mode: ExternalAgentViewMode } & ExternalAgentTerminalSize
   ) => Promise<ExternalAgentOpenResult>
-  sendPrompt: (tabId: string, prompt: ExternalAgentPromptPayload) => Promise<void>
+  sendPrompt: (
+    tabId: string,
+    prompt: ExternalAgentPromptPayload,
+    behavior?: PromptStreamingBehavior
+  ) => Promise<ExternalAgentSendResult>
+  queueAction: (
+    tabId: string,
+    queueId: string,
+    action: FollowUpAction
+  ) => Promise<ExternalAgentPromptPayload | null>
   cancelTurn: (tabId: string) => Promise<void>
   setConfigOption: (tabId: string, configId: string, value: string) => Promise<ExternalAgentConfigOption[]>
   replyPermission: (tabId: string, requestId: string, optionId: string | null) => Promise<void>

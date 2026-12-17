@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotio
 import { Clock3, CornerDownRight, SquarePen, Trash2 } from 'lucide-react'
 import { formatExpandedSkillPreview, parseExpandedSkillPrompt } from '../../../shared/skill-mentions'
 import { queuedRowsMatch, reconcileQueuedRows, type QueuedMessageRow, type QueueRowChange } from '../chat/follow-ups'
-import type { FollowUpAction } from '../ipc/api'
+import type { FollowUpAction, PromptStreamingBehavior } from '../ipc/api'
 import { useSessionsStore } from '../stores/sessions'
 import { useT } from '../hooks/useT'
 import { cn } from '../lib/utils'
@@ -28,6 +28,7 @@ function QueueRow({
   colorIndex,
   busy,
   error,
+  allowSendSteering = false,
   onAction,
   onExitComplete
 }: {
@@ -35,6 +36,7 @@ function QueueRow({
   colorIndex: number
   busy: boolean
   error?: string
+  allowSendSteering?: boolean
   onAction: (row: QueuedMessageRow, action: FollowUpAction) => void
   onExitComplete: () => void
 }) {
@@ -121,7 +123,7 @@ function QueueRow({
           <SquarePen />
         </Button>
       </div>
-      {row.mode === 'followUp' ? (
+      {row.mode === 'followUp' || allowSendSteering ? (
         <Button
           type="button"
           variant="ghost"
@@ -138,18 +140,23 @@ function QueueRow({
   )
 }
 
-export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
-  const messages = useSessionsStore((state) =>
-    sessionId ? (state.runtime[sessionId]?.followUpMessages ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
-  )
-  const steering = useSessionsStore((state) =>
-    sessionId ? (state.runtime[sessionId]?.steeringMessages ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
-  )
-  const queueAction = useSessionsStore((state) => state.queueFollowUpAction)
+export function QueuedMessagesBar({
+  steering,
+  followUp,
+  allowSendSteering = false,
+  onAction
+}: {
+  steering: readonly string[]
+  followUp: readonly string[]
+  allowSendSteering?: boolean
+  onAction: (index: number, action: FollowUpAction, mode: PromptStreamingBehavior) => Promise<void>
+}) {
   const nextId = useRef(0)
   const rowChange = useRef<QueueRowChange | undefined>(undefined)
   const dismissedRows = useRef(new Set<string>())
   const actionInFlight = useRef(false)
+  const latestQueues = useRef({ steering, followUp })
+  latestQueues.current = { steering, followUp }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ id: string; message: string } | null>(null)
   const [rows, setRows] = useState<QueuedMessageRow[]>([])
@@ -159,17 +166,17 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
   const t = useT()
 
   useLayoutEffect(() => {
-    if (busy || queuedRowsMatch(rows, steering, messages)) return
+    if (busy || queuedRowsMatch(rows, steering, followUp)) return
     const change = rowChange.current
     rowChange.current = undefined
     setRows((previous) => reconcileQueuedRows(
       previous,
       steering,
-      messages,
+      followUp,
       () => `queued-message-${++nextId.current}`,
       change
     ))
-  }, [messages, steering, busy, rows])
+  }, [followUp, steering, busy, rows])
 
   useLayoutEffect(() => {
     if (rows.length === 0) {
@@ -186,16 +193,15 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
   }, [rows.length])
 
   const runAction = async (row: QueuedMessageRow, action: FollowUpAction) => {
-    if (!sessionId || actionInFlight.current) return
-    const current = useSessionsStore.getState().runtime[sessionId]
+    if (actionInFlight.current) return
     const index = rows.filter((item) => item.mode === row.mode).findIndex((item) => item.id === row.id)
-    if (index < 0 || !queuedRowsMatch(rows, current?.steeringMessages ?? EMPTY_MESSAGES, current?.followUpMessages ?? EMPTY_MESSAGES)) return
+    if (index < 0 || !queuedRowsMatch(rows, latestQueues.current.steering, latestQueues.current.followUp)) return
 
     actionInFlight.current = true
     setBusy(true)
     setError(null)
     try {
-      await queueAction(sessionId, index, action, row.mode)
+      await onAction(index, action, row.mode)
       if (action === 'dismiss' || action === 'edit') dismissedRows.current.add(row.id)
       rowChange.current = action === 'steer' ? { promotedId: row.id } : { removedId: row.id }
     } catch (reason) {
@@ -234,6 +240,7 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
                   colorIndex={index}
                   busy={busy}
                   error={error?.id === row.id ? error.message : undefined}
+                  allowSendSteering={allowSendSteering}
                   onAction={(item, action) => void runAction(item, action)}
                   onExitComplete={() => {
                     dismissedRows.current.delete(row.id)
@@ -245,5 +252,26 @@ export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
         </ScrollArea>
       </motion.div>
     </motion.div>
+  )
+}
+
+export function FollowUpQueue({ sessionId }: { sessionId: string | null }) {
+  const messages = useSessionsStore((state) =>
+    sessionId ? (state.runtime[sessionId]?.followUpMessages ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
+  )
+  const steering = useSessionsStore((state) =>
+    sessionId ? (state.runtime[sessionId]?.steeringMessages ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
+  )
+  const queueAction = useSessionsStore((state) => state.queueFollowUpAction)
+
+  return (
+    <QueuedMessagesBar
+      steering={steering}
+      followUp={messages}
+      onAction={async (index, action, mode) => {
+        if (!sessionId) return
+        await queueAction(sessionId, index, action, mode)
+      }}
+    />
   )
 }

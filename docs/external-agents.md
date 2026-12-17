@@ -37,9 +37,10 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 1. **会话创建与常驻预热**：
    - 主进程在导入用户 Shell `PATH` 后即读取已打开的外部 Agent 标签，按实际使用的 `(provider, skipPermissions)` 后台预热常驻 ACP 守护进程（`AcpDaemonPool` 单进程多路复用，在途 `warm` / `session/list` 请求自动去重复用），将 `agy` ~2.5 秒的运行时冷启动税与主进程启动、渲染进程加载及工作区扫描完全重叠；启动后也会在空闲期补充预热已安装 provider。
    - 点击新建外部 Agent 会话时先乐观创建临时标签（不落盘），后台完成 `session/new` 拿到规范 `externalSessionId` 后原子替换（即使默认视图为终端模式也会先拿到规范 ID 再切入 `agy --resume <id>`），保证同一标签自始至终共享同一个外部会话 ID。
-2. **互斥切换、快速恢复、连接期队列与尾部分页**：
+2. **互斥切换、快速恢复、运行中队列/插话与尾部分页**：
    - 同一 `tabId` 任一时刻只允许 GUI（ACP）或终端（PTY）之一持有会话；执行中（`state === 'running'`）禁止切换模式。关闭单个 GUI 会话仅发送 `session/close`，保持常驻 ACP 守护进程热态。
-   - 冷打开或重启恢复有本地快照的会话时，`prepareRestoredTabs` 预水合快照并立即在后台对首屏可见 GUI 标签触发 `ensureConnected`；连接未完成期间输入框保持可编辑与可发送（配置/模型切换待连上后解锁），期间提交的消息会进入主进程 `queuedPrompt` 队列并在附着成功后立刻发出（支持随时取消）。若远端 `session/list` 的 `updatedAt` 与快照 `remoteUpdatedAt` 一致且服务端支持标准 ACP `session/resume`，直接跳过历史回放秒连可用，仅在用户上滚超出快照尾部时由 `getTurnWindow` 惰性触发一次 `session/load`。
+   - 冷打开或重启恢复有本地快照的会话时，`prepareRestoredTabs` 预水合快照并立即在后台对首屏可见 GUI 标签触发 `ensureConnected`；连接未完成期间输入框保持可编辑与可发送（配置/模型切换待连上后解锁），期间提交的消息进入主进程队列并在附着成功后立刻发出（支持随时取消）。若远端 `session/list` 的 `updatedAt` 与快照 `remoteUpdatedAt` 一致且服务端支持标准 ACP `session/resume`，直接跳过历史回放秒连可用，仅在用户上滚超出快照尾部时由 `getTurnWindow` 惰性触发一次 `session/load`。
+   - **Follow-up 与打断式 Steer**：由于 `agy` 公开 ACP 仅提供 `session/prompt` 与 `session/cancel`（无原生 mid-turn steering RPC），主进程 `ExternalAgentHost` 为每个 GUI 会话维护权威的 `steeringQueue` / `followUpQueue` 并复用原生 `QueuedMessagesBar` + `SteerHint`。运行中按 Enter 入队 Follow-up（支持删除、编辑还原原草稿与芯片、以及当前轮正常结束后自动连续接力）；按 Tab 或点击队列行插话会发送 `session/cancel` 中止当前轮并在结算后优先派发该插话；用户主动点击「停止」时暂停自动出队，保留队列供编辑/删除或后续手动发送。
    - 必须执行 `session/load`（首次打开历史会话或终端切回对话视图）时，主进程直接将回放流归约成 turns 缓存在内存，首包仅通过 IPC 推送尾部 20 轮与轻量 minimap 摘要（与 Pig 原生 `turnStart` / `loadOlderTurns` 一致），上滚再按页取更早轮次；终端退场使用 `SIGTERM` 并与 ACP 握手并行，渲染层以 Stale-While-Revalidate + `reconcileReplayedTurns` 尾部对账避免闪烁。
 3. **持久化与清理**：打开的外部 Agent 标签以 `kind: 'external-agent'` 随 `open-project-sessions.json` 持久化（仅记录 `provider`、`externalSessionId`、`cwd`、`title`、`mode` 及显式开启的 `skipPermissions`；乐观创建中的临时标签不落盘），重启后按需惰性连接；关闭标签、重载窗口或退出应用时由 main 主动回收会话、常驻 ACP 守护进程与 PTY。
 4. **认证引导**：若 ACP 返回认证错误，面板直接展示「在终端中登录」入口，在标签内运行官方登录命令（如 `agy login`），完成后点击重试即可恢复。

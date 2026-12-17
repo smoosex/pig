@@ -13,6 +13,7 @@ import type {
   ExternalAgentPermissionRequest,
   ExternalAgentPlanEntry,
   ExternalAgentProviderId,
+  ExternalAgentQueuedItem,
   TurnSummary
 } from '../../ipc/api'
 import { useExternalAgentsStore, type ExternalAgentTurn } from '../../stores/external-agents'
@@ -34,6 +35,7 @@ const EMPTY_TURNS: ExternalAgentTurn[] = []
 const EMPTY_CONFIG_OPTIONS: ExternalAgentConfigOption[] = []
 const EMPTY_COMMANDS: ExternalAgentCommand[] = []
 const EMPTY_PERMISSIONS: ExternalAgentPermissionRequest[] = []
+const EMPTY_QUEUE: ExternalAgentQueuedItem[] = []
 const EMPTY_SUMMARY: TurnSummary[] = []
 const EMPTY_LIVE: Turn[] = []
 
@@ -175,16 +177,23 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   const commands = useExternalAgentsStore((s) => s.sessions[tabId]?.commands ?? EMPTY_COMMANDS)
   const usage = useExternalAgentsStore((s) => s.sessions[tabId]?.usage ?? null)
   const pendingPermissions = useExternalAgentsStore((s) => s.sessions[tabId]?.pendingPermissions ?? EMPTY_PERMISSIONS)
+  const steeringQueue = useExternalAgentsStore((s) => s.sessions[tabId]?.steeringQueue ?? EMPTY_QUEUE)
+  const followUpQueue = useExternalAgentsStore((s) => s.sessions[tabId]?.followUpQueue ?? EMPTY_QUEUE)
   const activePlan = useExternalAgentsStore((s): ExternalAgentPlanEntry[] | undefined => s.sessions[tabId]?.turns.at(-1)?.plan)
   const sendPrompt = useExternalAgentsStore((s) => s.sendPrompt)
+  const queueAction = useExternalAgentsStore((s) => s.queueAction)
   const cancelTurn = useExternalAgentsStore((s) => s.cancelTurn)
   const setConfigOption = useExternalAgentsStore((s) => s.setConfigOption)
   const replyPermission = useExternalAgentsStore((s) => s.replyPermission)
 
   const handleSend = useCallback(
-    (payload: Parameters<typeof sendPrompt>[1], userDisplay?: Parameters<typeof sendPrompt>[2]) =>
-      sendPrompt(tabId, payload, userDisplay),
+    (payload: Parameters<typeof sendPrompt>[1], options?: Parameters<typeof sendPrompt>[2]) =>
+      sendPrompt(tabId, payload, options),
     [sendPrompt, tabId]
+  )
+  const handleQueueAction = useCallback(
+    (queueId: string, action: Parameters<typeof queueAction>[2]) => queueAction(tabId, queueId, action),
+    [queueAction, tabId]
   )
   const handleCancel = useCallback(() => cancelTurn(tabId), [cancelTurn, tabId])
   const handleSetConfig = useCallback(
@@ -202,7 +211,7 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   const controlsDisabled = composerDisabled || isRunning || isConnecting
 
   return (
-    <div className={cn(chatColumn, 'shrink-0 pb-4 pt-2 flex flex-col gap-2')}>
+    <div className={cn(chatColumn, '@container/composer-column shrink-0 pb-4 pt-2 flex flex-col gap-2')}>
       {state === 'error' && sessionError ? (
         <p role="alert" className="px-1 text-xs text-destructive">{sessionError}</p>
       ) : null}
@@ -224,12 +233,15 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         configOptions={configOptions}
         commands={commands}
         usage={usage}
+        steeringQueue={steeringQueue}
+        followUpQueue={followUpQueue}
         isRunning={isRunning}
         syncing={isSyncing}
         disabled={composerDisabled}
         controlsDisabled={controlsDisabled}
         active={active}
         onSend={handleSend}
+        onQueueAction={handleQueueAction}
         onCancel={handleCancel}
         onSetConfigOption={handleSetConfig}
       />

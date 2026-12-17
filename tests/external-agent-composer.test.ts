@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { FollowUpAction, PromptStreamingBehavior } from '../src/shared/api'
 import type {
   ExternalAgentCapabilities,
   ExternalAgentCommand,
-  ExternalAgentPromptPayload
+  ExternalAgentPromptPayload,
+  ExternalAgentQueuedItem
 } from '../src/shared/external-agents'
 import type { PastedTextDisplayMetadata } from '../src/shared/pasted-text'
 
@@ -35,6 +37,8 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
   test('focuses on blank surface click and Cmd+L, supports inline skills, workspace/OS drops, and long-paste folding', async () => {
     GlobalRegistrator.register({ url: 'http://localhost' })
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    // Avoid happy-dom's incomplete native Animation.cancel() rejection on Framer Motion unmount.
+    Reflect.deleteProperty(Element.prototype, 'animate')
     if (!window.ResizeObserver) {
       window.ResizeObserver = class {
         observe() {}
@@ -75,13 +79,21 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
 
     useKanbanStore.setState({ loaded: true, items: [] })
 
-    const sent: Array<{ payload: ExternalAgentPromptPayload; userDisplay?: PastedTextDisplayMetadata }> = []
+    const sent: Array<{
+      payload: ExternalAgentPromptPayload
+      behavior?: PromptStreamingBehavior
+      userDisplay?: PastedTextDisplayMetadata
+    }> = []
+    const queueActions: Array<{ queueId: string; action: FollowUpAction }> = []
     const tabId = 'ext:agy:composer-test'
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
 
-    const renderComposer = async (active = true) => {
+    const renderComposer = async (
+      active = true,
+      opts?: { isRunning?: boolean; followUpQueue?: ExternalAgentQueuedItem[] }
+    ) => {
       await act(async () => {
         root.render(
           createElement(
@@ -96,11 +108,15 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
               configOptions: [],
               commands: COMMANDS,
               usage: null,
-              isRunning: false,
+              followUpQueue: opts?.followUpQueue ?? [],
+              isRunning: opts?.isRunning ?? false,
               disabled: false,
               active,
-              onSend: async (payload, userDisplay) => {
-                sent.push({ payload, userDisplay })
+              onSend: async (payload, options) => {
+                sent.push({ payload, behavior: options?.behavior, userDisplay: options?.userDisplay })
+              },
+              onQueueAction: async (queueId, action) => {
+                queueActions.push({ queueId, action })
               },
               onCancel: async () => {},
               onSetConfigOption: async () => {}
@@ -237,5 +253,34 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
     ])
     expect(container.querySelector('button[aria-label="src/index.ts"]')).toBeNull()
     expect(container.querySelector('button[aria-label^="pasted_text_"]')).toBeNull()
+
+    // 6. While running, typing switches Stop -> Queue, Enter queues followUp, and Tab submits steer.
+    await renderComposer(true, {
+      isRunning: true,
+      followUpQueue: [{ id: 'q-1', text: 'Next step' }]
+    })
+    expect(container.querySelector('[data-slot="follow-up-queue"]')?.textContent).toContain('Next step')
+    const pasteWhileRunning = (text: string) => {
+      const ev = new Event('paste', { bubbles: true, cancelable: true })
+      Object.assign(ev, {
+        clipboardData: { files: [], items: [], getData: (type: string) => (type === 'text/plain' ? text : '') }
+      })
+      return ev
+    }
+    await act(async () => { control!.dispatchEvent(pasteWhileRunning('queued follow-up')) })
+    await act(async () => {
+      control!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(sent).toHaveLength(2)
+    expect(sent[1].payload.text).toBe('queued follow-up')
+    expect(sent[1].behavior).toBe('followUp')
+
+    await act(async () => { control!.dispatchEvent(pasteWhileRunning('urgent steer')) })
+    await act(async () => {
+      control!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(sent).toHaveLength(3)
+    expect(sent[2].payload.text).toBe('urgent steer')
+    expect(sent[2].behavior).toBe('steer')
   })
 })

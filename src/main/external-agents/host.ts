@@ -8,7 +8,7 @@ import { realpathSync } from 'node:fs'
 import { watch, type FSWatcher } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import type { FileReadResult, FileStamp, FileWriteResult } from '../../shared/api'
+import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior } from '../../shared/api'
 import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
   type ExternalAgentAccountQuota,
@@ -23,12 +23,13 @@ import {
   type ExternalAgentProviderSettingsPatch,
   type ExternalAgentProviderStatus,
   type ExternalAgentSavedConfig,
+  type ExternalAgentSendResult,
   type ExternalAgentSessionSnapshot,
   type ExternalAgentSessionSummary,
   type ExternalAgentTurnPage,
   type ExternalAgentViewMode
 } from '../../shared/external-agents'
-import { isSafeExternalArtifactPath } from '../../shared/external-agents-reducer'
+import { formatPromptDisplayText, isSafeExternalArtifactPath } from '../../shared/external-agents-reducer'
 import { externalAgentTabId } from '../../shared/tab-ids'
 import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
 import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
@@ -60,6 +61,11 @@ interface ArtifactWatchEntry {
   timer: ReturnType<typeof setTimeout> | null
 }
 
+interface QueuedExternalPrompt {
+  id: string
+  payload: ExternalAgentPromptPayload
+}
+
 interface ManagedSession {
   tabId: string
   win: ExternalAgentWindow
@@ -78,8 +84,16 @@ interface ManagedSession {
   connectingGui: boolean
   /** True while migrating the session across isolated normal / `--dangerously-skip-permissions` daemons. */
   switchingPermissions: boolean
-  /** Prompt submitted while connecting or switching permission daemons; dispatched once ready unless cancelled. */
-  queuedPrompt: { payload: ExternalAgentPromptPayload; cancelled: boolean } | null
+  /** True while a live ACP `session/prompt` request is currently executing on `guiHandle`. */
+  promptInFlight: boolean
+  /** High-priority steering queue: interrupts the active turn via `session/cancel` and dispatches next. */
+  steeringQueue: QueuedExternalPrompt[]
+  /** Regular follow-up queue: drains FIFO after each turn settles normally. */
+  followUpQueue: QueuedExternalPrompt[]
+  /** True when `session/cancel` was sent to interrupt for a queued steer (so settlement dispatches the steer). */
+  steerInterrupting: boolean
+  /** True when the user explicitly clicked Stop so settlement pauses auto-draining queued prompts. */
+  userCancelled: boolean
   /** Session-scoped model / thought-level overrides explicitly chosen by the user in Pig. */
   savedConfig: ExternalAgentSavedConfig
   /** Normalized out-of-workspace document paths explicitly created/referenced by this session (main-owned allowlist). */
@@ -290,7 +304,7 @@ export class ExternalAgentHost {
         const session: ManagedSession = {
           tabId, win, provider, externalSessionId: authSessionId, cwd, title: provider.name,
           mode: 'gui', skipPermissions: false, state: 'error', guiHandle: null, loginOnly: true,
-          busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
+          busyOp: false, connectingGui: false, switchingPermissions: false, promptInFlight: false, steeringQueue: [], followUpQueue: [], steerInterrupting: false, userCancelled: false, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
         }
         this.sessions.set(tabId, session)
         this.emitErrorState(session, 'gui', error, true)
@@ -305,7 +319,7 @@ export class ExternalAgentHost {
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
       title: snap.title || provider.name, mode: targetMode, skipPermissions,
       state: 'ready', guiHandle: handle, loginOnly: false,
-      busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
+      busyOp: false, connectingGui: false, switchingPermissions: false, promptInFlight: false, steeringQueue: [], followUpQueue: [], steerInterrupting: false, userCancelled: false, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.registerArtifacts(session, snap.artifacts)
     this.sessions.set(tabId, session)
@@ -351,7 +365,8 @@ export class ExternalAgentHost {
       cwd: resolve(params.cwd), title: provider.name, mode: params.mode,
       skipPermissions: Boolean(provider.capabilities.skipPermissions && params.skipPermissions),
       state: 'connecting', guiHandle: null, loginOnly: false,
-      busyOp: true, connectingGui: params.mode === 'gui', switchingPermissions: false, queuedPrompt: null,
+      busyOp: true, connectingGui: params.mode === 'gui', switchingPermissions: false, promptInFlight: false,
+      steeringQueue: [], followUpQueue: [], steerInterrupting: false, userCancelled: false,
       savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
     }
     this.sessions.set(params.tabId, session)
@@ -390,18 +405,12 @@ export class ExternalAgentHost {
         }
         const snap = handle.snapshot
         if (snap.title) session.title = snap.title
-        const queued = session.queuedPrompt
-        session.queuedPrompt = null
         session.connectingGui = false
         session.busyOp = false
         if (!snap.turnPage?.fromResume || !snap.remoteUpdatedAt) {
           this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: !snap.remoteUpdatedAt })
         }
-        if (queued && !queued.cancelled) {
-          session.state = 'running'
-          this.emit(session, { tabId: session.tabId, kind: 'state', state: 'running', mode: 'gui' })
-          this.dispatchPrompt(session, handle, queued.payload)
-        } else {
+        if (!this.drainNextQueuedPrompt(session, handle)) {
           session.state = 'ready'
           this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
         }
@@ -414,11 +423,11 @@ export class ExternalAgentHost {
       return this.toOpenResult(session)
     } catch (error) {
       const authRequired = isAcpAuthError(error)
-      const queued = session.queuedPrompt
-      session.queuedPrompt = null
+      const hadQueued = this.hasQueuedPrompts(session)
+      this.clearPromptQueues(session, true)
       if (this.sessions.get(params.tabId) === session) {
         const message = error instanceof Error ? error.message : String(error)
-        if (queued && !queued.cancelled) {
+        if (hadQueued) {
           this.emit(session, { tabId: session.tabId, kind: 'turn-complete', error: message })
         }
         session.state = 'error'
@@ -475,6 +484,7 @@ export class ExternalAgentHost {
       }
 
       if (closeTerminalPromise) await closeTerminalPromise
+      this.clearPromptQueues(session, true)
       await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
       session.state = 'ready'
       this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
@@ -504,35 +514,92 @@ export class ExternalAgentHost {
     return page
   }
 
-  async sendPrompt(win: ExternalAgentWindow, tabId: string, payload: ExternalAgentPromptPayload): Promise<void> {
+  async sendPrompt(
+    win: ExternalAgentWindow,
+    tabId: string,
+    payload: ExternalAgentPromptPayload,
+    behavior: PromptStreamingBehavior = 'followUp'
+  ): Promise<ExternalAgentSendResult> {
     const session = this.owned(win, tabId)
     if (session.mode !== 'gui') throw new Error('External agent is not active in GUI mode')
-    if (session.state === 'running' || session.queuedPrompt) {
-      throw new Error('External agent is already processing a turn')
-    }
     if (session.switchingPermissions || session.connectingGui) {
-      session.state = 'running'
-      session.queuedPrompt = { payload, cancelled: false }
-      this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
-      return
+      const result = this.enqueuePrompt(session, payload, behavior)
+      if (session.state !== 'running') {
+        session.state = 'running'
+        this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
+      }
+      return result
+    }
+    if (session.promptInFlight || session.state === 'running') {
+      return this.enqueuePrompt(session, payload, behavior)
     }
     if (!session.guiHandle || session.busyOp) throw new Error('External agent is not active in GUI mode')
-    session.state = 'running'
-    this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
     this.dispatchPrompt(session, session.guiHandle, payload)
+    return { status: 'dispatched' }
+  }
+
+  async queueAction(
+    win: ExternalAgentWindow,
+    tabId: string,
+    queueId: string,
+    action: FollowUpAction
+  ): Promise<ExternalAgentPromptPayload | null> {
+    const session = this.owned(win, tabId)
+    const steerIdx = session.steeringQueue.findIndex((item) => item.id === queueId)
+    const followIdx = steerIdx < 0 ? session.followUpQueue.findIndex((item) => item.id === queueId) : -1
+    if (steerIdx < 0 && followIdx < 0) {
+      throw new Error('Message is no longer queued')
+    }
+    if (action === 'dismiss' || action === 'edit') {
+      const removed =
+        steerIdx >= 0
+          ? session.steeringQueue.splice(steerIdx, 1)[0]
+          : session.followUpQueue.splice(followIdx, 1)[0]
+      this.emitQueueUpdate(session)
+      if (!session.promptInFlight && (session.connectingGui || session.switchingPermissions) && !this.hasQueuedPrompts(session)) {
+        const nextState: ExternalAgentConnectionState = session.connectingGui ? 'connecting' : 'ready'
+        session.state = nextState
+        this.emit(session, { tabId, kind: 'state', state: nextState, mode: 'gui' })
+      }
+      return action === 'edit' ? removed.payload : null
+    }
+    // Promote follow-up item to steering (or move a later steering row to the front when triggered directly).
+    if (followIdx >= 0) {
+      const [promoted] = session.followUpQueue.splice(followIdx, 1)
+      session.steeringQueue.push(promoted)
+      this.emitQueueUpdate(session)
+    } else if (steerIdx > 0) {
+      const [selected] = session.steeringQueue.splice(steerIdx, 1)
+      session.steeringQueue.unshift(selected)
+      this.emitQueueUpdate(session)
+    }
+    if (session.promptInFlight && session.guiHandle) {
+      if (!session.steerInterrupting) {
+        session.steerInterrupting = true
+        session.userCancelled = false
+        void session.guiHandle.cancel().catch(() => {})
+      }
+    } else if (!session.busyOp && session.guiHandle) {
+      this.drainNextQueuedPrompt(session, session.guiHandle)
+    }
+    return null
   }
 
   async cancelTurn(win: ExternalAgentWindow, tabId: string): Promise<void> {
     const session = this.owned(win, tabId)
-    if (session.queuedPrompt) {
-      session.queuedPrompt.cancelled = true
-      session.queuedPrompt = null
-      const nextState: ExternalAgentConnectionState = session.connectingGui ? 'connecting' : 'ready'
-      session.state = nextState
-      this.emit(session, { tabId, kind: 'turn-complete', stopReason: 'cancelled' })
-      this.emit(session, { tabId, kind: 'state', state: nextState, mode: 'gui' })
+    if (!session.promptInFlight) {
+      if (this.hasQueuedPrompts(session) || session.connectingGui || session.switchingPermissions) {
+        this.clearPromptQueues(session, true)
+        const nextState: ExternalAgentConnectionState = session.connectingGui ? 'connecting' : 'ready'
+        session.state = nextState
+        this.emit(session, { tabId, kind: 'turn-complete', stopReason: 'cancelled' })
+        this.emit(session, { tabId, kind: 'state', state: nextState, mode: 'gui' })
+      }
       return
     }
+    // Explicit user stop cancels the active turn and pauses auto-drain (preserving queued rows for review/edit).
+    session.userCancelled = true
+    session.steerInterrupting = false
     await session.guiHandle?.cancel()
   }
 
@@ -618,22 +685,21 @@ export class ExternalAgentHost {
         this.persistSnapshotInBackground(session, newHandle, { refreshRemoteUpdatedAt: false })
 
         // Flush any prompt submitted during the switch only after the new daemon and target mode are active.
-        const queued = session.queuedPrompt
-        session.queuedPrompt = null
         session.switchingPermissions = false
         session.busyOp = false
-        if (queued && !queued.cancelled) {
-          this.dispatchPrompt(session, newHandle, queued.payload)
+        if (!this.drainNextQueuedPrompt(session, newHandle) && session.state !== 'ready') {
+          session.state = 'ready'
+          this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'gui' })
         }
         return decorated
       } catch (error) {
         if (closeOldPromise) await closeOldPromise
         session.skipPermissions = prevSkip
-        const queued = session.queuedPrompt
-        session.queuedPrompt = null
+        const hadQueued = this.hasQueuedPrompts(session)
+        this.clearPromptQueues(session, true)
         if (this.sessions.get(tabId) === session) {
           const message = error instanceof Error ? error.message : String(error)
-          if (queued && !queued.cancelled) {
+          if (hadQueued) {
             this.emit(session, { tabId: session.tabId, kind: 'turn-complete', error: message })
           }
           if (!session.guiHandle) {
@@ -810,7 +876,7 @@ export class ExternalAgentHost {
       session = {
         tabId: params.tabId, win, provider, externalSessionId: '', cwd, title: provider.name,
         mode: 'terminal', skipPermissions: false, state: 'connecting', guiHandle: null, loginOnly: true,
-        busyOp: false, connectingGui: false, switchingPermissions: false, queuedPrompt: null, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
+        busyOp: false, connectingGui: false, switchingPermissions: false, promptInFlight: false, steeringQueue: [], followUpQueue: [], steerInterrupting: false, userCancelled: false, savedConfig: {}, allowedArtifacts: new Set(), artifactWatches: new Map()
       }
       this.sessions.set(params.tabId, session)
     }
@@ -842,10 +908,7 @@ export class ExternalAgentHost {
     this.sessions.clear()
     for (const session of all) {
       this.clearArtifactWatches(session)
-      if (session.queuedPrompt) {
-        session.queuedPrompt.cancelled = true
-        session.queuedPrompt = null
-      }
+      this.clearPromptQueues(session, false)
     }
     await Promise.allSettled([
       ...all.map((session) => session.guiHandle?.close() ?? Promise.resolve()),
@@ -854,28 +917,101 @@ export class ExternalAgentHost {
     ])
   }
 
+  private hasQueuedPrompts(session: ManagedSession): boolean {
+    return session.steeringQueue.length > 0 || session.followUpQueue.length > 0
+  }
+
+  private emitQueueUpdate(session: ManagedSession): void {
+    this.emit(session, {
+      tabId: session.tabId,
+      kind: 'queue-update',
+      steering: session.steeringQueue.map((item) => ({ id: item.id, text: formatPromptDisplayText(item.payload) })),
+      followUp: session.followUpQueue.map((item) => ({ id: item.id, text: formatPromptDisplayText(item.payload) }))
+    })
+  }
+
+  private clearPromptQueues(session: ManagedSession, emit: boolean): void {
+    const had = this.hasQueuedPrompts(session)
+    session.steeringQueue.length = 0
+    session.followUpQueue.length = 0
+    session.steerInterrupting = false
+    if (emit && had) this.emitQueueUpdate(session)
+  }
+
+  private enqueuePrompt(
+    session: ManagedSession,
+    payload: ExternalAgentPromptPayload,
+    behavior: PromptStreamingBehavior
+  ): ExternalAgentSendResult {
+    const id = randomUUID()
+    if (behavior === 'steer') session.steeringQueue.push({ id, payload })
+    else session.followUpQueue.push({ id, payload })
+    this.emitQueueUpdate(session)
+    if (behavior === 'steer' && session.promptInFlight && session.guiHandle && !session.steerInterrupting) {
+      session.steerInterrupting = true
+      session.userCancelled = false
+      void session.guiHandle.cancel().catch(() => {})
+    }
+    return { status: 'queued', queueId: id }
+  }
+
+  private drainNextQueuedPrompt(session: ManagedSession, handle: ExternalAgentGuiHandle): boolean {
+    if (this.sessions.get(session.tabId) !== session || session.guiHandle !== handle || this.shuttingDown) {
+      return false
+    }
+    const next = session.steeringQueue.shift() ?? session.followUpQueue.shift()
+    if (!next) return false
+    this.emitQueueUpdate(session)
+    this.emit(session, {
+      tabId: session.tabId,
+      kind: 'queue-dispatched',
+      queueId: next.id,
+      payload: next.payload
+    })
+    this.dispatchPrompt(session, handle, next.payload)
+    return true
+  }
+
   private dispatchPrompt(
     session: ManagedSession,
     handle: ExternalAgentGuiHandle,
     payload: ExternalAgentPromptPayload
   ): void {
     const { tabId } = session
+    session.promptInFlight = true
+    session.userCancelled = false
+    session.steerInterrupting = false
     session.state = 'running'
+    this.emit(session, { tabId, kind: 'state', state: 'running', mode: 'gui' })
     void handle.prompt(payload).then(
       ({ stopReason, usage }) => {
         if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
-        session.state = 'ready'
+        session.promptInFlight = false
+        const wasSteerInterrupt = session.steerInterrupting
+        const wasUserCancel = session.userCancelled
+        session.steerInterrupting = false
+        session.userCancelled = false
         this.emit(session, {
           tabId,
           kind: 'turn-complete',
           ...(stopReason ? { stopReason } : {}),
           ...(usage ? { usage } : {})
         })
-        this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
         this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: true })
+
+        const shouldDrainSteer = wasSteerInterrupt && session.steeringQueue.length > 0
+        const shouldDrainFollowUp = !wasUserCancel && stopReason !== 'cancelled' && this.hasQueuedPrompts(session)
+        if ((shouldDrainSteer || shouldDrainFollowUp) && this.drainNextQueuedPrompt(session, handle)) {
+          return
+        }
+        session.state = 'ready'
+        this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
       },
       (error: unknown) => {
         if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
+        session.promptInFlight = false
+        session.steerInterrupting = false
+        session.userCancelled = false
         const message = error instanceof Error ? error.message : String(error)
         const authRequired = isAcpAuthError(error)
         session.state = authRequired ? 'error' : 'ready'
@@ -894,10 +1030,7 @@ export class ExternalAgentHost {
 
   private async disposeSession(session: ManagedSession): Promise<void> {
     this.clearArtifactWatches(session)
-    if (session.queuedPrompt) {
-      session.queuedPrompt.cancelled = true
-      session.queuedPrompt = null
-    }
+    this.clearPromptQueues(session, false)
     await Promise.allSettled([
       session.guiHandle?.close() ?? Promise.resolve(),
       this.terminalBridge.close(session.tabId, 500)
