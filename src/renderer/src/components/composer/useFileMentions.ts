@@ -42,7 +42,7 @@ function pieceText(node: { isText: boolean; text?: string | null; type: { name: 
   if (node.type.name === 'hardBreak') return '\n'
   if (node.type.name === 'pastedText') return String(node.attrs.text ?? '')
   if (node.type.name === 'fileMention') return fileMentionText(String(node.attrs.path ?? ''))
-  if (node.type.name === 'skillMention') return skillMentionText(String(node.attrs.name ?? ''))
+  if (node.type.name === 'skillMention') return String(node.attrs.command || skillMentionText(String(node.attrs.name ?? '')))
   if (node.type.name === 'tabMention') return tabMentionText(node.attrs as unknown as TabMention)
   if (node.type.name === 'issueMention') return issueMentionText(node.attrs as unknown as IssueMention)
   return ''
@@ -96,12 +96,16 @@ export function useFileMentions({
   resetKey,
   cwd,
   editor,
-  disabled
+  disabled,
+  includeTabs = true,
+  includeIssues = true
 }: {
   resetKey: string | null
   cwd: string | null
   editor: Editor | null
   disabled: boolean
+  includeTabs?: boolean
+  includeIssues?: boolean
 }) {
   const [target, setTarget] = useState<MentionTarget | null>(null)
   const [files, setItems] = useState<FileSuggestion[]>([])
@@ -208,7 +212,7 @@ export function useFileMentions({
   }, [cwd, query, select])
 
   useEffect(() => {
-    if (query === null || disabled || !tabs.some((tab) => tab.kind === 'browser')) return
+    if (!includeTabs || query === null || disabled || !tabs.some((tab) => tab.kind === 'browser')) return
     let active = true
     const accept = (state: { browserId: string; url: string }) => {
       if (active) setBrowserUrls((current) => current[state.browserId] === state.url ? current : { ...current, [state.browserId]: state.url })
@@ -218,17 +222,17 @@ export function useFileMentions({
       console.error(`Failed to read browser ${tab.id} for @ mentions`, error)
     })
     return () => { active = false; off() }
-  }, [tabs, resetKey, cwd, query === null, disabled])
+  }, [includeTabs, tabs, resetKey, cwd, query === null, disabled])
 
   useEffect(() => {
-    if (query !== null && !disabled && !kanbanLoaded) {
+    if (includeIssues && query !== null && !disabled && !kanbanLoaded) {
       void useKanbanStore.getState().init()
     }
-  }, [query !== null, disabled, kanbanLoaded])
+  }, [includeIssues, query !== null, disabled, kanbanLoaded])
 
   // Stale rows stay up while the fresh fetch is in flight: closing per keystroke is what flickers.
   // itemsFor only marks the loading state now, so Enter can queue behind it instead of misfiring.
-  const issueItems: MentionItem[] = query === null ? [] : scopedIssueMentions({
+  const issueItems: MentionItem[] = !includeIssues || query === null ? [] : scopedIssueMentions({
     issues: kanbanItems,
     tabs,
     projects,
@@ -236,7 +240,7 @@ export function useFileMentions({
     cwd,
     query
   }).map((issue) => ({ kind: 'issue', issue }))
-  const tabItems: MentionItem[] = query === null ? [] : tabMentions(tabs, resetKey, cwd)
+  const tabItems: MentionItem[] = !includeTabs || query === null ? [] : tabMentions(tabs, resetKey, cwd)
     .map((tab) => tab.kind === 'browser' && browserUrls[tab.id] ? { ...tab, detail: [browserUrls[tab.id], tab.detail].filter(Boolean).join(' · ') } : tab)
     .filter((tab) => tabMentionMatches(tab, query))
     .map((tab) => ({ kind: 'tab', tab }))

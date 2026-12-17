@@ -57,10 +57,14 @@ function InputGroupAddon({
       data-align={align}
       className={cn(inputGroupAddonVariants({ align }), className)}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button")) {
+        if ((e.target as HTMLElement).closest("button, a, input, textarea, [contenteditable='true'], [data-slot='input-group-control']")) {
           return
         }
-        e.currentTarget.parentElement?.querySelector("input")?.focus()
+        e.currentTarget.parentElement
+          ?.querySelector<HTMLElement>(
+            "[data-slot='input-group-control']:not([aria-disabled='true']), input:not(:disabled), textarea:not(:disabled)"
+          )
+          ?.focus()
       }}
       {...props}
     />

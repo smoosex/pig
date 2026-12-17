@@ -22,7 +22,7 @@ import { SlashSuggestions } from './composer/SlashSuggestions'
 import { SteerHint } from './composer/SteerHint'
 import { useWorkspaceVisible } from './WorkspaceLayout'
 import { useComposer } from './composer/useComposer'
-import { ComposerSurface, composerTextLayout } from './composer/ComposerSurface'
+import { composerEditorClass, ComposerSurface, composerTextLayout } from './composer/ComposerSurface'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from './composer/file-drag'
 import { TAB_REFERENCE_DRAG, TAB_REFERENCE_DROP } from './composer/tab-reference'
 import { tabMentions, type TabMention } from './composer/tab-mentions'
@@ -197,7 +197,7 @@ export const Composer = memo(function Composer({
             <FileMentionContext.Provider value={mentionContext}>
               <EditorContent
                 editor={editor}
-                className={cn(composerTextLayout, '[&_.ProseMirror]:min-h-16 [&_.ProseMirror]:outline-none [&_.ProseMirror:not(:focus)]:caret-transparent [&_.ProseMirror_p]:m-0 [&_.is-editor-empty:first-child::before]:pointer-events-none [&_.is-editor-empty:first-child::before]:float-left [&_.is-editor-empty:first-child::before]:h-0 [&_.is-editor-empty:first-child::before]:text-muted-foreground [&_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.ProseMirror:focus_.is-editor-empty:first-child::before]:hidden', dragKind && '[&_.ProseMirror]:caret-transparent', bashMode && 'font-mono')}
+                className={cn(composerTextLayout, composerEditorClass, dragKind && '[&_.ProseMirror]:caret-transparent', bashMode && 'font-mono')}
               />
             </FileMentionContext.Provider>
             <ComposerImages images={attachments.images} onPreview={attachments.setPreview} onRemove={attachments.remove} disabled={inputDisabled} />

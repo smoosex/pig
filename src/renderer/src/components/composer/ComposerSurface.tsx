@@ -2,7 +2,11 @@ import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '../../lib/utils'
 import { InputGroup, InputGroupAddon } from '../ui/input-group'
 
-export const composerTextLayout = 'min-h-16 w-full shrink-0 px-3.5 pt-3 text-sm leading-snug'
+export const composerTextLayout =
+  'flex min-h-16 w-full grow shrink-0 flex-col cursor-text px-3.5 pt-3 text-sm leading-snug'
+
+export const composerEditorClass =
+  '[&_.ProseMirror]:min-h-16 [&_.ProseMirror]:grow [&_.ProseMirror]:shrink-0 [&_.ProseMirror]:outline-none [&_.ProseMirror:not(:focus)]:caret-transparent [&_.ProseMirror_p]:m-0 [&_.is-editor-empty:first-child::before]:pointer-events-none [&_.is-editor-empty:first-child::before]:float-left [&_.is-editor-empty:first-child::before]:h-0 [&_.is-editor-empty:first-child::before]:text-muted-foreground [&_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.ProseMirror:focus_.is-editor-empty:first-child::before]:hidden'
 
 /** Shared visual frame; each composer provides its own editor, controls and submission logic. */
 export function ComposerSurface({
@@ -25,7 +29,22 @@ export function ComposerSurface({
             dragOver && 'border-primary/45 ring-2 ring-primary/15 solid:border-primary/45'
           )}
         >
-          <div className="min-h-0 w-full flex-1 overflow-y-auto">
+          <div
+            className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto"
+            onClick={(event) => {
+              const target = event.target as HTMLElement | null
+              if (!target || target.closest("button, a, input, textarea, [contenteditable='true'], [data-slot='input-group-control']")) {
+                return
+              }
+              const selection = window.getSelection()
+              if (selection && !selection.isCollapsed) return
+              event.currentTarget
+                .querySelector<HTMLElement>(
+                  "[data-slot='input-group-control']:not([aria-disabled='true']), input:not(:disabled), textarea:not(:disabled)"
+                )
+                ?.focus()
+            }}
+          >
             {children}
           </div>
           {toolbar}

@@ -120,6 +120,13 @@ export function reconcileReplayedTurns(
       return match
     }
     allSame = false
+    const previous =
+      byId.get(turn.id) ??
+      existing[index] ??
+      (index - suffixOffset >= 0 ? existing[index - suffixOffset] : undefined)
+    if (!turn.userDisplay && previous?.userDisplay && previous.userText === turn.userText) {
+      return { ...turn, userDisplay: previous.userDisplay }
+    }
     return turn
   })
   return allSame ? existing : merged

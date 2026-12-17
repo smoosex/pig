@@ -897,6 +897,22 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       expect(reconciledTail).toHaveLength(3)
       expect(reconciledTail[1]).toBe(tail253)
       expect(reconciledTail[2]).toBe(tail254)
+
+      // Reconciliation preserves renderer-only inline chip display metadata when replay updates blocks for the same prompt.
+      const withDisplay = makeTurn('turn-1', '@src/a.ts check', 'Old reply', {
+        userDisplay: {
+          body: '@src/a.ts check',
+          attachments: [],
+          segments: [
+            { type: 'file', path: 'src/a.ts', text: '@src/a.ts' },
+            { type: 'text', text: ' check' }
+          ]
+        }
+      })
+      const replayedUpdated = makeTurn('turn-1', '@src/a.ts check', 'Updated reply')
+      const preserved = reconcileReplayedTurns([withDisplay], [replayedUpdated])
+      expect(preserved[0].userDisplay).toEqual(withDisplay.userDisplay)
+      expect(preserved[0].blocks).toEqual(replayedUpdated.blocks)
     } finally {
       if (!hadWindow) delete (globalThis as Record<string, unknown>).window
       else (globalThis as Record<string, unknown>).window = prevWindow
@@ -1134,6 +1150,25 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
     })
     expect(structuredPromoted.answer).toEqual([{ type: 'text', text: '检查结果如下：\n- 后端测试通过\n- 前端验证通过' }])
     expect(structuredPromoted.waitingForModel).toBe(false)
+
+    // Inline chip display metadata propagates into PigUserMessage.pastedText only when body matches userText.
+    const chipTurn = externalTurnToPigTurn({
+      id: 'ext-turn-7',
+      userText: '/grill-me @src/app.ts',
+      userDisplay: {
+        body: '/grill-me @src/app.ts',
+        attachments: [],
+        segments: [
+          { type: 'skill', name: 'grill-me', text: '/grill-me', command: '/grill-me', provider: 'agy' },
+          { type: 'text', text: ' ' },
+          { type: 'file', path: 'src/app.ts', text: '@src/app.ts' }
+        ]
+      },
+      startedAt: 70_000,
+      streaming: false,
+      blocks: [{ kind: 'text', text: 'Done' }]
+    })
+    expect(chipTurn.user?.pastedText?.segments).toHaveLength(3)
   })
 
   test('normalizeToolContent caps oversized tool outputs/diffs and stream coalescing deduplicates bursts', () => {

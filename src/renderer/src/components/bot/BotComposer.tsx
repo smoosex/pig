@@ -28,7 +28,7 @@ import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
 import { ComposerDropHint } from '../composer/ComposerDropHint'
 import { ComposerImages } from '../composer/ComposerImages'
-import { ComposerControls, ComposerSurface, composerTextLayout } from '../composer/ComposerSurface'
+import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLayout } from '../composer/ComposerSurface'
 import { trimComposer } from '../composer/document'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../composer/file-drag'
 import { issueMentionLabel, issueMentionMatches, issueMentionText, type IssueMention } from '../composer/issue-mentions'
@@ -87,7 +87,7 @@ function pieceText(node: {
   if (node.type.name === 'hardBreak') return '\n'
   if (node.type.name === 'pastedText') return String(node.attrs.text ?? '')
   if (node.type.name === 'fileMention') return fileMentionText(String(node.attrs.path ?? ''))
-  if (node.type.name === 'skillMention') return skillMentionText(String(node.attrs.name ?? ''))
+  if (node.type.name === 'skillMention') return String(node.attrs.command || skillMentionText(String(node.attrs.name ?? '')))
   if (node.type.name === 'tabMention') return tabMentionText(node.attrs as unknown as TabMention)
   if (node.type.name === 'issueMention') return issueMentionText(node.attrs as unknown as IssueMention)
   return ''
@@ -693,7 +693,7 @@ export const BotComposer = memo(function BotComposer({
           editor={editor}
           className={cn(
             composerTextLayout,
-            '[&_.ProseMirror]:min-h-16 [&_.ProseMirror]:outline-none [&_.ProseMirror:not(:focus)]:caret-transparent [&_.ProseMirror_p]:m-0 [&_.is-editor-empty:first-child::before]:pointer-events-none [&_.is-editor-empty:first-child::before]:float-left [&_.is-editor-empty:first-child::before]:h-0 [&_.is-editor-empty:first-child::before]:text-muted-foreground [&_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_.ProseMirror:focus_.is-editor-empty:first-child::before]:hidden',
+            composerEditorClass,
             dragKind && '[&_.ProseMirror]:caret-transparent'
           )}
         />

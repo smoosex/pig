@@ -1,5 +1,6 @@
 import { memo, useContext, useMemo, useState, type ReactNode } from 'react'
 import { FileText } from 'lucide-react'
+import { isExternalAgentProviderId } from '../../../../shared/external-agents'
 import { composePromptText, formatPastedTextSize } from '../../../../shared/pasted-text'
 import { formatExpandedSkillPreview, parseExpandedSkillPrompt, parseLeadingSkillCommand } from '../../../../shared/skill-mentions'
 import type { PigImageContent, PigUserMessage, TextContent } from '../../pi/types'
@@ -24,6 +25,7 @@ import { renderTextWithIssueChips } from '../IssueMentionNode'
 import { PastedTextChip } from '../PastedTextChip'
 import { PastedTextPreview } from '../PastedTextPreview'
 import { SkillMentionChip } from '../SkillMentionChip'
+import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
 import { UserMessageActions } from './UserMessageActions'
 
 function userText(message: PigUserMessage): string {
@@ -69,7 +71,18 @@ function InlinePastedText({
         ) : segment.type === 'file' ? (
           <FileMentionChip key={index} path={segment.path} opensFile />
         ) : segment.type === 'skill' ? (
-          <SkillMentionChip key={index} name={segment.name} location={segment.location} opensSkill />
+          <SkillMentionChip
+            key={index}
+            name={segment.name}
+            location={segment.location}
+            command={segment.command}
+            icon={
+              isExternalAgentProviderId(segment.provider)
+                ? <ExternalAgentIcon provider={segment.provider} className="size-3.5 shrink-0 text-chart-4" />
+                : undefined
+            }
+            opensSkill
+          />
         ) : (
           <PastedTextChip
             key={segment.attachment.id}

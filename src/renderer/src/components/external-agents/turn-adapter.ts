@@ -124,11 +124,13 @@ function adaptToolCall(toolCall: ExternalAgentToolCall, timestamp: number): Tool
 function buildUserMessage(turn: ExternalAgentTurn, timestamp: number): PigUserMessage | undefined {
   const hasImages = Boolean(turn.userImages && turn.userImages.length > 0)
   if (!turn.userText && !hasImages) return undefined
+  const pastedText = turn.userDisplay && turn.userDisplay.body === turn.userText ? turn.userDisplay : undefined
   if (!hasImages) {
     return {
       role: 'user',
       content: turn.userText,
-      timestamp
+      timestamp,
+      ...(pastedText ? { pastedText } : {})
     }
   }
   const content: Exclude<PigUserMessage['content'], string> = [
@@ -142,7 +144,8 @@ function buildUserMessage(turn: ExternalAgentTurn, timestamp: number): PigUserMe
   return {
     role: 'user',
     content,
-    timestamp
+    timestamp,
+    ...(pastedText ? { pastedText } : {})
   }
 }
 

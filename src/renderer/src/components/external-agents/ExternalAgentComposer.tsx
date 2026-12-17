@@ -1,13 +1,15 @@
 /**
- * Dedicated composer for external CLI agents (`agy` and future providers).
- * Driven purely by the provider's capability flags and live `configOptions` / `commands` / `usage`:
- * intentionally excludes all Pi-only controls (Pi permissions, session tree, OM memory, bash mode).
+ * Capability-driven composer for external CLI agents (`agy` and future providers).
+ * Shares Pig's native Tiptap composer kernel (inline file & skill chips, long-paste folding,
+ * workspace & OS drag-and-drop, image attachments, `composer.focus` shortcut, per-tab drafts) while
+ * rendering only the provider's live `configOptions` / `commands` / `usage` toolbar controls.
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal, X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { EditorContent } from '@tiptap/react'
+import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE } from '../../../../shared/external-agents'
-import { api } from '../../ipc/api'
+import { createInlinePastedTextDisplayMetadata, type PastedTextDisplayMetadata } from '../../../../shared/pasted-text'
 import type {
   ExternalAgentCapabilities as Capabilities,
   ExternalAgentCommand,
@@ -18,14 +20,13 @@ import type {
   ExternalAgentPromptPayload,
   ExternalAgentProviderId,
   ExternalAgentUsage,
-  FileSuggestion,
   SlashCommand
 } from '../../ipc/api'
 import { useModelNavigation } from '../../hooks/useModelNavigation'
 import { useT } from '../../hooks/useT'
 import { formatTokens } from '../../lib/format'
 import { failureMessage } from '../../lib/ipc-error'
-import { isComposingKey } from '../../lib/shortcuts'
+import { matchesShortcut } from '../../lib/shortcuts'
 import { cn, popoverTightScroll } from '../../lib/utils'
 import { useExternalAgentsStore } from '../../stores/external-agents'
 import { useSettingsStore } from '../../stores/settings'
@@ -47,21 +48,26 @@ import { Separator } from '../ui/separator'
 import { SmoothHoverHighlight } from '../ui/smooth-hover-highlight'
 import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { FileMentionContext } from '../FileMentionChip'
 import { ImagePreview } from '../ImagePreview'
-import { FileTypeIcon } from '../files/FileTypeIcon'
-import { filterSlashCommands, slashQuery as parseSlashQuery } from '../composer/commands'
-import { atMentionToken } from '../composer/mentions'
+import { useWorkspaceVisible } from '../WorkspaceLayout'
 import { ComposerDropHint } from '../composer/ComposerDropHint'
 import { ComposerImages } from '../composer/ComposerImages'
-import { ComposerControls, ComposerSurface } from '../composer/ComposerSurface'
+import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLayout } from '../composer/ComposerSurface'
 import { ContextMeter } from '../composer/ContextUsageButton'
+import { trimComposer } from '../composer/document'
+import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../composer/file-drag'
 import { MentionSuggestions } from '../composer/MentionSuggestions'
 import { inferModelBrandProvider, ModelBrandIcon } from '../composer/ModelBrandIcon'
 import { SlashSuggestions } from '../composer/SlashSuggestions'
-import { clipboardImages, readImage, type PastedImage } from '../composer/useComposerImages'
-import type { MentionItem } from '../composer/useFileMentions'
+import { useComposerEditor } from '../composer/useComposerEditor'
+import { useComposerImages } from '../composer/useComposerImages'
+import { useFileMentions } from '../composer/useFileMentions'
+import { useSlashCommands } from '../composer/useSlashCommands'
 import { SteppedLevelSlider } from '../settings/ModelThinkingPicker'
 import { ExternalAgentIcon } from './ExternalAgentIcon'
+
+const NOOP_PASTE_IMAGES = async () => {}
 
 const CATEGORY_ORDER: Record<ExternalAgentConfigCategory, number> = {
   model: 0,
@@ -559,6 +565,7 @@ function ExternalContextUsageButton({
 }
 
 export function ExternalAgentComposer({
+  tabId,
   provider,
   providerName,
   cwd,
@@ -569,10 +576,12 @@ export function ExternalAgentComposer({
   isRunning,
   syncing = false,
   disabled,
+  active = true,
   onSend,
   onCancel,
   onSetConfigOption
 }: {
+  tabId: string
   provider: ExternalAgentProviderId
   providerName: string
   cwd: string
@@ -583,31 +592,39 @@ export function ExternalAgentComposer({
   isRunning: boolean
   syncing?: boolean
   disabled: boolean
-  onSend: (payload: ExternalAgentPromptPayload) => Promise<void>
+  active?: boolean
+  onSend: (payload: ExternalAgentPromptPayload, userDisplay?: PastedTextDisplayMetadata) => Promise<void>
   onCancel: () => Promise<void>
   onSetConfigOption: (configId: string, value: string) => Promise<void>
 }) {
   const t = useT()
+  const visible = useWorkspaceVisible()
+  const isActive = active && visible
   const sendShortcut = useSettingsStore((s) => s.sendShortcut)
   const boxRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const [text, setText] = useState('')
-  const [caret, setCaret] = useState(0)
-  const [images, setImages] = useState<PastedImage[]>([])
-  const imagesRef = useRef(images)
-  imagesRef.current = images
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
-  const [files, setFiles] = useState<string[]>([])
-  const [dragOver, setDragOver] = useState(false)
-  const [slashIndex, setSlashIndex] = useState(0)
-  const [slashDismissed, setSlashDismissed] = useState(false)
-  const [mentionIndex, setMentionIndex] = useState(0)
-  const [mentionDismissed, setMentionDismissed] = useState(false)
-  const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([])
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
+  const [dragKind, setDragKind] = useState<ComposerDragKind | null>(null)
 
-  useEffect(() => () => {
-    for (const img of imagesRef.current) URL.revokeObjectURL(img.url)
-  }, [])
+  const canMentionFiles = capabilities.fileContext
+  const canAttachImages = capabilities.images
+  const mentionCwd = canMentionFiles ? cwd : null
+  const placeholderText = t('externalAgents.composerPlaceholder', { name: providerName })
+
+  const attachments = useComposerImages(tabId)
+  const document = useComposerEditor({
+    sessionId: tabId,
+    isActive,
+    disabled,
+    cwd: mentionCwd,
+    acceptFiles: canMentionFiles,
+    acceptImages: canAttachImages,
+    placeholderText,
+    ariaLabel: placeholderText,
+    trackDraft: false,
+    onKeyDown: (event) => keyHandlerRef.current(event),
+    onPasteImages: canAttachImages ? attachments.add : NOOP_PASTE_IMAGES
+  })
+  const { editor, draftFlags, dropExternal } = document
 
   const { modelOption, thoughtOption, otherOptions } = useMemo(() => {
     const sorted = [...configOptions].sort((a, b) => CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category])
@@ -629,227 +646,150 @@ export function ExternalAgentComposer({
     () => new Set(commands.filter((cmd) => cmd.category === 'skill' && cmd.origin === 'provider').map((cmd) => cmd.name)),
     [commands]
   )
-  const textBeforeCaret = text.slice(0, caret)
-  const slashQuery = capabilities.slashCommands && slashList.length > 0 ? parseSlashQuery(textBeforeCaret) : null
-  const filteredSlash = useMemo(
-    () =>
-      filterSlashCommands(slashList, slashQuery, (cmd) =>
-        cmd.source === 'skill' && providerSkillNames.has(cmd.name) ? 0 : 1
-      ),
-    [slashList, slashQuery, providerSkillNames]
+  const slashPriority = useCallback(
+    (cmd: SlashCommand) => (cmd.source === 'skill' && providerSkillNames.has(cmd.name) ? 0 : 1),
+    [providerSkillNames]
   )
-  useEffect(() => {
-    setSlashIndex(0)
-    setSlashDismissed(false)
-  }, [slashQuery, slashList])
-  const slashOpen = !disabled && !dragOver && slashQuery !== null && !slashDismissed && filteredSlash.length > 0
-  const safeSlashIndex = Math.min(slashIndex, Math.max(0, filteredSlash.length - 1))
+  const buildSkillNodeAttrs = useCallback(
+    (cmd: SlashCommand) =>
+      cmd.source === 'skill'
+        ? {
+            name: cmd.name,
+            ...(cmd.description ? { description: cmd.description } : {}),
+            command: `/${cmd.name}`,
+            ...(providerSkillNames.has(cmd.name) ? { provider } : {})
+          }
+        : null,
+    [provider, providerSkillNames]
+  )
+  const slashCommands = useSlashCommands(
+    tabId,
+    editor,
+    disabled || !capabilities.slashCommands || slashList.length === 0,
+    { externalCommands: slashList, priority: slashPriority, buildSkillNodeAttrs }
+  )
+  const mentions = useFileMentions({
+    resetKey: tabId,
+    cwd: mentionCwd,
+    editor,
+    disabled: slashCommands.open || disabled || !canMentionFiles,
+    includeTabs: false,
+    includeIssues: false
+  })
+  const mentionContext = useMemo(() => ({ cwd: mentions.cwd, sessionId: tabId }), [mentions.cwd, tabId])
 
-  const mentionToken = useMemo(() => {
-    if (!capabilities.fileContext || slashQuery !== null) return null
-    return atMentionToken(textBeforeCaret)
-  }, [capabilities.fileContext, slashQuery, textBeforeCaret])
-  const fileQuery = mentionToken?.query ?? null
+  useEffect(() => {
+    setDragKind(null)
+  }, [tabId, disabled])
 
   useEffect(() => {
-    setMentionDismissed(false)
-  }, [fileQuery])
-
-  useEffect(() => {
-    if (fileQuery === null) {
-      setFileSuggestions([])
-      return
-    }
-    let active = true
-    const timer = window.setTimeout(() => {
-      void api.suggestFiles(cwd, fileQuery).then((items) => {
-        if (active) setFileSuggestions(items)
-      }, () => {
-        if (active) setFileSuggestions([])
-      })
-    }, 100)
+    if (!dragKind) return
+    const clear = () => setDragKind(null)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
     return () => {
-      active = false
-      window.clearTimeout(timer)
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
     }
-  }, [cwd, fileQuery])
+  }, [dragKind])
 
-  const mentionItems = useMemo<MentionItem[]>(
-    () => fileSuggestions.map((file) => ({ kind: 'file', file })),
-    [fileSuggestions]
+  const hasContent = Boolean(
+    draftFlags.hasText ||
+    draftFlags.hasAttachments ||
+    attachments.images.length > 0
   )
-  useEffect(() => {
-    setMentionIndex(0)
-  }, [fileQuery, mentionItems.length])
-  const mentionOpen = !disabled && !dragOver && !slashOpen && fileQuery !== null && !mentionDismissed && mentionItems.length > 0
-  const safeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionItems.length - 1))
 
-  // Auto-resize textarea cleanly up to ComposerSurface max height.
-  useEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(180, Math.max(56, el.scrollHeight))}px`
-  }, [text])
+  const submit = useCallback(async () => {
+    if (disabled || isRunning || !editor) return
+    const serialized = document.getDraft()
+    const currentImages = attachments.getImages()
+    const prompt = trimComposer(serialized)
+    if (!prompt.text && prompt.attachments.length === 0 && currentImages.length === 0) return
 
-  const focusAt = (pos: number) => {
-    requestAnimationFrame(() => {
-      const el = textareaRef.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(pos, pos)
-      setCaret(pos)
-    })
-  }
-
-  const acceptSlash = (cmd: SlashCommand) => {
-    const after = text.slice(caret)
-    const inserted = `/${cmd.name} `
-    setText(`${inserted}${after}`)
-    setSlashDismissed(true)
-    focusAt(inserted.length)
-  }
-
-  const acceptMention = (item: MentionItem) => {
-    if (item.kind !== 'file' || !mentionToken) return
-    const before = text.slice(0, mentionToken.start)
-    const after = text.slice(caret)
-    if (item.file.isDirectory) {
-      const prefix = mentionToken.quoted || /\s/.test(item.file.path) ? `@"${item.file.path}/` : `@${item.file.path}/`
-      setText(`${before}${prefix}${after}`)
-      focusAt(before.length + prefix.length)
-      return
-    }
-    setText(`${before}${after}`)
-    setFiles((prev) => (prev.includes(item.file.path) ? prev : [...prev, item.file.path]))
-    setMentionDismissed(true)
-    focusAt(before.length)
-  }
-
-  const hasContent = Boolean(text.trim() || images.length > 0 || files.length > 0)
-
-  const submit = async () => {
-    if (disabled || isRunning || !hasContent) return
-    const promptImages: ExternalAgentPromptImage[] = images.map(({ data, mimeType }) => ({ data, mimeType }))
+    const promptImages: ExternalAgentPromptImage[] = currentImages.map(({ data, mimeType }) => ({ data, mimeType }))
     const payload: ExternalAgentPromptPayload = {
-      text: text.trim(),
-      ...(promptImages.length > 0 ? { images: promptImages } : {}),
-      ...(files.length > 0 ? { files } : {})
+      text: prompt.text,
+      ...(promptImages.length > 0 ? { images: promptImages } : {})
     }
-    for (const img of images) URL.revokeObjectURL(img.url)
-    setText('')
-    setCaret(0)
-    setImages([])
-    setFiles([])
-    await onSend(payload)
-  }
+    const allSkills = [
+      ...prompt.skillMentions,
+      ...(prompt.externalSkillMentions ?? [])
+    ]
+    const userDisplay =
+      prompt.attachments.length > 0 || prompt.mentions.length > 0 || allSkills.length > 0
+        ? createInlinePastedTextDisplayMetadata(prompt.text, prompt.attachments, prompt.mentions, allSkills)
+        : undefined
 
-  const activePopup = slashOpen
-    ? {
-        count: filteredSlash.length,
-        setIndex: setSlashIndex,
-        accept: () => acceptSlash(filteredSlash[safeSlashIndex]!),
-        dismiss: () => setSlashDismissed(true)
-      }
-    : mentionOpen
-      ? {
-          count: mentionItems.length,
-          setIndex: setMentionIndex,
-          accept: () => acceptMention(mentionItems[safeMentionIndex]!),
-          dismiss: () => setMentionDismissed(true)
-        }
-      : null
+    document.clear()
+    attachments.clear()
+    await onSend(payload, userDisplay)
+  }, [disabled, isRunning, editor, document, attachments, onSend])
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isComposingKey(event.nativeEvent)) return
-    if (activePopup) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  useLayoutEffect(() => {
+    keyHandlerRef.current = (event: KeyboardEvent): boolean => {
+      if (disabled) return false
+      if (matchesShortcut(event, 'composer.focus')) {
         event.preventDefault()
-        const dir = event.key === 'ArrowDown' ? 1 : -1
-        activePopup.setIndex((prev) => (prev + dir + activePopup.count) % activePopup.count)
-        return
+        return true
       }
-      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-        event.preventDefault()
-        activePopup.accept()
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        activePopup.dismiss()
-        return
-      }
-    }
-    if (event.key === 'Enter') {
-      const shouldSend = sendShortcut === 'enter'
+      if (slashCommands.handleKeyDown(event)) return true
+      if (mentions.handleKeyDown(event)) return true
+      if (event.key !== 'Enter') return false
+      const sendNow = sendShortcut === 'enter'
         ? !event.shiftKey && !event.metaKey && !event.ctrlKey
         : event.shiftKey && !event.metaKey && !event.ctrlKey
-      if (shouldSend) {
-        event.preventDefault()
-        void submit()
-      }
-    }
-  }
-
-  const addImageFiles = async (fileList: File[]) => {
-    if (!capabilities.images || fileList.length === 0) return
-    const results = await Promise.allSettled(fileList.map(readImage))
-    const valid = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-    if (valid.length > 0) setImages((prev) => [...prev, ...valid])
-    if (results.some((r) => r.status === 'rejected')) toast.error(t('composer.imageReadFailed'))
-  }
-
-  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!capabilities.images) return
-    const pasted = clipboardImages(event.nativeEvent)
-    if (pasted.length > 0) {
+      if (!sendNow) return false
       event.preventDefault()
-      void addImageFiles(pasted)
+      if (!isRunning) void submit()
+      return true
     }
-  }
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    setDragOver(false)
-    const dropped = [...(event.dataTransfer?.files ?? [])].filter((file) => file.type.startsWith('image/'))
-    if (dropped.length > 0) void addImageFiles(dropped)
-  }
-
-  const removeImage = (id: string) => {
-    setImages((prev) => {
-      const target = prev.find((img) => img.id === id)
-      if (target) {
-        URL.revokeObjectURL(target.url)
-        setPreviewImage((cur) => (cur === target.url ? null : cur))
-      }
-      return prev.filter((img) => img.id !== id)
-    })
-  }
+  })
 
   return (
-    <div
-      className="flex flex-col gap-1.5"
-      onDragOver={(e) => { if (capabilities.images) { e.preventDefault(); setDragOver(true) } }}
-      onDragLeave={(e) => {
-        if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
-        setDragOver(false)
-      }}
-      onDrop={handleDrop}
-    >
+    <>
       <Popover
-        open={slashOpen || mentionOpen}
+        open={visible && !dragKind && (slashCommands.open || mentions.open)}
         onOpenChange={(open) => {
           if (!open) {
-            setSlashDismissed(true)
-            setMentionDismissed(true)
+            slashCommands.dismiss()
+            mentions.dismiss()
           }
         }}
       >
         <PopoverAnchor asChild>
           <ComposerSurface
             ref={boxRef}
-            before={<ComposerDropHint kind={dragOver ? 'files' : null} />}
-            dragOver={dragOver}
+            before={<ComposerDropHint kind={dragKind} />}
+            dragOver={dragKind !== null}
+            onDragOver={(event) => {
+              const native = event.nativeEvent
+              const kind = classifyComposerDrag(native, {
+                editable: Boolean(editor?.isEditable),
+                disabled,
+                cwd: mentionCwd,
+                acceptFiles: canMentionFiles,
+                acceptImages: canAttachImages,
+                internalDragging: Boolean(editor?.view.dragging)
+              })
+              setDragKind(kind)
+              if (kind) {
+                if (!event.defaultPrevented) {
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'copy'
+                }
+              } else if (activeFileDrag(native) && !event.defaultPrevented) {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'none'
+              }
+            }}
+            onDragLeave={(event) => {
+              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+              setDragKind(null)
+            }}
+            onDrop={(event) => {
+              setDragKind(null)
+              if (!event.defaultPrevented) dropExternal(event.nativeEvent)
+            }}
             toolbar={
               <ComposerControls
                 leading={
@@ -926,57 +866,26 @@ export function ExternalAgentComposer({
               />
             }
           >
-            {files.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5">
-                {files.map((filePath) => (
-                  <Badge key={filePath} variant="secondary" className="gap-1 pr-1 font-mono text-[11px]">
-                    <FileTypeIcon path={filePath} className="size-3 shrink-0" />
-                    <span className="max-w-48 truncate">{filePath}</span>
-                    <button
-                      type="button"
-                      aria-label={t('common.remove')}
-                      className="rounded-full p-0.5 hover:bg-foreground/10"
-                      onClick={() => setFiles((prev) => prev.filter((item) => item !== filePath))}
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-            ) : null}
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={text}
-              disabled={disabled}
-              onChange={(event) => {
-                setText(event.target.value)
-                setCaret(event.target.selectionStart ?? event.target.value.length)
-              }}
-              onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? text.length)}
-              onClick={(event) => setCaret(event.currentTarget.selectionStart ?? text.length)}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              placeholder={t('externalAgents.composerPlaceholder', { name: providerName })}
-              className="min-h-14 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm leading-snug outline-none placeholder:text-muted-foreground disabled:opacity-60"
-            />
+            <FileMentionContext.Provider value={mentionContext}>
+              <EditorContent
+                editor={editor}
+                className={cn(composerTextLayout, composerEditorClass, dragKind && '[&_.ProseMirror]:caret-transparent')}
+              />
+            </FileMentionContext.Provider>
             <ComposerImages
-              images={images}
-              onPreview={setPreviewImage}
-              onRemove={removeImage}
+              images={attachments.images}
+              onPreview={attachments.setPreview}
+              onRemove={attachments.remove}
               disabled={disabled}
             />
+            {attachments.error ? (
+              <p role="alert" className="px-3.5 pb-1.5 text-xs text-destructive">{attachments.error}</p>
+            ) : null}
           </ComposerSurface>
         </PopoverAnchor>
-        {slashOpen ? (
+        {slashCommands.open ? (
           <SlashSuggestions
-            commands={{
-              open: slashOpen,
-              filtered: filteredSlash,
-              index: safeSlashIndex,
-              setIndex: setSlashIndex,
-              select: acceptSlash
-            }}
+            commands={slashCommands}
             anchorRef={boxRef}
             groupLabels={{ extension: t('externalAgents.commandsGroup') }}
             renderSkillIcon={(cmd) =>
@@ -984,20 +893,14 @@ export function ExternalAgentComposer({
             }
           />
         ) : null}
-        {mentionOpen ? (
+        {mentions.open ? (
           <MentionSuggestions
-            mentions={{
-              open: mentionOpen,
-              items: mentionItems,
-              index: safeMentionIndex,
-              setIndex: setMentionIndex,
-              select: acceptMention
-            }}
+            mentions={mentions}
             anchorRef={boxRef}
           />
         ) : null}
       </Popover>
-      <ImagePreview src={previewImage} onClose={() => setPreviewImage(null)} />
-    </div>
+      <ImagePreview src={visible ? attachments.preview : null} onClose={() => attachments.setPreview(null)} />
+    </>
   )
 }

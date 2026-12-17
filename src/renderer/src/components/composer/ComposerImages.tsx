@@ -19,7 +19,7 @@ export function ComposerImages({
   if (images.length === 0) return null
 
   return (
-    <div className="flex w-full flex-wrap justify-start gap-1.5 px-3.5 pb-1.5">
+    <div className="flex w-full shrink-0 flex-wrap justify-start gap-1.5 px-3.5 pb-1.5">
       {images.map((image) => (
         <div key={image.id} className="relative shrink-0">
           <Button

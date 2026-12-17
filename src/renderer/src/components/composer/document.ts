@@ -87,11 +87,17 @@ export function restoredPromptToComposerDocument(
   return { type: 'doc', content: paragraphs }
 }
 
+export interface ExternalSkillMention extends SkillMention {
+  command: string
+  provider?: string
+}
+
 export type SerializedComposer = {
   text: string
   attachments: PastedTextPromptAttachment[]
   mentions: FileMention[]
   skillMentions: SkillMention[]
+  externalSkillMentions?: ExternalSkillMention[]
 }
 
 /**
@@ -99,8 +105,8 @@ export type SerializedComposer = {
  * a range owns (a pasted block that starts with indentation) stays, so no range is cut.
  */
 export function trimComposer(serialized: SerializedComposer): SerializedComposer {
-  const { text, attachments, mentions, skillMentions } = serialized
-  const ranges = [...attachments, ...mentions, ...skillMentions]
+  const { text, attachments, mentions, skillMentions, externalSkillMentions } = serialized
+  const ranges = [...attachments, ...mentions, ...skillMentions, ...(externalSkillMentions ?? [])]
   const leading = Math.min(text.length - text.trimStart().length, ...ranges.map((range) => range.start))
   const end = Math.max(text.trimEnd().length, ...ranges.map((range) => range.end))
   if (leading === 0 && end === text.length) return serialized
@@ -108,7 +114,10 @@ export function trimComposer(serialized: SerializedComposer): SerializedComposer
     text: text.slice(leading, Math.max(leading, end)),
     attachments: attachments.map((attachment) => ({ ...attachment, start: attachment.start - leading, end: attachment.end - leading })),
     mentions: mentions.map((mention) => ({ ...mention, start: mention.start - leading, end: mention.end - leading })),
-    skillMentions: skillMentions.map((skill) => ({ ...skill, start: skill.start - leading, end: skill.end - leading }))
+    skillMentions: skillMentions.map((skill) => ({ ...skill, start: skill.start - leading, end: skill.end - leading })),
+    ...(externalSkillMentions?.length
+      ? { externalSkillMentions: externalSkillMentions.map((skill) => ({ ...skill, start: skill.start - leading, end: skill.end - leading })) }
+      : {})
   }
 }
 
@@ -143,6 +152,7 @@ export function serializeComposerDocument(json: JSONContent): SerializedComposer
   const attachments: PastedTextPromptAttachment[] = []
   const mentions: FileMention[] = []
   const skillMentions: SkillMention[] = []
+  const externalSkillMentions: ExternalSkillMention[] = []
 
   const append = (node: JSONContent) => {
     if (node.type === 'text') {
@@ -185,9 +195,21 @@ export function serializeComposerDocument(json: JSONContent): SerializedComposer
     }
     if (node.type === 'skillMention') {
       const name = String(node.attrs?.name ?? '')
+      const customCommand = node.attrs?.command ? String(node.attrs.command) : ''
+      const provider = node.attrs?.provider ? String(node.attrs.provider) : ''
       const start = text.length
-      text += skillMentionText(name)
-      skillMentions.push({ name, start, end: text.length })
+      text += customCommand || skillMentionText(name)
+      if (customCommand) {
+        externalSkillMentions.push({
+          name,
+          command: customCommand,
+          ...(provider ? { provider } : {}),
+          start,
+          end: text.length
+        })
+      } else {
+        skillMentions.push({ name, start, end: text.length })
+      }
       return
     }
     for (const child of node.content ?? []) append(child)
@@ -197,5 +219,11 @@ export function serializeComposerDocument(json: JSONContent): SerializedComposer
     if (index > 0) text += '\n'
     append(node)
   }
-  return { text, attachments, mentions, skillMentions }
+  return {
+    text,
+    attachments,
+    mentions,
+    skillMentions,
+    ...(externalSkillMentions.length > 0 ? { externalSkillMentions } : {})
+  }
 }

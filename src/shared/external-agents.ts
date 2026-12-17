@@ -4,6 +4,7 @@
  * providers does not require UI branching.
  */
 import type { FileReadResult, FileStamp, FileWriteResult, SaveFileAsResult } from './api'
+import type { PastedTextDisplayMetadata } from './pasted-text'
 
 export const EXTERNAL_AGENT_PROVIDERS = ['agy'] as const
 export type ExternalAgentProviderId = (typeof EXTERNAL_AGENT_PROVIDERS)[number]
@@ -255,6 +256,8 @@ export interface ExternalAgentTurn {
   id: string
   userText: string
   userImages?: ExternalAgentPromptImage[]
+  /** Renderer-only inline chip display metadata for optimistic user bubbles. */
+  userDisplay?: PastedTextDisplayMetadata
   optimistic?: boolean
   blocks: ExternalAgentTurnBlock[]
   plan?: ExternalAgentPlanEntry[]

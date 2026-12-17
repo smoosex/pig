@@ -69,7 +69,7 @@ export type PastedTextDisplaySegment =
   | { type: 'text'; text: string }
   | { type: 'attachment'; attachment: PastedTextAttachment }
   | { type: 'file'; path: string; text: string }
-  | { type: 'skill'; name: string; text: string; location?: string }
+  | { type: 'skill'; name: string; text: string; location?: string; command?: string; provider?: string }
 
 export interface PastedTextDisplayMetadata {
   body: string
@@ -231,7 +231,7 @@ export function createInlinePastedTextDisplayMetadata(
   content: string,
   attachments: PastedTextPromptAttachment[],
   mentions: FileMention[] = [],
-  skillMentions: SkillMention[] = []
+  skillMentions: ReadonlyArray<SkillMention & { command?: string; provider?: string }> = []
 ): PastedTextDisplayMetadata {
   const sorted = [...attachments].sort((a, b) => a.start - b.start)
   const ranges = [
@@ -247,7 +247,13 @@ export function createInlinePastedTextDisplayMetadata(
     if ('mention' in range) {
       segments.push({ type: 'file', path: range.mention.path, text })
     } else if ('skill' in range) {
-      segments.push({ type: 'skill', name: range.skill.name, text })
+      segments.push({
+        type: 'skill',
+        name: range.skill.name,
+        text,
+        ...(range.skill.command ? { command: range.skill.command } : {}),
+        ...(range.skill.provider ? { provider: range.skill.provider } : {})
+      })
     } else {
       segments.push({
         type: 'attachment',

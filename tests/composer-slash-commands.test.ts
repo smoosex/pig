@@ -139,7 +139,62 @@ test('inserts skill commands as atomic skillMention chips while preserving exist
   expect(draft().skillMentions).toEqual([{ name: 'diffs', start: 0, end: 12 }])
   expect(editor.getJSON().content?.[0].content?.[0]).toEqual({
     type: 'skillMention',
-    attrs: { name: 'diffs', description: 'Render code diffs' }
+    attrs: { name: 'diffs', description: 'Render code diffs', command: '', provider: '' }
   })
   expect(slash().open).toBe(false)
+})
+
+test('supports external command lists with custom priority and external skill chips', async () => {
+  GlobalRegistrator.register({ url: 'http://localhost' })
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { useComposerEditor } = await import('../src/renderer/src/components/composer/useComposerEditor')
+  const { useSlashCommands } = await import('../src/renderer/src/components/composer/useSlashCommands')
+  const { useComposerDraftsStore } = await import('../src/renderer/src/stores/composer-drafts')
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const externalCommands: SlashCommand[] = [
+    { name: 'compact', description: 'Compact context', source: 'extension' },
+    { name: 'shared-skill', description: 'Shared skill', source: 'skill' },
+    { name: 'grill-me', description: 'Grill plan', source: 'skill' }
+  ]
+  const providerSkills = new Set(['grill-me'])
+  let documentState!: ReturnType<typeof useComposerEditor>
+  let slashState!: ReturnType<typeof useSlashCommands>
+  function Probe() {
+    documentState = useComposerEditor({ sessionId: 'ext-slash', onKeyDown: () => false, onPasteImages: async () => {} })
+    slashState = useSlashCommands('ext-slash', documentState.editor, false, {
+      externalCommands,
+      priority: (cmd) => (cmd.source === 'skill' && providerSkills.has(cmd.name) ? 0 : 1),
+      buildSkillNodeAttrs: (cmd) =>
+        cmd.source === 'skill'
+          ? {
+              name: cmd.name,
+              description: cmd.description,
+              command: `/${cmd.name}`,
+              ...(providerSkills.has(cmd.name) ? { provider: 'agy' } : {})
+            }
+          : null
+    })
+    return null
+  }
+  cleanup = async () => {
+    await act(async () => { root.unmount() })
+    container.remove()
+    useComposerDraftsStore.getState().discard('ext-slash')
+    await GlobalRegistrator.unregister()
+  }
+  await act(async () => { root.render(createElement(Probe)) })
+  const editor = documentState.editor!
+  await act(async () => { editor.commands.insertContent('/') })
+  expect(slashState.open).toBe(true)
+  expect(slashState.filtered.map((cmd) => cmd.name)).toEqual(['compact', 'grill-me', 'shared-skill'])
+  await act(async () => { slashState.select(slashState.filtered[1]!) })
+  expect(documentState.getDraft().text).toBe('/grill-me ')
+  expect(documentState.getDraft().skillMentions).toEqual([])
+  expect(documentState.getDraft().externalSkillMentions).toEqual([
+    { name: 'grill-me', command: '/grill-me', provider: 'agy', start: 0, end: 9 }
+  ])
 })

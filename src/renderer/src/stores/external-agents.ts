@@ -36,7 +36,9 @@ import {
   reduceTurnEvent,
   reduceTurnEvents
 } from '../../../shared/external-agents-reducer'
+import type { PastedTextDisplayMetadata } from '../../../shared/pasted-text'
 import { failureMessage } from '../lib/ipc-error'
+import { useComposerDraftsStore } from './composer-drafts'
 
 export type { ExternalAgentTurn, ExternalAgentTurnBlock }
 export { reconcileReplayedTurns }
@@ -321,7 +323,11 @@ interface ExternalAgentsStore {
   }) => Promise<ExternalAgentOpenResult | null>
   loadOlderTurns: (tabId: string, target?: number) => Promise<void>
   switchMode: (tabId: string, mode: ExternalAgentViewMode, cols?: number, rows?: number) => Promise<void>
-  sendPrompt: (tabId: string, payload: ExternalAgentPromptPayload) => Promise<void>
+  sendPrompt: (
+    tabId: string,
+    payload: ExternalAgentPromptPayload,
+    userDisplay?: PastedTextDisplayMetadata
+  ) => Promise<void>
   cancelTurn: (tabId: string) => Promise<void>
   setConfigOption: (tabId: string, configId: string, value: string) => Promise<void>
   replyPermission: (tabId: string, requestId: string, optionId: string | null) => Promise<void>
@@ -677,10 +683,11 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       }
     },
 
-    sendPrompt: async (tabId, payload) => {
+    sendPrompt: async (tabId, payload, userDisplay) => {
       if (!get().sessions[tabId]) return
       const userText = formatPromptDisplayText(payload)
       const startedAt = Date.now()
+      const display = userDisplay && userDisplay.body === userText ? userDisplay : undefined
       patchSession(tabId, (cur) => {
         const turns = [
           ...cur.turns,
@@ -688,6 +695,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
             id: `turn-${cur.turnStart + cur.turns.length + 1}`,
             userText,
             ...(payload.images?.length ? { userImages: payload.images } : {}),
+            ...(display ? { userDisplay: display } : {}),
             optimistic: true,
             blocks: [],
             streaming: true,
@@ -743,6 +751,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       inFlightConnect.delete(tabId)
       inFlightSnapshot.delete(tabId)
       inFlightOlder.delete(tabId)
+      useComposerDraftsStore.getState().discard(tabId)
       set((state) => {
         if (!(tabId in state.sessions)) return state
         const sessions = { ...state.sessions }

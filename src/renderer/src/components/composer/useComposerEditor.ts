@@ -73,6 +73,10 @@ interface ComposerEditorOptions {
   /** The worktree `@` paths are relative to; a dragged row from any other one is refused unless `acceptAnyWorkspaceFileDrag` is set. */
   cwd?: string | null
   acceptAnyWorkspaceFileDrag?: boolean
+  /** Whether dropped workspace or OS files may be inserted as file mentions (defaults to true). */
+  acceptFiles?: boolean
+  /** Whether pasted or dropped raster images are accepted (defaults to true). */
+  acceptImages?: boolean
   placeholderText?: string
   ariaLabel?: string
   /** When false, skip per-keystroke full-draft React state updates and expose coarse `draftFlags` instead. */
@@ -237,6 +241,7 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     const workspaceFile = activeFileDrag(drag)
     if (workspaceFile) {
       drag.preventDefault()
+      if (callbacks.current.acceptFiles === false) return true
       let resolvedPath: string | null = null
       if (workspaceFile.cwd === targetCwd) {
         resolvedPath = workspaceFile.path
@@ -254,6 +259,7 @@ export function useComposerEditor(options: ComposerEditorOptions) {
     if (files.length > 0) {
       if (bashMode) {
         drag.preventDefault()
+        if (callbacks.current.acceptFiles === false) return true
         const shellDrags = files
           .map((file) => droppedFilePath(file))
           .filter(Boolean)
@@ -266,11 +272,13 @@ export function useComposerEditor(options: ComposerEditorOptions) {
         return true
       }
 
-      const images = files.filter(isDraggedImageFile)
-      const localPaths = files
-        .filter((file) => !isDraggedImageFile(file))
-        .map((file) => droppedFilePath(file))
-        .filter(Boolean)
+      const images = callbacks.current.acceptImages === false ? [] : files.filter(isDraggedImageFile)
+      const localPaths = callbacks.current.acceptFiles === false
+        ? []
+        : files
+            .filter((file) => !isDraggedImageFile(file))
+            .map((file) => droppedFilePath(file))
+            .filter(Boolean)
 
       drag.preventDefault()
       if (images.length > 0) {
@@ -392,12 +400,19 @@ export function useComposerEditor(options: ComposerEditorOptions) {
             const accepted =
               view.editable &&
               !callbacks.current.disabled &&
+              callbacks.current.acceptFiles !== false &&
               (Boolean(callbacks.current.acceptAnyWorkspaceFileDrag) || file.cwd === callbacks.current.cwd)
             drag.dataTransfer!.dropEffect = accepted ? 'copy' : 'none'
             return true
           }
           if (drag.dataTransfer?.types.includes('Files')) {
-            if (!view.editable || callbacks.current.disabled) return false
+            if (
+              !view.editable ||
+              callbacks.current.disabled ||
+              (callbacks.current.acceptFiles === false && callbacks.current.acceptImages === false)
+            ) {
+              return false
+            }
             event.preventDefault()
             drag.dataTransfer.dropEffect = 'copy'
             return true
@@ -434,7 +449,7 @@ export function useComposerEditor(options: ComposerEditorOptions) {
         const data = event.clipboardData
         const pastedText = data?.getData('text/plain') ?? ''
         const markup = Boolean(data?.getData('text/html'))
-        const files = clipboardImages(event)
+        const files = callbacks.current.acceptImages === false ? [] : clipboardImages(event)
         if (pastedText) {
           event.preventDefault()
           insertPastedText(view, pastedText)

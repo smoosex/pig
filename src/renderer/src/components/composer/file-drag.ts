@@ -92,6 +92,8 @@ export function classifyComposerDrag(
     disabled?: boolean
     cwd?: string | null
     acceptAnyWorkspaceFileDrag?: boolean
+    acceptFiles?: boolean
+    acceptImages?: boolean
     bashMode?: boolean
     internalDragging?: boolean
   }
@@ -102,11 +104,12 @@ export function classifyComposerDrag(
 
   const workspaceFile = activeFileDrag(event)
   if (workspaceFile) {
+    if (options.acceptFiles === false) return null
     return options.acceptAnyWorkspaceFileDrag || workspaceFile.cwd === options.cwd ? 'files' : null
   }
 
   if (data.types.includes('Files')) {
-    return 'files'
+    return options.acceptFiles === false && options.acceptImages === false ? null : 'files'
   }
 
   if (data.types.includes('text/plain')) {

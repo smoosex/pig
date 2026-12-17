@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { composerUserMessage, restoredPromptToComposerDocument, serializeComposerDocument, textToComposerDocument, trimComposer } from '../src/renderer/src/components/composer/document'
 import { filterSlashCommands, slashQuery } from '../src/renderer/src/components/composer/commands'
+import { createInlinePastedTextDisplayMetadata } from '../src/shared/pasted-text'
 import { parseExpandedSkillPrompt } from '../src/shared/skill-mentions'
 import type { SlashCommand } from '../src/shared/api'
 
@@ -108,6 +109,40 @@ describe('composer document protocol', () => {
     ).toEqual(trimmed)
     const msg = composerUserMessage(trimmed.text, [], [], trimmed.mentions, trimmed.skillMentions)
     expect(msg.pastedText?.segments?.map((segment) => segment.type)).toEqual(['skill', 'text', 'file'])
+  })
+
+  test('serializes external skill chips using their custom /<name> command without polluting Pi skillMentions', () => {
+    const document = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [
+        { type: 'text', text: '  ' },
+        { type: 'skillMention', attrs: { name: 'grill-me', command: '/grill-me', provider: 'agy' } },
+        { type: 'text', text: ' check ' },
+        { type: 'fileMention', attrs: { path: 'src/index.ts' } },
+        { type: 'text', text: '  ' }
+      ] }]
+    }
+    const serialized = serializeComposerDocument(document)
+    expect(serialized.skillMentions).toEqual([])
+    expect(serialized.externalSkillMentions).toEqual([
+      { name: 'grill-me', command: '/grill-me', provider: 'agy', start: 2, end: 11 }
+    ])
+    const trimmed = trimComposer(serialized)
+    expect(trimmed.text).toBe('/grill-me check @src/index.ts')
+    expect(trimmed.externalSkillMentions).toEqual([
+      { name: 'grill-me', command: '/grill-me', provider: 'agy', start: 0, end: 9 }
+    ])
+    const display = createInlinePastedTextDisplayMetadata(
+      trimmed.text,
+      trimmed.attachments,
+      trimmed.mentions,
+      trimmed.externalSkillMentions
+    )
+    expect(display.segments).toEqual([
+      { type: 'skill', name: 'grill-me', text: '/grill-me', command: '/grill-me', provider: 'agy' },
+      { type: 'text', text: ' check ' },
+      { type: 'file', path: 'src/index.ts', text: '@src/index.ts' }
+    ])
   })
 
   test('parses expanded skill prompts even with nested </skill> inside SKILL.md or multi-paragraph args', () => {

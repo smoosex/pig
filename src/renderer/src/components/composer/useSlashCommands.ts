@@ -18,11 +18,30 @@ function readSlashTarget(editor: Editor) {
   return query === null ? null : { from: 1, to: selection.from, query }
 }
 
+export interface UseSlashCommandsOptions {
+  /** Uses this command list directly instead of fetching Pi session commands via IPC. */
+  externalCommands?: SlashCommand[]
+  /** Optional secondary sort priority within each command group (lower sorts first). */
+  priority?: (command: SlashCommand) => number
+  /** Maps a chosen slash command to `skillMention` node attrs, or null to insert plain `/<name> `. */
+  buildSkillNodeAttrs?: (command: SlashCommand) => {
+    name: string
+    description?: string
+    command?: string
+    provider?: string
+  } | null
+}
+
 export function useSlashCommands(
   sessionId: string | null,
   editor: Editor | null,
-  disabled = false
+  disabled = false,
+  options?: UseSlashCommandsOptions
 ) {
+  const externalCommands = options?.externalCommands
+  const priority = options?.priority
+  const buildSkillNodeAttrs = options?.buildSkillNodeAttrs
+  const usesExternal = externalCommands !== undefined
   const [commands, setCommands] = useState<SlashCommand[]>([])
   const [index, setIndex] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -46,20 +65,24 @@ export function useSlashCommands(
   }, [editor, disabled])
 
   useEffect(() => {
+    if (usesExternal) return
     request.current = null
     setCommands([])
     return () => { request.current = null }
-  }, [sessionId])
+  }, [sessionId, usesExternal])
 
   useEffect(() => { setDismissed(false) }, [sessionId, query])
-  useEffect(() => api.onPluginsChanged(() => {
-    request.current = null
-    setCommands([])
-    setGeneration((value) => value + 1)
-  }), [])
+  useEffect(() => {
+    if (usesExternal) return
+    return api.onPluginsChanged(() => {
+      request.current = null
+      setCommands([])
+      setGeneration((value) => value + 1)
+    })
+  }, [usesExternal])
 
   useEffect(() => {
-    if (!sessionId || query === null || request.current?.sessionId === sessionId) return
+    if (usesExternal || !sessionId || query === null || request.current?.sessionId === sessionId) return
     const pending = { sessionId }
     request.current = pending
     void api.getCommands(sessionId).then(
@@ -72,28 +95,33 @@ export function useSlashCommands(
         setCommands([])
       }
     )
-  }, [sessionId, query, generation])
+  }, [usesExternal, sessionId, query, generation])
 
-  const filtered = useMemo(() => filterSlashCommands(commands, query), [commands, query])
-  useEffect(() => { setIndex(0) }, [query, commands])
+  const sourceCommands = externalCommands ?? commands
+  const filtered = useMemo(
+    () => filterSlashCommands(sourceCommands, query, priority),
+    [sourceCommands, query, priority]
+  )
+  useEffect(() => { setIndex(0) }, [query, sourceCommands])
   const open = !disabled && query !== null && !dismissed && filtered.length > 0
   const selectedIndex = Math.min(index, Math.max(0, filtered.length - 1))
 
   const select = (command: SlashCommand) => {
     const live = editor && !disabled ? readSlashTarget(editor) : null
     if (editor && live) {
-      const skillName = command.source === 'skill' ? skillCommandName(command.name) : null
+      const skillAttrs = buildSkillNodeAttrs
+        ? buildSkillNodeAttrs(command)
+        : (() => {
+            const skillName = command.source === 'skill' ? skillCommandName(command.name) : null
+            return skillName
+              ? { name: skillName, ...(command.description ? { description: command.description } : {}) }
+              : null
+          })()
       editor.chain().focus().insertContentAt(
         { from: live.from, to: live.to },
-        skillName
+        skillAttrs
           ? [
-              {
-                type: 'skillMention',
-                attrs: {
-                  name: skillName,
-                  ...(command.description ? { description: command.description } : {})
-                }
-              },
+              { type: 'skillMention', attrs: skillAttrs },
               { type: 'text', text: ' ' }
             ]
           : { type: 'text', text: `/${command.name} ` }

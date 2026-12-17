@@ -159,13 +159,15 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   provider,
   providerName,
   cwd,
-  capabilities
+  capabilities,
+  active
 }: {
   tabId: string
   provider: ExternalAgentProviderId
   providerName: string
   cwd: string
   capabilities: ExternalAgentCapabilities
+  active: boolean
 }) {
   const state = useExternalAgentsStore((s) => s.sessions[tabId]?.state ?? 'idle')
   const sessionError = useExternalAgentsStore((s) => s.sessions[tabId]?.error ?? null)
@@ -179,7 +181,11 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   const setConfigOption = useExternalAgentsStore((s) => s.setConfigOption)
   const replyPermission = useExternalAgentsStore((s) => s.replyPermission)
 
-  const handleSend = useCallback((payload: Parameters<typeof sendPrompt>[1]) => sendPrompt(tabId, payload), [sendPrompt, tabId])
+  const handleSend = useCallback(
+    (payload: Parameters<typeof sendPrompt>[1], userDisplay?: Parameters<typeof sendPrompt>[2]) =>
+      sendPrompt(tabId, payload, userDisplay),
+    [sendPrompt, tabId]
+  )
   const handleCancel = useCallback(() => cancelTurn(tabId), [cancelTurn, tabId])
   const handleSetConfig = useCallback(
     (configId: string, value: string) => setConfigOption(tabId, configId, value),
@@ -206,6 +212,7 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         />
       ))}
       <ExternalAgentComposer
+        tabId={tabId}
         provider={provider}
         providerName={providerName}
         cwd={cwd}
@@ -216,6 +223,7 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         isRunning={isRunning}
         syncing={isSyncing}
         disabled={composerDisabled}
+        active={active}
         onSend={handleSend}
         onCancel={handleCancel}
         onSetConfigOption={handleSetConfig}
@@ -254,6 +262,7 @@ export function ExternalAgentGuiView({
         providerName={providerName}
         cwd={cwd}
         capabilities={capabilities}
+        active={active}
       />
     </div>
   )

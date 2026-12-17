@@ -1,12 +1,21 @@
 import { mergeAttributes, Node } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
+import { isExternalAgentProviderId } from '../../../shared/external-agents'
 import { skillMentionText } from '../../../shared/skill-mentions'
+import { ExternalAgentIcon } from './external-agents/ExternalAgentIcon'
 import { SkillMentionChip } from './SkillMentionChip'
+
+function skillNodeCommandText(attrs: Record<string, unknown>): string {
+  const custom = attrs.command ? String(attrs.command) : ''
+  return custom || skillMentionText(String(attrs.name ?? ''))
+}
 
 function SkillMentionNodeView({ node, selected }: NodeViewProps) {
   const name = String(node.attrs.name ?? '')
   const description = node.attrs.description ? String(node.attrs.description) : undefined
+  const command = node.attrs.command ? String(node.attrs.command) : undefined
+  const provider = isExternalAgentProviderId(node.attrs.provider) ? node.attrs.provider : null
   return (
     <NodeViewWrapper
       as="span"
@@ -16,6 +25,8 @@ function SkillMentionNodeView({ node, selected }: NodeViewProps) {
       <SkillMentionChip
         name={name}
         description={description}
+        command={command}
+        icon={provider ? <ExternalAgentIcon provider={provider} className="size-3.5 shrink-0 text-chart-4" /> : undefined}
         className={selected ? 'ring-2 ring-ring/50' : undefined}
       />
     </NodeViewWrapper>
@@ -34,7 +45,7 @@ export function hasSkillMention(doc: ProseMirrorNode): boolean {
   return found
 }
 
-/** A `/skill:<name>` completion in the composer; its text form is `/skill:<name>` for Pi's expander. */
+/** A `/skill:<name>` (or external agent `/<name>`) completion chip in the composer. */
 export const SkillMentionNode = Node.create({
   name: 'skillMention',
   group: 'inline',
@@ -45,7 +56,9 @@ export const SkillMentionNode = Node.create({
   addAttributes() {
     return {
       name: { default: '' },
-      description: { default: '' }
+      description: { default: '' },
+      command: { default: '' },
+      provider: { default: '' }
     }
   },
 
@@ -57,12 +70,12 @@ export const SkillMentionNode = Node.create({
     return [
       'span',
       mergeAttributes(HTMLAttributes, { 'data-skill-mention-node': '' }),
-      skillMentionText(String(node.attrs.name ?? ''))
+      skillNodeCommandText(node.attrs)
     ]
   },
 
   renderText({ node }) {
-    return skillMentionText(String(node.attrs.name ?? ''))
+    return skillNodeCommandText(node.attrs)
   },
 
   addNodeView() {

@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from 'react'
+import { useContext, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, Check, Copy } from 'lucide-react'
 import { skillCommandName, skillMentionText } from '../../../shared/skill-mentions'
 import { api } from '../ipc/api'
@@ -31,12 +31,16 @@ export function SkillMentionChip({
   name,
   description,
   location,
+  command,
+  icon,
   opensSkill = false,
   className
 }: {
   name: string
   description?: string
   location?: string
+  command?: string
+  icon?: ReactNode
   opensSkill?: boolean
   className?: string
 }) {
@@ -46,10 +50,11 @@ export function SkillMentionChip({
   const [copied, setCopied] = useState(false)
   const request = useRef(0)
 
-  const commandText = skillMentionText(name)
+  const commandText = command || skillMentionText(name)
   const finalDescription = resolved.description ?? description
   const finalPath = resolved.filePath ?? location
   const relativePath = worktreeRelativePath(cwd, finalPath)
+  const glyph = icon ?? <BookOpen className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
 
   const load = (open: boolean) => {
     setCopied(false)
@@ -57,7 +62,7 @@ export function SkillMentionChip({
     if (!open) return
     void Promise.allSettled([
       api?.listSkills?.(),
-      sessionId ? api?.getCommands?.(sessionId) : Promise.resolve(undefined)
+      !command && sessionId ? api?.getCommands?.(sessionId) : Promise.resolve(undefined)
     ]).then(([inventoryResult, commandsResult]) => {
       if (request.current !== id) return
       const fromInventory = inventoryResult.status === 'fulfilled'
@@ -109,13 +114,13 @@ export function SkillMentionChip({
           aria-label={commandText}
           onClick={handleClick}
         >
-          <BookOpen className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
+          {glyph}
           <span className="min-w-0 truncate">{name}</span>
         </Button>
       </HoverCardTrigger>
       <HoverCardContent side="top" align="start" collisionPadding={12} className="flex w-auto max-w-[min(28rem,calc(100vw-2rem))] min-w-56 flex-col gap-1.5 rounded-xl p-3">
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <BookOpen className="size-3.5 shrink-0 text-chart-4" aria-hidden="true" />
+          {glyph}
           <span className="min-w-0 truncate font-medium">{name}</span>
           <span className="shrink-0 font-mono text-xs text-muted-foreground">{commandText}</span>
           <Button
