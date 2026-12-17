@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { AlertCircle, ChevronRight, FolderInput, FolderMinus, FolderOutput, FolderSearch, MoreHorizontal, PenLine, Plus } from 'lucide-react'
@@ -53,7 +53,91 @@ import { SpaceGlyph } from './space-icons'
 
 export type DragClickGuard = { current: boolean }
 
-export function ProjectRow({
+/** Lazily mounted space-assignment submenu so idle project rows do not subscribe to spaces/assignments. */
+function ProjectSpaceMenuItems({
+  projectCwd,
+  variant
+}: {
+  projectCwd: string
+  variant: 'dropdown' | 'context'
+}) {
+  const t = useT()
+  const spaces = useProjectSpacesStore((s) => s.spaces)
+  const assignments = useProjectSpacesStore((s) => s.assignments)
+  const assignProject = useProjectSpacesStore((s) => s.assignProject)
+  const openSpaceDialog = useProjectSpacesStore((s) => s.openDialog)
+  const currentSpaceId = resolveProjectSpaceId({ spaces, assignments }, projectCwd)
+
+  if (variant === 'dropdown') {
+    return (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>
+          <FolderInput data-icon="inline-start" />
+          {t('project.moveToSpace')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
+            <DropdownMenuRadioGroup
+              value={currentSpaceId}
+              onValueChange={(spaceId) => void assignProject(projectCwd, spaceId)}
+            >
+              {spaces.map((space) => (
+                <DropdownMenuRadioItem key={space.id} value={space.id}>
+                  <span className="flex size-3 shrink-0 items-center justify-center">
+                    <SpaceGlyph icon={space.icon} active={space.id === currentSpaceId} />
+                  </span>
+                  <span className="min-w-0 truncate">{spaceDisplayName(space, t)}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => openSpaceDialog({ mode: 'create', moveProjectCwd: projectCwd })}
+            >
+              <Plus data-icon="inline-start" />
+              {t('project.newSpaceAndMove')}
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuPortal>
+      </DropdownMenuSub>
+    )
+  }
+
+  return (
+    <ContextMenuSub>
+      <ContextMenuSubTrigger>
+        <FolderInput data-icon="inline-start" />
+        {t('project.moveToSpace')}
+      </ContextMenuSubTrigger>
+      <ContextMenuPortal>
+        <ContextMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
+          <ContextMenuRadioGroup
+            value={currentSpaceId}
+            onValueChange={(spaceId) => void assignProject(projectCwd, spaceId)}
+          >
+            {spaces.map((space) => (
+              <ContextMenuRadioItem key={space.id} value={space.id}>
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <SpaceGlyph icon={space.icon} active={space.id === currentSpaceId} />
+                </span>
+                <span className="min-w-0 truncate">{spaceDisplayName(space, t)}</span>
+              </ContextMenuRadioItem>
+            ))}
+          </ContextMenuRadioGroup>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => openSpaceDialog({ mode: 'create', moveProjectCwd: projectCwd })}
+          >
+            <Plus data-icon="inline-start" />
+            {t('project.newSpaceAndMove')}
+          </ContextMenuItem>
+        </ContextMenuSubContent>
+      </ContextMenuPortal>
+    </ContextMenuSub>
+  )
+}
+
+export const ProjectRow = memo(function ProjectRow({
   project,
   index,
   disabled,
@@ -71,17 +155,13 @@ export function ProjectRow({
   const openMoveProjectDialog = useSessionsStore((s) => s.openMoveProjectDialog)
   const unpinProject = useSessionsStore((s) => s.unpinProject)
   const open = useSessionsStore((s) => s.expandedProjects[project.cwd] ?? false)
-  const expandedWorktrees = useSessionsStore((s) => s.expandedWorktrees)
   const setProjectExpanded = useSessionsStore((s) => s.setProjectExpanded)
   const setWorktreeExpanded = useSessionsStore((s) => s.setWorktreeExpanded)
   const revealProjectWorktree = useSessionsStore((s) => s.revealProjectWorktree)
-  const spaces = useProjectSpacesStore((s) => s.spaces)
-  const assignments = useProjectSpacesStore((s) => s.assignments)
-  const assignProject = useProjectSpacesStore((s) => s.assignProject)
-  const openSpaceDialog = useProjectSpacesStore((s) => s.openDialog)
-  const currentSpaceId = resolveProjectSpaceId({ spaces, assignments }, project.cwd)
   const t = useT()
   const renameInputId = useId()
+  const [dropdownOpen, setDropdownOpen] = useState(false)
+  const [contextOpen, setContextOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [renaming, setRenaming] = useState(false)
@@ -89,11 +169,12 @@ export function ProjectRow({
   const { pending, error, runAction } = useProjectAction()
 
   const folderName = baseName(project.cwd) || project.cwd
-  const openRename = () => {
+  const openRename = useCallback(() => {
     setRenameValue(project.customName ?? project.name)
     setRenameError(null)
     setRenameOpen(true)
-  }
+  }, [project.customName, project.name])
+
   const submitRename = async () => {
     if (renaming) return
     setRenaming(true)
@@ -116,17 +197,21 @@ export function ProjectRow({
     transition,
     isDragging
   } = useSortable({ id: project.cwd, disabled })
-  const worktrees: WorktreeGroup[] = project.worktrees ?? [
-    {
-      cwd: project.cwd,
-      branch: project.name,
-      isPrimary: true,
-      locked: false,
-      missing: false,
-      managed: false,
-      sessions: project.sessions
-    }
-  ]
+  const worktrees: WorktreeGroup[] = useMemo(
+    () =>
+      project.worktrees ?? [
+        {
+          cwd: project.cwd,
+          branch: project.name,
+          isPrimary: true,
+          locked: false,
+          missing: false,
+          managed: false,
+          sessions: project.sessions
+        }
+      ],
+    [project.cwd, project.name, project.sessions, project.worktrees]
+  )
   const active = useSessionsStore((s) =>
     worktrees.some((worktree) => worktree.cwd === s.currentProjectCwd)
   )
@@ -139,15 +224,20 @@ export function ProjectRow({
     revealProjectWorktree(project.cwd, revealedCwd)
   }, [revealedCwd, project.cwd, revealProjectWorktree])
 
+  const handleOpenChange = useCallback(
+    (next: boolean) => setProjectExpanded(project.cwd, next),
+    [project.cwd, setProjectExpanded]
+  )
+
   return (
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={cn('relative', isDragging && 'opacity-40')}
     >
-      <Collapsible open={open} onOpenChange={(next) => setProjectExpanded(project.cwd, next)}>
+      <Collapsible open={open} onOpenChange={handleOpenChange}>
         <div className="px-1">
-          <ContextMenu>
+          <ContextMenu onOpenChange={setContextOpen}>
             <ContextMenuTrigger asChild>
               <div
                 data-sidebar-hover-row
@@ -195,7 +285,7 @@ export function ProjectRow({
                     />
                   </Button>
                 </CollapsibleTrigger>
-                <DropdownMenu>
+                <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -210,68 +300,41 @@ export function ProjectRow({
                       <MoreHorizontal />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem disabled={pending !== null} onSelect={openRename}>
-                        <PenLine data-icon="inline-start" />
-                        {t('project.rename')}
-                      </DropdownMenuItem>
-                      {!project.missing ? (
+                  {dropdownOpen ? (
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem disabled={pending !== null} onSelect={openRename}>
+                          <PenLine data-icon="inline-start" />
+                          {t('project.rename')}
+                        </DropdownMenuItem>
+                        {!project.missing ? (
+                          <DropdownMenuItem
+                            disabled={pending !== null}
+                            onSelect={() => openMoveProjectDialog({ cwd: project.cwd, name: project.name })}
+                          >
+                            <FolderOutput data-icon="inline-start" />
+                            {t('project.moveLocation')}
+                          </DropdownMenuItem>
+                        ) : null}
                         <DropdownMenuItem
                           disabled={pending !== null}
-                          onSelect={() => openMoveProjectDialog({ cwd: project.cwd, name: project.name })}
+                          onSelect={() => openRelocateProjectDialog({ cwd: project.cwd, name: project.name })}
                         >
-                          <FolderOutput data-icon="inline-start" />
-                          {t('project.moveLocation')}
+                          <FolderSearch data-icon="inline-start" />
+                          {t('project.relocate')}
                         </DropdownMenuItem>
-                      ) : null}
-                      <DropdownMenuItem
-                        disabled={pending !== null}
-                        onSelect={() => openRelocateProjectDialog({ cwd: project.cwd, name: project.name })}
-                      >
-                        <FolderSearch data-icon="inline-start" />
-                        {t('project.relocate')}
-                      </DropdownMenuItem>
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger>
-                          <FolderInput data-icon="inline-start" />
-                          {t('project.moveToSpace')}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuPortal>
-                          <DropdownMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
-                            <DropdownMenuRadioGroup
-                              value={currentSpaceId}
-                              onValueChange={(spaceId) => void assignProject(project.cwd, spaceId)}
-                            >
-                              {spaces.map((space) => (
-                                <DropdownMenuRadioItem key={space.id} value={space.id}>
-                                  <span className="flex size-3 shrink-0 items-center justify-center">
-                                    <SpaceGlyph icon={space.icon} active={space.id === currentSpaceId} />
-                                  </span>
-                                  <span className="min-w-0 truncate">{spaceDisplayName(space, t)}</span>
-                                </DropdownMenuRadioItem>
-                              ))}
-                            </DropdownMenuRadioGroup>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onSelect={() => openSpaceDialog({ mode: 'create', moveProjectCwd: project.cwd })}
-                            >
-                              <Plus data-icon="inline-start" />
-                              {t('project.newSpaceAndMove')}
-                            </DropdownMenuItem>
-                          </DropdownMenuSubContent>
-                        </DropdownMenuPortal>
-                      </DropdownMenuSub>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        disabled={pending !== null}
-                        onSelect={() => void runAction('unpin', () => unpinProject(project.cwd))}
-                      >
-                        <FolderMinus data-icon="inline-start" />
-                        {t('project.remove')}
-                      </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
+                        <ProjectSpaceMenuItems projectCwd={project.cwd} variant="dropdown" />
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          disabled={pending !== null}
+                          onSelect={() => void runAction('unpin', () => unpinProject(project.cwd))}
+                        >
+                          <FolderMinus data-icon="inline-start" />
+                          {t('project.remove')}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  ) : null}
                 </DropdownMenu>
                 <CreateWorktreeButton
                   projectCwd={project.cwd}
@@ -289,68 +352,41 @@ export function ProjectRow({
                 />
               </div>
             </ContextMenuTrigger>
-            <ContextMenuContent>
-              <ContextMenuGroup>
-                <ContextMenuItem disabled={pending !== null} onSelect={openRename}>
-                  <PenLine data-icon="inline-start" />
-                  {t('project.rename')}
-                </ContextMenuItem>
-                {!project.missing ? (
+            {contextOpen ? (
+              <ContextMenuContent>
+                <ContextMenuGroup>
+                  <ContextMenuItem disabled={pending !== null} onSelect={openRename}>
+                    <PenLine data-icon="inline-start" />
+                    {t('project.rename')}
+                  </ContextMenuItem>
+                  {!project.missing ? (
+                    <ContextMenuItem
+                      disabled={pending !== null}
+                      onSelect={() => openMoveProjectDialog({ cwd: project.cwd, name: project.name })}
+                    >
+                      <FolderOutput data-icon="inline-start" />
+                      {t('project.moveLocation')}
+                    </ContextMenuItem>
+                  ) : null}
                   <ContextMenuItem
                     disabled={pending !== null}
-                    onSelect={() => openMoveProjectDialog({ cwd: project.cwd, name: project.name })}
+                    onSelect={() => openRelocateProjectDialog({ cwd: project.cwd, name: project.name })}
                   >
-                    <FolderOutput data-icon="inline-start" />
-                    {t('project.moveLocation')}
+                    <FolderSearch data-icon="inline-start" />
+                    {t('project.relocate')}
                   </ContextMenuItem>
-                ) : null}
-                <ContextMenuItem
-                  disabled={pending !== null}
-                  onSelect={() => openRelocateProjectDialog({ cwd: project.cwd, name: project.name })}
-                >
-                  <FolderSearch data-icon="inline-start" />
-                  {t('project.relocate')}
-                </ContextMenuItem>
-                <ContextMenuSub>
-                  <ContextMenuSubTrigger>
-                    <FolderInput data-icon="inline-start" />
-                    {t('project.moveToSpace')}
-                  </ContextMenuSubTrigger>
-                  <ContextMenuPortal>
-                    <ContextMenuSubContent className={cn('max-h-52 overflow-y-auto')}>
-                      <ContextMenuRadioGroup
-                        value={currentSpaceId}
-                        onValueChange={(spaceId) => void assignProject(project.cwd, spaceId)}
-                      >
-                        {spaces.map((space) => (
-                          <ContextMenuRadioItem key={space.id} value={space.id}>
-                            <span className="flex size-3 shrink-0 items-center justify-center">
-                              <SpaceGlyph icon={space.icon} active={space.id === currentSpaceId} />
-                            </span>
-                            <span className="min-w-0 truncate">{spaceDisplayName(space, t)}</span>
-                          </ContextMenuRadioItem>
-                        ))}
-                      </ContextMenuRadioGroup>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        onSelect={() => openSpaceDialog({ mode: 'create', moveProjectCwd: project.cwd })}
-                      >
-                        <Plus data-icon="inline-start" />
-                        {t('project.newSpaceAndMove')}
-                      </ContextMenuItem>
-                    </ContextMenuSubContent>
-                  </ContextMenuPortal>
-                </ContextMenuSub>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  disabled={pending !== null}
-                  onSelect={() => void runAction('unpin', () => unpinProject(project.cwd))}
-                >
-                  <FolderMinus data-icon="inline-start" />
-                  {t('project.remove')}
-                </ContextMenuItem>
-              </ContextMenuGroup>
-            </ContextMenuContent>
+                  <ProjectSpaceMenuItems projectCwd={project.cwd} variant="context" />
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    disabled={pending !== null}
+                    onSelect={() => void runAction('unpin', () => unpinProject(project.cwd))}
+                  >
+                    <FolderMinus data-icon="inline-start" />
+                    {t('project.remove')}
+                  </ContextMenuItem>
+                </ContextMenuGroup>
+              </ContextMenuContent>
+            ) : null}
           </ContextMenu>
           {project.missing && (
             <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 text-xs text-muted-foreground">
@@ -381,49 +417,51 @@ export function ProjectRow({
             </p>
           )}
         </div>
-        <Dialog open={renameOpen} onOpenChange={(next) => { if (!renaming) setRenameOpen(next) }}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="text-sm">{t('project.renameTitle')}</DialogTitle>
-              <DialogDescription className="text-xs">
-                {t('project.renameDescription', { folder: folderName })}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={renameInputId} className="text-xs">
-                {t('project.renameLabel')}
-              </Label>
-              <Input
-                id={renameInputId}
-                value={renameValue}
-                placeholder={folderName}
-                maxLength={120}
-                disabled={renaming}
-                autoFocus
-                onChange={(event) => setRenameValue(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) {
-                    event.preventDefault()
-                    void submitRename()
-                  }
-                }}
-              />
-              {renameError ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {renameError}
-                </p>
-              ) : null}
-            </div>
-            <DialogFooter>
-              <Button variant="ghost" disabled={renaming} onClick={() => setRenameOpen(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button disabled={renaming} onClick={() => void submitRename()}>
-                {t('project.renameSave')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {renameOpen ? (
+          <Dialog open={renameOpen} onOpenChange={(next) => { if (!renaming) setRenameOpen(next) }}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle className="text-sm">{t('project.renameTitle')}</DialogTitle>
+                <DialogDescription className="text-xs">
+                  {t('project.renameDescription', { folder: folderName })}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor={renameInputId} className="text-xs">
+                  {t('project.renameLabel')}
+                </Label>
+                <Input
+                  id={renameInputId}
+                  value={renameValue}
+                  placeholder={folderName}
+                  maxLength={120}
+                  disabled={renaming}
+                  autoFocus
+                  onChange={(event) => setRenameValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) {
+                      event.preventDefault()
+                      void submitRename()
+                    }
+                  }}
+                />
+                {renameError ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {renameError}
+                  </p>
+                ) : null}
+              </div>
+              <DialogFooter>
+                <Button variant="ghost" disabled={renaming} onClick={() => setRenameOpen(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button disabled={renaming} onClick={() => void submitRename()}>
+                  {t('project.renameSave')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
         <CollapsibleContent>
           <div className="flex flex-col gap-0.5 pt-0.5 pb-1">
             {worktrees.map((worktree) => (
@@ -431,8 +469,6 @@ export function ProjectRow({
                 key={worktree.cwd}
                 projectCwd={project.cwd}
                 worktree={worktree}
-                open={expandedWorktrees[worktree.cwd] ?? false}
-                onOpenChange={(value) => setWorktreeExpanded(worktree.cwd, value)}
                 pending={pending}
                 runAction={runAction}
               />
@@ -442,4 +478,4 @@ export function ProjectRow({
       </Collapsible>
     </div>
   )
-}
+})

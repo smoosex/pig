@@ -1,9 +1,6 @@
-import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { closestCenter, DndContext, DragOverlay } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { DEFAULT_SPACE_ID } from '../../../../shared/project-spaces'
-import { cn } from '../../lib/utils'
 import { spaceDisplayName } from '../../stores/project-spaces'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ProjectRow } from './ProjectRow'
@@ -16,7 +13,6 @@ export function ProjectList() {
   const {
     projects,
     activeSpace,
-    activeSpaceIndex,
     colorIndexByCwd,
     isReorderingProjects,
     syncError,
@@ -28,18 +24,6 @@ export function ProjectList() {
     handleDragEnd,
     handleDragCancel
   } = useProjectList()
-  const currentSpaceId = activeSpace?.id ?? DEFAULT_SPACE_ID
-  const prevSpaceRef = useRef<{ id: string; index: number } | null>(null)
-  const slideDirectionRef = useRef<'left' | 'right' | null>(null)
-
-  if (prevSpaceRef.current === null) {
-    prevSpaceRef.current = { id: currentSpaceId, index: activeSpaceIndex }
-  } else if (prevSpaceRef.current.id !== currentSpaceId) {
-    slideDirectionRef.current = activeSpaceIndex >= prevSpaceRef.current.index ? 'right' : 'left'
-    prevSpaceRef.current = { id: currentSpaceId, index: activeSpaceIndex }
-  }
-
-  const slideDirection = slideDirectionRef.current
   const spaceLabel = spaceDisplayName(activeSpace, t)
   const hasCustomIcon = Boolean(activeSpace?.icon && activeSpace.icon !== 'dot')
 
@@ -57,15 +41,7 @@ export function ProjectList() {
         strategy={verticalListSortingStrategy}
       >
         <div className="overflow-x-hidden">
-          <div
-            key={currentSpaceId}
-            data-space-slide={slideDirection ?? undefined}
-            className={cn(
-              'flex flex-col gap-y-1 py-1',
-              slideDirection === 'right' && 'space-slide-from-right',
-              slideDirection === 'left' && 'space-slide-from-left'
-            )}
-          >
+          <div className="flex flex-col gap-y-1 py-1">
             <div
               data-space-header
               className="flex items-center gap-1 px-2 pt-0.5 pb-1 text-xs font-medium text-sidebar-foreground"

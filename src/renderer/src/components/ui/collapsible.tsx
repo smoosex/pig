@@ -1,19 +1,16 @@
 /**
- * Collapsible primitive matching Radix's ARIA, `data-slot`, `data-state`, and CSS-variable
- * animation contract without running `usePresence` / `getComputedStyle` / `getBoundingClientRect`
- * on idle mounts or React `<Activity>` reactivations.
+ * Instant Collapsible primitive matching Radix's ARIA, `data-slot`, and `data-state` contract
+ * without forced synchronous layout reads or per-frame height reflow animations.
  */
 import {
   createContext,
   useCallback,
   useContext,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
-  type MouseEvent,
-  type Ref
+  type MouseEvent
 } from 'react'
 import { Slot } from 'radix-ui'
 
@@ -32,11 +29,6 @@ function useCollapsibleContext(component: string): CollapsibleContextValue {
   const ctx = useContext(CollapsibleContext)
   if (!ctx) throw new Error(`${component} must be used within Collapsible`)
   return ctx
-}
-
-function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
-  if (typeof ref === 'function') ref(value)
-  else if (ref && typeof ref === 'object') (ref as { current: T | null }).current = value
 }
 
 type CollapsibleProps = ComponentProps<'div'> & {
@@ -125,89 +117,21 @@ function CollapsibleContent({
   forceMount,
   className,
   children,
-  ref: forwardedRef,
+  ref,
   ...props
 }: CollapsibleContentProps) {
   const { open, disabled, contentId } = useCollapsibleContext('CollapsibleContent')
-  const [transition, setTransition] = useState<{ open: boolean; phase: 'idle' | 'opening' | 'closing'; seq: number }>({
-    open,
-    phase: 'idle',
-    seq: 0
-  })
-  if (open !== transition.open) {
-    setTransition({ open, phase: open ? 'opening' : 'closing', seq: transition.seq + 1 })
-  }
-
-  const { phase, seq } = transition
-  const isPresent = Boolean(forceMount) || open || phase === 'closing'
-  const nodeRef = useRef<HTMLDivElement | null>(null)
-  const handledSeq = useRef(0)
-
-  const setRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      nodeRef.current = node
-      assignRef(forwardedRef, node)
-    },
-    [forwardedRef]
-  )
-
-  useLayoutEffect(() => {
-    if (phase === 'idle') return
-    const node = nodeRef.current
-    if (!node) {
-      setTransition((current) => (current.seq === seq ? { ...current, phase: 'idle' } : current))
-      return
-    }
-    // Activity reactivation replays effects without a state transition: settle immediately instead of re-measuring.
-    if (handledSeq.current === seq) {
-      setTransition((current) => (current.seq === seq ? { ...current, phase: 'idle' } : current))
-      return
-    }
-    handledSeq.current = seq
-
-    const prevTransitionDuration = node.style.transitionDuration
-    const prevAnimationName = node.style.animationName
-    node.style.transitionDuration = '0s'
-    node.style.animationName = 'none'
-    const rect = node.getBoundingClientRect()
-    node.style.setProperty('--radix-collapsible-content-height', `${rect.height}px`)
-    node.style.setProperty('--radix-collapsible-content-width', `${rect.width}px`)
-    node.style.transitionDuration = prevTransitionDuration
-    node.style.animationName = prevAnimationName
-
-    const styles = getComputedStyle(node)
-    const animationName = styles.animationName || 'none'
-    if (animationName === 'none' || styles.display === 'none') {
-      setTransition((current) => (current.seq === seq ? { ...current, phase: 'idle' } : current))
-      return
-    }
-
-    const settle = (event: AnimationEvent) => {
-      if (event.target !== node) return
-      setTransition((current) => (current.seq === seq ? { ...current, phase: 'idle' } : current))
-    }
-    node.addEventListener('animationend', settle)
-    node.addEventListener('animationcancel', settle)
-    return () => {
-      node.removeEventListener('animationend', settle)
-      node.removeEventListener('animationcancel', settle)
-    }
-  }, [phase, seq])
+  const isPresent = Boolean(forceMount) || open
 
   return (
     <div
-      ref={setRef}
+      ref={ref}
       data-slot="collapsible-content"
       data-state={open ? 'open' : 'closed'}
       data-disabled={disabled ? '' : undefined}
       id={contentId}
       hidden={!isPresent}
-      className={cn(
-        'overflow-hidden',
-        phase === 'opening' && 'data-[state=open]:animate-collapsible-down',
-        phase === 'closing' && 'data-[state=closed]:animate-collapsible-up',
-        className
-      )}
+      className={cn('overflow-hidden', className)}
       {...props}
     >
       {isPresent ? children : null}

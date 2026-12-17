@@ -588,8 +588,7 @@ async function runFixture(name: string): Promise<void> {
       assert.equal(processTrigger().getAttribute('aria-expanded'), 'false')
       assert.equal(processTrigger().textContent, '读取了 1 个文件')
       assert.equal(content.getAttribute('data-state'), 'closed')
-      assert.ok(content.classList.contains('duration-300'))
-      assert.equal(liveRow?.isConnected, true)
+      assert.equal(liveRow?.isConnected, false)
       assert.deepEqual(shimmerText(), [])
       assert.equal(activeOrb(), null)
       await render(turn)
@@ -745,6 +744,7 @@ async function runFixture(name: string): Promise<void> {
       await act(async () => { notices[0].click(); await Bun.sleep(0) })
       assert.ok(container.textContent?.includes('流内压缩'))
       assert.equal(container.textContent?.includes('投影压缩'), false)
+      await act(async () => { notices[0].click(); await Bun.sleep(0) })
       // A process that carries no landmark of its own is a partial one: it must not swallow the
       // projection's copy, or a turn whose work was read from a stream without the compaction loses
       // the marker entirely.
@@ -1396,10 +1396,7 @@ async function runFixture(name: string): Promise<void> {
       assert.ok(bottomCollapse(), 'expanded work block renders bottom collapse button')
       await act(async () => { bottomCollapse()!.click() })
       assert.equal(button.getAttribute('aria-expanded'), 'false')
-      assert.equal(bottomCollapse()?.disabled, true, 'bottom collapse button stays mounted (disabled) during closing animation to avoid a Frame-0 height jump')
-      const content = document.getElementById(contentId)!
-      await act(async () => { content.dispatchEvent(new Event('animationend')) })
-      assert.equal(bottomCollapse(), null, 'bottom collapse button unmounts once the closing animation finishes')
+      assert.equal(bottomCollapse(), null, 'bottom collapse button unmounts immediately on instant collapse')
       assert.deepEqual(shimmerText(), [])
     } else if (name === 'outline-three-zones') {
       // 1. Empty text before real lead text is ignored; first non-empty text pins to the top with no separator.

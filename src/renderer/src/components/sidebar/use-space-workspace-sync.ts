@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import {
   resolveProjectSpaceId,
   resolveSpaceTargetCwd,
@@ -48,7 +48,7 @@ export function useSpaceWorkspaceSync() {
   const prevSpaceIdRef = useRef<string | null>(null)
   const prevCwdRef = useRef<string | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!workspaceRestoreReady || !spacesReady || workspaceRestoreError) return
 
     const prevSpaceId = prevSpaceIdRef.current

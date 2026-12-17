@@ -6,8 +6,8 @@ import { Tooltip as TooltipPrimitive } from "radix-ui"
 import { cn } from "@/lib/utils"
 
 interface TooltipWindowState {
-  blurRevision: number
   suppressRestoredFocus: React.RefObject<boolean>
+  subscribeBlur: (listener: () => void) => () => void
 }
 
 const TooltipWindowContext = React.createContext<TooltipWindowState | null>(null)
@@ -18,12 +18,12 @@ function TooltipProvider({
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   const suppressRestoredFocus = React.useRef(false)
-  const [blurRevision, setBlurRevision] = React.useState(0)
+  const blurListenersRef = React.useRef(new Set<() => void>())
 
   React.useEffect(() => {
     const handleBlur = () => {
       suppressRestoredFocus.current = true
-      setBlurRevision((revision) => revision + 1)
+      for (const listener of blurListenersRef.current) listener()
     }
     const releaseSuppression = () => {
       suppressRestoredFocus.current = false
@@ -38,9 +38,17 @@ function TooltipProvider({
     }
   }, [])
 
-  const windowState = React.useMemo(
-    () => ({ blurRevision, suppressRestoredFocus }),
-    [blurRevision]
+  const windowState = React.useMemo<TooltipWindowState>(
+    () => ({
+      suppressRestoredFocus,
+      subscribeBlur: (listener) => {
+        blurListenersRef.current.add(listener)
+        return () => {
+          blurListenersRef.current.delete(listener)
+        }
+      }
+    }),
+    []
   )
 
   return (
@@ -65,16 +73,14 @@ function Tooltip({
   const windowState = React.useContext(TooltipWindowContext)
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
   const open = openProp ?? uncontrolledOpen
-  const handledBlurRevision = React.useRef(windowState?.blurRevision ?? 0)
   const changeOpen = React.useCallback((next: boolean) => {
     if (openProp === undefined) setUncontrolledOpen(next)
     onOpenChange?.(next)
   }, [onOpenChange, openProp])
 
   React.useEffect(() => {
-    if (!windowState || handledBlurRevision.current === windowState.blurRevision) return
-    handledBlurRevision.current = windowState.blurRevision
-    if (open) changeOpen(false)
+    if (!open || !windowState) return
+    return windowState.subscribeBlur(() => changeOpen(false))
   }, [changeOpen, open, windowState])
 
   return <TooltipPrimitive.Root data-slot="tooltip" {...props} open={open} onOpenChange={changeOpen} />
@@ -111,7 +117,7 @@ function TooltipContent({
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          "z-50 inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] px-3 py-1.5 text-xs text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 solid:bg-foreground solid:bg-none solid:text-background solid:shadow-none solid:ring-0",
+          "z-50 inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] px-3 py-1.5 text-xs text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm solid:bg-foreground solid:bg-none solid:text-background solid:shadow-none solid:ring-0",
           className
         )}
         {...props}

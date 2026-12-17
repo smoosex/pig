@@ -436,7 +436,8 @@ async function runFixture(name: string): Promise<void> {
     await render(CWD, true)
     const collapsed = container.querySelector('aside')!
     assert.ok(collapsed.classList.contains('w-0'), 'the rail collapses to nothing')
-    assert.match(collapsed.className, /transition-\[width,background-color\]/, 'width and background animate without fading content')
+    assert.match(collapsed.className, /transition-\[background-color\]/, 'background transitions cleanly while width switches instantaneously')
+    assert.doesNotMatch(collapsed.className, /transition-\[width/, 'width never animates per-frame layout reflow')
     assert.doesNotMatch(collapsed.className, /\bmr-/, 'an outer margin cannot offset the centered conversation')
     assert.equal(collapsed.getAttribute('aria-hidden'), 'true')
     assert.ok(collapsed.hasAttribute('inert'), 'and stops answering the keyboard')

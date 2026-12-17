@@ -7,9 +7,10 @@ import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
 function DropdownMenu({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
 }
 
 function DropdownMenuPortal({
@@ -35,6 +36,7 @@ function DropdownMenuContent({
   className,
   align = "start",
   sideOffset = 4,
+  onFocusOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
@@ -43,7 +45,11 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         align={align}
-        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border animation-duration-50 ease-out data-[state=closed]:overflow-hidden motion-safe:data-open:animate-in data-open:fade-in-0 motion-safe:data-closed:animate-out data-closed:fade-out-0 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
+        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border data-[state=closed]:overflow-hidden solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
+        onFocusOutside={(event) => {
+          onFocusOutside?.(event)
+          event.preventDefault()
+        }}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -244,7 +250,7 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border animation-duration-50 ease-out motion-safe:data-open:animate-in data-open:fade-in-0 motion-safe:data-closed:animate-out data-closed:fade-out-0 solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-lg solid:ring-foreground/10", className )}
+      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-lg solid:ring-foreground/10", className )}
       {...props}
     />
   )

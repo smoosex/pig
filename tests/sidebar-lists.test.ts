@@ -46,7 +46,7 @@ afterEach(async () => {
 })
 
 describe('sidebar list per view', () => {
-  test('floating sidebars close without a width transition; docked sidebars retain it', async () => {
+  test('sidebars switch width instantaneously without width transition reflows', async () => {
     await ensureDom()
     const { act, createElement: h } = await import('react')
     const { createRoot } = await import('react-dom/client')
@@ -66,9 +66,9 @@ describe('sidebar list per view', () => {
         assert.equal(rails.length, 2)
         for (const rail of rails) {
           assert.ok(rail.classList.contains('w-0'))
-          assert.equal(rail.classList.contains('transition-[width,background-color]'), !floating)
-          assert.equal(rail.classList.contains('transition-[background-color]'), floating,
-            'a floating rail must reach zero width as soon as its occlusion marker is removed')
+          assert.equal(rail.classList.contains('transition-[width,background-color]'), false)
+          assert.equal(rail.classList.contains('transition-[background-color]'), true,
+            'sidebars transition background-color only and snap width immediately')
         }
       }
     } finally {

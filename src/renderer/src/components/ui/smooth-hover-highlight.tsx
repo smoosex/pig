@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useRef,
-  useState,
   type ComponentProps,
   type FocusEvent,
   type PointerEvent
@@ -46,7 +45,7 @@ export function SmoothHoverHighlight({
   const lastRowRef = useRef<HTMLElement | null>(null)
   const lastRowMaskedRef = useRef(false)
   const lastClipRef = useRef<string | null>(null)
-  const [target, setTarget] = useState<HTMLElement | null>(null)
+  const targetCleanupRef = useRef<(() => void) | null>(null)
   const reduced = useReducedMotion() ?? false
   const x = useMotionValue(0)
   const y = useMotionValue(0)
@@ -81,13 +80,15 @@ export function SmoothHoverHighlight({
       const areaRect = nextTarget && area ? area.getBoundingClientRect() : null
       const rowRect = nextTarget && area ? nextTarget.getBoundingClientRect() : null
       updateHighlightClip(nextTarget ?? targetRef.current)
-      if (targetRef.current !== nextTarget) {
+      const targetChanged = targetRef.current !== nextTarget
+      if (targetChanged) {
+        targetCleanupRef.current?.()
+        targetCleanupRef.current = null
         targetRef.current?.removeAttribute(targetAttribute)
         nextTarget?.setAttribute(targetAttribute, '')
         targetRef.current = nextTarget
       }
       if (!nextTarget || !area || !areaRect || !rowRect) {
-        setTarget(null)
         if (lastRowMaskedRef.current) {
           lastRowMaskedRef.current = false
           opacity.jump(0)
@@ -98,7 +99,21 @@ export function SmoothHoverHighlight({
       }
       lastRowRef.current = nextTarget
       lastRowMaskedRef.current = Boolean(highlightClip && nextTarget.hasAttribute(activeAttribute))
-      setTarget(nextTarget)
+      if (targetChanged) {
+        const observer = new ResizeObserver(() => moveTo(nextTarget))
+        observer.observe(area)
+        observer.observe(nextTarget)
+        const settle = (event: AnimationEvent) => {
+          if (event.target instanceof Element && event.target.contains(areaRef.current)) {
+            moveTo(nextTarget, true)
+          }
+        }
+        window.addEventListener('animationend', settle)
+        targetCleanupRef.current = () => {
+          observer.disconnect()
+          window.removeEventListener('animationend', settle)
+        }
+      }
 
       const next = {
         x: rowRect.left - areaRect.left,
@@ -122,25 +137,10 @@ export function SmoothHoverHighlight({
     [activeAttribute, height, highlightClip, opacity, reduced, targetAttribute, updateHighlightClip, width, x, y]
   )
 
-  useEffect(() => {
-    if (!target) return
-    const measure = () => moveTo(target)
-    const observer = new ResizeObserver(measure)
-    if (areaRef.current) observer.observe(areaRef.current)
-    observer.observe(target)
-    // Transforms never reach ResizeObserver. Re-measure after this region or an ancestor finishes
-    // zooming, but don't let unrelated overlay animations interrupt the current glide.
-    const settle = (event: AnimationEvent) => {
-      if (event.target instanceof Element && event.target.contains(areaRef.current)) {
-        moveTo(target, true)
-      }
-    }
-    window.addEventListener('animationend', settle)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('animationend', settle)
-    }
-  }, [moveTo, target])
+  useEffect(() => () => {
+    targetCleanupRef.current?.()
+    targetCleanupRef.current = null
+  }, [])
 
   useEffect(() => {
     const area = areaRef.current

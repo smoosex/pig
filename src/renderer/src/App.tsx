@@ -64,16 +64,7 @@ import { ProjectSessionHome } from './components/ProjectSessionHome'
 import { SessionGreeting } from './components/SessionGreeting'
 import { subscribeSettingsChanges, useSettingsStore } from './stores/settings'
 import { applyDocumentTheme } from './lib/theme'
-import {
-  cancelStageRadialReveal,
-  elementCenterOrigin,
-  getStageAnchor,
-  hasRunningStageRadialReveal,
-  requestStageReveal,
-  syncStageRadialReveal,
-  useStageRevealState,
-  type AppStage
-} from './lib/radial-reveal'
+import type { AppStage } from './lib/radial-reveal'
 import { prewarmHighlighter } from './lib/highlight'
 import { captureStartupBlueprint } from './lib/startup-blueprint'
 import { cn } from './lib/utils'
@@ -536,6 +527,39 @@ export const PaneViewContent = memo(function PaneViewContent({
   )
 })
 
+/** Reports currently visible sessions to main without forcing App to subscribe to botSessionId. */
+const NotificationVisibilitySync = memo(function NotificationVisibilitySync({
+  settingsOpen,
+  kanbanVisible
+}: {
+  settingsOpen: boolean
+  kanbanVisible: boolean
+}) {
+  const openTabs = useSessionsStore((s) => s.openTabs)
+  const activeTabId = useSessionsStore((s) => s.activeTabId)
+  const splitGroups = useSplitLayoutStore((s) => s.groups)
+  const botOpen = useBotStore((s) => s.open)
+  const botSessionId = useBotStore((s) => s.state?.sessionId ?? null)
+  const activeSplit = groupOfTab(splitGroups, activeTabId)
+  const splitTabIds = activeSplit ? collectPaneNodes(activeSplit.root).map((pane) => pane.tabId) : []
+  const notificationVisibilityKey = JSON.stringify(
+    visibleNotificationSessions(
+      openTabs,
+      activeTabId,
+      splitTabIds,
+      settingsOpen,
+      { open: botOpen, sessionId: botSessionId },
+      kanbanVisible
+    )
+  )
+  useEffect(() => {
+    void api.setVisibleNotificationSessions(JSON.parse(notificationVisibilityKey) as string[]).catch((error: unknown) => {
+      console.error('Could not report visible notification sessions:', error)
+    })
+  }, [notificationVisibilityKey])
+  return null
+})
+
 export default function App() {
   const t = useT()
   const initializeProjectWorkspaces = useSessionsStore((s) => s.initializeProjectWorkspaces)
@@ -763,85 +787,60 @@ export default function App() {
   const kanbanVisible = kanbanOpen && !botOpen && !settingsOpen && !onboardingOpen
   const activeStage: AppStage = botVisible ? 'bot' : kanbanVisible ? 'kanban' : 'workspace'
   const workspaceActive = activeStage === 'workspace'
-  const stageReveal = useStageRevealState()
-  const stageRevealing = stageReveal.active && !settingsOpen && !onboardingOpen
-  const workspaceInReveal = stageRevealing && (stageReveal.inner === 'workspace' || stageReveal.outer === 'workspace')
-  const kanbanInReveal = stageRevealing && (stageReveal.inner === 'kanban' || stageReveal.outer === 'kanban')
-  const botInReveal = stageRevealing && (stageReveal.inner === 'bot' || stageReveal.outer === 'bot')
   const [botMounted, setBotMounted] = useState(botVisible)
-  if ((botVisible || botInReveal) && !botMounted) setBotMounted(true)
+  if (botVisible && !botMounted) setBotMounted(true)
   const [kanbanMounted, setKanbanMounted] = useState(kanbanVisible)
-  if ((kanbanVisible || kanbanInReveal) && !kanbanMounted) setKanbanMounted(true)
-  const appSurfaceRef = useRef<HTMLDivElement>(null)
-  const workspaceShellRef = useRef<HTMLDivElement>(null)
-  const prevStageRef = useRef<AppStage>(activeStage)
-
-  useLayoutEffect(() => {
-    if (!stageReveal.active) {
-      prevStageRef.current = activeStage
-      return
-    }
-    if (
-      settingsOpen ||
-      onboardingOpen ||
-      activeStage !== stageReveal.to ||
-      (!hasRunningStageRadialReveal() && prevStageRef.current === activeStage)
-    ) {
-      prevStageRef.current = activeStage
-      cancelStageRadialReveal()
-      return
-    }
-    prevStageRef.current = activeStage
-    const root = appSurfaceRef.current
-    syncStageRadialReveal(
-      {
-        workspace: workspaceShellRef.current,
-        kanban: root?.querySelector<HTMLElement>(':scope > [data-kanban-page]') ?? null,
-        bot: root?.querySelector<HTMLElement>(':scope > [data-bot-page]') ?? null
-      },
-      stageReveal
-    )
-  }, [stageReveal, activeStage, settingsOpen, onboardingOpen])
-
-  useEffect(() => () => cancelStageRadialReveal(), [])
+  if (kanbanVisible && !kanbanMounted) setKanbanMounted(true)
   const projectHome = Boolean(currentProjectCwd && !activeTabId)
   const { activeSpace, spaceProjects } = useSpaceWorkspaceSync()
   /** What the projects half may still return to: a worktree nobody lists is not one of them. */
-  const knownProjectCwds = new Set(
-    projects.flatMap((project) => [
-      project.cwd,
-      ...(project.worktrees ?? []).map((worktree) => worktree.cwd)
-    ])
+  const knownProjectCwds = useMemo(
+    () =>
+      new Set(
+        projects.flatMap((project) => [
+          project.cwd,
+          ...(project.worktrees ?? []).map((worktree) => worktree.cwd)
+        ])
+      ),
+    [projects]
   )
-  const activeSpaceWorktreeCwds = new Set(
-    spaceProjects.flatMap((project) => [
-      project.cwd,
-      ...(project.worktrees ?? []).map((worktree) => worktree.cwd)
-    ])
+  const activeSpaceWorktreeCwds = useMemo(
+    () =>
+      new Set(
+        spaceProjects.flatMap((project) => [
+          project.cwd,
+          ...(project.worktrees ?? []).map((worktree) => worktree.cwd)
+        ])
+      ),
+    [spaceProjects]
   )
-  const missingProjectCwds = new Set(
-    projects.flatMap((project) => [
-      ...(project.missing ? [project.cwd] : []),
-      ...(project.worktrees ?? []).filter((worktree) => worktree.missing).map((worktree) => worktree.cwd)
-    ])
+  const missingProjectCwds = useMemo(
+    () =>
+      new Set(
+        projects.flatMap((project) => [
+          ...(project.missing ? [project.cwd] : []),
+          ...(project.worktrees ?? []).filter((worktree) => worktree.missing).map((worktree) => worktree.cwd)
+        ])
+      ),
+    [projects]
   )
   const activeWorkspaceCwd =
     currentProjectCwd && !missingProjectCwds.has(currentProjectCwd) ? currentProjectCwd : null
 
-  const toggleLeftSidebar = () => {
+  const toggleLeftSidebar = useCallback(() => {
     if (autoCollapsed.left) {
       floatingSidebar.toggle('left')
       setSidebarOpen(true)
     } else setSidebarOpen((open) => !open)
-  }
-  const toggleRightSidebar = () => {
+  }, [autoCollapsed.left, floatingSidebar])
+  const toggleRightSidebar = useCallback(() => {
     if (!activeWorkspaceCwd) return
     const diff = useDiffStore.getState()
     if (autoCollapsed.right) {
       floatingSidebar.toggle('right')
       diff.setReviewOpen(true)
     } else diff.setReviewOpen(!diff.reviewOpen)
-  }
+  }, [activeWorkspaceCwd, autoCollapsed.right, floatingSidebar])
   /** Remembers the last active project worktree across standalone tool tabs or Kanban switches. */
   const projectFocusCwd = useRef<string | null>(null)
   const requestedWorkspaceRestore = useRef(false)
@@ -862,24 +861,20 @@ export default function App() {
     if (action.kind === 'project') void selectProjectCwd(action.cwd)
   }, [openTabs, activeTabId, currentProjectCwd, restoredProjectCwd, activeSpaceWorktreeCwds, selectProjectCwd])
 
-  const openKanban = useCallback((originEl?: HTMLElement | null) => {
+  const openKanban = useCallback((_originEl?: HTMLElement | null) => {
     closeSettings()
     const bot = useBotStore.getState()
     const from: AppStage = bot.open ? 'bot' : sidebarTabRef.current === 'kanban' ? 'kanban' : 'workspace'
     if (from === 'kanban') return
-    const origin = elementCenterOrigin(originEl ?? getStageAnchor('kanban'))
     if (bot.open) bot.closeBot(undefined, { silent: true })
     setSidebarTab('kanban')
-    requestStageReveal(from, 'kanban', origin)
   }, [closeSettings, setSidebarTab])
 
-  const closeKanban = useCallback((originEl?: HTMLElement | null, options?: { silent?: boolean }) => {
+  const closeKanban = useCallback((_originEl?: HTMLElement | null, _options?: { silent?: boolean }) => {
     if (sidebarTabRef.current !== 'kanban') return
-    const origin = elementCenterOrigin(originEl ?? getStageAnchor('kanban'))
     useKanbanStore.getState().setFilterDrawerOpen(false)
     setSidebarTab('projects')
     restoreWorkspaceProject()
-    if (!options?.silent) requestStageReveal('kanban', 'workspace', origin)
   }, [setSidebarTab, restoreWorkspaceProject])
 
   const toggleKanban = useCallback((originEl?: HTMLElement | null) => {
@@ -918,16 +913,6 @@ export default function App() {
     const store = useToolSettingsStore.getState()
     if (store.loaded) void store.load()
   }), [])
-
-  const botSessionId = useBotStore((s) => s.state?.sessionId ?? null)
-  const notificationVisibilityKey = JSON.stringify(visibleNotificationSessions(
-    openTabs, activeTabId, splitPaneNodes.map((pane) => pane.tabId), settingsOpen, { open: botOpen, sessionId: botSessionId }, kanbanVisible
-  ))
-  useEffect(() => {
-    void api.setVisibleNotificationSessions(JSON.parse(notificationVisibilityKey) as string[]).catch((error: unknown) => {
-      console.error('Could not report visible notification sessions:', error)
-    })
-  }, [notificationVisibilityKey])
 
   useEffect(() => api.onNotificationClick((sessionId) => {
     const bot = useBotStore.getState()
@@ -1089,7 +1074,7 @@ export default function App() {
   const rightPanelDefaultTab =
     effectiveRightPanelCwd && knownProjectCwds.has(effectiveRightPanelCwd) ? 'changes' : 'files'
   const rightPanelHidden =
-    settingsOpen || (!workspaceActive && !workspaceInReveal) || !activeWorkspaceCwd || (rightCollapsed && hoverSidebar !== 'right')
+    settingsOpen || !workspaceActive || !activeWorkspaceCwd || (rightCollapsed && hoverSidebar !== 'right')
   // Memoize at App's boundary so tab switches within a project skip re-rendering the right rail.
   const rightPanelElement = useMemo(
     () =>
@@ -1374,6 +1359,24 @@ export default function App() {
     }
   }), [closeKanban, closeSettings, selectProjectCwd])
 
+  const renderSettings = useCallback(
+    (navigationTarget: HTMLElement | null, active: boolean) =>
+      settingsPage ? createElement(settingsPage, { navigationTarget, active, onClose: closeSettings }) : null,
+    [settingsPage, closeSettings]
+  )
+
+  const renderPane = useCallback(
+    (node: PaneNode, isActive: boolean) => (
+      <PaneViewContent
+        node={node}
+        isActive={isActive}
+        surfaceVisible={workspaceActive}
+        composerWorkspace={composerWorkspace}
+      />
+    ),
+    [workspaceActive, composerWorkspace]
+  )
+
   const leftSidebarOverlayOpen = !settingsOpen && leftCollapsed && hoverSidebar === 'left'
   const rightSidebarOverlayOpen = !settingsOpen && Boolean(activeWorkspaceCwd) && rightCollapsed && hoverSidebar === 'right'
   const contentOverlayClip = leftSidebarOverlayOpen ? 'left' : rightSidebarOverlayOpen ? 'right' : undefined
@@ -1382,6 +1385,7 @@ export default function App() {
     <TooltipProvider disableHoverableContent>
       <ThemeSync />
       <HighlighterWarmup />
+      <NotificationVisibilitySync settingsOpen={settingsOpen} kanbanVisible={kanbanVisible} />
       <StartupBlueprintRecorder
         startupSettled={startupSettled}
         activeTabSettled={activeTabSettled}
@@ -1418,24 +1422,21 @@ export default function App() {
       />
       <BotPeekBubble hidden={settingsOpen || onboardingOpen} />
       <div
-        ref={appSurfaceRef}
         data-app-surface
         data-modal-blur-root
         className="relative flex h-full flex-col overflow-hidden transition-[background-color,filter] duration-200 ease-in-out motion-reduce:transition-none solid:bg-background"
       >
         <div
-          ref={workspaceShellRef}
           data-workspace-shell
-          inert={(!workspaceActive && !workspaceInReveal) || onboardingOpen}
+          inert={!workspaceActive || onboardingOpen}
           aria-hidden={!workspaceActive || onboardingOpen}
           className={cn(
             'min-h-0 flex-1 flex-col',
-            (workspaceActive || workspaceInReveal) && !onboardingOpen ? 'flex' : 'hidden',
-            workspaceInReveal && !onboardingOpen && 'absolute inset-0'
+            workspaceActive && !onboardingOpen ? 'flex' : 'hidden'
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
-          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3 transition-[width] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', TITLEBAR_LEADING_INSET, !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
+          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3', TITLEBAR_LEADING_INSET, !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
             {settingsOpen ? null : (
               <>
                 <SidebarToggle onClick={toggleLeftSidebar} />
@@ -1503,7 +1504,7 @@ export default function App() {
           ) : null}
           <WorkspaceLayout
             settingsOpen={settingsOpen}
-            workspaceVisible={(workspaceActive || workspaceInReveal) && !onboardingOpen}
+            workspaceVisible={workspaceActive && !onboardingOpen}
             leftCollapsed={leftCollapsed}
             rightCollapsed={!activeWorkspaceCwd || rightCollapsed}
             leftFloating={leftCollapsed && hoverSidebar === 'left'}
@@ -1551,9 +1552,7 @@ export default function App() {
                 </div>
               </>
             ) : null}
-            renderSettings={(navigationTarget, active) =>
-              settingsPage ? createElement(settingsPage, { navigationTarget, active, onClose: closeSettings }) : null
-            }
+            renderSettings={renderSettings}
           >
             <div
               data-content-surface
@@ -1570,16 +1569,9 @@ export default function App() {
                   {activeTab || hasRetainableChatTabs ? (
                     <SplitPaneContainer
                       tabId={activeTab ? activeTabId! : null}
-                      visible={Boolean(activeTab) && (workspaceActive || workspaceInReveal)}
+                      visible={Boolean(activeTab) && workspaceActive}
                       className={cn('min-h-0 min-w-0 flex-1', !activeTab && 'hidden')}
-                      renderPane={(node: PaneNode, isActive) => (
-                        <PaneViewContent
-                          node={node}
-                          isActive={isActive}
-                          surfaceVisible={workspaceActive}
-                          composerWorkspace={composerWorkspace}
-                        />
-                      )}
+                      renderPane={renderPane}
                     />
                   ) : null}
                   {activeTab ? null : projectHome ? (
@@ -1638,20 +1630,18 @@ export default function App() {
             })
           : null}
         {kanbanMounted ? (
-          <Activity mode={kanbanVisible || kanbanInReveal ? 'visible' : 'hidden'}>
+          <Activity mode={kanbanVisible ? 'visible' : 'hidden'}>
             <KanbanPage
               active={kanbanVisible}
-              revealing={kanbanInReveal}
               onBackToWorkspace={closeKanban}
               callbacks={kanbanCallbacks}
             />
           </Activity>
         ) : null}
         {botMounted ? (
-          <Activity mode={botVisible || botInReveal ? 'visible' : 'hidden'}>
+          <Activity mode={botVisible ? 'visible' : 'hidden'}>
             <BotPage
               active={botVisible}
-              revealing={botInReveal}
               onOpenKanban={openKanban}
               onJumpToWorkspace={handleBotJumpToWorkspace}
             />

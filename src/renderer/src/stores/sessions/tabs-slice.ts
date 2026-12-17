@@ -585,12 +585,11 @@ export const createTabsSlice: SessionSlice<
         ...activeTabPatch(current, tabId, cwd)
       }))
       persistSelection(cwd, sessionId, tabId)
-      try {
-        await get().loadWorktreeSessions(cwd)
-      } catch (error) {
-        if (selection === selectionVersion) set({ workspaceError: failureMessage(error) })
-      }
-      if (tabId && selection === selectionVersion) await get().activateTab(tabId)
+      const loadSessions = get().loadWorktreeSessions(cwd).catch((error: unknown) => {
+        if (get().currentProjectCwd === cwd) set({ workspaceError: failureMessage(error) })
+      })
+      const activate = tabId && selection === selectionVersion ? get().activateTab(tabId) : Promise.resolve()
+      await Promise.all([loadSessions, activate])
     },
 
     activateTab: async (tabId) => {

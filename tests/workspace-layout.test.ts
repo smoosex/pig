@@ -38,9 +38,7 @@ async function fixture() {
   const width = (side: string, expanded: boolean) => {
     const element = rail(side)
     assert.ok(element.classList.contains(expanded ? 'w-62' : 'w-0'))
-    assert.ok(element.classList.contains('transition-[width]'))
-    assert.ok(element.classList.contains('duration-120'))
-    assert.ok(element.classList.contains('motion-reduce:transition-none'))
+    assert.equal(element.classList.contains('transition-[width]'), false, 'sidebar rail width switches instantaneously without layout reflow')
   }
   const widthOnly = () => {
     for (const element of host.querySelectorAll<HTMLElement>('[class]')) {

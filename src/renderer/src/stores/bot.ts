@@ -1,6 +1,6 @@
 /**
  * Zustand store for Pig Bot UI: owns Bot page open/close state, single-timeline items,
- * background task ledger projection, anti-stacking peek bubble queue, and radial-reveal coordination.
+ * background task ledger projection, and anti-stacking peek bubble queue.
  */
 import { create } from 'zustand'
 import type { SessionControls, ThinkingLevel } from '../../../shared/api'
@@ -30,10 +30,8 @@ import type { FileMention } from '../../../shared/file-mentions'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import {
-  elementCenterOrigin,
   getStageAnchor,
-  registerStageAnchor,
-  requestStageReveal
+  registerStageAnchor
 } from '../lib/radial-reveal'
 
 export interface BotPeekState {
@@ -412,26 +410,22 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
     })
   },
 
-  openBot: (originEl) => {
+  openBot: (_originEl) => {
     if (get().open) return
     surfaceRevision += 1
     const fromKanban = kanbanStageBridge?.isOpen() ?? false
-    const origin = elementCenterOrigin(originEl ?? getStageAnchor('bot'))
     if (fromKanban) kanbanStageBridge?.closeSilent()
     set({ open: true, unreadCount: 0, peek: null })
-    requestStageReveal(fromKanban ? 'kanban' : 'workspace', 'bot', origin)
     if (!get().loaded) void get().init({ restoreSurface: false })
     void api.bot.setSurface('bot').catch((error) => {
       console.error('Could not persist bot surface:', error)
     })
   },
 
-  closeBot: (originEl, options) => {
+  closeBot: (_originEl, _options) => {
     if (!get().open) return
     surfaceRevision += 1
-    const origin = elementCenterOrigin(originEl ?? getStageAnchor('bot'))
     set({ open: false, drawerOpen: false, focusedTaskId: null })
-    if (!options?.silent) requestStageReveal('bot', 'workspace', origin)
     void api.bot.setSurface('workspace').catch((error) => {
       console.error('Could not persist workspace surface:', error)
     })

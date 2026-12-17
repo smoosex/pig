@@ -136,8 +136,6 @@
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
   --container-3.5xl: 52rem;
-  --animate-collapsible-down: collapsible-down 0.2s ease-out;
-  --animate-collapsible-up: collapsible-up 0.2s ease-out forwards;
 }
 
 :root {
@@ -383,28 +381,6 @@
   }
 }
 
-@keyframes collapsible-down {
-  from {
-    height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-  to {
-    height: var(--radix-collapsible-content-height);
-  }
-}
-
-@keyframes collapsible-up {
-  from {
-    height: var(--radix-collapsible-content-height);
-  }
-  to {
-    height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-}
-
 
 /* Mermaid measures diagrams inside a temp div appended to <body>; an unclipped document would flash a window scrollbar while it renders. */
 html,
@@ -477,33 +453,6 @@ html[data-surface-reveal='glass']::view-transition-old(root) {
 html[data-surface-reveal='solid']::view-transition-old(root),
 html[data-surface-reveal='glass']::view-transition-new(root) {
   mask-image: radial-gradient(circle at var(--surface-reveal-x) var(--surface-reveal-y), transparent var(--surface-reveal-radius), #000 calc(var(--surface-reveal-radius) + 1px));
-}
-
-@property --stage-reveal-radius {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-/* Live two-layer radial wipe shared by Workspace / Kanban / Bot switches: the inner stage owns
-   the clip circle (z-index 2) and the outer stage owns the complementary mask (z-index 1), so
-   translucent glass never double-exposes and mid-flight clicks reverse smoothly without GPU snapshots. */
-html[data-stage-reveal] [data-app-surface] > [data-reveal-role] {
-  position: absolute;
-  inset: 0;
-  contain: layout style paint;
-}
-
-html[data-stage-reveal] [data-app-surface] > [data-reveal-role='inner'] {
-  z-index: 2;
-  clip-path: circle(var(--stage-reveal-radius) at var(--stage-reveal-x) var(--stage-reveal-y));
-  will-change: clip-path;
-}
-
-html[data-stage-reveal] [data-app-surface] > [data-reveal-role='outer'] {
-  z-index: 1;
-  mask-image: radial-gradient(circle at var(--stage-reveal-x) var(--stage-reveal-y), transparent var(--stage-reveal-radius), #000 calc(var(--stage-reveal-radius) + 1px));
-  will-change: mask-image;
 }
 
 @keyframes bot-orb-pulse {
@@ -586,43 +535,6 @@ html[data-stage-reveal] [data-app-surface] > [data-reveal-role='outer'] {
   }
 }
 
-@keyframes space-slide-from-right {
-  from {
-    opacity: 0;
-    transform: translate3d(28px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes space-slide-from-left {
-  from {
-    opacity: 0;
-    transform: translate3d(-28px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.space-slide-from-right {
-  animation: space-slide-from-right 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.space-slide-from-left {
-  animation: space-slide-from-left 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .space-slide-from-right,
-  .space-slide-from-left {
-    animation: none;
-  }
-}
-
 /* Glass modals blur the app itself: backdrop-filter cannot see the native vibrancy and ghosts over
    translucent content, while filter rasterizes the app once. Dialogs portal directly to body, so
    direct-child `:has(> ...)` prevents mutations inside `#root` from invalidating the root style. */
@@ -641,17 +553,10 @@ html[data-surface-style='glass'] [data-kanban-stage] {
 
 html[data-surface-style='glass'] [data-content-inner][data-overlay-clip='left'] {
   clip-path: inset(0 0 0 min(15.5rem, 100%));
-  transition: clip-path 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 html[data-surface-style='glass'] [data-content-inner][data-overlay-clip='right'] {
   clip-path: inset(0 min(15.5rem, 100%) 0 0);
-  transition: clip-path 120ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-html[data-surface-style='glass'] [data-bot-stage],
-html[data-surface-style='glass'] [data-kanban-stage] {
-  transition: clip-path 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html[data-surface-style='glass'] [data-bot-stage][data-overlay-clip='left'] {
@@ -660,15 +565,6 @@ html[data-surface-style='glass'] [data-bot-stage][data-overlay-clip='left'] {
 
 html[data-surface-style='glass'] [data-kanban-stage][data-overlay-clip='left'] {
   clip-path: inset(0 0 0 min(18rem, 100%));
-  transition: clip-path 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html[data-surface-style='glass'] [data-content-inner][data-overlay-clip],
-  html[data-surface-style='glass'] [data-bot-stage],
-  html[data-surface-style='glass'] [data-kanban-stage] {
-    transition: none;
-  }
 }
 
 /* In-pane image preview replaces conversation children visually without unmounting scroll/editor state

@@ -201,9 +201,9 @@ async function runUiFixture(): Promise<void> {
     await act(async () => { submitBtn.click() })
     await flush()
 
-    // Switched into empty "空间 2" (moving right -> slides from right)
+    // Switched into empty "空间 2" instantaneously without remounting/sliding the list
     assert.equal(container.querySelector('[data-space-header]')?.textContent, '空间 2')
-    assert.equal(container.querySelector('[data-space-slide]')?.getAttribute('data-space-slide'), 'right')
+    assert.equal(container.querySelector('[data-space-slide]'), null)
     assert.equal(container.querySelector('[title="/repo/pig"]'), null)
     assert.ok(container.textContent?.includes('添加项目即可开始'))
 
@@ -219,7 +219,7 @@ async function runUiFixture(): Promise<void> {
     await act(async () => { defaultTab.click() })
     await flush()
     assert.equal(container.querySelector('[data-space-header]')?.textContent, '默认')
-    assert.equal(container.querySelector('[data-space-slide]')?.getAttribute('data-space-slide'), 'left')
+    assert.equal(container.querySelector('[data-space-slide]'), null)
     assert.ok(container.querySelector('[title="/repo/pig"]'))
     assert.equal(container.querySelector('[title="/repo/lumina"]'), null)
 

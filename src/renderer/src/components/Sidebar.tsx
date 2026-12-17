@@ -59,8 +59,7 @@ export const Sidebar = memo(function Sidebar({
       inert={hidden}
       aria-hidden={hidden}
       className={cn(
-        'flex min-w-0 overflow-hidden [contain:layout_style] bg-transparent solid:bg-sidebar text-sidebar-foreground duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
-        floating && hidden ? 'transition-[background-color]' : 'transition-[width,background-color]',
+        'flex min-w-0 overflow-hidden [contain:layout_style] bg-transparent solid:bg-sidebar text-sidebar-foreground transition-[background-color] duration-120 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
         hidden ? 'w-0' : 'w-62'
       )}
     >

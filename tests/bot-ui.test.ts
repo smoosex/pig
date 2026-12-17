@@ -383,142 +383,14 @@ async function fixture() {
   await act(async () => { bannerRoot.render(h(BotManagedBanner, { sessionId: 'unrelated-session' })) })
   assert.equal(bannerHost.querySelector('[data-bot-managed-banner]'), null, 'hides banner for normal session')
 
-  // 6. Stage radial reveal drives inner clip-path and outer complementary mask in lockstep across
-  // Workspace / Kanban / Bot, and reverses smoothly from the exact current interpolated radius.
-  const {
-    cancelStageRadialReveal,
-    getStageRevealState,
-    requestStageReveal,
-    syncStageRadialReveal
-  } = await import('../src/renderer/src/lib/radial-reveal')
+  // 6. Stage switches (Workspace / Kanban / Bot) stay instant with no full-screen radial reveal CSS.
   const { readFileSync } = await import('node:fs')
   const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
-  assert.match(
+  assert.doesNotMatch(
     css,
-    /html\[data-stage-reveal\] \[data-app-surface\] > \[data-reveal-role='outer'\]\s*\{[\s\S]*mask-image:\s*radial-gradient\(/,
-    'applies complementary radial mask to the outer stage so glass mode never double-exposes'
+    /html\[data-stage-reveal\]/,
+    'stage switches do not animate full-screen radial mask/clip-path layers'
   )
-  assert.match(
-    css,
-    /html\[data-stage-reveal\] \[data-app-surface\] > \[data-reveal-role='inner'\]\s*\{[\s\S]*clip-path:\s*circle\(/,
-    'clips the inner stage inside the radial reveal circle without ViewTransition snapshots'
-  )
-
-  const root = document.documentElement
-  const wsShellEl = document.createElement('div')
-  const kanbanShellEl = document.createElement('div')
-  const botShellEl = document.createElement('div')
-  const stageEls = { workspace: wsShellEl, kanban: kanbanShellEl, bot: botShellEl }
-  interface FakeRevealAnim {
-    target: HTMLElement
-    frames: PropertyIndexedKeyframes
-    options: KeyframeAnimationOptions
-    progress: number
-    cancelled: boolean
-    onfinish: (() => void) | null
-    oncancel: (() => void) | null
-    effect: { getComputedTiming: () => { progress: number } }
-    cancel: () => void
-  }
-  const createdAnims: FakeRevealAnim[] = []
-  const origProtoAnimate = HTMLElement.prototype.animate
-  Object.defineProperty(HTMLElement.prototype, 'animate', {
-    configurable: true,
-    value(this: HTMLElement, frames: PropertyIndexedKeyframes, options: KeyframeAnimationOptions) {
-      const anim: FakeRevealAnim = {
-        target: this,
-        frames,
-        options,
-        progress: 0,
-        cancelled: false,
-        onfinish: null,
-        oncancel: null,
-        effect: { getComputedTiming: () => ({ progress: anim.progress }) },
-        cancel: () => { anim.cancelled = true }
-      }
-      createdAnims.push(anim)
-      return anim as unknown as Animation
-    }
-  })
-
-  try {
-    const expectedCorner = Math.ceil(
-      Math.hypot(Math.max(112, window.innerWidth - 112), Math.max(20, window.innerHeight - 20))
-    ) + 2
-
-    // Full expand workspace -> bot 0 -> maxRadius
-    requestStageReveal('workspace', 'bot', { x: 112, y: 20 })
-    syncStageRadialReveal(stageEls, getStageRevealState())
-    assert.equal(root.dataset.stageReveal, 'expand')
-    assert.equal(botShellEl.dataset.revealRole, 'inner')
-    assert.equal(wsShellEl.dataset.revealRole, 'outer')
-    assert.equal(root.style.getPropertyValue('--stage-reveal-x'), '112px')
-    assert.equal(root.style.getPropertyValue('--stage-reveal-y'), '20px')
-    assert.equal(createdAnims.length, 2, 'animates inner and outer stages in lockstep')
-    for (const anim of createdAnims) {
-      const [start, end] = (anim.frames['--stage-reveal-radius'] as string[]).map(parseFloat)
-      assert.equal(start, 0)
-      assert.equal(end, expectedCorner)
-    }
-    const [firstBotAnim, firstWsAnim] = createdAnims
-
-    // Mid-flight click at 50% expand reverses directly from exact current radius (expectedCorner * 0.5 -> 0)
-    firstBotAnim.progress = 0.5
-    requestStageReveal('bot', 'workspace', { x: 112, y: 20 })
-    syncStageRadialReveal(stageEls, getStageRevealState())
-    assert.equal(root.dataset.stageReveal, 'collapse')
-    assert.equal(firstBotAnim.cancelled, true, 'cancels in-flight expand animation on reversal')
-    assert.equal(firstWsAnim.cancelled, true)
-    assert.equal(createdAnims.length, 4)
-    const [revCollapseBot, revCollapseWs] = createdAnims.slice(2)
-    for (const anim of [revCollapseBot, revCollapseWs]) {
-      const [start, end] = (anim.frames['--stage-reveal-radius'] as string[]).map(parseFloat)
-      assert.equal(start, expectedCorner * 0.5, 'starts collapse reversal from exact current radius')
-      assert.equal(end, 0)
-      assert.ok((anim.options.duration as number) < 300, 'scales reversal duration proportionally to remaining distance')
-    }
-
-    // Reversing a second time at 50% of the collapse (radius = 25% of corner) resumes outward from there
-    revCollapseBot.progress = 0.5
-    requestStageReveal('workspace', 'bot', { x: 112, y: 20 })
-    syncStageRadialReveal(stageEls, getStageRevealState())
-    assert.equal(root.dataset.stageReveal, 'expand')
-    assert.equal(revCollapseBot.cancelled, true)
-    assert.equal(createdAnims.length, 6)
-    const [revExpandBot] = createdAnims.slice(4)
-    const [reStart, reEnd] = (revExpandBot.frames['--stage-reveal-radius'] as string[]).map(parseFloat)
-    assert.equal(reStart, expectedCorner * 0.25, 'resumes expand from exact collapsed radius without jumping')
-    assert.equal(reEnd, expectedCorner)
-
-    // Finishing the latest animation clears data-stage-reveal and revealRole attributes
-    revExpandBot.onfinish?.()
-    assert.equal(root.dataset.stageReveal, undefined)
-    assert.equal(botShellEl.dataset.revealRole, undefined)
-    assert.equal(wsShellEl.dataset.revealRole, undefined)
-    assert.equal(getStageRevealState().active, false)
-
-    // Direct Bot <-> Kanban reveal assigns Kanban as inner and Bot as outer, reversing smoothly mid-flight
-    requestStageReveal('bot', 'kanban', { x: 84, y: 20 })
-    syncStageRadialReveal(stageEls, getStageRevealState())
-    assert.equal(root.dataset.stageReveal, 'expand')
-    assert.equal(kanbanShellEl.dataset.revealRole, 'inner')
-    assert.equal(botShellEl.dataset.revealRole, 'outer')
-    const [botToKanbanInner] = createdAnims.slice(6)
-    botToKanbanInner.progress = 0.5
-    requestStageReveal('kanban', 'bot', { x: 112, y: 20 })
-    syncStageRadialReveal(stageEls, getStageRevealState())
-    assert.equal(root.dataset.stageReveal, 'collapse', 'reversing in-flight Bot -> Kanban collapses Kanban back')
-    assert.equal(kanbanShellEl.dataset.revealRole, 'inner')
-    assert.equal(botShellEl.dataset.revealRole, 'outer')
-    createdAnims[8].onfinish?.()
-    assert.equal(root.dataset.stageReveal, undefined)
-  } finally {
-    cancelStageRadialReveal()
-    Object.defineProperty(HTMLElement.prototype, 'animate', {
-      configurable: true,
-      value: origProtoAnimate
-    })
-  }
 
   // 7. BotComposer reuses workspace ModelPicker & ThinkingPicker controls without session-only pin
   class NoopResizeObserver {
@@ -1807,46 +1679,28 @@ async function botTransitionFixture(): Promise<void> {
     assert.ok(wsShell && !wsShell.classList.contains('hidden'), 'starts in workspace')
     assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb owns radial anchor before entering Bot')
 
-    // 1. Workspace -> Bot starts two-layer live radial reveal without calling document.startViewTransition.
+    // 1. Workspace -> Bot switches instantaneously without calling document.startViewTransition or WAAPI reveals.
     await act(async () => {
       useBotStore.getState().openBot(wsOrb)
     })
-    assert.equal(startViewTransitionCalls, 0, 'never uses document.startViewTransition for stage reveals')
+    assert.equal(startViewTransitionCalls, 0, 'never uses document.startViewTransition for stage switches')
     const botPage = host.querySelector<HTMLElement>('[data-bot-page]')
     assert.ok(botPage, 'mounts BotPage immediately without blank/crash')
-    assert.equal(document.documentElement.dataset.stageReveal, 'expand')
-    assert.equal(botPage.dataset.revealRole, 'inner')
-    assert.equal(wsShell.dataset.revealRole, 'outer')
+    assert.equal(document.documentElement.dataset.stageReveal, undefined)
     assert.equal(botPage.classList.contains('hidden'), false)
-    assert.equal(wsShell.classList.contains('hidden'), false, 'keeps both shells stacked during radial reveal')
+    assert.equal(wsShell.classList.contains('hidden'), true, 'hides Workspace immediately on Bot switch')
     assert.equal(botPage.hasAttribute('data-bot-overlay'), true)
     assert.equal(botPage.hasAttribute('data-stage-overlay'), true)
-    assert.equal(transitionAnims.length, 2)
-    const [expandBotAnim] = transitionAnims
+    assert.equal(transitionAnims.length, 0)
     const botOrb = botPage.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
-    assert.equal(getBotOrbAnchor(), botOrb, 'BotPage orb takes radial anchor once expanding')
+    assert.equal(getBotOrbAnchor(), botOrb, 'BotPage orb takes anchor when Bot is active')
 
-    // 2. Clicking mid-expand (at 40% progress) reverses smoothly from the exact current radius back to Workspace.
-    expandBotAnim.progress = 0.4
-    const [, fullRadius] = (expandBotAnim.frames['--stage-reveal-radius'] as string[]).map(parseFloat)
+    // 2. Closing Bot immediately restores Workspace while keeping BotPage mounted & inert.
     await act(async () => {
       useBotStore.getState().closeBot(botOrb)
     })
-    assert.equal(document.documentElement.dataset.stageReveal, 'collapse')
-    assert.equal(expandBotAnim.cancelled, true)
-    assert.equal(transitionAnims.length, 4)
-    const [collapseBotAnim] = transitionAnims.slice(2)
-    const [revFrom, revTo] = (collapseBotAnim.frames['--stage-reveal-radius'] as string[]).map(parseFloat)
-    assert.ok(Math.abs(revFrom - fullRadius * 0.4) < 0.01, 'reverses from exact mid-flight radius')
-    assert.equal(revTo, 0)
-    assert.equal(botPage.classList.contains('hidden'), false, 'keeps BotPage visible while shrinking back')
-    assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb reclaims radial anchor while collapsing')
-
-    // 3. Finishing the collapse settles cleanly: BotPage stays mounted hidden & inert without overlay attrs.
-    await act(async () => {
-      collapseBotAnim.onfinish?.()
-    })
     assert.equal(document.documentElement.dataset.stageReveal, undefined)
+    assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb reclaims anchor immediately')
     assert.equal(host.querySelector('[data-bot-page]'), botPage, 'keeps BotPage mounted while hidden')
     assert.equal(botPage.classList.contains('hidden'), true)
     assert.equal(botPage.getAttribute('aria-hidden'), 'true')
@@ -1854,20 +1708,15 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(botPage.hasAttribute('data-stage-overlay'), false)
     assert.equal(wsShell.classList.contains('hidden'), false)
 
-    // 4. Re-entering Bot reuses the exact retained DOM node and finishes cleanly into Bot mode.
+    // 3. Re-entering Bot reuses the exact retained DOM node immediately.
     await act(async () => {
       useBotStore.getState().openBot(wsOrb)
     })
     assert.equal(host.querySelector('[data-bot-page]'), botPage, 'reuses retained BotPage instance without remounting')
-    assert.equal(transitionAnims.length, 6)
-    await act(async () => {
-      transitionAnims[4].onfinish?.()
-    })
-    assert.equal(document.documentElement.dataset.stageReveal, undefined)
     assert.equal(botPage.classList.contains('hidden'), false)
     assert.equal(wsShell.classList.contains('hidden'), true)
 
-    // 5. Bot -> Kanban expands full-window KanbanPage directly over BotPage (never flashing Workspace).
+    // 4. Bot -> Kanban switches directly to full-window KanbanPage without flashing Workspace.
     const botKanbanBtn = botPage.querySelector<HTMLButtonElement>('[data-bot-open-kanban]')!
     assert.ok(botKanbanBtn, 'BotPage renders Kanban toggle button')
     await act(async () => {
@@ -1876,17 +1725,10 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(useBotStore.getState().open, false, 'opening Kanban from Bot closes Bot')
     const kanbanPage = host.querySelector<HTMLElement>('[data-kanban-page]')!
     assert.ok(kanbanPage, 'mounts full-window KanbanPage sibling')
-    assert.equal(document.documentElement.dataset.stageReveal, 'expand')
-    assert.equal(kanbanPage.dataset.revealRole, 'inner')
-    assert.equal(botPage.dataset.revealRole, 'outer')
-    assert.equal(wsShell.classList.contains('hidden'), true, 'Workspace stays hidden during Bot -> Kanban reveal')
-    assert.equal(transitionAnims.length, 8)
-    await act(async () => {
-      transitionAnims[6].onfinish?.()
-    })
     assert.equal(document.documentElement.dataset.stageReveal, undefined)
     assert.equal(kanbanPage.classList.contains('hidden'), false)
     assert.equal(botPage.classList.contains('hidden'), true)
+    assert.equal(wsShell.classList.contains('hidden'), true, 'Workspace stays hidden during Bot -> Kanban switch')
     assert.equal(kanbanPage.hasAttribute('data-stage-overlay'), true)
 
     // 6. Kanban filter drawer lists only projects that have issues, activates primary orb tint, and clips stage.
@@ -1946,58 +1788,37 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(kanbanStage.getAttribute('data-overlay-clip'), null, 'Escape closes filter drawer while staying on Kanban')
     assert.equal(kanbanPage.classList.contains('hidden'), false)
 
-    // 7. Kanban -> Bot expands Bot directly over Kanban; exiting Bot returns to Workspace.
+    // 7. Kanban -> Bot switches immediately to Bot; exiting Bot returns to Workspace.
     const kanbanBotOrb = kanbanPage.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
-    assert.equal(getBotOrbAnchor(), kanbanBotOrb, 'KanbanPage orb owns radial anchor while Kanban is active')
+    assert.equal(getBotOrbAnchor(), kanbanBotOrb, 'KanbanPage orb owns anchor while Kanban is active')
     await act(async () => {
       kanbanBotOrb.click()
     })
     assert.equal(useBotStore.getState().open, true)
-    assert.equal(document.documentElement.dataset.stageReveal, 'expand')
-    assert.equal(botPage.dataset.revealRole, 'inner')
-    assert.equal(kanbanPage.dataset.revealRole, 'outer')
-    assert.equal(wsShell.classList.contains('hidden'), true)
-    assert.equal(transitionAnims.length, 10)
-    await act(async () => {
-      transitionAnims[8].onfinish?.()
-    })
+    assert.equal(document.documentElement.dataset.stageReveal, undefined)
     assert.equal(botPage.classList.contains('hidden'), false)
     assert.equal(kanbanPage.classList.contains('hidden'), true)
+    assert.equal(wsShell.classList.contains('hidden'), true)
 
     await act(async () => {
       useBotStore.getState().closeBot(botOrb)
-    })
-    await act(async () => {
-      transitionAnims[10].onfinish?.()
     })
     assert.equal(useBotStore.getState().open, false)
     assert.equal(wsShell.classList.contains('hidden'), false, 'exiting Bot returns to Workspace')
     assert.equal(kanbanPage.classList.contains('hidden'), true)
 
-    // 8. Workspace -> Kanban -> Workspace uses radial expand/collapse and retains the KanbanPage DOM node.
+    // 8. Workspace -> Kanban -> Workspace switches instantaneously and retains the KanbanPage DOM node.
     const wsKanbanBtn = wsShell.querySelector<HTMLButtonElement>('[data-kanban-toggle]')!
     await act(async () => {
       wsKanbanBtn.click()
     })
     assert.equal(host.querySelector('[data-kanban-page]'), kanbanPage, 'reuses retained KanbanPage instance without remounting')
-    assert.equal(document.documentElement.dataset.stageReveal, 'expand')
-    assert.equal(kanbanPage.dataset.revealRole, 'inner')
-    assert.equal(wsShell.dataset.revealRole, 'outer')
-    await act(async () => {
-      transitionAnims[12].onfinish?.()
-    })
     assert.equal(kanbanPage.classList.contains('hidden'), false)
     assert.equal(wsShell.classList.contains('hidden'), true)
 
     const backBtn = kanbanPage.querySelector<HTMLButtonElement>('[data-kanban-back]')!
     await act(async () => {
       backBtn.click()
-    })
-    assert.equal(document.documentElement.dataset.stageReveal, 'collapse')
-    assert.equal(kanbanPage.dataset.revealRole, 'inner')
-    assert.equal(wsShell.dataset.revealRole, 'outer')
-    await act(async () => {
-      transitionAnims[14].onfinish?.()
     })
     assert.equal(wsShell.classList.contains('hidden'), false)
     assert.equal(kanbanPage.classList.contains('hidden'), true)

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { CircleAlert, Copy, Download, LoaderCircle, PenLine } from 'lucide-react'
 import { useSessionsStore, selectActiveSessionId, type OpenTab } from '../../stores/sessions'
 import { useExternalAgentsStore } from '../../stores/external-agents'
@@ -23,7 +23,7 @@ import { SessionForkIcon } from '../SessionForkIcon'
 import { useT } from '../../hooks/useT'
 import { sidebarButtonSurface, sidebarRowSurface } from './sidebar-surface'
 
-export function SessionList({ sessions }: { sessions: OpenTab[] }) {
+export const SessionList = memo(function SessionList({ sessions }: { sessions: OpenTab[] }) {
   // The tab list keeps the order the strip was left in; the fork rows it holds just hang under the
   // session they were forked from. A tab the listing has not reached yet carries no file, so it can
   // neither be nor name a parent.
@@ -60,11 +60,11 @@ export function SessionList({ sessions }: { sessions: OpenTab[] }) {
       }}
     />
   )
-}
+})
 
 type SessionTabRow = { tab: OpenTab; path: string; modified: string; parentSession?: string } & SessionFork
 
-function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
+const SessionRow = memo(function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
   const session = tab
   const isExternal = session.kind === 'external-agent' && Boolean(session.externalAgent)
   const t = useT()
@@ -82,19 +82,11 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
   const closeTab = useSessionsStore((state) => state.closeTab)
   const rename = useSessionRename(session.id, session.meta?.path)
   const { pending, error, runAction } = useProjectAction()
+  const [contextOpen, setContextOpen] = useState(false)
   const copyTargetId = isExternal ? (session.externalAgent?.externalSessionId ?? session.id) : session.id
-  const copyIdItem = (
-    <ContextMenuItem
-      disabled={pending !== null}
-      onSelect={() => void runAction('copy-id', () => navigator.clipboard.writeText(copyTargetId))}
-    >
-      <Copy data-icon="inline-start" />
-      {t('sessions.copyId')}
-    </ContextMenuItem>
-  )
   return (
     <div className="pr-1 pl-9">
-      <ContextMenu>
+      <ContextMenu onOpenChange={setContextOpen}>
         <ContextMenuTrigger asChild disabled={rename.editing}>
           <div
             data-sidebar-hover-row
@@ -141,29 +133,43 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
             />
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent>
-          {isExternal ? (
-            <>
-              <ExternalAgentSwitchViewItem tabId={session.id} disabled={pending !== null} />
-              {copyIdItem}
-            </>
-          ) : (
-            <>
-              <ContextMenuItem onSelect={rename.start}>
-                <PenLine data-icon="inline-start" />
-                {t('common.rename')}
-              </ContextMenuItem>
-              {copyIdItem}
-              <ContextMenuItem
-                disabled={pending !== null}
-                onSelect={() => void runAction('export', () => api.exportSession(session.id))}
-              >
-                <Download data-icon="inline-start" />
-                {t('sessions.export')}
-              </ContextMenuItem>
-            </>
-          )}
-        </ContextMenuContent>
+        {contextOpen ? (
+          <ContextMenuContent>
+            {isExternal ? (
+              <>
+                <ExternalAgentSwitchViewItem tabId={session.id} disabled={pending !== null} />
+                <ContextMenuItem
+                  disabled={pending !== null}
+                  onSelect={() => void runAction('copy-id', () => navigator.clipboard.writeText(copyTargetId))}
+                >
+                  <Copy data-icon="inline-start" />
+                  {t('sessions.copyId')}
+                </ContextMenuItem>
+              </>
+            ) : (
+              <>
+                <ContextMenuItem onSelect={rename.start}>
+                  <PenLine data-icon="inline-start" />
+                  {t('common.rename')}
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={pending !== null}
+                  onSelect={() => void runAction('copy-id', () => navigator.clipboard.writeText(copyTargetId))}
+                >
+                  <Copy data-icon="inline-start" />
+                  {t('sessions.copyId')}
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={pending !== null}
+                  onSelect={() => void runAction('export', () => api.exportSession(session.id))}
+                >
+                  <Download data-icon="inline-start" />
+                  {t('sessions.export')}
+                </ContextMenuItem>
+              </>
+            )}
+          </ContextMenuContent>
+        ) : null}
       </ContextMenu>
       {error || rename.error ? (
         <p role="alert" className="px-1 py-1 text-xs break-words text-destructive">
@@ -172,4 +178,4 @@ function SessionRow({ tab, fork }: { tab: OpenTab; fork: SessionTabRow }) {
       ) : null}
     </div>
   )
-}
+})

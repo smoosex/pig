@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { memo, useCallback } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { AlertCircle, ChevronRight, LoaderCircle, LockKeyhole, Plus, RotateCw } from 'lucide-react'
 import { api } from '../../ipc/api'
 import { useSessionsStore, type WorktreeGroup } from '../../stores/sessions'
@@ -14,30 +15,41 @@ import type { RunProjectAction } from './project-action'
 import { useT } from '../../hooks/useT'
 import { sidebarButtonSurface, sidebarRowSurface } from './sidebar-surface'
 
-export function WorktreeRow({
+export const WorktreeRow = memo(function WorktreeRow({
   projectCwd,
   worktree,
-  open,
-  onOpenChange,
+  open: openProp,
+  onOpenChange: onOpenChangeProp,
   pending,
   runAction
 }: {
   projectCwd: string
   worktree: WorktreeGroup
-  open: boolean
-  onOpenChange: (open: boolean) => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   pending: string | null
   runAction: RunProjectAction
 }) {
   const newSession = useSessionsStore((s) => s.newSession)
   const deleteWorktree = useSessionsStore((s) => s.deleteWorktree)
   const selectProjectCwd = useSessionsStore((s) => s.selectProjectCwd)
-  const openTabs = useSessionsStore((s) => s.openTabs)
-  const t = useT()
-  const sessions = useMemo(
-    () => openTabs.filter((tab) => (tab.kind === 'project' || tab.kind === 'external-agent') && tab.cwd === worktree.cwd),
-    [openTabs, worktree.cwd]
+  const setWorktreeExpanded = useSessionsStore((s) => s.setWorktreeExpanded)
+  const storeOpen = useSessionsStore((s) => s.expandedWorktrees[worktree.cwd] ?? false)
+  const open = openProp ?? storeOpen
+  const onOpenChange = useCallback(
+    (next: boolean) => {
+      if (onOpenChangeProp) onOpenChangeProp(next)
+      else setWorktreeExpanded(worktree.cwd, next)
+    },
+    [onOpenChangeProp, setWorktreeExpanded, worktree.cwd]
   )
+  // Subscribe with shallow equality so tab updates in other worktrees never re-render this row.
+  const sessions = useSessionsStore(
+    useShallow((s) =>
+      s.openTabs.filter((tab) => (tab.kind === 'project' || tab.kind === 'external-agent') && tab.cwd === worktree.cwd)
+    )
+  )
+  const t = useT()
   const active = useSessionsStore((s) => s.currentProjectCwd === worktree.cwd)
   const namingLabel =
     worktree.naming === 'pending'
@@ -176,4 +188,4 @@ export function WorktreeRow({
       </CollapsibleContent>
     </Collapsible>
   )
-}
+})
