@@ -679,4 +679,100 @@ describe('ImagePreview in-pane viewer', () => {
       surface.remove()
     }
   })
+
+  test('switching gallery images never reuses prior dimensions/zoom and keeps cached images at exact fit scale on frame 1', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ImagePreview } = await import('../src/renderer/src/components/ImagePreview')
+
+    const imgA = 'pig-image://kanban/a.png'
+    const imgB = 'pig-image://kanban/b.png'
+    const originalFetch = globalThis.fetch
+    const originalImage = globalThis.Image
+
+    // Keep preload Image instances inert until we explicitly test uncached vs cached switching.
+    class InertImage {
+      naturalWidth = 0
+      naturalHeight = 0
+      crossOrigin: string | null = null
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      src = ''
+    }
+    globalThis.fetch = (async () => new Response(null, { status: 404 })) as unknown as typeof fetch
+    Object.assign(globalThis, { Image: InertImage })
+
+    const surface = document.createElement('div')
+    surface.setAttribute('data-image-preview-surface', '')
+    document.body.append(surface)
+    const root = createRoot(surface)
+
+    try {
+      await act(async () => {
+        root.render(h(ImagePreview, { src: imgA, images: [imgA, imgB], initialIndex: 0, onClose: () => {} }))
+      })
+
+      const overlay = surface.querySelector<HTMLElement>('[data-image-preview-overlay]')!
+      const stage = overlay.querySelector<HTMLElement>('[data-image-preview-stage]')!
+      Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 800 })
+      Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 600 })
+      stage.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({})
+      })
+
+      const firstImg = overlay.querySelector<HTMLImageElement>('[data-image-preview-img]')!
+      Object.defineProperty(firstImg, 'naturalWidth', { configurable: true, value: 2000 })
+      Object.defineProperty(firstImg, 'naturalHeight', { configurable: true, value: 1000 })
+      await act(async () => {
+        firstImg.dispatchEvent(new Event('load'))
+      })
+      // 752 / 2000 = 0.376 -> 38%
+      assert.equal(overlay.querySelector('[data-image-preview-scale]')?.textContent, '38%')
+
+      // Zoom Image A to 100% before switching to Image B
+      await act(async () => {
+        overlay.querySelector<HTMLButtonElement>('[data-image-preview-preset]')!.click()
+      })
+      assert.equal(overlay.querySelector('[data-image-preview-scale]')?.textContent, '100%')
+
+      // Switch to uncached Image B: must drop Image A's width/height and zoom synchronously on frame 1,
+      // using the symmetric calc fallback that matches fitScale's 48px / 104px margins.
+      await act(async () => {
+        overlay.querySelector<HTMLButtonElement>('[data-image-preview-next]')!.click()
+      })
+      const secondImg = overlay.querySelector<HTMLImageElement>('[data-image-preview-img]')!
+      assert.equal(secondImg.getAttribute('src'), imgB)
+      assert.equal(secondImg.style.width, '')
+      assert.equal(secondImg.style.height, '')
+      assert.equal(secondImg.style.transform, 'translate3d(0px, 0px, 0) scale(1)')
+      assert.ok(secondImg.className.includes('max-h-[calc(100%-104px)]'))
+      assert.ok(secondImg.className.includes('max-w-[calc(100%-48px)]'))
+
+      // Load Image B (1000x2000 -> fitScale = 496/2000 = 25%)
+      Object.defineProperty(secondImg, 'naturalWidth', { configurable: true, value: 1000 })
+      Object.defineProperty(secondImg, 'naturalHeight', { configurable: true, value: 2000 })
+      await act(async () => {
+        secondImg.dispatchEvent(new Event('load'))
+      })
+      assert.equal(overlay.querySelector('[data-image-preview-scale]')?.textContent, '25%')
+
+      // Switch back to cached Image A: must hit cached natural dimensions on frame 1 with NO 100% flash!
+      await act(async () => {
+        overlay.querySelector<HTMLButtonElement>('[data-image-preview-prev]')!.click()
+      })
+      const backImg = overlay.querySelector<HTMLImageElement>('[data-image-preview-img]')!
+      assert.equal(backImg.getAttribute('src'), imgA)
+      assert.equal(backImg.style.width, '2000px')
+      assert.equal(backImg.style.height, '1000px')
+      assert.equal(overlay.querySelector('[data-image-preview-scale]')?.textContent, '38%')
+    } finally {
+      globalThis.fetch = originalFetch
+      Object.assign(globalThis, { Image: originalImage })
+      await act(async () => {
+        root.unmount()
+      })
+      surface.remove()
+    }
+  })
 })

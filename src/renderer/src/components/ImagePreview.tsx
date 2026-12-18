@@ -35,6 +35,8 @@ import { Separator } from './ui/separator'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 
 const MAX_SCALE = 8
+const STAGE_PAD_X = 24
+const STAGE_PAD_Y = 52
 const MINIMAP_MAX_W = 156
 const MINIMAP_MAX_H = 108
 
@@ -249,22 +251,66 @@ function ImagePreviewSurface({
   const canPrev = hasGallery && activeIndex > 0
   const canNext = hasGallery && activeIndex < gallery.length - 1
 
-  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
+  const naturalCacheRef = useRef<Map<string, { width: number; height: number }>>(new Map())
+  const [measured, setMeasured] = useState<{ src: string; width: number; height: number } | null>(null)
   const [stageBox, setStageBox] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
-  const [manualView, setManualView] = useState<{ scale: number; tx: number; ty: number } | null>(null)
+  const [manualViewState, setManualViewState] = useState<{
+    src: string
+    view: { scale: number; tx: number; ty: number }
+  } | null>(null)
   const [dragging, setDragging] = useState(false)
-  const [meta, setMeta] = useState<ImageMeta>(() => parseDataUrlMeta(activeSrc) ?? { format: inferExtensionFormat(activeSrc), byteSize: null })
+  const [metaState, setMetaState] = useState<{ src: string; meta: ImageMeta }>(() => ({
+    src: activeSrc,
+    meta: parseDataUrlMeta(activeSrc) ?? { format: inferExtensionFormat(activeSrc), byteSize: null }
+  }))
   const [copied, setCopied] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const canOpenExternally = hasLocalBackingFile(activeSrc)
+
+  // Derive per-image geometry & zoom synchronously from activeSrc so switching images never
+  // renders a frame with the previous image's dimensions, zoom transform, or metadata.
+  const natural = useMemo(() => {
+    if (measured?.src === activeSrc) return { width: measured.width, height: measured.height }
+    return naturalCacheRef.current.get(activeSrc) ?? null
+  }, [measured, activeSrc])
+  const manualView = manualViewState?.src === activeSrc ? manualViewState.view : null
+  const meta = useMemo(
+    () =>
+      metaState.src === activeSrc
+        ? metaState.meta
+        : (parseDataUrlMeta(activeSrc) ?? { format: inferExtensionFormat(activeSrc), byteSize: null }),
+    [metaState, activeSrc]
+  )
+  const activeSrcRef = useRef(activeSrc)
+  activeSrcRef.current = activeSrc
+
+  const setManualView = useCallback((view: { scale: number; tx: number; ty: number } | null) => {
+    setManualViewState(view ? { src: activeSrcRef.current, view } : null)
+  }, [])
+
+  const recordNatural = useCallback((targetSrc: string, width: number, height: number) => {
+    if (width <= 0 || height <= 0) return
+    naturalCacheRef.current.set(targetSrc, { width, height })
+    setMeasured((prev) =>
+      prev?.src === targetSrc && prev.width === width && prev.height === height
+        ? prev
+        : { src: targetSrc, width, height }
+    )
+  }, [])
 
   const dragRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null)
   const miniDragRef = useRef(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  useLayoutEffect(() => {
+    const img = imgRef.current
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      recordNatural(activeSrc, img.naturalWidth, img.naturalHeight)
+    }
+  }, [activeSrc, recordNatural])
+
   useEffect(() => {
-    setNatural(null)
-    setManualView(null)
+    setManualViewState(null)
     setDragging(false)
     setCopied(false)
     setMenuOpen(false)
@@ -273,24 +319,54 @@ function ImagePreviewSurface({
 
     const synchronous = parseDataUrlMeta(activeSrc)
     if (synchronous) {
-      setMeta(synchronous)
+      setMetaState({ src: activeSrc, meta: synchronous })
       return
     }
     const extFormat = inferExtensionFormat(activeSrc)
-    setMeta({ format: extFormat, byteSize: null })
+    setMetaState({ src: activeSrc, meta: { format: extFormat, byteSize: null } })
     const controller = new AbortController()
     void fetch(activeSrc, { signal: controller.signal })
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
         if (!blob || controller.signal.aborted) return
-        setMeta({
-          format: normalizeFormatLabel(blob.type) ?? extFormat,
-          byteSize: blob.size > 0 ? blob.size : null
+        setMetaState({
+          src: activeSrc,
+          meta: {
+            format: normalizeFormatLabel(blob.type) ?? extFormat,
+            byteSize: blob.size > 0 ? blob.size : null
+          }
         })
       })
       .catch(() => {})
     return () => controller.abort()
   }, [activeSrc])
+
+  // Silently preload adjacent gallery images so next/prev switches hit cached natural dimensions on frame 1.
+  useEffect(() => {
+    if (!hasGallery || typeof Image === 'undefined') return
+    let cancelled = false
+    const preloads: HTMLImageElement[] = []
+    for (const idx of [activeIndex - 1, activeIndex + 1]) {
+      const neighborSrc = gallery[idx]
+      if (!neighborSrc || naturalCacheRef.current.has(neighborSrc)) continue
+      const img = new Image()
+      if (isPigImageScheme(neighborSrc)) img.crossOrigin = 'anonymous'
+      img.onload = () => {
+        if (!cancelled && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          naturalCacheRef.current.set(neighborSrc, { width: img.naturalWidth, height: img.naturalHeight })
+        }
+      }
+      img.src = neighborSrc
+      preloads.push(img)
+    }
+    return () => {
+      cancelled = true
+      for (const img of preloads) {
+        img.onload = null
+        img.onerror = null
+      }
+    }
+  }, [gallery, activeIndex, hasGallery])
 
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
@@ -315,8 +391,8 @@ function ImagePreviewSurface({
     if (!natural || natural.width <= 0 || natural.height <= 0 || stageBox.width <= 0 || stageBox.height <= 0) {
       return 1
     }
-    const availW = Math.max(64, stageBox.width - 48)
-    const availH = Math.max(64, stageBox.height - 104)
+    const availW = Math.max(64, stageBox.width - STAGE_PAD_X * 2)
+    const availH = Math.max(64, stageBox.height - STAGE_PAD_Y * 2)
     return Math.min(1, availW / natural.width, availH / natural.height)
   }, [natural, stageBox])
 
@@ -784,6 +860,7 @@ function ImagePreviewSurface({
         }}
       >
         <img
+          key={activeSrc}
           ref={imgRef}
           data-image-preview-img
           src={activeSrc}
@@ -799,12 +876,14 @@ function ImagePreviewSurface({
               setStageBox((prev) => (prev.width === width && prev.height === height ? prev : { width, height }))
             }
             if (naturalWidth > 0 && naturalHeight > 0) {
-              setNatural({ width: naturalWidth, height: naturalHeight })
+              recordNatural(activeSrc, naturalWidth, naturalHeight)
             }
           }}
           className={cn(
             'pointer-events-none select-none',
-            hasMeasuredGeometry ? 'max-h-none max-w-none shrink-0' : 'max-h-full max-w-full object-contain p-6 pb-16'
+            hasMeasuredGeometry
+              ? 'max-h-none max-w-none shrink-0'
+              : 'max-h-[calc(100%-104px)] max-w-[calc(100%-48px)] object-contain'
           )}
           style={{
             ...(hasMeasuredGeometry && natural ? { width: natural.width, height: natural.height } : {}),
