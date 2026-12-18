@@ -6,6 +6,17 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-18
+
+### Added
+- **In-App Updates**: Added built-in stable release update checks against GitHub Releases with ETag caching, bilingual release notes, sidebar update pill, General Settings update card, optional version skipping, and user-initiated download with SHA-256 verification via `SHA256SUMS.txt`.
+- **Streamlined Platform Update Flows**:
+  - **Windows**: In-app updates launch the verified NSIS installer with `--updated --force-run` and custom NSIS hooks (`build/installer.nsh`) that skip all wizard pages, preserve your install scope and custom directory, display a compact progress banner, and automatically relaunch Pig (fresh manual installs keep the full wizard).
+  - **macOS**: Cleanly quits Pig before opening the verified DMG to avoid Finder in-use conflicts, then automatically detaches mounted update DMGs and cleans up old installer caches on the next launch from `/Applications`.
+
+### Fixed
+- **Quit Confirmation Coverage**: Included running external CLI agents and active Bot main turns in quit and pre-update confirmation prompts so active tasks are not interrupted silently.
+
 ## [0.0.5] - 2026-12-18
 
 ### Added
@@ -69,7 +80,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.6...HEAD
+[0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/smoosex/pig/compare/v0.0.2...v0.0.3

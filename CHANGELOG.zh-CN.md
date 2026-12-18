@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-18
+
+### 新增
+- **应用内更新**：接入基于 GitHub Releases 正式版的更新检查（带 ETag 缓存）、双语更新日志展示、侧栏更新胶囊与通用设置更新卡片、跳过版本及用户手动确认下载，并基于 `SHA256SUMS.txt` 进行全流程 SHA-256 完整性校验。
+- **双端安装与收尾体验**：
+  - **Windows**：应用内更新以 `--updated --force-run` 启动已校验的 NSIS 安装包，配合自定义 NSIS 脚本（`build/installer.nsh`）跳过全部向导页、沿用原安装范围与目录，仅展示紧凑进度窗并在覆盖完成后自动重启 Pig（首次手动安装仍保留完整向导与自定义目录）。
+  - **macOS**：校验完成后先安全关闭 Pig 再打开 DMG（避免拖入 `Applications` 时报占用），新版启动后自动弹出残留更新 DMG 并清理旧版安装包缓存。
+
+### 修复
+- **退出确认覆盖范围**：将运行中的外部 CLI Agent 与活跃中的 Bot 主会话纳入应用退出及更新重启前的确认检查，避免正在执行的任务被静默中断。
+
 ## [0.0.5] - 2026-12-18
 
 ### 新增
@@ -69,7 +80,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.6...HEAD
+[0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/smoosex/pig/compare/v0.0.2...v0.0.3
