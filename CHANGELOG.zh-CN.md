@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-18
+
+### 新增
+- **图片右键复制**：为发送的图片以及助手返回的图片（含回复图片块与 Markdown 行内图片，覆盖工作区、外部 Agent 与 Bot）新增右键菜单「复制图片」，自动转码为 PNG 写入系统剪贴板。
+
+### 修复
+- **拖入标签后输入框失焦无光标**：为标签栏切换自定义 `TabPointerSensor`，在拖拽松手触发 `onEnd` 前同步卸载 `selectionchange` 清理，修复将浏览器或终端标签拖入输入框后不显示光标、无法打字的问题。
+- **图片预览切换抖动**：按当前图片同步派生尺寸、缩放与元数据，缓存已加载图片尺寸并预加载相邻图片，同时统一加载前后几何边距，消除多图切换时先放大再缩小和上下跳动的问题。
+
+### 变更
+- **移除无效的会话引用**：从 `@` 补全与标签拖入输入框中移除已废弃的会话引用（保留浏览器与终端引用），拖会话标签经过底部时正常触发分屏停靠。
+
 ## [0.0.6] - 2026-12-18
 
 ### 新增
@@ -80,7 +92,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.7...HEAD
+[0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4

@@ -6,6 +6,18 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-18
+
+### Added
+- **Image Copy Context Menu**: Added a right-click **Copy image** context menu for sent message images (`UserMessageImages`) and returned reply images (assistant image blocks and inline Markdown images across workspace, external agent, and Bot views), with automatic PNG transcoding for clipboard compatibility.
+
+### Fixed
+- **Composer Caret After Tab Drops**: Replaced `@dnd-kit`'s stock `PointerSensor` on the tab strip with `TabPointerSensor` so `selectionchange` cleanup detaches synchronously before `onEnd`, fixing the missing caret and unresponsive input after dragging a browser or terminal tab into the composer.
+- **Image Preview Switch Jitter**: Derived image dimensions, zoom state, and metadata synchronously per active image, cached loaded sizes, preloaded adjacent gallery images, and matched fallback bounds to `fitScale` so switching gallery images no longer zooms or jumps.
+
+### Changed
+- **Removed Obsolete Session Tab Mentions**: Removed session entries from `@` mentions and tab-strip composer drops (keeping browser and terminal references), allowing dragged session tabs over the bottom area to dock as split panes normally.
+
 ## [0.0.6] - 2026-12-18
 
 ### Added
@@ -80,7 +92,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.7...HEAD
+[0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4
