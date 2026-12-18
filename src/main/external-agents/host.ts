@@ -1184,6 +1184,23 @@ export class ExternalAgentHost {
     await Promise.allSettled(owned.map((session) => this.disposeSession(session)))
   }
 
+  /** Number of external agent GUI sessions currently running a turn or holding queued prompts. */
+  runningSessionCount(): number {
+    let count = 0
+    for (const session of this.sessions.values()) {
+      if (
+        session.mode === 'gui' &&
+        (session.promptInFlight ||
+          session.state === 'running' ||
+          session.steeringQueue.length > 0 ||
+          session.followUpQueue.length > 0)
+      ) {
+        count += 1
+      }
+    }
+    return count
+  }
+
   async shutdown(): Promise<void> {
     this.shuttingDown = true
     const all = [...this.sessions.values()]

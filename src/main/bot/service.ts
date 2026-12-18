@@ -84,7 +84,7 @@ import {
 import { onModelCatalogChanged } from '../pi/model-catalog'
 import { indexSessionFile, UnsupportedSessionFile } from '../pi/session-jsonl'
 import { fileSettings } from '../pi/session-controls'
-import { registerBotShutdown, setCurrentBotSessionId } from './lifecycle'
+import { registerBotRunningCheck, registerBotShutdown, setCurrentBotSessionId } from './lifecycle'
 import { BotStore } from './store'
 import { BotNoticeQueue } from './notice-queue'
 import { BotSpeakingTiming } from './speaking-timing'
@@ -1757,6 +1757,10 @@ export class BotService {
     }
   }
 
+  isMainSessionRunning(): boolean {
+    return this.dispatcher.isBusyForProgress()
+  }
+
   async shutdown(): Promise<void> {
     this.notificationLifetime.abort()
     this.notificationLifetime = new AbortController()
@@ -1791,6 +1795,7 @@ export function botService(): BotService {
   if (!singleton) {
     singleton = new BotService()
     registerBotShutdown(shutdownBotService)
+    registerBotRunningCheck(() => Boolean(singleton?.isMainSessionRunning()))
   }
   return singleton
 }

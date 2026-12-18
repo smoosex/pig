@@ -21,6 +21,7 @@ import { TERMINAL_COLS, TERMINAL_MAX_WRITE, TERMINAL_ROWS } from '../../shared/t
 import { assertBrowserSender } from '../features/browser/validation'
 import type { PtyHostProcess } from '../features/terminal/host'
 import { ExternalAgentHost } from '../external-agents/host'
+import { registerExternalAgentRunningCheck } from '../external-agents/lifecycle'
 import { readExternalAgentSnapshot } from '../external-agents/snapshots'
 import { getExternalAgentProvider } from '../external-agents/registry'
 import { loadExternalAgentsSettings } from '../external-agents/settings'
@@ -149,6 +150,7 @@ export function registerExternalAgentsIpc(): void {
     new ExternalTerminalBridge(forkExternalPtyHost),
     app.getVersion()
   ))
+  registerExternalAgentRunningCheck(() => host.runningSessionCount())
   const watched = new WeakSet<BrowserWindow>()
 
   const owningWindow = (event: IpcMainInvokeEvent): BrowserWindow => {

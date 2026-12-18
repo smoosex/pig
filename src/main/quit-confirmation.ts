@@ -14,6 +14,8 @@ import { randomUUID } from 'node:crypto'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { t } from './i18n'
 import { runningSessionCount } from './pi/session-registry'
+import { isBotMainRunning } from './bot/lifecycle'
+import { runningExternalAgentCount } from './external-agents/lifecycle'
 import { manager as subagents } from './features/subagents/service'
 import { runningProcessCount } from './features/processes'
 import { windowForEvent } from './ipc/window'
@@ -41,7 +43,11 @@ let confirmed = false
 let asking: Promise<boolean> | undefined
 
 function quitActivity(): QuitActivity {
-  return { sessions: runningSessionCount(), subagents: subagents.runningBackgroundCount(), processes: runningProcessCount() }
+  return {
+    sessions: runningSessionCount() + runningExternalAgentCount() + (isBotMainRunning() ? 1 : 0),
+    subagents: subagents.runningBackgroundCount(),
+    processes: runningProcessCount()
+  }
 }
 
 function hasActivity(activity: QuitActivity): boolean {

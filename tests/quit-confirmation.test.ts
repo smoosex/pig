@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
+import { registerBotRunningCheck } from '../src/main/bot/lifecycle'
+import { registerExternalAgentRunningCheck } from '../src/main/external-agents/lifecycle'
 import type { QuitConfirmRequest } from '../src/shared/quit'
 
 class FakeContents extends EventEmitter {
@@ -70,6 +72,8 @@ beforeEach(() => {
   allWindows = []
   nativeAnswers = []
   running = 1
+  registerBotRunningCheck(() => false)
+  registerExternalAgentRunningCheck(() => 0)
 })
 // The tracker is module state: a window left registered would answer the next test's prompt.
 afterEach(() => {
@@ -106,6 +110,24 @@ test('a crashed renderer does not stall the quit waiting for a window', async ()
   let opened = false
   expect(await quit.confirmQuit(() => { opened = true })).toBe(false)
   expect(opened).toBe(false)
+})
+
+test('external agent sessions and Bot main turns trigger quit confirmation even when no Pi session is active', async () => {
+  running = 0
+  expect(quit.needsQuitConfirmation()).toBe(false)
+
+  registerExternalAgentRunningCheck(() => 2)
+  registerBotRunningCheck(() => true)
+  expect(quit.needsQuitConfirmation()).toBe(true)
+
+  const win = listeningWindow()
+  const answer = quit.confirmQuit(() => {})
+  await flush()
+  const ask = lastAsk(win)
+  expect(ask.activity.sessions).toBe(3)
+  invoke('quit:ack', win, ask.requestId)
+  invoke('quit:reply', win, ask.requestId, false)
+  expect(await answer).toBe(false)
 })
 
 test('concurrent requests share one prompt and a confirmation stays settled', async () => {
