@@ -4,6 +4,7 @@
  * Pig's `TurnView`, `ProcessOutline`, `ThinkingOrb`, `ToolRow`, `EditDiffBody`, and `UserBubble`.
  */
 import type { ExternalAgentToolCall } from '../../../../shared/external-agents'
+import { externalAgentReplyEntryId } from '../../../../shared/bookmarks'
 import { shouldPromoteStreamingText, type AnswerBlock, type ProcessItem, type ToolStep, type Turn } from '../../chat/turns'
 import type { PigUserMessage, ToolResultMessage } from '../../pi/types'
 import type { ExternalAgentTurn } from '../../stores/external-agents'
@@ -149,18 +150,18 @@ function buildUserMessage(turn: ExternalAgentTurn, timestamp: number): PigUserMe
   }
 }
 
-const adaptedTurnCache = new WeakMap<ExternalAgentTurn, Turn>()
+const adaptedTurnCache = new WeakMap<ExternalAgentTurn, { turnIndex: number | undefined; adapted: Turn }>()
 
 /** Cached adapter keeping settled `Turn` references stable across streaming updates. */
-export function adaptExternalTurnCached(turn: ExternalAgentTurn): Turn {
+export function adaptExternalTurnCached(turn: ExternalAgentTurn, turnIndex?: number): Turn {
   const cached = adaptedTurnCache.get(turn)
-  if (cached) return cached
-  const adapted = externalTurnToPigTurn(turn)
-  adaptedTurnCache.set(turn, adapted)
+  if (cached && cached.turnIndex === turnIndex) return cached.adapted
+  const adapted = externalTurnToPigTurn(turn, turnIndex)
+  adaptedTurnCache.set(turn, { turnIndex, adapted })
   return adapted
 }
 
-export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
+export function externalTurnToPigTurn(turn: ExternalAgentTurn, turnIndex?: number): Turn {
   const startedAt = turn.startedAt ?? 0
   const endedAt = turn.endedAt ?? startedAt
 
@@ -259,9 +260,15 @@ export function externalTurnToPigTurn(turn: ExternalAgentTurn): Turn {
       }
     : undefined
 
+  const replyEntryId =
+    turnIndex !== undefined && !turn.streaming && !turn.optimistic && (answer.length > 0 || Boolean(turn.error))
+      ? externalAgentReplyEntryId(turnIndex)
+      : undefined
+
   return {
     id: turn.id,
     renderKey: turn.id,
+    ...(replyEntryId ? { replyEntryId, lastEntryId: replyEntryId } : {}),
     user: buildUserMessage(turn, startedAt),
     process,
     answer,

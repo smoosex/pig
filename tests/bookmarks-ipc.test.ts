@@ -33,11 +33,36 @@ async function fixture(): Promise<void> {
     turnWindow: () => [turn], branchIds: () => onBranch ? entries.map(entry => entry.id) : ['other'],
     entryById: (id: string) => present ? entries.find(entry => entry.id === id) : undefined
   } as unknown as SessionSource
+  let extMode: 'gui' | 'terminal' = 'gui'
+  const fakeExtHost = {
+    readBookmarkTurn: async (reqWin: unknown, tabId: string, turnIndex: number, title: string) => {
+      if (reqWin !== win) throw new Error('External agent session belongs to another window')
+      if (extMode === 'terminal') throw new Error('Bookmarks are not supported in terminal mode')
+      if (turnIndex !== 2) throw new Error('Saved reply not found')
+      return {
+        externalAgent: {
+          id: tabId,
+          provider: 'agy' as const,
+          externalSessionId: 'ext-s1',
+          cwd: '/project',
+          title: title || 'Agy Session',
+          firstMessage: 'Hello agy'
+        },
+        preview: 'External verified answer'
+      }
+    },
+    locateBookmarkTurn: async (reqWin: unknown, _tabId: string, turnIndex: number) => {
+      if (reqWin !== win) throw new Error('External agent session belongs to another window')
+      if (extMode === 'terminal') throw new Error('Bookmarks are not supported in terminal mode')
+      return { turnIndex }
+    }
+  }
   mock.module('electron', () => ({ ipcMain: { handle: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler) }, BrowserWindow: { getAllWindows: () => [win] } }))
   mock.module('../src/main/pig-dir', () => ({ pigPath: () => join(root, 'bookmarks.json') }))
   mock.module('../src/main/features/browser/validation', () => ({ assertBrowserSender: () => { if (guest) throw new Error('UI main frame required') } }))
   mock.module('../src/main/ipc/window', () => ({ windowForEvent: () => win }))
   mock.module('../src/main/pi/session-registry', () => ({ sessionState: () => owner, withSource: async (_id: string, read: (source: SessionSource) => unknown) => { await gate; return read(source) } }))
+  mock.module('../src/main/ipc/external-agents', () => ({ getExternalAgentHost: () => fakeExtHost }))
   const { registerBookmarksIpc } = await import('../src/main/ipc/bookmarks')
   registerBookmarksIpc()
   const event = {} as IpcMainInvokeEvent
@@ -93,6 +118,16 @@ async function fixture(): Promise<void> {
     await assert.rejects(call('add', 'session', 'user', 'reply', 'Example'), /not found/)
     turn.answer = [{ type: 'image', mimeType: 'image/png', url: 'pig-image:test' }]
     assert.equal((await call('add', 'session', 'user', 'reply', 'Example')).items[0].preview, '', 'image-only replies can be bookmarked without copying image bytes')
+
+    // External-agent bookmarks validate canonical turn-N IDs, persist kind: 'external-agent', and reject terminal mode.
+    await assert.rejects(call('add', 'ext:agy:ext-s1', 'turn-opt-1', 'turn-3', 'Agy'), /Invalid bookmark identifier/)
+    const extSaved = await call('add', 'ext:agy:ext-s1', 'turn-3', 'turn-3', 'Agy Session')
+    assert.equal(extSaved.items[0].kind, 'external-agent')
+    assert.equal(extSaved.items[0].preview, 'External verified answer')
+    assert.deepEqual(await call('locate', 'ext:agy:ext-s1/turn-3'), { turnIndex: 2 })
+    extMode = 'terminal'
+    await assert.rejects(call('add', 'ext:agy:ext-s1', 'turn-3', 'turn-3', 'Agy Session'), /terminal mode/)
+    await assert.rejects(call('locate', 'ext:agy:ext-s1/turn-3'), /terminal mode/)
   } finally { await rm(root, { recursive: true, force: true }) }
 }
 

@@ -6,7 +6,9 @@ import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { bookmarks } from '../bookmarks'
 import { sessionState, withSource } from '../pi/session-registry'
-import { replyBookmarkId } from '../../shared/bookmarks'
+import { getExternalAgentHost } from './external-agents'
+import { parseExternalAgentReplyEntryId, replyBookmarkId } from '../../shared/bookmarks'
+import { parseExternalAgentTabId } from '../../shared/tab-ids'
 
 function assertUi(event: IpcMainInvokeEvent): BrowserWindow {
   const win = windowForEvent(event)
@@ -34,6 +36,26 @@ export function registerBookmarksIpc(): void {
   ipcMain.handle('bookmarks:add', async (event, sessionId: string, turnId: string, entryId: string, title: string) => {
     for (const id of [sessionId, turnId, entryId]) requireId(id)
     if (typeof title !== 'string' || title.length > 1000) throw new Error('Invalid bookmark title')
+    if (parseExternalAgentTabId(sessionId)) {
+      const win = assertUi(event)
+      const turnIndex = parseExternalAgentReplyEntryId(entryId)
+      if (turnIndex === null || turnId !== entryId) throw new Error('Invalid bookmark identifier')
+      const host = getExternalAgentHost()
+      if (!host) throw new Error('External agent is not available')
+      const details = await host.readBookmarkTurn(win, sessionId, turnIndex, title)
+      const result = await bookmarks.add({
+        id: replyBookmarkId(sessionId, entryId),
+        kind: 'external-agent',
+        externalAgent: details.externalAgent,
+        turnIndex,
+        turnId: entryId,
+        entryId,
+        preview: details.preview,
+        createdAt: Date.now()
+      })
+      changed()
+      return result
+    }
     const owner = ownedSession(event, sessionId)
     const file = 'agentSession' in owner ? owner.agentSession.sessionFile
       : owner.kind === 'file' ? owner.path : owner.sessionManager.getSessionFile()
@@ -66,10 +88,15 @@ export function registerBookmarksIpc(): void {
     return result
   })
   ipcMain.handle('bookmarks:locate', async (event, id: string) => {
-    assertUi(event)
+    const win = assertUi(event)
     requireId(id)
     const item = (await bookmarks.list()).items.find(item => item.id === id)
     if (!item) throw new Error('Bookmark not found')
+    if (item.kind === 'external-agent') {
+      const host = getExternalAgentHost()
+      if (!host) throw new Error('External agent is not available')
+      return host.locateBookmarkTurn(win, item.externalAgent.id, item.turnIndex)
+    }
     const owner = ownedSession(event, item.session.id)
     const turnIndex = await withSource(item.session.id, source => {
       if (!source.entryById(item.entryId)) throw new Error('Bookmarked reply no longer exists')

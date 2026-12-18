@@ -240,7 +240,11 @@ export interface SessionsStore {
     mode?: ExternalAgentViewMode
   ) => Promise<string>
   /** Opens (or focuses) an existing external CLI agent session from history. */
-  openExternalAgentSessionTab: (session: ExternalAgentSessionSummary, mode?: ExternalAgentViewMode) => Promise<string>
+  openExternalAgentSessionTab: (
+    session: ExternalAgentSessionSummary,
+    mode?: ExternalAgentViewMode,
+    options?: { skipPermissions?: boolean }
+  ) => Promise<string>
   /** Updates cached title or active mode on an open external-agent tab. */
   updateExternalAgentTab: (
     tabId: string,

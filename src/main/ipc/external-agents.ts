@@ -136,6 +136,10 @@ export function prewarmExternalAgentTabs(
     .catch(() => {})
 }
 
+export function getExternalAgentHost(): ExternalAgentHost | undefined {
+  return externalAgentHost
+}
+
 export function shutdownExternalAgents(): Promise<void> {
   return externalAgentHost ? externalAgentHost.shutdown() : Promise.resolve()
 }

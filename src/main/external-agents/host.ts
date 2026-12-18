@@ -9,6 +9,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior } from '../../shared/api'
+import type { ExternalAgentBookmarkMeta } from '../../shared/bookmarks'
 import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
   type ExternalAgentAccountQuota,
@@ -26,6 +27,7 @@ import {
   type ExternalAgentSendResult,
   type ExternalAgentSessionSnapshot,
   type ExternalAgentSessionSummary,
+  type ExternalAgentTurn,
   type ExternalAgentTurnPage,
   type ExternalAgentViewMode
 } from '../../shared/external-agents'
@@ -512,6 +514,72 @@ export class ExternalAgentHost {
     const page = await handle.getTurnWindow(from, count)
     if (page.summary) this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: false })
     return page
+  }
+
+  async readBookmarkTurn(
+    win: ExternalAgentWindow,
+    tabId: string,
+    turnIndex: number,
+    title: string
+  ): Promise<{ externalAgent: ExternalAgentBookmarkMeta; preview: string }> {
+    const session = this.owned(win, tabId)
+    if (session.mode === 'terminal') throw new Error('Bookmarks are not supported in terminal mode')
+    if (session.loginOnly || !session.externalSessionId || session.externalSessionId.startsWith('auth-') || session.externalSessionId.startsWith('creating-')) {
+      throw new Error('Reply has not been saved')
+    }
+    const handle = session.guiHandle
+    if (!handle) throw new Error('External agent is not connected in GUI mode')
+    const cached = handle.getCachedHistory()
+    const baseStart = cached.totalTurns - cached.turns.length
+    let turn: ExternalAgentTurn | undefined
+    if (turnIndex >= baseStart && turnIndex < cached.totalTurns) {
+      turn = cached.turns[turnIndex - baseStart]
+    } else if (turnIndex >= 0 && turnIndex < baseStart) {
+      const page = await handle.getTurnWindow(turnIndex, 1, { consumeSummary: false })
+      if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) throw new Error('Session was replaced')
+      if (session.mode !== 'gui') throw new Error('Bookmarks are not supported in terminal mode')
+      turn = page.turns[0]
+    }
+    if (!turn || turn.streaming || turn.optimistic) throw new Error('Saved reply not found')
+    const replyText = extractExternalTurnReplyText(turn)
+    if (!replyText) throw new Error('Saved reply not found')
+    const latestHistory = handle.getCachedHistory()
+    const firstMessage = latestHistory.turns[0]?.userText.slice(0, 200) ?? ''
+    return {
+      externalAgent: {
+        id: session.tabId,
+        provider: session.provider.id,
+        externalSessionId: session.externalSessionId,
+        cwd: session.cwd,
+        title: title.trim() || session.title || session.provider.name,
+        firstMessage,
+        ...(session.skipPermissions ? { skipPermissions: true } : {})
+      },
+      preview: replyText.replace(/\s+/g, ' ').slice(0, 300)
+    }
+  }
+
+  async locateBookmarkTurn(
+    win: ExternalAgentWindow,
+    tabId: string,
+    turnIndex: number
+  ): Promise<{ turnIndex: number }> {
+    const session = this.owned(win, tabId)
+    if (session.mode === 'terminal') throw new Error('Bookmarks are not supported in terminal mode')
+    const handle = session.guiHandle
+    if (!handle) throw new Error('External agent is not connected in GUI mode')
+    const cached = handle.getCachedHistory()
+    const baseStart = cached.totalTurns - cached.turns.length
+    if (turnIndex < 0 || turnIndex >= cached.totalTurns) throw new Error('Bookmarked reply no longer exists')
+    if (turnIndex < baseStart) {
+      const page = await handle.getTurnWindow(turnIndex, 1, { consumeSummary: false })
+      if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) throw new Error('Session was replaced')
+      if (session.mode !== 'gui') throw new Error('Bookmarks are not supported in terminal mode')
+      if (!page.turns[0]) throw new Error('Bookmarked reply no longer exists')
+    } else if (!cached.turns[turnIndex - baseStart]) {
+      throw new Error('Bookmarked reply no longer exists')
+    }
+    return { turnIndex }
   }
 
   async sendPrompt(
@@ -1281,4 +1349,20 @@ export class ExternalAgentHost {
   private emitToWindow(win: ExternalAgentWindow, event: ExternalAgentEvent): void {
     if (!win.isDestroyed()) win.webContents.send('external-agent:event', event)
   }
+}
+
+function extractExternalTurnReplyText(turn: ExternalAgentTurn): string {
+  let lastWorkIndex = -1
+  for (let i = turn.blocks.length - 1; i >= 0; i--) {
+    if (turn.blocks[i].kind !== 'text') {
+      lastWorkIndex = i
+      break
+    }
+  }
+  const parts: string[] = []
+  for (let i = lastWorkIndex + 1; i < turn.blocks.length; i++) {
+    const block = turn.blocks[i]
+    if (block.kind === 'text' && block.text) parts.push(block.text)
+  }
+  return parts.join('\n\n').trim() || turn.error?.trim() || ''
 }

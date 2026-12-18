@@ -67,7 +67,7 @@ export interface ExternalAgentGuiHandle {
   cancel(): Promise<void>
   setConfigOption(configId: string, value: string): Promise<ExternalAgentConfigOption[]>
   replyPermission(requestId: string, optionId: string | null): void
-  getTurnWindow(from: number, count: number): Promise<ExternalAgentTurnPage>
+  getTurnWindow(from: number, count: number, options?: { consumeSummary?: boolean }): Promise<ExternalAgentTurnPage>
   getCachedHistory(): {
     turns: ExternalAgentTurn[]
     totalTurns: number

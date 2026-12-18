@@ -146,23 +146,27 @@ async function runProcessLoad(
 function AgentTurnView({
   turn,
   sessionId,
+  bookmarkSessionId,
   cwd: explicitCwd,
   onNeedProcess,
   actions = true,
   sessionActions = true
 }: {
   sessionId?: string
+  /** Enables reply bookmarks independently from Pi-only `sessionActions`. */
+  bookmarkSessionId?: string
   cwd?: string | null
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
   /** Off for the leftovers after a standalone command, which have no reply of their own. */
   actions?: boolean
-  /** Hides Pi-session-only controls (bookmark, retry, edit, fork) while keeping copy & timestamp. */
+  /** Hides Pi-session-only controls (retry, edit, fork) while keeping copy & timestamp. */
   sessionActions?: boolean
 }) {
   const t = useT()
-  const bookmarked = useBookmarksStore(state => Boolean(sessionId && turn.replyEntryId &&
-    state.items.some(item => item.id === replyBookmarkId(sessionId, turn.replyEntryId!))))
+  const effectiveBookmarkSession = bookmarkSessionId ?? (sessionActions ? sessionId : undefined)
+  const bookmarked = useBookmarksStore(state => Boolean(effectiveBookmarkSession && turn.replyEntryId &&
+    state.items.some(item => item.id === replyBookmarkId(effectiveBookmarkSession, turn.replyEntryId!))))
   const tabCwd = useSessionsStore((state) =>
     sessionId ? state.openTabs.find((tab) => tab.id === sessionId)?.cwd ?? null : null
   )
@@ -405,7 +409,7 @@ function AgentTurnView({
                     <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
                   </span>
                 ) : null}
-                <AssistantMessageActions turn={turn} sessionId={sessionId} tps={turnTps(turn)} sessionActions={sessionActions} />
+                <AssistantMessageActions turn={turn} sessionId={sessionId} bookmarkSessionId={effectiveBookmarkSession} tps={turnTps(turn)} sessionActions={sessionActions} />
               </div>
             ) : null}
           </div>
@@ -427,24 +431,26 @@ function withoutCommand(turn: Turn): Turn | null {
 export const TurnView = memo(function TurnView({
   turn,
   sessionId,
+  bookmarkSessionId,
   cwd,
   onNeedProcess,
   onAbortBash,
   sessionActions = true
 }: {
   sessionId?: string
+  bookmarkSessionId?: string
   cwd?: string | null
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
   onAbortBash?: () => Promise<void>
   sessionActions?: boolean
 }) {
-  if (!turn.bash) return <AgentTurnView sessionId={sessionId} cwd={cwd} turn={turn} onNeedProcess={onNeedProcess} sessionActions={sessionActions} />
+  if (!turn.bash) return <AgentTurnView sessionId={sessionId} bookmarkSessionId={bookmarkSessionId} cwd={cwd} turn={turn} onNeedProcess={onNeedProcess} sessionActions={sessionActions} />
   const rest = withoutCommand(turn)
   return (
     <>
       <BashTurn turn={turn} onNeedProcess={onNeedProcess} onAbortBash={onAbortBash} />
-      {rest ? <AgentTurnView sessionId={sessionId} cwd={cwd} turn={rest} onNeedProcess={onNeedProcess} actions={false} sessionActions={sessionActions} /> : null}
+      {rest ? <AgentTurnView sessionId={sessionId} bookmarkSessionId={bookmarkSessionId} cwd={cwd} turn={rest} onNeedProcess={onNeedProcess} actions={false} sessionActions={sessionActions} /> : null}
     </>
   )
 })

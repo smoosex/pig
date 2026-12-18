@@ -93,10 +93,10 @@ main 向 UI 发起的浏览器、终端和会话控制请求共用 `src/main/ipc
 ## 回复书签
 
 - 回复书签是 UI 功能，不使用 Pi 的会话树 label，也不进入模型上下文。
-- `src/shared/bookmarks.ts` 是唯一 IPC 契约；main 的 `BookmarkStore` 将会话引用、turn ID、稳定的 assistant 回复 entry ID 与短预览保存到 `$PIG_DIR/bookmarks.json`（0600），严格读取、串行原子写入，坏文件不能覆盖。
+- `src/shared/bookmarks.ts` 是唯一 IPC 契约；main 的 `BookmarkStore` 将会话引用、turn ID、稳定的 assistant 回复 entry ID 与短预览保存到 `$PIG_DIR/bookmarks.json`（0600），严格读取、串行原子写入，坏文件不能覆盖。同时支持原生项目会话（`kind: 'project'`）与外部 CLI Agent GUI 会话（`kind: 'external-agent'`，使用规范绝对轮次 ID `turn-<turnIndex + 1>`）。
 - 书签身份使用 `DisplayTurn.replyEntryId`，不使用会被追加压缩／总结改变的 `lastEntryId`；后者仍用于保留完整 turn 的分支操作。
-- 书签只接受所属 UI 主 frame 对已持久化回复的操作，内容由 main 从会话投影读取，不接受 renderer 提供回复正文。
-- 顶部书签弹层汇总全部聊天，当前聊天优先分组；回复复制按钮前可切换书签，已收藏图标实心且回复轻微高亮。
+- 书签只接受所属 UI 主 frame 对已持久化回复的操作，内容由 main 从会话投影（或外部 Agent 宿主历史）读取，不接受 renderer 提供回复正文。
+- 顶部书签弹层汇总全部聊天，当前聊天优先分组；回复复制按钮前可切换书签，已收藏图标实心且回复轻微高亮。外部 Agent 终端模式不支持书签（弹层中对应项禁用并在悬停时提示不支持，仍可删除）。
 - 点击列表先打开原会话；目标回复仍由当前分支展示时不导航分支，否则复用 `viewBranch` 到保存的 assistant entry，忙碌时拒绝换分支。
 - 定位复用历史分页与 MessageScroller 的显式跳转，不另建滚动状态机；renderer 用持久化 revision 拒绝迟到快照覆盖。
 - 原会话已删除时显示定位错误，仍可手动移除书签。

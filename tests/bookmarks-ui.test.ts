@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 import assert from 'node:assert/strict'
-import type { BookmarkSnapshot, ReplyBookmark } from '../src/shared/bookmarks'
+import type { BookmarkSnapshot, ExternalAgentReplyBookmark, ProjectReplyBookmark } from '../src/shared/bookmarks'
 import { runSelf } from './helpers/subprocess'
 
 async function fixture(): Promise<void> {
@@ -11,9 +11,26 @@ async function fixture(): Promise<void> {
   let changed = () => {}
   let branch = true
   let failRemove = false
-  const item = (sessionId: string): ReplyBookmark => ({
+  const item = (sessionId: string): ProjectReplyBookmark => ({
     id: `${sessionId}/reply`, entryId: 'reply', turnId: 'user', kind: 'project', preview: `Saved ${sessionId}`, createdAt: 1,
     session: { id: sessionId, path: `/sessions/${sessionId}.jsonl`, cwd: '/project', name: `Chat ${sessionId}`, created: '', modified: '', size: 0, firstMessage: 'Question' }
+  })
+  const extItem = (extId: string, preview = 'Saved external'): ExternalAgentReplyBookmark => ({
+    id: `ext:agy:${extId}/turn-4`,
+    entryId: 'turn-4',
+    turnId: 'turn-4',
+    turnIndex: 3,
+    kind: 'external-agent',
+    preview,
+    createdAt: 2,
+    externalAgent: {
+      id: `ext:agy:${extId}`,
+      provider: 'agy',
+      externalSessionId: extId,
+      cwd: '/project',
+      title: `Agy ${extId}`,
+      firstMessage: 'Prompt'
+    }
   })
   Object.assign(window, { api: { bookmarks: {
     list: async () => snapshot,
@@ -138,6 +155,120 @@ async function fixture(): Promise<void> {
     await act(async () => { oldRead.resolve({ revision: 1, items: [item('other'), item('current')] }); await pending })
     assert.equal(useBookmarksStore.getState().items.length, 0, 'late refresh cannot resurrect a removed bookmark')
     assert.ok(popover().querySelector('[data-bookmark-preview]'), 'removing the final bookmark restores the illustration')
+
+    // External-agent bookmarks: GUI sessions navigate normally; open terminal-mode tabs are non-clickable with hover tooltip.
+    const { useExternalAgentsStore } = await import('../src/renderer/src/stores/external-agents')
+    const extOpens: Array<{ sessionId: string; mode?: string }> = []
+    const extConnected: string[] = []
+    const extGui = extItem('s-gui', 'Saved GUI reply')
+    const extTerm = extItem('s-term', 'Saved terminal reply')
+    await act(async () => {
+      useSplitLayoutStore.setState({ groups: [] })
+      useSessionsStore.setState({
+        activeTabId: extTerm.externalAgent.id,
+        openTabs: [
+          {
+            id: extTerm.externalAgent.id,
+            title: 'Agy s-term',
+            cwd: '/project',
+            kind: 'external-agent',
+            loadState: 'ready',
+            externalAgent: { provider: 'agy', externalSessionId: 's-term', mode: 'terminal' }
+          }
+        ],
+        openExternalAgentSessionTab: async (session, mode) => {
+          extOpens.push({ sessionId: session.sessionId, mode })
+          const tabId = `ext:${session.provider}:${session.sessionId}`
+          useSessionsStore.setState((state) => ({
+            activeTabId: tabId,
+            openTabs: [
+              ...state.openTabs,
+              {
+                id: tabId,
+                title: session.title,
+                cwd: session.cwd,
+                kind: 'external-agent',
+                loadState: 'ready',
+                externalAgent: { provider: session.provider, externalSessionId: session.sessionId, mode: mode ?? 'gui' }
+              }
+            ]
+          }))
+          return tabId
+        }
+      })
+      useExternalAgentsStore.setState({
+        ensureConnected: async (params) => {
+          extConnected.push(params.tabId)
+          useExternalAgentsStore.setState((state) => ({
+            sessions: {
+              ...state.sessions,
+              [params.tabId]: {
+                tabId: params.tabId,
+                provider: params.provider,
+                externalSessionId: params.externalSessionId,
+                cwd: params.cwd,
+                mode: params.mode,
+                state: 'ready',
+                error: null,
+                authRequired: false,
+                turns: [],
+                turnStart: 0,
+                totalTurns: 4,
+                hasMoreTurns: false,
+                turnSummary: [],
+                loadingOlder: false,
+                loadOlderError: null,
+                configOptions: [],
+                commands: [],
+                artifacts: [],
+                artifactRevision: 0,
+                artifactFileRevisions: {},
+                usage: null,
+                pendingPermissions: [],
+                steeringQueue: [],
+                followUpQueue: [],
+                terminalExit: null,
+                unread: false,
+                initialized: true
+              }
+            }
+          }))
+          return null
+        }
+      })
+    })
+    window.api.bookmarks.list = async () => snapshot
+    window.api.bookmarks.locate = async (id: string) => ({ turnIndex: id.endsWith('/turn-4') ? 3 : 0 })
+    snapshot = { revision: 10, items: [extTerm, extGui] }
+    await act(async () => changed()); await flush()
+
+    // Terminal-mode chat is active and expanded, but its bookmark row is aria-disabled and ignores clicks.
+    const termBtn = [...popover().querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Saved terminal reply')
+    )!
+    assert.equal(termBtn.getAttribute('aria-disabled'), 'true', 'terminal-mode external bookmark is non-clickable')
+    assert.equal(termBtn.disabled, false, 'aria-disabled keeps pointer hover active for Radix tooltip')
+    await act(async () => termBtn.click()); await flush()
+    assert.deepEqual(extOpens, [], 'clicking terminal-mode bookmark does not navigate or switch mode')
+    // Hover / focus reveals the unsupported tooltip.
+    await act(async () => {
+      termBtn.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true }))
+      termBtn.focus()
+    }); await flush()
+    assert.match(document.body.textContent ?? '', /终端模式不支持书签/)
+    // Removing a terminal-mode bookmark still works.
+    const termRemove = termBtn.closest('[data-sidebar-hover-row]')!.querySelector<HTMLButtonElement>('[aria-label="移除书签"]')!
+    assert.equal(termRemove.disabled, false)
+
+    // Closed / GUI external-agent bookmark opens in GUI mode, connects, locates, and requests jump to turnIndex 3.
+    const guiGroup = [...popover().querySelectorAll('h3')].find((node) => node.textContent?.includes('Agy s-gui'))!.closest('[data-slot="collapsible"]')!
+    await act(async () => guiGroup.querySelector<HTMLButtonElement>('button')!.click()); await flush()
+    const guiBtn = popover().querySelector<HTMLButtonElement>('button[title="Saved GUI reply"]')!
+    await act(async () => guiBtn.click()); await flush()
+    assert.deepEqual(extOpens, [{ sessionId: 's-gui', mode: 'gui' }])
+    assert.deepEqual(extConnected, [extGui.externalAgent.id])
+    assert.equal(useBookmarksStore.getState().jump?.sessionId, extGui.externalAgent.id)
+    assert.equal(useBookmarksStore.getState().jump?.turnIndex, 3)
   } finally {
     await act(async () => root.unmount())
     host.remove(); GlobalRegistrator.unregister()

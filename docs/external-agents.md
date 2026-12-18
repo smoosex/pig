@@ -48,6 +48,9 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
    - 仅从标准 ACP 写/改文件工具调用（`locations`、`diff`、`rawInput`）与助手回复里的 `file://` / 绝对路径 Markdown 链接中提取工作区外文本/文档路径，绝不主动扫描 `~/.gemini/antigravity-cli/` 或其他 provider 内部目录。
    - 主进程为每个会话维护独立的只读/可写路径白名单（`allowedArtifacts`），并校验窗口归属、敏感目录/文件名黑名单（`.system_generated`、`.ssh`、密钥与数据库等）、符号链接拒绝（`O_NOFOLLOW` / `lstat`）及 2 MB 体积上限。
    - 点击会话回复中的计划/文档链接，会以 `kind: 'external-doc'` 标签打开可预览、可切源码编辑保存（带 `mtime+size` 冲突检测、原子落盘与按需单文件磁盘监听自动刷新）且支持与对话分屏对照的工作区标签；所属外部 Agent 标签关闭时同步回收监听并关闭关联标签。
+6. **回复书签**：
+   - GUI 模式下每条已落定的回复通过 `turn-adapter.ts` 分配规范绝对轮次 ID（`turn-<turnIndex + 1>`），复用 Pig 的回复书签按钮、高亮框与 `$PIG_DIR/bookmarks.json`（`kind: 'external-agent'`），而不暴露 Pi 专属的重试/Fork 操作；点击顶部书签菜单会以 GUI 模式打开/激活目标标签并经由现有 `ConversationViewport` 向上分页跳转。
+   - 终端模式不支持书签：主进程拒绝在终端模式下添加/定位书签；顶部书签菜单中指向当前处于终端模式标签的书签项不可点击，悬停时提示「终端模式不支持书签」，但保留移除按钮。
 
 ## 扩展新 Provider
 

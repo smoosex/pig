@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { BookmarkSnapshot, ReplyBookmark } from '../shared/bookmarks'
-import { replyBookmarkId } from '../shared/bookmarks'
+import { externalAgentReplyEntryId, replyBookmarkId } from '../shared/bookmarks'
+import { isExternalAgentProviderId } from '../shared/external-agents'
+import { externalAgentTabId } from '../shared/tab-ids'
 import { pigPath } from './pig-dir'
 
 function parseSnapshot(text: string): BookmarkSnapshot {
@@ -15,13 +17,31 @@ function parseSnapshot(text: string): BookmarkSnapshot {
   }
   const ids = new Set<string>()
   for (const item of value.items) {
-    if (!item || !item.session || typeof item.session.id !== 'string' || typeof item.session.path !== 'string' ||
-      typeof item.session.cwd !== 'string' || typeof item.session.firstMessage !== 'string' ||
-      typeof item.session.created !== 'string' || typeof item.session.modified !== 'string' ||
-      typeof item.session.size !== 'number' || (item.session.name !== undefined && typeof item.session.name !== 'string') ||
-      typeof item.turnId !== 'string' || typeof item.entryId !== 'string' || typeof item.preview !== 'string' ||
-      !Number.isFinite(item.createdAt) || item.kind !== 'project' ||
-      item.id !== replyBookmarkId(item.session.id, item.entryId) || ids.has(item.id)) {
+    if (!item || typeof item.turnId !== 'string' || typeof item.entryId !== 'string' ||
+      typeof item.preview !== 'string' || !Number.isFinite(item.createdAt) || ids.has(item.id)) {
+      throw new Error('Invalid bookmark record')
+    }
+    if (item.kind === 'project') {
+      if (!item.session || typeof item.session.id !== 'string' || typeof item.session.path !== 'string' ||
+        typeof item.session.cwd !== 'string' || typeof item.session.firstMessage !== 'string' ||
+        typeof item.session.created !== 'string' || typeof item.session.modified !== 'string' ||
+        typeof item.session.size !== 'number' || (item.session.name !== undefined && typeof item.session.name !== 'string') ||
+        item.id !== replyBookmarkId(item.session.id, item.entryId)) {
+        throw new Error('Invalid bookmark record')
+      }
+    } else if (item.kind === 'external-agent') {
+      const ext = item.externalAgent
+      if (!ext || !isExternalAgentProviderId(ext.provider) || typeof ext.externalSessionId !== 'string' || !ext.externalSessionId ||
+        ext.id !== externalAgentTabId(ext.provider, ext.externalSessionId) ||
+        typeof ext.cwd !== 'string' || typeof ext.title !== 'string' || typeof ext.firstMessage !== 'string' ||
+        (ext.skipPermissions !== undefined && typeof ext.skipPermissions !== 'boolean') ||
+        !Number.isSafeInteger(item.turnIndex) || item.turnIndex < 0 ||
+        item.entryId !== externalAgentReplyEntryId(item.turnIndex) ||
+        item.turnId !== item.entryId ||
+        item.id !== replyBookmarkId(ext.id, item.entryId)) {
+        throw new Error('Invalid bookmark record')
+      }
+    } else {
       throw new Error('Invalid bookmark record')
     }
     ids.add(item.id)
@@ -84,6 +104,7 @@ export class BookmarkStore {
     return this.mutate((items) => {
       let changed = false
       const next = items.map((item) => {
+        if (item.kind !== 'project') return item
         const target = relocations.get(item.session.id)
         if (!target) return item
         if (

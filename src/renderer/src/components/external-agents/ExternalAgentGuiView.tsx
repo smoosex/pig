@@ -64,6 +64,11 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
     (target?: number) => loadOlderTurns(tabId, target),
     [loadOlderTurns, tabId]
   )
+  const readWindowStart = useCallback(
+    () => useExternalAgentsStore.getState().sessions[tabId]?.turnStart ?? 0,
+    [tabId]
+  )
+  const isSynthetic = tabId.includes(':creating-') || tabId.includes(':auth-')
   const tryOpenArtifact = useCallback(
     (absolutePath: string) => {
       const artifacts = useExternalAgentsStore.getState().sessions[tabId]?.artifacts
@@ -85,7 +90,8 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
 
   // Keep `historical` referentially stable while only the trailing turn is streaming so
   // ConversationViewport, useConversationScroll, and TurnMinimap skip redundant work.
-  const settledRef = useRef<{ source: readonly ExternalAgentTurn[]; adapted: Turn[] }>({
+  const settledRef = useRef<{ turnStart: number; source: readonly ExternalAgentTurn[]; adapted: Turn[] }>({
+    turnStart: 0,
     source: [],
     adapted: []
   })
@@ -96,18 +102,19 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
     const prev = settledRef.current
     let historical: Turn[]
     if (
+      prev.turnStart === turnStart &&
       prev.source.length === settledCount &&
       prev.source.every((item, index) => item === turns[index])
     ) {
       historical = prev.adapted
     } else {
       const slice = turns.slice(0, settledCount)
-      historical = slice.map(adaptExternalTurnCached)
-      settledRef.current = { source: slice, adapted: historical }
+      historical = slice.map((turn, index) => adaptExternalTurnCached(turn, turnStart + index))
+      settledRef.current = { turnStart, source: slice, adapted: historical }
     }
-    const live = hasStreamingTail && last ? [adaptExternalTurnCached(last)] : EMPTY_LIVE
+    const live = hasStreamingTail && last ? [adaptExternalTurnCached(last, turnStart + settledCount)] : EMPTY_LIVE
     return { historical, live }
-  }, [turns])
+  }, [turns, turnStart])
 
   if (turns.length === 0) {
     return (
@@ -137,10 +144,12 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
             active={active}
             historical={historical}
             live={live}
+            bookmarkSessionId={isSynthetic ? undefined : tabId}
             cwd={cwd}
             sessionActions={false}
             branchViewId={tabId}
             windowStart={turnStart}
+            readWindowStart={readWindowStart}
             indexTrusted
             hasMoreHistory={hasMoreTurns}
             onLoadOlder={handleLoadOlder}

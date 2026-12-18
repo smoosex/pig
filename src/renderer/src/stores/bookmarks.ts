@@ -1,6 +1,7 @@
 /** Shared bookmark state; persisted revisions prevent late reads from undoing a newer click. */
 import { create } from 'zustand'
 import type { BookmarkSnapshot, ReplyBookmark } from '../../../shared/bookmarks'
+import { bookmarkSessionId } from '../../../shared/bookmarks'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 
@@ -42,7 +43,7 @@ export const useBookmarksStore = create<BookmarkState>((set, get) => {
     },
     add: (sessionId, turnId, entryId, title) => mutate(`${sessionId}/${entryId}`, () => api.bookmarks.add(sessionId, turnId, entryId, title)),
     remove: id => mutate(id, () => api.bookmarks.remove(id)),
-    requestJump: (item, turnIndex) => set({ jump: { sessionId: item.session.id, turnId: item.turnId, turnIndex, token: ++jumpToken } }),
+    requestJump: (item, turnIndex) => set({ jump: { sessionId: bookmarkSessionId(item), turnId: item.turnId, turnIndex, token: ++jumpToken } }),
     clearJump: token => { if (get().jump?.token === token) set({ jump: null }) }
   }
 })

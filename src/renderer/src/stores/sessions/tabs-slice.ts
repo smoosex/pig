@@ -1038,7 +1038,7 @@ export const createTabsSlice: SessionSlice<
       return tab.id
     },
 
-    openExternalAgentSessionTab: async (session, mode = 'gui') => {
+    openExternalAgentSessionTab: async (session, mode = 'gui', options) => {
       const id = externalAgentTabId(session.provider, session.sessionId)
       const existing = get().openTabs.find((item) => item.id === id)
       if (existing) {
@@ -1060,7 +1060,8 @@ export const createTabsSlice: SessionSlice<
         title: session.title || session.provider,
         provider: session.provider,
         externalSessionId: session.sessionId,
-        mode
+        mode,
+        ...(options?.skipPermissions ? { skipPermissions: true } : {})
       })
       set((current) => ({
         openTabs: [...current.openTabs, tab],

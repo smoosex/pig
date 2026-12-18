@@ -8,7 +8,8 @@ export const en: Messages = {
     title: 'Bookmarks', add: 'Add bookmark', remove: 'Remove bookmark', failed: 'Bookmark operation failed',
     empty: 'Keep replies worth rereading', emptyHint: 'Click the bookmark button below a reply to save it for later. Bookmarks from all chats appear here.',
     thisChat: 'This chat', busy: 'This reply is on another branch. Stop the chat’s current task before jumping.',
-    unavailable: 'Cannot locate this reply. The original chat or reply may have been deleted.', jumpFailed: 'Could not jump to this reply. Please try again.'
+    unavailable: 'Cannot locate this reply. The original chat or reply may have been deleted.', jumpFailed: 'Could not jump to this reply. Please try again.',
+    terminalUnsupported: 'Bookmarks are not supported in terminal mode'
   },
   features: {
     title: 'Persona & Memory',

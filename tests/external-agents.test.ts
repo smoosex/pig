@@ -970,6 +970,17 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         await host.queueAction(winA, qTab, kept.queueId!, 'steer')
         await new Promise((r) => setTimeout(r, 100))
         expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeStop + 2)
+
+        // External-agent bookmarks read/locate settled GUI turns and reject terminal mode.
+        const bmTurn = await host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')
+        expect(bmTurn.externalAgent.id).toBe(qTab)
+        expect(bmTurn.externalAgent.title).toBe('Fresh Agy')
+        expect(bmTurn.preview.length).toBeGreaterThan(0)
+        expect(await host.locateBookmarkTurn(winA, qTab, 0)).toEqual({ turnIndex: 0 })
+        await expect(host.locateBookmarkTurn(winA, qTab, 999)).rejects.toThrow(/no longer exists/)
+        await host.switchMode(winA, { tabId: qTab, mode: 'terminal', cols: 80, rows: 24 })
+        await expect(host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')).rejects.toThrow(/terminal mode/)
+        await expect(host.locateBookmarkTurn(winA, qTab, 0)).rejects.toThrow(/terminal mode/)
       } finally {
         await host.shutdown()
       }
@@ -1312,9 +1323,11 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
         },
         { kind: 'text', text: 'Fixed and verified.' }
       ]
-    })
+    }, 4)
 
     expect(turn.user).toEqual({ role: 'user', content: 'Fix app.ts', timestamp: 10_000 })
+    expect(turn.replyEntryId).toBe('turn-5')
+    expect(turn.lastEntryId).toBe('turn-5')
     expect(turn.workedMs).toBe(5_000)
     expect(turn.answer).toEqual([{ type: 'text', text: 'Fixed and verified.' }])
     expect(turn.process).toHaveLength(3)
@@ -1345,7 +1358,8 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
           content: [{ type: 'text', text: 'line 1' }]
         }
       }]
-    })
+    }, 5)
+    expect(live.replyEntryId).toBeUndefined()
     expect(live.waitingForModel).toBe(false)
     expect(live.answer).toEqual([])
     const liveTools = live.process[0]

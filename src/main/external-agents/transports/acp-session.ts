@@ -448,6 +448,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let historyTurns: ExternalAgentTurn[] = []
   let baseStartIndex = 0
   let fullHistoryLoaded = true
+  let pendingSummary = false
   let initialTurnPage: ExternalAgentTurnPage | undefined
   let replayQueue: ExternalAgentEvent[] | null = null
   let fullLoadPromise: Promise<void> | null = null
@@ -925,27 +926,28 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     replyPermission(requestId: string, optionId: string | null) {
       pendingPermissions.get(requestId)?.(optionId)
     },
-    async getTurnWindow(from: number, count: number): Promise<ExternalAgentTurnPage> {
+    async getTurnWindow(from: number, count: number, options?: { consumeSummary?: boolean }): Promise<ExternalAgentTurnPage> {
       const safeCount = Math.max(1, Math.min(200, Math.floor(count)))
-      let justLoadedFull = false
       if (!fullHistoryLoaded && from < baseStartIndex) {
         if (promptInFlight) throw new Error('Wait for the current turn to finish before loading earlier history')
         fullLoadPromise ??= (async () => {
           await runSessionLoad(sessionId)
           syncArtifacts(true)
-          justLoadedFull = true
+          pendingSummary = true
         })().finally(() => { fullLoadPromise = null })
         await fullLoadPromise
       }
       const totalTurns = baseStartIndex + historyTurns.length
       const clampedFrom = Math.max(baseStartIndex, Math.min(Math.floor(from), totalTurns))
       const clampedEnd = Math.max(clampedFrom, Math.min(clampedFrom + safeCount, totalTurns))
+      const includeSummary = pendingSummary && options?.consumeSummary !== false
+      if (includeSummary) pendingSummary = false
       return {
         turns: historyTurns.slice(clampedFrom - baseStartIndex, clampedEnd - baseStartIndex),
         startIndex: clampedFrom,
         totalTurns,
         hasMore: clampedFrom > 0,
-        ...(justLoadedFull ? { summary: summarizeExternalTurns(historyTurns) } : {})
+        ...(includeSummary ? { summary: summarizeExternalTurns(historyTurns) } : {})
       }
     },
     getCachedHistory() {

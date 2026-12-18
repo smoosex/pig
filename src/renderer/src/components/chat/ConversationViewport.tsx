@@ -35,6 +35,7 @@ const SCROLL_KEYS = new Set(['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 
 
 const VisibleTurnRow = memo(function VisibleTurnRow({
   sessionId,
+  bookmarkSessionId,
   cwd,
   sessionActions,
   turn,
@@ -46,6 +47,7 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
   onAbortBash
 }: {
   sessionId?: string
+  bookmarkSessionId?: string
   cwd?: string | null
   sessionActions?: boolean
   turn: Turn
@@ -71,6 +73,7 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
     >
       <TurnView
         sessionId={sessionId}
+        bookmarkSessionId={bookmarkSessionId}
         cwd={cwd}
         sessionActions={sessionActions}
         turn={turn}
@@ -86,10 +89,12 @@ export function ConversationViewport({
   historical,
   live,
   sessionId,
+  bookmarkSessionId,
   cwd,
   sessionActions = true,
   branchViewId,
   windowStart,
+  readWindowStart,
   indexTrusted,
   hasMoreHistory: hasMoreHistoryProp,
   onLoadOlder: onLoadOlderProp,
@@ -104,11 +109,15 @@ export function ConversationViewport({
   live: Turn[]
   /** Present for Pi-backed sessions; omitted for external CLI agents whose turns live in main/store. */
   sessionId?: string
+  /** Enables reply bookmarks and bookmark jumps when `sessionId` is omitted (external CLI agents). */
+  bookmarkSessionId?: string
   cwd?: string | null
   sessionActions?: boolean
   branchViewId: string
   /** Index of `historical[0]` in the branch: everything below it is still on disk or in main cache. */
   windowStart: number
+  /** Synchronous store reader for non-Pi providers so multi-page jumps observe updated `windowStart` immediately. */
+  readWindowStart?: () => number
   /** Opening shows the tail before the branch index exists, so `windowStart` is not real yet. */
   indexTrusted: boolean
   /** Overrides `windowStart > 0` for non-Pi providers that paginate via `onLoadOlder`. */
@@ -158,6 +167,10 @@ export function ConversationViewport({
   }, [live.length])
   const windowStartRef = useRef(windowStart)
   windowStartRef.current = windowStart
+  const readWindowStartRef = useRef(readWindowStart)
+  readWindowStartRef.current = readWindowStart
+  const jumpToTurnRef = useRef(jumpToTurn)
+  jumpToTurnRef.current = jumpToTurn
   const jumpToRequested = useRef(0)
   const jumpToTurnIndex = useCallback(async (turnIndex: number) => {
     const token = ++jumpToRequested.current
@@ -165,17 +178,24 @@ export function ConversationViewport({
     // A jump that never reaches its turn must not leave the minimap pinned to it.
     const abandon = () => { if (token === jumpToRequested.current) setPinnedTurn(null) }
     const readWindow = () => {
-      if (!sessionId) return { turnStart: windowStartRef.current, instanceId: null as string | null }
+      if (!sessionId) {
+        return {
+          turnStart: readWindowStartRef.current ? readWindowStartRef.current() : windowStartRef.current,
+          instanceId: null as string | null
+        }
+      }
       const rt = useSessionsStore.getState().runtime[sessionId]
       return rt ? { turnStart: rt.turnStart, instanceId: rt.instanceId } : null
     }
     const fetchOlder = sessionId ? (target: number) => loadOlderTurns(sessionId, target) : onLoadOlderProp
+    let loadedPages = false
     if (fetchOlder) {
       // A turn outside the loaded window is paged in step by step: one request never reads the whole gap.
       for (let page = 0; page < MAX_JUMP_PAGES; page += 1) {
         const before = readWindow()
         if (!before || token !== jumpToRequested.current || turnIndex >= before.turnStart) break
         await fetchOlder(turnIndex)
+        loadedPages = true
         const after = readWindow()
         if (!after || after.instanceId !== before.instanceId || token !== jumpToRequested.current) {
           abandon()
@@ -187,27 +207,47 @@ export function ConversationViewport({
     }
     const loaded = readWindow()
     if (token !== jumpToRequested.current) return
-    if (!loaded || !jumpToTurn(turnIndex - loaded.turnStart)) {
+    const targetOffset = loaded ? turnIndex - loaded.turnStart : -1
+    if (!loaded) {
+      abandon()
+      return false
+    }
+    if (!jumpToTurnRef.current(targetOffset)) {
+      if (loadedPages) {
+        // Wait one frame for React to commit freshly prepended turns before retrying jump validation.
+        await new Promise<void>((resolve) => {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+          else queueMicrotask(resolve)
+        })
+        if (token !== jumpToRequested.current) return
+        if (jumpToTurnRef.current(targetOffset)) return true
+      }
       abandon()
       return false
     }
     return true
-  }, [jumpToTurn, loadOlderTurns, onLoadOlderProp, sessionId])
+  }, [loadOlderTurns, onLoadOlderProp, sessionId])
   const bookmarkJump = useBookmarksStore(state => state.jump)
   const startedBookmarkJump = useRef(0)
+  const jumpSessionId = sessionId ?? bookmarkSessionId
   useEffect(() => () => { jumpToRequested.current++ }, [active, branchViewId])
   useEffect(() => {
-    if (!sessionId || !active || !indexTrusted || !bookmarkJump || bookmarkJump.sessionId !== sessionId ||
+    if (!jumpSessionId || !active || !indexTrusted || !bookmarkJump || bookmarkJump.sessionId !== jumpSessionId ||
       startedBookmarkJump.current === bookmarkJump.token) return
-    const targetId = summary[bookmarkJump.turnIndex]?.id ?? historical[bookmarkJump.turnIndex - windowStart]?.id
-    if (targetId !== bookmarkJump.turnId) return
+    if (sessionId) {
+      const targetId = summary[bookmarkJump.turnIndex]?.id ?? historical[bookmarkJump.turnIndex - windowStart]?.id
+      if (targetId !== bookmarkJump.turnId) return
+    } else {
+      const inLoaded = bookmarkJump.turnIndex >= windowStart && bookmarkJump.turnIndex < windowStart + historical.length
+      if (!inLoaded && !hasMoreHistory) return
+    }
     startedBookmarkJump.current = bookmarkJump.token
     void jumpToTurnIndex(bookmarkJump.turnIndex).then(success => {
       if (success === false) toast.error(t('bookmarks.jumpFailed'))
     }).catch(() => toast.error(t('bookmarks.jumpFailed'))).finally(() => {
       useBookmarksStore.getState().clearJump(bookmarkJump.token)
     })
-  }, [active, indexTrusted, bookmarkJump, sessionId, summary, historical, windowStart, jumpToTurnIndex, t])
+  }, [active, indexTrusted, bookmarkJump, jumpSessionId, sessionId, summary, historical, windowStart, hasMoreHistory, jumpToTurnIndex, t])
   const onNeedProcess = useMemo(
     () => (sessionId ? async (turnId: string) => { await loadTurnProcess(sessionId, turnId) } : undefined),
     [sessionId, loadTurnProcess]
@@ -312,6 +352,7 @@ export function ConversationViewport({
             <VisibleTurnRow
               key={key}
               sessionId={sessionId}
+              bookmarkSessionId={bookmarkSessionId}
               cwd={cwd}
               sessionActions={sessionActions}
               turn={turn}

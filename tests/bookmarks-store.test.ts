@@ -15,19 +15,41 @@ async function fixture(): Promise<void> {
     id: `session/${id}`, entryId: id, turnId: `turn-${id}`, kind: 'project', preview: `Reply ${id}`, createdAt: 1,
     session: { id: 'session', path: '/sessions/example.jsonl', cwd: '/project', created: '', modified: '', size: 0, firstMessage: 'Question' }
   })
+  const externalItem = (turnIndex: number): ReplyBookmark => ({
+    id: `ext:agy:s1/turn-${turnIndex + 1}`,
+    entryId: `turn-${turnIndex + 1}`,
+    turnId: `turn-${turnIndex + 1}`,
+    turnIndex,
+    kind: 'external-agent',
+    preview: `External reply ${turnIndex}`,
+    createdAt: 2,
+    externalAgent: {
+      id: 'ext:agy:s1',
+      provider: 'agy',
+      externalSessionId: 's1',
+      cwd: '/project',
+      title: 'Agy Chat',
+      firstMessage: 'Hi agy'
+    }
+  })
   try {
     const store = new BookmarkStore(() => file)
     assert.deepEqual(await store.list(), { revision: 0, items: [] })
-    await Promise.all([store.add(item('a')), store.add(item('b'))])
-    assert.deepEqual((await store.list()).items.map(item => item.id), ['session/b', 'session/a'])
+    await Promise.all([store.add(item('a')), store.add(item('b')), store.add(externalItem(2))])
+    assert.deepEqual((await store.list()).items.map(item => item.id), ['ext:agy:s1/turn-3', 'session/b', 'session/a'])
     const revision = (await store.list()).revision
     assert.equal((await store.add(item('a'))).revision, revision, 'duplicate adds are idempotent')
+    assert.equal((await store.add(externalItem(2))).revision, revision, 'duplicate external-agent adds are idempotent')
     assert.equal((await stat(file)).mode & 0o777, 0o600)
     assert.deepEqual(await new BookmarkStore(() => file).list(), await store.list(), 'restart preserves every reference')
     await Promise.all([store.remove('session/a'), store.add(item('c'))])
-    assert.deepEqual((await store.list()).items.map(item => item.entryId), ['c', 'b'])
+    assert.deepEqual((await store.list()).items.map(item => item.entryId), ['c', 'turn-3', 'b'])
     assert.equal((await store.remove('missing')).revision, (await store.list()).revision)
-    for (const invalid of ['{SECRET-broken', JSON.stringify({ revision: 1, items: [{}] })]) {
+    for (const invalid of [
+      '{SECRET-broken',
+      JSON.stringify({ revision: 1, items: [{}] }),
+      JSON.stringify({ revision: 1, items: [{ ...externalItem(0), entryId: 'turn-2' }] })
+    ]) {
       await writeFile(file, invalid)
       await assert.rejects(store.list(), /Invalid bookmark/)
       await assert.rejects(store.add(item('d')), /Invalid bookmark/)

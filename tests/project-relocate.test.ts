@@ -192,8 +192,11 @@ async function fixture(): Promise<void> {
     assert.equal(issueAfter?.linkedSessions[0]?.cwd, repoNew)
 
     const bms = await bookmarks.list()
-    assert.equal(bms.items[0]?.session.cwd, repoNew)
-    assert.equal(bms.items[0]?.session.path, newSessionMeta.path)
+    assert.equal(bms.items[0]?.kind, 'project')
+    if (bms.items[0]?.kind === 'project') {
+      assert.equal(bms.items[0].session.cwd, repoNew)
+      assert.equal(bms.items[0].session.path, newSessionMeta.path)
+    }
 
     const memFiles = await listMemoryFiles()
     const migratedMem = memFiles.find((f) => f.path.startsWith('projects/'))

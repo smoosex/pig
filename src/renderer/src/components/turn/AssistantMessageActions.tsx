@@ -27,10 +27,12 @@ export function answerText(turn: Turn): string {
 }
 
 export function AssistantMessageActions({
-  turn, sessionId, tps, sessionActions = true
+  turn, sessionId, bookmarkSessionId, tps, sessionActions = true
 }: {
   turn: Turn
   sessionId?: string
+  /** Enables reply bookmarks independently from Pi-only `sessionActions` (retry/fork). */
+  bookmarkSessionId?: string
   tps: string | null
   sessionActions?: boolean
 }) {
@@ -50,19 +52,30 @@ export function AssistantMessageActions({
     return Boolean(runtime?.isStreaming || runtime?.bashExecution || runtime?.isNavigatingBranch)
   })
   const persisted = Boolean(sessionId && turn.id && !turn.id.startsWith('live:') && turn.lastEntryId)
-  const bookmarkId = sessionId && turn.replyEntryId ? replyBookmarkId(sessionId, turn.replyEntryId) : ''
-  const bookmarked = useBookmarksStore(state => state.items.some(item => item.id === bookmarkId))
-  const bookmarkPending = useBookmarksStore(state => Boolean(state.pending[bookmarkId]))
+  const effectiveBookmarkSession = bookmarkSessionId ?? (sessionActions ? sessionId : undefined)
+  const bookmarkId = effectiveBookmarkSession && turn.replyEntryId ? replyBookmarkId(effectiveBookmarkSession, turn.replyEntryId) : ''
+  const bookmarked = useBookmarksStore(state => Boolean(bookmarkId) && state.items.some(item => item.id === bookmarkId))
+  const bookmarkPending = useBookmarksStore(state => Boolean(bookmarkId && state.pending[bookmarkId]))
   const bookmarksReady = useBookmarksStore(state => state.ready)
+  const canBookmark = Boolean(
+    effectiveBookmarkSession &&
+    turn.replyEntryId &&
+    (sessionActions ? persisted : Boolean(turn.lastEntryId)) &&
+    (turn.answer.length > 0 || Boolean(turn.errorMessage)) &&
+    bookmarksReady &&
+    !bookmarkPending
+  )
   const canChange = persisted && !busy && !pending
 
   async function toggleBookmark(): Promise<void> {
-    if (!sessionId || !turn.id || !turn.replyEntryId) return
+    if (!effectiveBookmarkSession || !turn.replyEntryId) return
+    const targetTurnId = sessionActions ? turn.id : turn.replyEntryId
+    if (!targetTurnId) return
     try {
       const store = useBookmarksStore.getState()
       if (bookmarked) await store.remove(bookmarkId)
-      else await store.add(sessionId, turn.id, turn.replyEntryId,
-        useSessionsStore.getState().openTabs.find(tab => tab.id === sessionId)?.title ?? '')
+      else await store.add(effectiveBookmarkSession, targetTurnId, turn.replyEntryId,
+        useSessionsStore.getState().openTabs.find(tab => tab.id === effectiveBookmarkSession)?.title ?? '')
     } catch (error) {
       toast.error(t('bookmarks.failed'), { description: failureMessage(error) })
     }
@@ -104,12 +117,12 @@ export function AssistantMessageActions({
         (menuOpen || usageOpen || bookmarked) && 'opacity-100'
       )}
     >
-      {sessionActions ? (
+      {effectiveBookmarkSession ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button type="button" variant="ghost" size="icon-xs" aria-pressed={bookmarked}
               aria-label={t(bookmarked ? 'bookmarks.remove' : 'bookmarks.add')}
-              disabled={!persisted || !turn.replyEntryId || (!turn.answer.length && !turn.errorMessage) || !bookmarksReady || bookmarkPending}
+              disabled={!canBookmark}
               className={cn(bookmarked && 'text-foreground')}
               onClick={() => void toggleBookmark()}>
               <Bookmark className={cn(bookmarked && 'fill-current')} />
