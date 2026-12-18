@@ -8,7 +8,9 @@ import { realpathSync } from 'node:fs'
 import { watch, type FSWatcher } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import type { BrowserWindow } from 'electron'
 import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior } from '../../shared/api'
+import type { ApprovalNotice } from '../approval-notification'
 import type { ExternalAgentBookmarkMeta } from '../../shared/bookmarks'
 import {
   EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE,
@@ -57,6 +59,48 @@ export interface ExternalAgentWindow {
   webContents: { send(channel: 'external-agent:event', event: ExternalAgentEvent): void }
 }
 
+export interface ExternalAgentNotificationHooks {
+  notifyCompletion(
+    sessionId: string,
+    win: ExternalAgentWindow,
+    signal: AbortSignal,
+    content: { title: string; reply: string }
+  ): Promise<void>
+  trackApproval(sessionId: string, win: ExternalAgentWindow, notice: ApprovalNotice): void
+  retireApproval(sessionId: string, id: string): void
+  clearApprovals(sessionId: string): void
+}
+
+function isBrowserWindowLike(win: ExternalAgentWindow): win is BrowserWindow {
+  return typeof (win as Partial<BrowserWindow>).isFocused === 'function'
+}
+
+let approvalModulePromise: Promise<typeof import('../approval-notification')> | undefined
+function withApprovalModule(run: (mod: typeof import('../approval-notification')) => void): void {
+  approvalModulePromise ??= import('../approval-notification')
+  void approvalModulePromise.then(run).catch((error: unknown) => {
+    console.error('Could not update approval notifications:', error)
+  })
+}
+
+const defaultNotificationHooks: ExternalAgentNotificationHooks = {
+  async notifyCompletion(sessionId, win, signal, content) {
+    if (!isBrowserWindowLike(win)) return
+    const { sendCompletionNotification } = await import('../completion-notification')
+    await sendCompletionNotification(sessionId, win, signal, content)
+  },
+  trackApproval(sessionId, win, notice) {
+    if (!isBrowserWindowLike(win)) return
+    withApprovalModule((mod) => mod.trackApproval(sessionId, win, notice))
+  },
+  retireApproval(sessionId, id) {
+    withApprovalModule((mod) => mod.retireApproval(sessionId, id))
+  },
+  clearApprovals(sessionId) {
+    withApprovalModule((mod) => mod.clearApprovals(sessionId))
+  }
+}
+
 interface ArtifactWatchEntry {
   refs: number
   watcher: FSWatcher
@@ -102,6 +146,8 @@ interface ManagedSession {
   allowedArtifacts: Set<string>
   /** Active single-file disk watchers for open `external-doc` tabs belonging to this session. */
   artifactWatches: Map<string, ArtifactWatchEntry>
+  /** Aborts any in-flight async completion notification check on next turn, mode switch, exit, or close. */
+  notificationAbort?: AbortController
 }
 
 const THOUGHT_LEVEL_ORDER = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -185,7 +231,8 @@ export class ExternalAgentHost {
 
   constructor(
     private readonly terminalBridge: ExternalTerminalBridge,
-    private readonly appVersion: string
+    private readonly appVersion: string,
+    private readonly notifications: ExternalAgentNotificationHooks = defaultNotificationHooks
   ) {}
 
   async listProviders(refresh = false): Promise<ExternalAgentProviderStatus[]> {
@@ -455,6 +502,8 @@ export class ExternalAgentHost {
     if (session.loginOnly) throw new Error('Complete authentication before switching modes')
 
     const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+    session.notificationAbort?.abort()
+    this.notifications.clearApprovals(session.tabId)
     session.busyOp = true
     session.state = 'switching'
     this.emit(session, { tabId: session.tabId, kind: 'state', state: 'switching', mode: params.mode })
@@ -719,6 +768,8 @@ export class ExternalAgentHost {
 
         // Close the old daemon's session in parallel with warming/initializing the target daemon;
         // `beforeSessionLoad` waits for the old `session/close` right before `session/resume`.
+        session.notificationAbort?.abort()
+        this.notifications.clearApprovals(session.tabId)
         session.guiHandle = null
         closeOldPromise = oldHandle.close().catch(() => {})
         session.skipPermissions = wantsSkip
@@ -1046,6 +1097,9 @@ export class ExternalAgentHost {
     payload: ExternalAgentPromptPayload
   ): void {
     const { tabId } = session
+    session.notificationAbort?.abort()
+    const runAbort = new AbortController()
+    session.notificationAbort = runAbort
     session.promptInFlight = true
     session.userCancelled = false
     session.steerInterrupting = false
@@ -1074,6 +1128,14 @@ export class ExternalAgentHost {
         }
         session.state = 'ready'
         this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        if (!wasUserCancel && !wasSteerInterrupt && stopReason !== 'cancelled' && !this.shuttingDown) {
+          const lastTurn = handle.getCachedHistory().turns.at(-1)
+          const reply = lastTurn ? extractExternalTurnReplyText(lastTurn) : ''
+          const title = this.notificationTitle(session, handle)
+          void this.notifications.notifyCompletion(tabId, session.win, runAbort.signal, { title, reply }).catch((error: unknown) => {
+            console.error('Could not send completion notification:', error)
+          })
+        }
       },
       (error: unknown) => {
         if (this.sessions.get(tabId) !== session || session.guiHandle !== handle) return
@@ -1097,6 +1159,8 @@ export class ExternalAgentHost {
   }
 
   private async disposeSession(session: ManagedSession): Promise<void> {
+    session.notificationAbort?.abort()
+    this.notifications.clearApprovals(session.tabId)
     this.clearArtifactWatches(session)
     this.clearPromptQueues(session, false)
     await Promise.allSettled([
@@ -1265,9 +1329,36 @@ export class ExternalAgentHost {
     })
   }
 
+  private notificationTitle(session: ManagedSession, handle: ExternalAgentGuiHandle | null): string {
+    const explicit = session.title.trim()
+    if (explicit && explicit !== session.provider.name) return explicit
+    const firstUser = handle?.getCachedHistory().turns[0]?.userText.trim()
+    if (firstUser) return firstUser.slice(0, 200)
+    return explicit || session.provider.name
+  }
+
   private forwardGuiEvent(session: ManagedSession, event: ExternalAgentEvent): void {
     if (event.kind === 'session-meta' && event.title) session.title = event.title
     if (event.kind === 'artifacts') this.registerArtifacts(session, event.artifacts)
+    if (event.kind === 'permission-request') {
+      const { request } = event
+      const rejectOption =
+        request.options.find((opt) => opt.kind === 'reject_once') ??
+        request.options.find((opt) => opt.kind === 'reject_always')
+      this.notifications.trackApproval(session.tabId, session.win, {
+        id: request.requestId,
+        title: request.title,
+        sessionTitle: this.notificationTitle(session, session.guiHandle),
+        options: rejectOption ? [rejectOption.name] : [],
+        reply: () => {
+          if (rejectOption && this.sessions.get(session.tabId) === session) {
+            session.guiHandle?.replyPermission(request.requestId, rejectOption.optionId)
+          }
+        }
+      })
+    } else if (event.kind === 'permission-cleared') {
+      this.notifications.retireApproval(session.tabId, event.requestId)
+    }
     this.emit(session, this.decorateEvent(session.provider, session.skipPermissions, event))
   }
 
@@ -1284,6 +1375,8 @@ export class ExternalAgentHost {
   private handleGuiExit(tabId: string, reason?: Error): void {
     const session = this.sessions.get(tabId)
     if (!session || session.mode !== 'gui') return
+    session.notificationAbort?.abort()
+    this.notifications.clearApprovals(tabId)
     session.guiHandle = null
     if (session.busyOp) return
     session.state = 'error'

@@ -16,7 +16,7 @@ export function openNotifiedSession(
   }
   const state = useSessionsStore.getState()
   const tab = state.openTabs.find((item) => item.id === sessionId)
-  if (!tab || tab.kind !== 'project') return false
+  if (!tab || (tab.kind !== 'project' && tab.kind !== 'external-agent')) return false
   bot?.closeBot()
   if (sidebarTab !== 'projects') {
     setSidebarTab('projects')

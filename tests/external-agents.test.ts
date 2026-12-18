@@ -677,7 +677,31 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         webContents: { send: () => {} }
       }
 
-      const host = new ExternalAgentHost(bridge, '0.0.4-test')
+      const completionNotices: Array<{ sessionId: string; title: string; reply: string; aborted: boolean }> = []
+      const trackedApprovals: Array<{ sessionId: string; id: string; title: string; sessionTitle?: string; options: string[]; reply: (opt: string) => void }> = []
+      const retiredApprovals: Array<{ sessionId: string; id: string }> = []
+      const clearedApprovals: string[] = []
+      const host = new ExternalAgentHost(bridge, '0.0.4-test', {
+        async notifyCompletion(sessionId, _win, signal, content) {
+          completionNotices.push({ sessionId, ...content, aborted: signal.aborted })
+        },
+        trackApproval(sessionId, _win, notice) {
+          trackedApprovals.push({
+            sessionId,
+            id: notice.id,
+            title: notice.title,
+            sessionTitle: notice.sessionTitle,
+            options: notice.options,
+            reply: notice.reply
+          })
+        },
+        retireApproval(sessionId, id) {
+          retiredApprovals.push({ sessionId, id })
+        },
+        clearApprovals(sessionId) {
+          clearedApprovals.push(sessionId)
+        }
+      })
       try {
         const status = await host.updateProviderSettings('agy', { binaryPath: binPath, defaultMode: 'gui' })
         expect(status.installed).toBe(true)
@@ -937,9 +961,14 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(await host.queueAction(winA, qTab, fEdit.queueId!, 'edit')).toEqual({ text: 'EDIT_ME' })
 
         // Wait for DELAY_TURN -> FOLLOW_1 automatic drain.
+        const completionsBeforeQueue = completionNotices.length
         await new Promise((r) => setTimeout(r, 220))
         expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeQueue + 2)
         expect(eventsA.some((e) => e.tabId === qTab && e.kind === 'queue-dispatched' && e.queueId === f1.queueId)).toBe(true)
+        // Queued follow-ups notify once after the whole queue settles, not mid-queue.
+        expect(completionNotices.length).toBe(completionsBeforeQueue + 1)
+        expect(completionNotices.at(-1)?.sessionId).toBe(qTab)
+        expect(completionNotices.at(-1)?.reply).toBe('Echo:FOLLOW_1')
 
         // Interrupting steer cancels active HOLD_TURN, dispatches steer first, then drains queued followUp.
         const promptsBeforeSteer = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
@@ -960,16 +989,33 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
 
         // Explicit user Stop cancels active turn and pauses auto-drain, leaving queued rows actionable.
         const promptsBeforeStop = readRpcLog(logPath).filter((r) => r.method === 'session/prompt').length
+        const completionsBeforeStop = completionNotices.length
         await host.sendPrompt(winA, qTab, { text: 'HOLD_TURN' })
         await new Promise((r) => setTimeout(r, 40))
         const kept = await host.sendPrompt(winA, qTab, { text: 'STAY_QUEUED' }, 'followUp')
         await host.cancelTurn(winA, qTab)
         await new Promise((r) => setTimeout(r, 100))
         expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeStop + 1)
+        expect(completionNotices.length).toBe(completionsBeforeStop)
         // Clicking steer on the retained row while idle dispatches it immediately.
         await host.queueAction(winA, qTab, kept.queueId!, 'steer')
         await new Promise((r) => setTimeout(r, 100))
         expect(readRpcLog(logPath).filter((r) => r.method === 'session/prompt')).toHaveLength(promptsBeforeStop + 2)
+        expect(completionNotices.length).toBe(completionsBeforeStop + 1)
+
+        // Approval request notifies with refuse-only option and retires once answered via notification action.
+        const approvalsBefore = trackedApprovals.length
+        const retiredBefore = retiredApprovals.length
+        await host.sendPrompt(winA, qTab, { text: 'ASK_PERMISSION' })
+        await new Promise((r) => setTimeout(r, 80))
+        expect(trackedApprovals.length).toBe(approvalsBefore + 1)
+        const approval = trackedApprovals.at(-1)!
+        expect(approval.sessionId).toBe(qTab)
+        expect(approval.options).toEqual(['Reject'])
+        approval.reply('Reject')
+        await new Promise((r) => setTimeout(r, 120))
+        expect(retiredApprovals.length).toBe(retiredBefore + 1)
+        expect(retiredApprovals.at(-1)?.id).toBe(approval.id)
 
         // External-agent bookmarks read/locate settled GUI turns and reject terminal mode.
         const bmTurn = await host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')
@@ -978,7 +1024,10 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(bmTurn.preview.length).toBeGreaterThan(0)
         expect(await host.locateBookmarkTurn(winA, qTab, 0)).toEqual({ turnIndex: 0 })
         await expect(host.locateBookmarkTurn(winA, qTab, 999)).rejects.toThrow(/no longer exists/)
+        const clearedBeforeTerm = clearedApprovals.length
         await host.switchMode(winA, { tabId: qTab, mode: 'terminal', cols: 80, rows: 24 })
+        expect(clearedApprovals.length).toBeGreaterThan(clearedBeforeTerm)
+        expect(clearedApprovals.at(-1)).toBe(qTab)
         await expect(host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')).rejects.toThrow(/terminal mode/)
         await expect(host.locateBookmarkTurn(winA, qTab, 0)).rejects.toThrow(/terminal mode/)
       } finally {

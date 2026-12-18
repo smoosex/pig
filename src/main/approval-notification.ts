@@ -19,6 +19,8 @@ export interface ApprovalNotice {
   title: string
   /** The request's choices; the last one refuses. */
   options: string[]
+  /** Overrides Pi session-registry lookup for non-Pi sessions (e.g. external CLI agents). */
+  sessionTitle?: string
   sourceTitle?: string
   /** Answers the request; ignored once it has finished. */
   reply(option: string): void
@@ -95,7 +97,10 @@ async function refresh(sessionId: string, owner: Owner): Promise<void> {
   if (!head || owner.shown || !Notification?.isSupported?.()) return
   const { win } = owner
   if (win.isDestroyed() || isNotificationSessionVisible(win, sessionId)) return
-  const [settings, title] = await Promise.all([loadPigSettings(), sessionTitle(sessionId)])
+  const [settings, title] = await Promise.all([
+    loadPigSettings(),
+    head.sessionTitle?.trim() ? Promise.resolve(head.sessionTitle.trim()) : sessionTitle(sessionId)
+  ])
   if (!settings.approvalNotifications || owners.get(sessionId) !== owner || owner.queue[0] !== head || owner.shown) return
   if (win.isDestroyed() || win.webContents.isDestroyed() || isNotificationSessionVisible(win, sessionId)) return
   show(sessionId, owner, head, title)
@@ -129,4 +134,12 @@ export function retireApproval(sessionId: string, id: string): void {
   if (owner.shown?.id === id) retireShown(owner)
   if (!owner.queue.length) owners.delete(sessionId)
   else schedule(sessionId, owner)
+}
+
+export function clearApprovals(sessionId: string): void {
+  const owner = owners.get(sessionId)
+  if (!owner) return
+  owner.queue = []
+  retireShown(owner)
+  owners.delete(sessionId)
 }

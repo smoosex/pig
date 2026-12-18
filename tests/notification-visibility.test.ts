@@ -7,6 +7,7 @@ import { visibleNotificationSessions } from '../src/renderer/src/chat/notificati
 const tabs = [
   { id: 'other', kind: 'project', loadState: 'ready' },
   { id: 'project', kind: 'project', loadState: 'ready' },
+  { id: 'ext:agy:s1', kind: 'external-agent', loadState: 'ready' },
   { id: 'browser', kind: 'browser', loadState: 'ready' },
   { id: 'cold', kind: 'project', loadState: 'cold' }
 ] as const
@@ -20,9 +21,12 @@ const visible = (
 test('notification visibility follows the displayed single tab, split panes, and Bot surface', () => {
   expect(visible('other')).toEqual(['other'])
   expect(visible('project')).toEqual(['project'])
-  expect(visible('other', ['other', 'project', 'browser'])).toEqual(['other', 'project'])
+  expect(visible('ext:agy:s1')).toEqual(['ext:agy:s1'])
+  expect(visible('other', ['other', 'project', 'ext:agy:s1', 'browser'])).toEqual(['other', 'project', 'ext:agy:s1'])
   expect(visible('project', ['other', 'browser'])).toEqual(['project'])
   expect(visible('other', ['other', 'project'], true)).toEqual([])
+  expect(visible('ext:agy:s1', [], true)).toEqual([])
+  expect(visible('ext:agy:s1', [], false, { open: true, sessionId: 'bot-1' })).toEqual(['bot-1'])
   expect(visible('browser')).toEqual([])
   expect(visible('cold')).toEqual([])
   expect(visible(null)).toEqual([])

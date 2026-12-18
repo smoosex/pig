@@ -35,7 +35,7 @@ async function runFixture(): Promise<void> {
         ? { agentSession: { sessionName: '修复登录', sessionManager: { getEntries: () => [] } } }
         : undefined
     }))
-    const { trackApproval, retireApproval } = await import('../src/main/approval-notification')
+    const { trackApproval, retireApproval, clearApprovals } = await import('../src/main/approval-notification')
     const { setCurrentBotSessionId } = await import('../src/main/bot/lifecycle')
     const { setVisibleNotificationSessions } = await import('../src/main/completion-visibility')
     const { updatePigSettings } = await import('../src/main/pig-settings')
@@ -149,6 +149,24 @@ async function runFixture(): Promise<void> {
     } finally {
       setCurrentBotSessionId(null)
     }
+
+    // External-agent notices supply their own sessionTitle and clearApprovals retires active notifications and dock bounce.
+    trackApproval('ext:agy:s1', win, {
+      id: 'ext-perm-1',
+      title: 'Run shell command',
+      sessionTitle: 'Agy Refactor',
+      options: ['Deny'],
+      reply: () => retireApproval('ext:agy:s1', 'ext-perm-1')
+    })
+    await waitForNotifications(6)
+    const extNotif = FakeNotification.instances[5]
+    assert.equal(extNotif.options.title, 'Agy Refactor')
+    assert.match(extNotif.options.body, /Run shell command/)
+    assert.deepEqual(extNotif.options.actions.map((action) => action.text), ['Deny'])
+    extNotif.emit('click')
+    assert.deepEqual(sent.at(-1), ['notification:click', 'ext:agy:s1'])
+    clearApprovals('ext:agy:s1')
+    assert.equal(extNotif.closed, true, 'clearApprovals closes active notifications for external-agent teardown')
   } finally {
     if (previous === undefined) delete process.env.PIG_DIR
     else process.env.PIG_DIR = previous
