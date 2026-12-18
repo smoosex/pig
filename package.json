@@ -22,7 +22,9 @@
     "build:unpack": "bun run build && electron-builder --dir",
     "build:mac": "bun run build && electron-builder --mac",
     "build:win": "bun run build && electron-builder --win",
-    "build:linux": "bun run build && electron-builder --linux"
+    "build:linux": "bun run build && electron-builder --linux",
+    "release:notes": "bun scripts/release-notes.ts",
+    "release:prepare": "bun scripts/release-prepare.ts"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",

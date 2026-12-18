@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   prepare:
-    name: Validate release tag
+    name: Validate release tag & changelog
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -24,8 +24,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Validate release tag
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Validate release tag, version, and bilingual changelog
         id: meta
         shell: bash
         run: |
@@ -37,10 +44,10 @@ jobs:
             exit 1
           fi
 
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [ "$PKG_VERSION" != "$VERSION" ]; then
-            echo "::warning::package.json version ($PKG_VERSION) differs from tag ($VERSION); packaging with $VERSION."
-          fi
+          bun scripts/release-notes.ts "$TAG" \
+            --check-package \
+            --repo "$GITHUB_REPOSITORY" \
+            --out release-notes.md
 
           PRERELEASE=false
           if [[ "$VERSION" == *-* ]]; then
@@ -52,6 +59,14 @@ jobs:
             echo "version=$VERSION"
             echo "prerelease=$PRERELEASE"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 1
 
   build-mac:
     name: Build macOS (arm64 + x64)
@@ -240,7 +255,11 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT
-          cat > "$NOTES_FILE" <<EOF
+          cat release-notes.md > "$NOTES_FILE"
+          cat >> "$NOTES_FILE" <<EOF
+
+          ---
+
           ### Downloads
 
           #### macOS
@@ -274,6 +293,7 @@ jobs:
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" Pig-*.dmg Pig-*.exe SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Pig $TAG" --notes-file "$NOTES_FILE"
           else
             CREATE_ARGS=(
               "$TAG"
@@ -283,8 +303,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY"
               --title "Pig $TAG"
               --verify-tag
-              --generate-notes
-              --notes "$(cat "$NOTES_FILE")"
+              --notes-file "$NOTES_FILE"
             )
             if [ "${{ needs.prepare.outputs.prerelease }}" = "true" ]; then
               CREATE_ARGS+=(--prerelease)

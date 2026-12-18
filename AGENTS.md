@@ -58,6 +58,7 @@ bun run build
 - 进程隔离用 `tests/helpers/subprocess.ts` 的 `runSelf`／`runChild`，env 只传差量，不另造 spawn＋超时＋回收框架；被测外部命令本身除外。
 - 只为必要行为写测试，优先纯投影、并发时序和模拟 DOM，不依赖真实模型；未经明确要求不跑 E2E。
 - 不擅自 `git commit` 或推送。交付说明实际验证结果和仍需人工确认的部分。
+- 升级版本或准备发版时，必须按 [发版与 Changelog](docs/release.md) 同步更新 `package.json` 及双语 `CHANGELOG.md` / `CHANGELOG.zh-CN.md`，运行 `bun run release:notes <version> --check-package` 校验通过后再提交并打 `v<version>` tag（推送远端仍需用户明确确认）。
 
 ## 按任务阅读
 
@@ -81,6 +82,7 @@ bun run build
 | MCP、OAuth、Codemode | [MCP](docs/mcp.md) |
 | 网页供应商、凭据、读取回退与页面缓存 | [Web](docs/pig-web.md) |
 | SDK／schema 升级、补丁、资源 alias 与滚动补丁 | [SDK 维护](docs/sdk-maintenance.md) |
+| 版本升级、Changelog、Tag 与 GitHub Release 流水线 | [发版与 Changelog](docs/release.md) |
 
 ## 文档维护
 

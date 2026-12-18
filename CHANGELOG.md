@@ -1,0 +1,74 @@
+# Changelog
+
+**English** · [简体中文](CHANGELOG.zh-CN.md)
+
+All notable user-facing changes to Pig are documented in this file.
+
+## [Unreleased]
+
+### Added
+- **External CLI Agents (Antigravity `agy`)**: Connect local `agy` sessions directly inside Pig workspaces with lossless switching between the native GUI conversation view and interactive terminal mode (`--resume`).
+- **External Agent GUI Parity**:
+  - Shared Tiptap composer supporting `@file` and skill chips, long-paste folding, workspace/OS file & image drag-and-drop, and per-tab drafts.
+  - Native inline permission approval cards, follow-up message queue with interrupting steer (`Tab`), per-turn token usage & account quota popover, reply bookmarks, desktop completion/approval notifications, and per-turn or tail session forking.
+  - Editable workspace tabs (`external-doc`) for out-of-workspace plans and documents linked in external agent replies, with live disk-change reload and allowlisted read/write safety checks.
+  - Per-session model and thought-level persistence across reopens, model switches, and terminal mode.
+- **Image Preview Enhancements**: Added left/right navigation across images in the same message or Kanban issue, plus compact controls for opening in default app, revealing in file manager, and Save As.
+
+### Improved
+- **UI Responsiveness & Performance**: Removed layout-reflow transitions across stage switches, sidebars, menus, and glass/solid surface toggles so structural interactions feel instantaneous.
+- **External Agent Startup**: Pre-warm resident ACP daemons in the background during startup and allow queueing prompts while a session is still connecting.
+- **Windows External Agent Support**: Added BatBadBut-safe `.cmd`/`.bat` launching, hidden background CLI probes, ConPTY teardown without POSIX signal crashes, full `taskkill /T /F` daemon cleanup, case-insensitive Windows path matching, and live Windows registry `Path` refresh on re-detect.
+
+### Fixed
+- **External Agent Streaming & Terminal Stalls**: Fixed parked xterm DOM renderer stalls that could freeze the UI during streaming, and kept the running indicator visible during mid-turn progress and background waits.
+- **Bot Mode**: Fixed rendering local images from unopened projects without jumping to an empty workspace, and surfaced Pi assistant errors instead of falling back to silent turns.
+- **Chat & Sidebar**: Fixed extra bottom spacer inflation when jumping to final turns via bookmarks, portaled project drag overlays to `document.body` to eliminate drag offset, and fixed popover anchor positioning.
+
+## [0.0.4] - 2026-12-15
+
+### Added
+- **Unified Memory Viewer**: Redesigned session memory inspection into a unified dialog.
+- **Browser Automation HUD**: Added an in-page control HUD and accelerated agent browser automation.
+- **Kanban Stage & Actions**: Promoted the Kanban board to a full-window stage with a delete action in the issue context menu.
+- **Project Governance**: Added MIT `LICENSE` and `SECURITY.md` policy.
+
+### Improved
+- **Website**: Auto-detected default language and recommended installers by visitor OS and CPU architecture.
+
+### Fixed
+- **Website**: Set explicit SVG icon dimensions for consistent Chromium flex layout rendering.
+
+## [0.0.3] - 2026-12-14
+
+### Added
+- **Windows Support & CI Builds**: Added Windows x64 and ARM64 NSIS installers with custom installer branding and leaner packaging.
+- **Windows Window Chrome**: Added native `titleBarOverlay` and non-macOS header insets.
+
+### Improved
+- **Windows Glass & Permissions**: Switched Windows translucent surface to Mica Alt, centered the onboarding header, and refined approval-gated permission mode and shell grants on Windows.
+
+### Fixed
+- **Missing Tool Resilience**: Degraded gracefully on systems without Git or Windows Bash installed.
+
+## [0.0.2] - 2026-12-11
+
+### Added
+- **Persona Mood Feedback**: Reflected mood shifts on the Bot avatar with a whisper bubble.
+- **Pinned File Tabs**: Persisted pinned workspace file tabs across restarts.
+- **Website**: Added the interactive Pig desktop homepage and GitHub Pages deployment workflow.
+
+### Fixed
+- **Startup Restoration**: Captured 5+ split panes and file views accurately in startup restoration blueprints.
+- **Chat Layout**: Matched paired user text bubble width to attached image galleries.
+
+## [0.0.1] - 2026-12-11
+
+### Added
+- **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
+
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.4...HEAD
+[0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4
+[0.0.3]: https://github.com/smoosex/pig/compare/v0.0.2...v0.0.3
+[0.0.2]: https://github.com/smoosex/pig/compare/v0.0.1...v0.0.2
+[0.0.1]: https://github.com/smoosex/pig/releases/tag/v0.0.1
