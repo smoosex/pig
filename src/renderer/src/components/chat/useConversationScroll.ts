@@ -477,8 +477,24 @@ export function useConversationScroll({
       changeWindow(Math.max(0, jumpRequest.index - LOAD_MORE_TURNS))
       return
     }
+    const viewport = viewportRef.current
+    const element = turnRefs.current.get(renderKeyForTurn(target, jumpRequest.index))
+    if (!viewport || !element) return
+    // Align via explicit offset instead of MessageScroller.scrollToMessage so jumping near/to the
+    // end never inflates `[data-message-scroller-spacer]` into a blank void below the last turn.
+    const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]')
+    const spacerHeight = spacer && !spacer.hidden ? Number.parseFloat(spacer.style.height) || 0 : 0
+    const maxScrollTop = Math.max(0, viewport.scrollHeight - spacerHeight - viewport.clientHeight)
+    const desiredTop = Math.max(
+      0,
+      viewport.scrollTop + (element.getBoundingClientRect().top - viewport.getBoundingClientRect().top) - TURN_ALIGN
+    )
     jumpingScroll.current = true
-    if (scroller.scrollToMessage(renderKeyForTurn(target, jumpRequest.index), { scrollMargin: TURN_ALIGN })) {
+    const moved =
+      visibleEnd >= historical.length && desiredTop >= maxScrollTop - 1
+        ? scroller.scrollToEnd()
+        : scroller.scrollToOffset(Math.min(desiredTop, maxScrollTop))
+    if (moved) {
       setJumpRequest(null)
     } else {
       jumpingScroll.current = false

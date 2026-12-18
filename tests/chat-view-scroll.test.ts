@@ -621,6 +621,20 @@ async function runFixture(name: string): Promise<void> {
       )
       assert.ok(row(100), 'the wanted turn is mounted once its page arrived')
       near(row(100)!.getBoundingClientRect().top, VIEWPORT_TOP + TURN_ALIGN, 'the target aligns at the top')
+      if (name === 'bookmark-jump') {
+        const { useBookmarksStore } = await import('../src/renderer/src/stores/bookmarks')
+        const lastIndex = total - 1
+        await act(async () => useBookmarksStore.getState().requestJump({
+          id: 's1/last-end', turnId: `t${lastIndex}`, entryId: 'last-end', preview: 'saved end', kind: 'project', createdAt: 2,
+          session: { id: 's1', path: '/sessions/s1.jsonl', cwd: '/project', created: '', modified: '', size: 0, firstMessage: '' }
+        }, lastIndex))
+        await settle()
+        assert.ok(row(lastIndex), 'jumping to the final turn mounts the tail')
+        const spacer = container.querySelector<HTMLElement>('[data-message-scroller-spacer]')
+        assert.ok(!spacer || spacer.hidden || (Number.parseFloat(spacer.style.height) || 0) === 0,
+          'jumping to the final turn does not add a blank spacer void beneath it')
+        atEnd()
+      }
     } else if (name === 'empty-window-error') {
       // An empty window with a failure behind it must not fall back to the chat's empty state: the
       // reader would have no hint that older turns exist and nothing to click.
