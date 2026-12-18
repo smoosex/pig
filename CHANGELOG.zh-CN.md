@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-18
+
 ### 新增
 - **外部 CLI Agent（Antigravity `agy`）**：支持在项目工作区内直接接入本地 `agy` 会话，并在原生 GUI 对话视图与交互式终端模式（`--resume`）之间无损切换。
 - **外部 Agent GUI 完整能力**：
@@ -67,7 +69,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.5...HEAD
+[0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/smoosex/pig/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/smoosex/pig/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/smoosex/pig/compare/v0.0.1...v0.0.2

@@ -1,6 +1,6 @@
 {
   "name": "pig",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Desktop GUI for the pi coding agent",
   "type": "module",
   "main": "./out/main/index.js",
