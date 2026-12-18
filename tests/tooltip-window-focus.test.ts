@@ -12,10 +12,28 @@ async function fixture(): Promise<void> {
   const { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = await import(
     '../src/renderer/src/components/ui/tooltip'
   )
+  const { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } = await import(
+    '../src/renderer/src/components/ui/dialog'
+  )
+  const {
+    AlertDialog,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogTitle,
+    AlertDialogTrigger
+  } = await import('../src/renderer/src/components/ui/alert-dialog')
+  const { Popover, PopoverContent, PopoverTrigger } = await import(
+    '../src/renderer/src/components/ui/popover'
+  )
+  const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = await import(
+    '../src/renderer/src/components/ui/dropdown-menu'
+  )
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const tooltip = () => document.querySelector('[role="tooltip"]')
+  const flush = async () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)) })
 
   try {
     await act(async () => {
@@ -53,6 +71,222 @@ async function fixture(): Promise<void> {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     await act(async () => trigger.focus())
     assert.equal(tooltip()?.textContent, 'Details', 'keyboard navigation still opens focused tooltips')
+
+    // Closing in-app overlays restores DOM focus without reopening the trigger's tooltip.
+    for (const customRestore of [false, true]) {
+      function DialogCase() {
+        const [open, setOpen] = React.useState(false)
+        const triggerRef = React.useRef<HTMLButtonElement | null>(null)
+        const triggerButton = React.createElement(
+          'button',
+          {
+            ref: triggerRef,
+            type: 'button',
+            'data-dialog-trigger': 'true',
+            onClick: customRestore ? () => setOpen(true) : undefined
+          },
+          'Add project'
+        )
+        return React.createElement(TooltipProvider, {
+          disableHoverableContent: true,
+          children: React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(
+              Dialog,
+              { open, onOpenChange: setOpen },
+              React.createElement(
+                Tooltip,
+                null,
+                React.createElement(
+                  TooltipTrigger,
+                  { asChild: true },
+                  customRestore
+                    ? triggerButton
+                    : React.createElement(DialogTrigger, { asChild: true }, triggerButton)
+                ),
+                React.createElement(TooltipContent, null, 'Add project')
+              ),
+              React.createElement(
+                DialogContent,
+                customRestore
+                  ? {
+                      onCloseAutoFocus: (event: Event) => {
+                        event.preventDefault()
+                        triggerRef.current?.focus({ preventScroll: true })
+                      }
+                    }
+                  : null,
+                React.createElement(DialogTitle, null, 'Picker'),
+                React.createElement(DialogDescription, null, 'Pick a folder'),
+                React.createElement(
+                  'button',
+                  { type: 'button', 'data-dialog-cancel': 'true', onClick: () => setOpen(false) },
+                  'Cancel'
+                )
+              )
+            ),
+            React.createElement(
+              Tooltip,
+              null,
+              React.createElement(
+                TooltipTrigger,
+                { asChild: true },
+                React.createElement('button', { type: 'button', 'data-sibling-trigger': 'true' }, 'Next')
+              ),
+              React.createElement(TooltipContent, null, 'Next tooltip')
+            )
+          )
+        })
+      }
+
+      await act(async () => root.render(React.createElement(DialogCase)))
+      const dialogTrigger = host.querySelector<HTMLButtonElement>('[data-dialog-trigger]')!
+      const siblingTrigger = host.querySelector<HTMLButtonElement>('[data-sibling-trigger]')!
+      await act(async () => {
+        dialogTrigger.focus()
+        dialogTrigger.click()
+      })
+      await flush()
+      assert.ok(document.querySelector('[role="dialog"]'))
+
+      const cancel = document.querySelector<HTMLButtonElement>('[data-dialog-cancel]')!
+      await act(async () => cancel.click())
+      await flush()
+      assert.equal(document.activeElement, dialogTrigger, 'dialog close still restores focus to trigger')
+      assert.equal(tooltip(), null, `dialog close (${customRestore ? 'custom' : 'default'}) must not reopen trigger tooltip`)
+
+      await act(async () => siblingTrigger.focus())
+      assert.equal(tooltip()?.textContent, 'Next tooltip', 'subsequent keyboard focus still opens tooltips')
+      await act(async () => root.render(null))
+      await flush()
+    }
+
+    function AlertAndOverlayCases() {
+      const [alertOpen, setAlertOpen] = React.useState(false)
+      const [popoverOpen, setPopoverOpen] = React.useState(false)
+      const [menuOpen, setMenuOpen] = React.useState(false)
+      return React.createElement(TooltipProvider, {
+        disableHoverableContent: true,
+        children: React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(
+            AlertDialog,
+            { open: alertOpen, onOpenChange: setAlertOpen },
+            React.createElement(
+              Tooltip,
+              null,
+              React.createElement(
+                TooltipTrigger,
+                { asChild: true },
+                React.createElement(
+                  AlertDialogTrigger,
+                  { asChild: true },
+                  React.createElement('button', { type: 'button', 'data-alert-trigger': 'true' }, 'Delete')
+                )
+              ),
+              React.createElement(TooltipContent, null, 'Delete item')
+            ),
+            React.createElement(
+              AlertDialogContent,
+              null,
+              React.createElement(AlertDialogTitle, null, 'Confirm'),
+              React.createElement(AlertDialogDescription, null, 'Are you sure?'),
+              React.createElement(AlertDialogCancel, null, 'Cancel')
+            )
+          ),
+          React.createElement(
+            Popover,
+            { open: popoverOpen, onOpenChange: setPopoverOpen },
+            React.createElement(
+              Tooltip,
+              null,
+              React.createElement(
+                TooltipTrigger,
+                { asChild: true },
+                React.createElement(
+                  PopoverTrigger,
+                  { asChild: true },
+                  React.createElement('button', { type: 'button', 'data-popover-trigger': 'true' }, 'Bookmarks')
+                )
+              ),
+              React.createElement(TooltipContent, null, 'Bookmarks')
+            ),
+            React.createElement(
+              PopoverContent,
+              null,
+              React.createElement(
+                'button',
+                { type: 'button', 'data-popover-close': 'true', onClick: () => setPopoverOpen(false) },
+                'Done'
+              )
+            )
+          ),
+          React.createElement(
+            DropdownMenu,
+            { open: menuOpen, onOpenChange: setMenuOpen },
+            React.createElement(
+              Tooltip,
+              null,
+              React.createElement(
+                DropdownMenuTrigger,
+                { asChild: true },
+                React.createElement(
+                  TooltipTrigger,
+                  { asChild: true },
+                  React.createElement('button', { type: 'button', 'data-menu-trigger': 'true' }, 'More')
+                )
+              ),
+              React.createElement(TooltipContent, null, 'More actions')
+            ),
+            React.createElement(
+              DropdownMenuContent,
+              null,
+              React.createElement(DropdownMenuItem, null, 'Copy')
+            )
+          )
+        )
+      })
+    }
+
+    await act(async () => root.render(React.createElement(AlertAndOverlayCases)))
+    const alertTrigger = host.querySelector<HTMLButtonElement>('[data-alert-trigger]')!
+    await act(async () => {
+      alertTrigger.focus()
+      alertTrigger.click()
+    })
+    await flush()
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-slot="alert-dialog-cancel"]')!.click())
+    await flush()
+    assert.equal(document.activeElement, alertTrigger, 'alert dialog close restores focus')
+    assert.equal(tooltip(), null, 'alert dialog close must not reopen trigger tooltip')
+
+    const popoverTrigger = host.querySelector<HTMLButtonElement>('[data-popover-trigger]')!
+    await act(async () => {
+      popoverTrigger.focus()
+      popoverTrigger.click()
+    })
+    await flush()
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-popover-close]')!.click())
+    await flush()
+    assert.equal(document.activeElement, popoverTrigger, 'popover close restores focus')
+    assert.equal(tooltip(), null, 'popover close must not reopen trigger tooltip')
+
+    const menuTrigger = host.querySelector<HTMLButtonElement>('[data-menu-trigger]')!
+    await act(async () => {
+      menuTrigger.focus()
+      menuTrigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flush()
+    const menuItem = document.querySelector<HTMLElement>('[role="menuitem"]')
+    assert.ok(menuItem, 'dropdown menu opened')
+    await act(async () => {
+      menuItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+    assert.equal(document.activeElement, menuTrigger, 'dropdown menu close restores focus')
+    assert.equal(tooltip(), null, 'dropdown menu close must not reopen trigger tooltip')
   } finally {
     await act(async () => root.unmount())
     GlobalRegistrator.unregister()

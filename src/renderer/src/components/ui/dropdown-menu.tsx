@@ -4,6 +4,7 @@ import * as React from "react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
 function DropdownMenu({
@@ -37,6 +38,7 @@ function DropdownMenuContent({
   align = "start",
   sideOffset = 4,
   onFocusOutside,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
@@ -46,11 +48,15 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         align={align}
         className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] p-1 text-glass-prompt-foreground shadow-glass-popover ring-1 ring-glass-card-border data-[state=closed]:overflow-hidden solid:bg-popover solid:bg-none solid:text-popover-foreground solid:shadow-md solid:ring-foreground/10", className )}
+        {...props}
         onFocusOutside={(event) => {
           onFocusOutside?.(event)
           event.preventDefault()
         }}
-        {...props}
+        onCloseAutoFocus={(event) => {
+          suppressTooltipOnRestoredFocus()
+          onCloseAutoFocus?.(event)
+        }}
       />
     </DropdownMenuPrimitive.Portal>
   )

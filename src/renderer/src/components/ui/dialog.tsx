@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 import { XIcon } from "lucide-react"
 
 const DialogConfirmationContext = React.createContext(false)
@@ -60,6 +61,7 @@ function DialogContent({
   showCloseButton = true,
   confirmation = false,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -78,6 +80,10 @@ function DialogContent({
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event)
           if (!event.defaultPrevented) focusDialogContent(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          suppressTooltipOnRestoredFocus()
+          onCloseAutoFocus?.(event)
         }}
       >
         <DialogConfirmationContext.Provider value={confirmation}>

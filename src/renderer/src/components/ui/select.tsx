@@ -2,6 +2,7 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 function Select({
@@ -60,6 +61,7 @@ function SelectContent({
   children,
   position = "item-aligned",
   align = "center",
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   return (
@@ -71,6 +73,10 @@ function SelectContent({
         position={position}
         align={align}
         {...props}
+        onCloseAutoFocus={(event) => {
+          suppressTooltipOnRestoredFocus()
+          onCloseAutoFocus?.(event)
+        }}
       >
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport

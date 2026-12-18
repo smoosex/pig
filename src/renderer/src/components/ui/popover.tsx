@@ -3,6 +3,7 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { focusDialogContent } from "@/components/ui/dialog"
+import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 
 function Popover({
   ...props
@@ -25,6 +26,7 @@ function PopoverContent({
   align = "center",
   sideOffset = 4,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   return (
@@ -41,6 +43,10 @@ function PopoverContent({
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event)
           if (!event.defaultPrevented) focusDialogContent(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          suppressTooltipOnRestoredFocus()
+          onCloseAutoFocus?.(event)
         }}
       />
     </PopoverPrimitive.Portal>

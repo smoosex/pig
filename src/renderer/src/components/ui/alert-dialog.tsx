@@ -4,6 +4,7 @@ import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 
 import { Button } from '@/components/ui/button'
 import { DialogFooter, focusDialogContent } from '@/components/ui/dialog'
+import { suppressTooltipOnRestoredFocus } from '@/components/ui/tooltip'
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -39,6 +40,7 @@ function AlertDialogContent({
   className,
   size = 'default',
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   size?: 'default' | 'sm'
@@ -57,6 +59,10 @@ function AlertDialogContent({
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event)
           if (!event.defaultPrevented) focusDialogContent(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          suppressTooltipOnRestoredFocus()
+          onCloseAutoFocus?.(event)
         }}
       />
     </AlertDialogPortal>

@@ -12,6 +12,27 @@ interface TooltipWindowState {
 
 const TooltipWindowContext = React.createContext<TooltipWindowState | null>(null)
 
+let overlayFocusRestoreEpoch = 0
+let suppressedOverlayFocusEpoch = 0
+
+/**
+ * Suppresses focus-triggered tooltips during an overlay's synchronous close-focus restoration
+ * (`onCloseAutoFocus`), resetting on the next microtask so subsequent keyboard navigation works normally.
+ */
+function suppressTooltipOnRestoredFocus() {
+  const epoch = ++overlayFocusRestoreEpoch
+  suppressedOverlayFocusEpoch = epoch
+  queueMicrotask(() => {
+    if (suppressedOverlayFocusEpoch === epoch) {
+      suppressedOverlayFocusEpoch = 0
+    }
+  })
+}
+
+function isOverlayFocusRestoreSuppressed(): boolean {
+  return suppressedOverlayFocusEpoch !== 0
+}
+
 function TooltipProvider({
   delayDuration = 0,
   children,
@@ -97,7 +118,10 @@ function TooltipTrigger({
       {...props}
       onFocus={(event) => {
         onFocus?.(event)
-        if (!event.defaultPrevented && windowState?.suppressRestoredFocus.current) {
+        if (
+          !event.defaultPrevented &&
+          (windowState?.suppressRestoredFocus.current || isOverlayFocusRestoreSuppressed())
+        ) {
           event.preventDefault()
         }
       }}
@@ -128,4 +152,11 @@ function TooltipContent({
   )
 }
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }
+export {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  isOverlayFocusRestoreSuppressed,
+  suppressTooltipOnRestoredFocus
+}

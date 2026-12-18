@@ -24,7 +24,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '../ui/context-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { isOverlayFocusRestoreSuppressed, Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sidebarSurfaceHover } from './sidebar-surface'
 import { SpaceGlyph } from './space-icons'
 import { useSpaceWheelSwipe } from './use-space-swipe'
@@ -223,7 +223,9 @@ export function ProjectSpaceSwitcher() {
                       mouseX={mouseX}
                       reduced={reduced}
                       onPointerEnter={() => setHoveredId(space.id)}
-                      onFocus={() => setHoveredId(space.id)}
+                      onFocus={() => {
+                        if (!isOverlayFocusRestoreSuppressed()) setHoveredId(space.id)
+                      }}
                       onBlur={() => setHoveredId((prev) => (prev === space.id ? null : prev))}
                       {...instantPress(() => void selectSpace(space.id))}
                     />
