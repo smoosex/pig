@@ -34,6 +34,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger
 } from '../ui/context-menu'
+import { SearchClearButton } from '../ui/search-input'
 import { KanbanLabelDot, KanbanPriorityIcon, KanbanStatusIcon } from './kanban-icons'
 
 function KanbanIssueContextMenuBody({ issue }: { issue: KanbanIssue }) {
@@ -173,7 +174,7 @@ function KanbanIssueContextMenuBody({ issue }: { issue: KanbanIssue }) {
           <span>{t('kanban.fields.labels')}</span>
         </ContextMenuSubTrigger>
         <ContextMenuSubContent className="w-52 p-1">
-          <div className="mb-1 border-b border-glass-border px-2 py-1.5 solid:border-border">
+          <div className="group/search-input mb-1 flex items-center gap-1 border-b border-glass-border px-2 py-1.5 solid:border-border">
             <input
               type="text"
               value={labelQuery}
@@ -193,8 +194,9 @@ function KanbanIssueContextMenuBody({ issue }: { issue: KanbanIssue }) {
                 }
               }}
               placeholder={t('kanban.fields.labelsPlaceholder')}
-              className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
             />
+            {labelQuery ? <SearchClearButton onClick={() => setLabelQuery('')} /> : null}
           </div>
           <div className={cn('-mr-1 max-h-48 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]')}>
             {filteredLabelOptions.map((option) => {

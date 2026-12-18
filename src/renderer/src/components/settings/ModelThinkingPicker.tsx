@@ -9,7 +9,7 @@ import { modelKey } from '../../stores/settings'
 import { useModelNavigation } from '../../hooks/useModelNavigation'
 import { cn, popoverTightScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { Label } from '../ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Separator } from '../ui/separator'
@@ -92,14 +92,16 @@ export function ModelThinkingPicker({
         onOpenAutoFocus={(event) => { if (locked) event.preventDefault() }}
       >
         <div className="flex shrink-0 items-center gap-1.5">
-          <Input
+          <SearchInput
             autoFocus
+            containerClassName="flex-1"
             aria-label={t('model.search')}
             value={query}
             disabled={locked || disabled}
             placeholder={t('model.search')}
             className="h-7 md:text-xs"
             onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
           />
           {defaultOption ? (
             <Tooltip>

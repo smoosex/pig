@@ -43,7 +43,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
-import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { InputGroupButton } from '../ui/input-group'
 import { Popover, PopoverAnchor, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '../ui/popover'
 import { Progress } from '../ui/progress'
@@ -176,14 +176,16 @@ function ExternalModelThinkingPicker({
       >
         {modelOption.options.length > 4 ? (
           <div className="flex shrink-0 items-center">
-            <Input
+            <SearchInput
               autoFocus
+              containerClassName="flex-1"
               aria-label={t('model.search')}
               value={query}
               disabled={disabled || busy}
               placeholder={t('model.search')}
               className="h-7 md:text-xs"
               onChange={(event) => setQuery(event.target.value)}
+              onClear={() => setQuery('')}
             />
           </div>
         ) : null}

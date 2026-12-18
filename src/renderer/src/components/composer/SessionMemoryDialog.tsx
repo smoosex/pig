@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, AlertCircle, Check, ChevronRight, Clock, Copy, Eye, Info, Layers,
-  LoaderCircle, PauseCircle, RotateCw, ScrollText, Search, Sparkles, X
+  LoaderCircle, PauseCircle, RotateCw, ScrollText, Search, Sparkles
 } from 'lucide-react'
 import { api } from '../../ipc/api'
 import type {
@@ -24,7 +24,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/empty'
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 import { Progress } from '../ui/progress'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
@@ -471,14 +472,11 @@ function RecordsPanel({
                 className="text-xs md:text-xs"
               />
               {query ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t('sessionMemory.clearSearch')}
+                <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+                  <SearchClearButton
+                    ariaLabel={t('sessionMemory.clearSearch')}
                     onClick={() => onQueryChange('')}
-                  >
-                    <X />
-                  </InputGroupButton>
+                  />
                 </InputGroupAddon>
               ) : null}
             </InputGroup>

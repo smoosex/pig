@@ -31,6 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 import { Switch } from '../ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { AddMcpDialog } from './AddMcpDialog'
@@ -351,6 +352,11 @@ export function McpPane() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          {query ? (
+            <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+              <SearchClearButton onClick={() => setQuery('')} />
+            </InputGroupAddon>
+          ) : null}
         </InputGroup>
         {market.error ? (
           <Alert>

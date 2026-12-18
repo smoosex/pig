@@ -12,6 +12,7 @@ import { Button } from '../ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 import type { AddSkillSource } from './AddSkillDialog'
 import { McpIcon } from './McpIcon'
 
@@ -36,7 +37,12 @@ export function SkillsDiscover({ installed, onAdd }: { installed: SkillInfo[]; o
       <InputGroup>
         <InputGroupInput aria-label={t('skills.marketSearch')} placeholder={t('skills.marketSearch')} value={query} onChange={(event) => setQuery(event.target.value)} />
         <InputGroupAddon><Search /></InputGroupAddon>
-        {loading ? <InputGroupAddon align="inline-end"><LoaderCircle className="animate-spin" /></InputGroupAddon> : null}
+        {query || loading ? (
+          <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+            {query ? <SearchClearButton onClick={() => setQuery('')} /> : null}
+            {loading ? <LoaderCircle className="animate-spin" /> : null}
+          </InputGroupAddon>
+        ) : null}
       </InputGroup>
       <p className="text-xs text-muted-foreground">{t('skills.marketHint')}</p>
       {market.error ? <Alert><AlertDescription><span>{t('skills.marketFailed')}</span><span>{market.error}</span></AlertDescription></Alert> : null}

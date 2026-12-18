@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/colla
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 import { Switch } from '../ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { SettingsCard, SettingsCardSkeleton } from './SettingsFields'
@@ -160,6 +161,11 @@ export function SkillsPane() {
           <InputGroup>
             <InputGroupInput aria-label={t('skills.search')} placeholder={t('skills.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
             <InputGroupAddon><Search /></InputGroupAddon>
+            {query ? (
+              <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+                <SearchClearButton onClick={() => setQuery('')} />
+              </InputGroupAddon>
+            ) : null}
           </InputGroup>
           {loaded ? (
             <p className="text-xs text-muted-foreground">{t('skills.count', { n: inventory.skills.length, enabled: inventory.skills.filter((skill) => skill.enabled && skill.available).length })}</p>

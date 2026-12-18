@@ -14,6 +14,7 @@ import {
   InputGroup,
   InputGroupAddon,
 } from "@/components/ui/input-group"
+import { SearchClearButton } from "@/components/ui/search-input"
 import { SearchIcon, CheckIcon } from "lucide-react"
 
 function Command({
@@ -66,13 +67,27 @@ function CommandDialog({
 
 function CommandInput({
   className,
+  value,
+  onValueChange,
+  disabled,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  const controlled = value !== undefined
+  const [uncontrolledValue, setUncontrolledValue] = React.useState("")
+  const currentValue = controlled ? value : uncontrolledValue
+  const handleValueChange = (next: string) => {
+    if (!controlled) setUncontrolledValue(next)
+    onValueChange?.(next)
+  }
+
   return (
     <div data-slot="command-input-wrapper" className="p-1 pb-0">
       <InputGroup className="h-8! rounded-lg! *:data-[slot=input-group-addon]:pl-2!">
         <CommandPrimitive.Input
           data-slot="command-input"
+          value={currentValue}
+          onValueChange={handleValueChange}
+          disabled={disabled}
           className={cn(
             "w-full bg-transparent text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-100",
             inputPlaceholder,
@@ -83,6 +98,11 @@ function CommandInput({
         <InputGroupAddon>
           <SearchIcon className="size-4 shrink-0 opacity-50" />
         </InputGroupAddon>
+        {currentValue && !disabled ? (
+          <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+            <SearchClearButton onClick={() => handleValueChange("")} />
+          </InputGroupAddon>
+        ) : null}
       </InputGroup>
     </div>
   )

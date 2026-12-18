@@ -9,7 +9,7 @@ import { useSettingsStore } from '../../stores/settings'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
-import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { Label } from '../ui/label'
 import { Switch } from '../ui/switch'
 import { HistoryIcon } from './HistoryIcon'
@@ -159,8 +159,8 @@ function BrowserHistorySession({ onOpenChange, onOpenUrl }: BrowserHistoryDialog
         })}>{busy ? <LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : null}{t('browser.historyClear')}</Button>
       </DialogFooter> : <>
         <div className="flex items-center gap-3">
-          <Input autoFocus aria-label={t('browser.historySearch')} placeholder={t('browser.historySearch')} value={text}
-            onChange={(event) => setText(event.target.value)} className="h-8 min-w-0 flex-1 text-xs md:text-xs" />
+          <SearchInput autoFocus containerClassName="flex-1" aria-label={t('browser.historySearch')} placeholder={t('browser.historySearch')} value={text}
+            onChange={(event) => setText(event.target.value)} onClear={() => setText('')} className="h-8 text-xs md:text-xs" />
           <div className="flex shrink-0 items-center gap-2">
             <Switch id="browser-history-recording" size="sm" checked={recording ?? false} disabled={recording === null || busy}
               onCheckedChange={(enabled) => act(async () => {

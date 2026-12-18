@@ -37,7 +37,7 @@ import {
 } from './ui/alert-dialog'
 import { Textarea } from './ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
-import { Input } from './ui/input'
+import { SearchInput } from './ui/search-input'
 import { InputGroupButton } from './ui/input-group'
 
 const treeViews: { value: SessionTreeView; labelKey: MessageKey }[] = [
@@ -379,11 +379,12 @@ export function SessionTreeButton({ disabled }: { disabled?: boolean }) {
         >
           {treeViews.map((item) => <ToggleGroupItem key={item.value} value={item.value}>{t(item.labelKey)}</ToggleGroupItem>)}
         </ToggleGroup>
-        <Input
+        <SearchInput
           value={query}
           disabled={busy}
           placeholder={t('tree.search')}
           onChange={(event) => setQuery(event.target.value)}
+          onClear={() => setQuery('')}
         />
         <div
           ref={attachList}

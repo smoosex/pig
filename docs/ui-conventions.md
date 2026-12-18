@@ -25,6 +25,7 @@
 
 - `components/ui/input-surface.ts` 是统一表面，基准为添加供应商搜索框：glass 使用 glass-prompt-foreground/6 填充、glass-border；solid 使用 input/30 填充和边框。
 - Input、Textarea、InputGroup 共用，业务仅改尺寸／布局；亮暗模式不再追加另一套默认背景。组内控件透明，由外框绘制一次背景和禁用透明度。
+- 搜索框统一复用 `components/ui/search-input.tsx` 的 `SearchInput`（独立框）或 `SearchClearButton`（`InputGroup`／自定义搜索栏，`CommandInput` 已内置）：有内容且非禁用时，悬停搜索框容器后在右侧展示圆形实心镂空 X 清除按钮，点击清空且不夺走输入焦点。
 - 正常聚焦不添加主题色边框或光晕，错误态保留。占位文字由 inputPlaceholder 统一：glass 中性前景色 75%，solid 使用 foreground，亮暗色板均检查至少 4.5:1。
 - 聊天输入的 solid 使用独立 composer-input-background，默认匹配公共填充，不改变阅读卡片 composer-background。浏览器评论通过计算后的 input／inputBorder／inputPlaceholder 传入 guest，不能传未解析的 var() 或继承网页样式。
 

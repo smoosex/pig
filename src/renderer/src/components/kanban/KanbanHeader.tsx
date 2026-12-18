@@ -5,7 +5,7 @@
  * 3. `+` New issue button
  */
 import { useEffect, useRef, useState } from 'react'
-import { Columns3, List, Plus, Search, X } from 'lucide-react'
+import { Columns3, List, Plus, Search } from 'lucide-react'
 import { useT } from '../../hooks/useT'
 import { isComposingKey, isShortcutRecording, matchesShortcut } from '../../lib/shortcuts'
 import { cn } from '../../lib/utils'
@@ -13,6 +13,7 @@ import { useKanbanStore } from '../../stores/kanban'
 import { ShortcutKbd } from '../ShortcutKbd'
 import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
 import { inputPlaceholder, inputSurface } from '../ui/input-surface'
+import { SearchClearButton } from '../ui/search-input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 export function KanbanHeader({ active = true }: { active?: boolean }) {
@@ -62,7 +63,7 @@ export function KanbanHeader({ active = true }: { active?: boolean }) {
       {expanded ? (
         <div
           className={cn(
-            'no-drag flex h-7 w-48 items-center rounded-full border px-2.5 text-xs transition-[width] duration-150 ease-out motion-reduce:transition-none',
+            'group/search-input no-drag flex h-7 w-48 items-center rounded-full border px-2.5 text-xs transition-[width] duration-150 ease-out motion-reduce:transition-none',
             inputSurface
           )}
         >
@@ -88,15 +89,15 @@ export function KanbanHeader({ active = true }: { active?: boolean }) {
             aria-label={t('kanban.searchPlaceholder')}
             className={cn('min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none', inputPlaceholder)}
           />
-          <button
-            type="button"
-            aria-label={t('bot.actions.dismiss')}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={closeSearch}
-            className="ml-1 shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3" />
-          </button>
+          {searchQuery ? (
+            <SearchClearButton
+              onClick={() => {
+                setSearchQuery('')
+                inputRef.current?.focus()
+              }}
+              className="ml-1 -mr-0.5"
+            />
+          ) : null}
         </div>
       ) : (
         <div className={glassOrbSlot}>

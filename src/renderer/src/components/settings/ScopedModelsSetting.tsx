@@ -12,7 +12,7 @@ import { cn, popoverScroll } from '../../lib/utils'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
-import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { FieldLabel, FieldLegend, FieldSet } from '../ui/field'
 import { SettingsRow } from './SettingsFields'
@@ -130,8 +130,8 @@ export function ScopedModelsSetting() {
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-96 max-w-[var(--radix-popover-content-available-width)] gap-2 p-2">
-            <Input autoFocus value={query} aria-label={t('model.search')} placeholder={t('model.search')}
-              onChange={(event) => setQuery(event.target.value)} />
+            <SearchInput autoFocus value={query} aria-label={t('model.search')} placeholder={t('model.search')}
+              onChange={(event) => setQuery(event.target.value)} onClear={() => setQuery('')} />
             <div className={cn('max-h-80 overflow-auto', popoverScroll)}>
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
                 if (!over || active.id === over.id) return

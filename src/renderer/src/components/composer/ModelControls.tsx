@@ -7,7 +7,7 @@ import { thinkingLevelKeys } from '../../lib/thinking-levels'
 import { useT } from '../../hooks/useT'
 import { cn, popoverTightScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { InputGroupButton } from '../ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Separator } from '../ui/separator'
@@ -166,12 +166,14 @@ export function ModelPicker({
       </PopoverTrigger>
       <PopoverContent align="start" side="top" className="w-80 gap-1 rounded-2xl p-1.5" onKeyDown={navigation.onKeyDown}>
         <div className="flex items-center gap-1">
-          <Input
+          <SearchInput
             autoFocus
+            containerClassName="flex-1"
             value={query}
             placeholder={t('model.search')}
             className="h-7 md:text-xs"
             onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
           />
           <div className="flex shrink-0 items-center gap-1.5 px-1">
             <Label htmlFor={scopeId} className="text-xs font-normal text-muted-foreground">Scoped</Label>
@@ -489,13 +491,15 @@ export function ComposerModelThinkingPicker({
         onKeyDown={navigation.onKeyDown}
       >
         <div className="flex shrink-0 items-center gap-1">
-          <Input
+          <SearchInput
             autoFocus
+            containerClassName="flex-1"
             aria-label={t('model.search')}
             value={query}
             placeholder={t('model.search')}
             className="h-7 md:text-xs"
             onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
           />
           <div className="flex shrink-0 items-center gap-1.5 px-1">
             <Label htmlFor={scopeId} className="text-xs font-normal text-muted-foreground">Scoped</Label>

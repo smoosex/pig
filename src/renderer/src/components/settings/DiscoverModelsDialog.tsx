@@ -21,6 +21,7 @@ import {
   DialogTitle
 } from '../ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 
 const DEFAULT_CONTEXT_WINDOW = 128_000
 const DEFAULT_MAX_TOKENS = 16_384
@@ -171,6 +172,11 @@ export function DiscoverModelsDialog({
                 placeholder={t('providers.custom.discoverSearch')}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {query && !loading && !busy ? (
+                <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+                  <SearchClearButton onClick={() => setQuery('')} />
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             {provider ? (
               <Button

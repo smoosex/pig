@@ -78,6 +78,7 @@ import {
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
+import { SearchClearButton } from '../ui/search-input'
 import { Switch } from '../ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import type { KanbanCardCallbacks } from './KanbanCard'
@@ -920,7 +921,7 @@ export function KanbanIssueDialog({
                     onWheel={(e) => e.stopPropagation()}
                     onCloseAutoFocus={(e) => e.preventDefault()}
                   >
-                    <div className="border-b border-glass-border px-2.5 py-1.5 solid:border-border">
+                    <div className="group/search-input flex items-center gap-1 border-b border-glass-border px-2.5 py-1.5 solid:border-border">
                       <input
                         type="text"
                         value={labelQuery}
@@ -934,8 +935,9 @@ export function KanbanIssueDialog({
                           }
                         }}
                         placeholder={t('kanban.fields.labelsPlaceholder')}
-                        className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+                        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
                       />
+                      {labelQuery ? <SearchClearButton onClick={() => setLabelQuery('')} /> : null}
                     </div>
                     <div className={cn('-mr-1 max-h-48 overflow-y-auto overscroll-contain pt-1 [scrollbar-gutter:stable]')}>
                       {filteredLabelOptions.map((option) => {

@@ -218,6 +218,7 @@ export const en: Messages = {
     previousImage: 'Previous image',
     nextImage: 'Next image',
     close: 'Close',
+    clearSearch: 'Clear search',
     image: 'Image',
     file: 'File',
     retry: 'Retry',

@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { Search } from 'lucide-react'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
+import { SearchClearButton } from '../ui/search-input'
 
 export function WorkspaceFilter({ label, value, onChange, disabled, children }: {
   label: string; value: string; onChange: (value: string) => void; disabled?: boolean; children?: ReactNode
@@ -11,6 +12,11 @@ export function WorkspaceFilter({ label, value, onChange, disabled, children }: 
       <InputGroupInput className="h-6 text-xs md:text-xs" aria-label={label} placeholder={label} value={value} maxLength={500}
         disabled={disabled} onChange={event => onChange(event.target.value)} />
       <InputGroupAddon><Search className="size-3.5" /></InputGroupAddon>
+      {value && !disabled ? (
+        <InputGroupAddon align="inline-end" className="mr-0 pr-1.5">
+          <SearchClearButton onClick={() => onChange('')} />
+        </InputGroupAddon>
+      ) : null}
     </InputGroup>
     {children}
   </div>

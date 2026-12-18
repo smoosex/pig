@@ -7,6 +7,7 @@ import { cn, dialogScroll, hideScroll } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Input } from '../ui/input'
+import { SearchInput } from '../ui/search-input'
 import { Label } from '../ui/label'
 import { Switch } from '../ui/switch'
 import { SmoothHoverHighlight } from '../ui/smooth-hover-highlight'
@@ -221,8 +222,8 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
           </div>)}
         </nav> : null}
         <div className="flex items-center gap-3">
-          <Input
-            className="min-w-0 flex-1"
+          <SearchInput
+            containerClassName="flex-1"
             ref={searchRef}
             value={query}
             disabled={adding}
@@ -234,6 +235,7 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
             aria-controls={`${id}-folders`}
             aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${active}` : undefined}
             onChange={(event) => { setQuery(event.target.value); setActive(0); setSelectedFile(null) }}
+            onClear={() => { setQuery(''); setActive(0); setSelectedFile(null) }}
             onKeyDown={(event) => { if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) navigateKeys(event) }}
           />
           <div className="flex h-8 shrink-0 flex-col justify-center gap-1">
