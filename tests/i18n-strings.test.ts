@@ -22,7 +22,6 @@ const allowed = new Map<string, string[]>([
 // Search aliases stay bilingual regardless of locale; only these exact declarations are exempt.
 const searchAliasDeclarations = new Map<string, string[]>([
   ['src/renderer/src/components/composer/tab-mentions.ts', [
-    "session: ['session', 'chat', '会话', '聊天'],",
     "browser: ['browser', 'web', '浏览器', '网页'],",
     "terminal: ['terminal', 'shell', '终端']"
   ]],

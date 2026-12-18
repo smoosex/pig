@@ -1142,7 +1142,6 @@ export const en: Messages = {
     modified: 'Modified {time}',
     copyPath: 'Copy path',
     edited: 'Edited in this chat',
-    groupSession: 'Sessions',
     groupBrowser: 'Browsers',
     groupTerminal: 'Terminals',
     groupIssue: 'Board issues',

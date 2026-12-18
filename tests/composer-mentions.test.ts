@@ -455,15 +455,108 @@ describe('file drag into the composer', () => {
     assert.equal(container.querySelector('[data-composer-drop-hint]')?.textContent, '拖放标签以添加引用')
 
     const dragStates: Array<string | null> = []
+    const droppedIds: string[] = []
     const targetEl = document.createElement('div')
     targetEl.addEventListener(TAB_REFERENCE_DRAG, (event) => {
       const detail = (event as CustomEvent<{ reference: { id: string } | null }>).detail
       dragStates.push(detail.reference?.id ?? null)
     })
-    const termTab = { id: 'term-1', cwd: '/repo', title: 'zsh', kind: 'terminal' as const, loadState: 'ready' as const }
-    hoverTabReference(targetEl, termTab, [termTab])
-    dropTabReference(targetEl, termTab, 10, 10, [termTab])
-    assert.deepEqual(dragStates, ['term-1', null])
+    targetEl.addEventListener('pig:tab-reference-drop', (event) => {
+      const detail = (event as CustomEvent<{ reference: { id: string } }>).detail
+      droppedIds.push(detail.reference.id)
+    })
+    const termTab = { id: 'terminal:term-1', cwd: '/repo', title: 'zsh', kind: 'terminal' as const, loadState: 'ready' as const }
+    const sessionTab = { id: 'session-1', cwd: '/repo', title: 'Chat', kind: 'project' as const, loadState: 'ready' as const }
+    hoverTabReference(targetEl, termTab, [termTab, sessionTab])
+    dropTabReference(targetEl, termTab, 10, 10, [termTab, sessionTab])
+    // Session tabs are no longer accepted as composer references.
+    hoverTabReference(targetEl, sessionTab, [termTab, sessionTab])
+    dropTabReference(targetEl, sessionTab, 10, 10, [termTab, sessionTab])
+    assert.deepEqual(dragStates, ['terminal:term-1', null])
+    assert.deepEqual(droppedIds, ['terminal:term-1'])
+
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+  })
+
+  test('TabPointerSensor removes selectionchange cleanup before onEnd so dropped tab references keep the editor caret', async () => {
+    await ensureDom()
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { EditorContent } = await import('@tiptap/react')
+    const { useComposerEditor } = await import('../src/renderer/src/components/composer/useComposerEditor')
+    const { TabPointerSensor } = await import('../src/renderer/src/components/tab-pointer-sensor')
+
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    let editorState!: ReturnType<typeof useComposerEditor>
+    function EditorProbe() {
+      editorState = useComposerEditor({
+        sessionId: 'tab-drop-focus',
+        cwd: '/repo',
+        onKeyDown: () => false,
+        onPasteImages: async () => {}
+      })
+      return createElement(EditorContent, { editor: editorState.editor })
+    }
+    await act(async () => {
+      root.render(createElement(EditorProbe))
+    })
+    assert.ok(editorState.editor)
+    const editorDom = editorState.editor!.view.dom
+
+    let started = false
+    let ended = false
+    const startEvt = new Event('pointerdown', { bubbles: true })
+    Object.assign(startEvt, { clientX: 0, clientY: 0, isPrimary: true, button: 0 })
+    Object.defineProperty(startEvt, 'target', { value: document.body })
+    new TabPointerSensor({
+      active: 'terminal:term-1',
+      activeNode: { current: document.body } as never,
+      event: startEvt,
+      context: { current: {} } as never,
+      options: { activationDistance: 6 },
+      onAbort: () => {},
+      onPending: () => {},
+      onStart: () => { started = true },
+      onCancel: () => {},
+      onMove: () => {},
+      onEnd: () => {
+        ended = true
+        editorState.insertTabReference({ kind: 'terminal', id: 'terminal:term-1', title: 'zsh', detail: '/repo' })
+      }
+    })
+    const moveEvt = new Event('pointermove', { bubbles: true, cancelable: true })
+    Object.assign(moveEvt, { clientX: 20, clientY: 20 })
+    document.dispatchEvent(moveEvt)
+    assert.equal(started, true)
+
+    // While dragging, selectionchange clears accidental text selection.
+    const probeText = document.createTextNode('drag-probe')
+    document.body.append(probeText)
+    const probeRange = document.createRange()
+    probeRange.setStart(probeText, 0)
+    probeRange.setEnd(probeText, 4)
+    document.getSelection()?.removeAllRanges()
+    document.getSelection()?.addRange(probeRange)
+    document.dispatchEvent(new Event('selectionchange'))
+    assert.equal(document.getSelection()?.rangeCount, 0)
+    probeText.remove()
+
+    // On drop, onEnd inserts the reference and focuses the editor; a selectionchange immediately
+    // after pointerup must NOT wipe the newly placed caret.
+    await act(async () => {
+      document.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    assert.equal(ended, true)
+    assert.equal(editorState.getDraft().text, '@[terminal:term-1] ')
+    assert.equal(document.activeElement, editorDom)
+    assert.equal(document.getSelection()?.rangeCount, 1)
+    assert.equal(editorDom.contains(document.getSelection()?.anchorNode ?? null), true)
 
     await act(async () => {
       root.unmount()

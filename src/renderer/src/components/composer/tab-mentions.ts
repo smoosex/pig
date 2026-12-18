@@ -2,20 +2,23 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { OpenTab } from '../../stores/sessions/types'
 
 export interface TabMention {
-  kind: 'browser' | 'terminal' | 'session'
+  kind: 'browser' | 'terminal'
   id: string
   title: string
   detail?: string
 }
 
 /** Display order of the groups in the `@` menu. */
-export const TAB_MENTION_KINDS = ['session', 'browser', 'terminal'] as const
+export const TAB_MENTION_KINDS = ['browser', 'terminal'] as const
 
 /** Type words in both languages, so `browser` finds browsers whatever the UI language is. */
 const KIND_KEYWORDS: Record<TabMention['kind'], string[]> = {
-  session: ['session', 'chat', '会话', '聊天'],
   browser: ['browser', 'web', '浏览器', '网页'],
   terminal: ['terminal', 'shell', '终端']
+}
+
+export function isReferenceableTab(tab: OpenTab | null | undefined): tab is OpenTab & { kind: TabMention['kind'] } {
+  return Boolean(tab && (tab.kind === 'browser' || tab.kind === 'terminal'))
 }
 
 export function tabMentionMatches(item: TabMention, query: string): boolean {
@@ -28,23 +31,21 @@ export function tabMentions(tabs: OpenTab[], currentSessionId?: string | null, c
   const scope = current?.cwd ?? cwd ?? ''
   const scoped = currentSessionId != null || cwd !== undefined
   const items = tabs.flatMap((tab): TabMention[] => {
-    const kind = tab.kind === 'project' ? 'session' : tab.kind
-    if ((kind !== 'browser' && kind !== 'terminal' && kind !== 'session') || (kind === 'session' && tab.id === currentSessionId)) return []
-    if (kind === 'browser' && scoped && tab.cwd !== scope) return []
-    const item: TabMention = { kind, id: tab.id, title: tab.title, detail: tab.cwd }
+    if (!isReferenceableTab(tab)) return []
+    if (tab.kind === 'browser' && scoped && tab.cwd !== scope) return []
+    const item: TabMention = { kind: tab.kind, id: tab.id, title: tab.title, detail: tab.cwd }
     return [item]
   })
   return TAB_MENTION_KINDS.flatMap((kind) => items.filter((item) => item.kind === kind))
 }
 
 /** Browsers and terminals have no names of their own, so the label carries a short form of the stable ID. */
-export function tabMentionLabel({ kind, id, title }: Pick<TabMention, 'kind' | 'id' | 'title'>): string {
-  if (kind === 'session') return title
+export function tabMentionLabel({ id, title }: Pick<TabMention, 'id' | 'title'>): string {
   return `${title}: ${id.slice(id.indexOf(':') + 1, id.indexOf(':') + 9)}`
 }
 
 export function tabMentionText(item: TabMention): string {
-  return item.kind === 'session' ? `@[session:${item.id}]` : `@[${item.id}]`
+  return `@[${item.id}]`
 }
 
 export function hasTabMention(doc: ProseMirrorNode): boolean {

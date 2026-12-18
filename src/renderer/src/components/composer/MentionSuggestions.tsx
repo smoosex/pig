@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { Folder, Globe, MessageSquare, Terminal } from 'lucide-react'
+import { Folder, Globe, Terminal } from 'lucide-react'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { KanbanStatusIcon } from '../kanban/kanban-icons'
 import { cn, popoverTightScroll } from '../../lib/utils'
@@ -13,7 +13,6 @@ import { useT } from '../../hooks/useT'
 
 const GROUP_LABELS = {
   issue: 'fileMention.groupIssue',
-  session: 'fileMention.groupSession',
   browser: 'fileMention.groupBrowser',
   terminal: 'fileMention.groupTerminal',
   file: 'fileMention.groupFile'
@@ -88,8 +87,7 @@ export function MentionSuggestions({
                 ) : item.kind === 'issue' ? (
                   <KanbanStatusIcon status={item.issue.status} className="size-3.5" />
                 ) : item.tab.kind === 'browser' ? <Globe className="size-3.5 shrink-0 text-muted-foreground" /> :
-                  item.tab.kind === 'terminal' ? <Terminal className="size-3.5 shrink-0 text-muted-foreground" /> :
-                    <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />}
+                  <Terminal className="size-3.5 shrink-0 text-muted-foreground" />}
                 <span className={cn('shrink-0 font-normal', item.kind === 'issue' && 'max-w-72 truncate', index === selectedIndex && 'font-medium')}>
                   {item.kind === 'file'
                     ? <>{baseName(item.file.path)}{item.file.isDirectory ? '/' : null}</>

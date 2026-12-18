@@ -1139,7 +1139,6 @@ export const zh = {
     modified: '修改于 {time}',
     copyPath: '复制路径',
     edited: '已在此聊天中编辑',
-    groupSession: '会话',
     groupBrowser: '浏览器',
     groupTerminal: '终端',
     groupIssue: '看板事项',

@@ -1,16 +1,16 @@
 import { mergeAttributes, Node } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
-import { Globe, MessageSquare, Terminal } from 'lucide-react'
+import { Globe, Terminal } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { INLINE_CHIP_CLASS } from './inline-chip'
 import { tabMentionLabel, tabMentionText, type TabMention } from './composer/tab-mentions'
 
-const ICONS = { browser: Globe, terminal: Terminal, session: MessageSquare } as const
+const ICONS = { browser: Globe, terminal: Terminal } as const
 
 function TabMentionView({ node, selected }: NodeViewProps) {
   const mention = node.attrs as TabMention
-  const Icon = ICONS[mention.kind] ?? MessageSquare
+  const Icon = ICONS[mention.kind] ?? Terminal
   return (
     <NodeViewWrapper as="span" contentEditable={false} className="inline-flex align-middle">
       <Button
@@ -27,7 +27,7 @@ function TabMentionView({ node, selected }: NodeViewProps) {
   )
 }
 
-/** An open browser, terminal or session; its text form `@[kind:id]` is what the model receives. */
+/** An open browser or terminal; its text form `@[kind:id]` is what the model receives. */
 export const TabMentionNode = Node.create({
   name: 'tabMention',
   group: 'inline',
@@ -36,7 +36,7 @@ export const TabMentionNode = Node.create({
   selectable: true,
 
   addAttributes() {
-    return { kind: { default: 'session' }, id: { default: '' }, title: { default: '' }, detail: { default: '' } }
+    return { kind: { default: 'browser' }, id: { default: '' }, title: { default: '' }, detail: { default: '' } }
   },
 
   parseHTML() {

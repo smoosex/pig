@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -18,6 +17,8 @@ import {
 } from '../stores/split-layout'
 import type { OpenTab } from '../stores/sessions/types'
 import { composerAtPoint, dropTabReference, hoverTabReference } from './composer/tab-reference'
+import { isReferenceableTab } from './composer/tab-mentions'
+import { TabPointerSensor } from './tab-pointer-sensor'
 
 export type TabStripDropTarget =
   | 'tab-strip-reintegrate'
@@ -117,7 +118,7 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
   const activeDataRef = useRef<Record<string, unknown> | undefined>(undefined)
   const lastPointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
   const clickGuard = useRef(false)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const sensors = useSensors(useSensor(TabPointerSensor, { activationDistance: 6 }))
 
   const activeTab = activeId
     ? visibleTabs.find((tab) => tab.id === activeId) ??
@@ -176,10 +177,12 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
         const tab = !isGroupDrag(activeId, sourcePaneId)
           ? (openTabs.find((item) => item.id === tabId) ?? null)
           : null
-        hoverTabReference(composer, tab, openTabs)
-        updateDropTarget(null)
-        useSplitLayoutStore.getState().setDragOver(null)
-        return
+        if (isReferenceableTab(tab)) {
+          hoverTabReference(composer, tab, openTabs)
+          updateDropTarget(null)
+          useSplitLayoutStore.getState().setDragOver(null)
+          return
+        }
       }
       hoverTabReference(null, null)
 
@@ -282,11 +285,14 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
     const composer = point && composerAtPoint(point.clientX, point.clientY)
     if (composer && point) {
       const tabId = sourceNode?.tabId ?? String(active.id)
-      const tab = useSessionsStore.getState().openTabs.find((item) => item.id === tabId)
-      // A merged strip slot denotes the whole group, not one of its sessions.
-      if (tab && !isGroupDrag(String(active.id), sourcePaneId)) dropTabReference(composer, tab, point.clientX, point.clientY, useSessionsStore.getState().openTabs)
-      clearDrag()
-      return
+      const openTabs = useSessionsStore.getState().openTabs
+      const tab = openTabs.find((item) => item.id === tabId)
+      // A merged strip slot denotes the whole group, not one of its tabs; only browser/terminal tabs can be referenced.
+      if (isReferenceableTab(tab) && !isGroupDrag(String(active.id), sourcePaneId)) {
+        dropTabReference(composer, tab, point.clientX, point.clientY, openTabs)
+        clearDrag()
+        return
+      }
     }
 
     const targetSplit =
