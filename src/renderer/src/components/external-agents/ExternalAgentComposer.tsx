@@ -4,7 +4,7 @@
  * workspace & OS drag-and-drop, image attachments, `composer.focus` shortcut, per-tab drafts) while
  * rendering only the provider's live `configOptions` / `commands` / `usage` toolbar controls.
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EditorContent, type JSONContent } from '@tiptap/react'
 import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
@@ -581,6 +581,7 @@ export function ExternalAgentComposer({
   usage,
   steeringQueue = EMPTY_QUEUE_ITEMS,
   followUpQueue = EMPTY_QUEUE_ITEMS,
+  approvalPrompt,
   isRunning,
   syncing = false,
   disabled,
@@ -601,6 +602,8 @@ export function ExternalAgentComposer({
   usage: ExternalAgentUsage | null
   steeringQueue?: ExternalAgentQueuedItem[]
   followUpQueue?: ExternalAgentQueuedItem[]
+  /** Rendered in place of the composer surface while an approval request is pending (surface stays mounted & hidden to preserve drafts). */
+  approvalPrompt?: ReactNode
   isRunning: boolean
   syncing?: boolean
   disabled: boolean
@@ -621,7 +624,8 @@ export function ExternalAgentComposer({
 }) {
   const t = useT()
   const visible = useWorkspaceVisible()
-  const isActive = active && visible
+  const hasApproval = Boolean(approvalPrompt)
+  const isActive = active && visible && !hasApproval
   const sendShortcut = useSettingsStore((s) => s.sendShortcut)
   const boxRef = useRef<HTMLDivElement>(null)
   const keyHandlerRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
@@ -803,8 +807,10 @@ export function ExternalAgentComposer({
           }}
         />
       ) : null}
+      {approvalPrompt}
+      {/* Hidden rather than unmounted while a permission request stands in for it, keeping the draft. */}
       <Popover
-        open={visible && !dragKind && (slashCommands.open || mentions.open)}
+        open={visible && !hasApproval && !dragKind && (slashCommands.open || mentions.open)}
         onOpenChange={(open) => {
           if (!open) {
             slashCommands.dismiss()
@@ -815,6 +821,7 @@ export function ExternalAgentComposer({
         <PopoverAnchor asChild>
           <ComposerSurface
             ref={boxRef}
+            hidden={hasApproval}
             before={(
               <>
                 <ComposerDropHint kind={dragKind} />
@@ -825,7 +832,7 @@ export function ExternalAgentComposer({
             onDragOver={(event) => {
               const native = event.nativeEvent
               const kind = classifyComposerDrag(native, {
-                editable: Boolean(editor?.isEditable),
+                editable: Boolean(editor?.isEditable) && !hasApproval,
                 disabled,
                 cwd: mentionCwd,
                 acceptFiles: canMentionFiles,

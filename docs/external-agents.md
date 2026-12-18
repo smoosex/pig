@@ -28,7 +28,7 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 - **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
 - **环境净化**：子进程统一通过 `sanitizedExternalEnv` 剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`）。
 - **与 Pi 运行时隔离**：
-  - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]`/`@[browser:]`/`@[terminal:]` 工具提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。
+  - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化）以及原生审批卡（`ApprovalCardView`，审批期间以 `hidden` 原位替换输入框保留草稿、支持数字键/方向键/`Esc` 与 600ms 防误触、按队列逐条展示且不提供 ACP 不支持的拒绝理由输入），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]`/`@[browser:]`/`@[terminal:]` 工具提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。
   - 外部 Agent 的 PTY 通过独立 `ExternalTerminalBridge` 启动并传入 `history: null`，不写入普通终端历史，也不向 Pi 的 `terminal_*` 工具暴露。
   - 外部 Agent 的登录态、模型配额、MCP/技能与权限沙箱均由该 CLI 自身管理，不继承也不承诺 Pig 的权限沙箱边界。
 
@@ -51,6 +51,9 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 6. **回复书签**：
    - GUI 模式下每条已落定的回复通过 `turn-adapter.ts` 分配规范绝对轮次 ID（`turn-<turnIndex + 1>`），复用 Pig 的回复书签按钮、高亮框与 `$PIG_DIR/bookmarks.json`（`kind: 'external-agent'`），而不暴露 Pi 专属的重试/Fork 操作；点击顶部书签菜单会以 GUI 模式打开/激活目标标签并经由现有 `ConversationViewport` 向上分页跳转。
    - 终端模式不支持书签：主进程拒绝在终端模式下添加/定位书签；顶部书签菜单中指向当前处于终端模式标签的书签项不可点击，悬停时提示「终端模式不支持书签」，但保留移除按钮。
+7. **桌面通知**：
+   - GUI 模式复用 Pig 全局「回复完成通知」与「权限请求通知」开关及可见性机制（`visibleNotificationSessions` 与 `openNotifiedSession` 均包含 `external-agent` 标签）：整串回复/排队真正完成且非手动停止或打断时发送完成通知；ACP 发起权限请求且标签不在眼前时发送仅含「拒绝」操作的系统通知，点击通知聚焦并切到对应外部标签，会话关闭、异常退出或切入终端模式时同步清理未决通知。
+   - 终端模式仅传输 PTY 字节流，不解析完成边界，不触发完成或权限桌面通知。
 
 ## 扩展新 Provider
 

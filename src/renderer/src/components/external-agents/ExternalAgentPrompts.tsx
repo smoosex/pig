@@ -1,13 +1,12 @@
 /**
- * External-agent-only interactive cards rendered above the composer:
- * - Permission confirmation cards (ACP `session/request_permission`)
+ * External-agent-only interactive cards rendered above or in place of the composer:
+ * - Permission approvals (ACP `session/request_permission`), reusing Pig's native `ApprovalCardView`
  * - Compact live execution plan checklist (ACP `plan` updates)
  * Turn conversation rendering itself is handled directly by Pig's native `TurnView`.
  */
-import { useState } from 'react'
-import { CheckCircle2, Circle, ListChecks, LoaderCircle, ShieldAlert, Terminal } from 'lucide-react'
+import { useMemo } from 'react'
+import { CheckCircle2, Circle, ListChecks, LoaderCircle } from 'lucide-react'
 import type {
-  ExternalAgentPermissionOption,
   ExternalAgentPermissionRequest,
   ExternalAgentPlanEntry,
   ExternalAgentToolLocation
@@ -17,9 +16,39 @@ import { useFilesStore } from '../../stores/files'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { matchOpenedWorkspaceFile } from '../../../../shared/file-links'
+import { ApprovalCardView, type ApprovalChoiceOption } from '../composer/ApprovalPrompt'
 import { Badge } from '../ui/badge'
-import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
+
+const IGNORED_PERMISSION_INPUT_KEYS = new Set([
+  'WaitMsBeforeAsync',
+  'NotificationTimeoutSeconds',
+  'IsDaemon',
+  'toolSummary',
+  'SafeToAutoRun',
+  'Blocking',
+  'YieldMs',
+  'timeout',
+  'timeoutMs'
+])
+
+const PRIMARY_PERMISSION_INPUT_KEYS = new Set([
+  'CommandLine',
+  'command',
+  'cmd',
+  'TargetFile',
+  'AbsolutePath',
+  'Path',
+  'path',
+  'file_path',
+  'filePath',
+  'DirectoryPath',
+  'SearchPath',
+  'Url',
+  'url'
+])
+
+const CANCEL_FALLBACK_VALUE = '__external_cancel__'
 
 function openToolLocation(cwd: string, loc: ExternalAgentToolLocation): void {
   const projects = useSessionsStore.getState().projects
@@ -28,6 +57,49 @@ function openToolLocation(cwd: string, loc: ExternalAgentToolLocation): void {
   void useSessionsStore.getState().openFileTab(match.cwd, match.relativePath, { preview: true }).then(() => {
     if (loc.line) useFilesStore.getState().revealLine(match.cwd, match.relativePath, loc.line)
   })
+}
+
+/** Strips noisy runtime tool-call parameters and avoids repeating a command/path already in the title. */
+export function formatExternalPermissionDetails(request: ExternalAgentPermissionRequest): string | undefined {
+  const raw = request.description?.trim()
+  if (!raw) return undefined
+  const title = request.title.trim()
+  if (raw === title) return undefined
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const entries = Object.entries(parsed as Record<string, unknown>).filter(
+          ([key, value]) => !IGNORED_PERMISSION_INPUT_KEYS.has(key) && value !== undefined && value !== null && value !== ''
+        )
+        if (entries.length === 0) return undefined
+        if (entries.length === 1) {
+          const [key, value] = entries[0]
+          if (typeof value === 'string') {
+            const text = value.trim()
+            if (!text) return undefined
+            if (PRIMARY_PERMISSION_INPUT_KEYS.has(key) && title.includes(text)) return undefined
+            return text
+          }
+        }
+        const lines: string[] = []
+        for (const [key, value] of entries) {
+          if (typeof value === 'string') {
+            const text = value.trim()
+            if (!text) continue
+            if (PRIMARY_PERMISSION_INPUT_KEYS.has(key) && title.includes(text)) continue
+            lines.push(`${key}: ${text}`)
+          } else {
+            lines.push(`${key}: ${JSON.stringify(value)}`)
+          }
+        }
+        return lines.length > 0 ? lines.join('\n') : undefined
+      }
+    } catch {
+      // Fall through to plain text details.
+    }
+  }
+  return raw
 }
 
 export function ExternalAgentPlanCard({ entries }: { entries: ExternalAgentPlanEntry[] }) {
@@ -60,84 +132,72 @@ export function ExternalAgentPlanCard({ entries }: { entries: ExternalAgentPlanE
   )
 }
 
-function permissionButtonVariant(kind: ExternalAgentPermissionOption['kind']): 'default' | 'outline' | 'ghost' | 'destructive' {
-  if (kind === 'allow_once') return 'default'
-  if (kind === 'allow_always') return 'outline'
-  if (kind === 'reject_once' || kind === 'reject_always') return 'ghost'
-  return 'outline'
-}
-
 export function ExternalAgentPermissionCard({
   request,
   cwd,
+  autoFocus = true,
+  queuedCount = 1,
   onReply
 }: {
   request: ExternalAgentPermissionRequest
   cwd: string
+  autoFocus?: boolean
+  queuedCount?: number
   onReply: (optionId: string | null) => Promise<void>
 }) {
   const t = useT()
-  const [submitting, setSubmitting] = useState(false)
+  const details = useMemo(() => formatExternalPermissionDetails(request), [request])
+  const options = useMemo<ApprovalChoiceOption[]>(
+    () => request.options.length > 0
+      ? request.options.map((opt) => ({ value: opt.optionId, label: opt.name }))
+      : [{ value: CANCEL_FALLBACK_VALUE, label: t('common.cancel') }],
+    [request.options, t]
+  )
+  const rejectOptionId = useMemo(
+    () =>
+      request.options.find((opt) => opt.kind === 'reject_once')?.optionId ??
+      request.options.find((opt) => opt.kind === 'reject_always')?.optionId ??
+      null,
+    [request.options]
+  )
+  const subtitle = request.locations && request.locations.length > 0 ? (
+    <div className="mt-1 flex flex-wrap gap-1 px-1">
+      {request.locations.map((loc, idx) => (
+        <button
+          key={`${loc.path}:${idx}`}
+          type="button"
+          onClick={() => openToolLocation(cwd, loc)}
+          className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          {loc.path}{loc.line ? `:${loc.line}` : ''}
+        </button>
+      ))}
+    </div>
+  ) : null
 
-  const choose = (optionId: string | null) => {
-    if (submitting) return
-    setSubmitting(true)
-    void onReply(optionId).finally(() => setSubmitting(false))
-  }
+  const headerExtra = (request.kind || queuedCount > 1) ? (
+    <span className="ml-auto flex shrink-0 items-center gap-1">
+      {queuedCount > 1 ? (
+        <Badge variant="outline" className="h-4 px-1.5 text-[10px] tabular-nums">+{queuedCount - 1}</Badge>
+      ) : null}
+      {request.kind ? (
+        <Badge variant="outline" className="h-4 px-1.5 text-[10px]">{request.kind}</Badge>
+      ) : null}
+    </span>
+  ) : null
 
   return (
-    <Card size="sm" className="border-warning/40 solid:border-warning/50">
-      <CardHeader className="gap-1">
-        <CardTitle className="flex items-center gap-1.5 text-xs font-medium text-warning">
-          <ShieldAlert className="size-4 shrink-0" />
-          <span>{t('externalAgents.permissionTitle')}</span>
-          {request.kind ? <Badge variant="outline" className="ml-auto h-4 px-1.5 text-[10px]">{request.kind}</Badge> : null}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-medium">
-          <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="break-words">{request.title}</span>
-        </div>
-        {request.locations && request.locations.length > 0 ? (
-          <div className="flex flex-wrap gap-1">
-            {request.locations.map((loc, idx) => (
-              <button
-                key={`${loc.path}:${idx}`}
-                type="button"
-                onClick={() => openToolLocation(cwd, loc)}
-                className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-              >
-                {loc.path}{loc.line ? `:${loc.line}` : ''}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {request.description ? (
-          <pre className="max-h-32 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-muted-foreground">
-            {request.description}
-          </pre>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
-          {request.options.length > 0 ? (
-            request.options.map((opt) => (
-              <Button
-                key={opt.optionId}
-                size="xs"
-                variant={permissionButtonVariant(opt.kind)}
-                disabled={submitting}
-                onClick={() => choose(opt.optionId)}
-              >
-                {opt.name}
-              </Button>
-            ))
-          ) : (
-            <Button size="xs" variant="ghost" disabled={submitting} onClick={() => choose(null)}>
-              {t('common.cancel')}
-            </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+    <ApprovalCardView
+      key={request.requestId}
+      title={request.title || t('externalAgents.permissionTitle')}
+      message={details}
+      options={options}
+      autoFocus={autoFocus}
+      allowDenyWithReason={false}
+      escapeValue={rejectOptionId}
+      headerExtra={headerExtra}
+      subtitle={subtitle}
+      onAnswer={(value) => onReply(value === CANCEL_FALLBACK_VALUE ? null : value)}
+    />
   )
 }

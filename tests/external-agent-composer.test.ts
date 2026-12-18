@@ -71,6 +71,9 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { ExternalAgentComposer } = await import('../src/renderer/src/components/external-agents/ExternalAgentComposer')
+    const { ExternalAgentPermissionCard, formatExternalPermissionDetails } = await import(
+      '../src/renderer/src/components/external-agents/ExternalAgentPrompts'
+    )
     const { fileDragProps } = await import('../src/renderer/src/components/composer/file-drag')
     const { IS_MAC } = await import('../src/renderer/src/lib/shortcuts')
     const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
@@ -92,7 +95,7 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
 
     const renderComposer = async (
       active = true,
-      opts?: { isRunning?: boolean; followUpQueue?: ExternalAgentQueuedItem[] }
+      opts?: { isRunning?: boolean; followUpQueue?: ExternalAgentQueuedItem[]; approvalPrompt?: ReturnType<typeof createElement> }
     ) => {
       await act(async () => {
         root.render(
@@ -109,6 +112,7 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
               commands: COMMANDS,
               usage: null,
               followUpQueue: opts?.followUpQueue ?? [],
+              approvalPrompt: opts?.approvalPrompt,
               isRunning: opts?.isRunning ?? false,
               disabled: false,
               active,
@@ -282,5 +286,83 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
     expect(sent).toHaveLength(3)
     expect(sent[2].payload.text).toBe('urgent steer')
     expect(sent[2].behavior).toBe('steer')
+
+    // 7. Permission details filter noisy tool-call metadata, and approval replaces the composer via `hidden` while preserving draft text.
+    expect(
+      formatExternalPermissionDetails({
+        requestId: 'p0',
+        tabId,
+        title: 'Run echo "hi" && pwd',
+        description: JSON.stringify({
+          CommandLine: 'echo "hi" && pwd',
+          WaitMsBeforeAsync: 5000,
+          toolSummary: 'Run meaningless command'
+        }),
+        options: []
+      })
+    ).toBeUndefined()
+    expect(
+      formatExternalPermissionDetails({
+        requestId: 'p0b',
+        tabId,
+        title: 'Run command',
+        description: JSON.stringify({
+          CommandLine: 'rm -rf dist',
+          Cwd: '/repo',
+          WaitMsBeforeAsync: 5000
+        }),
+        options: []
+      })
+    ).toBe('CommandLine: rm -rf dist\nCwd: /repo')
+
+    await act(async () => { control!.dispatchEvent(pasteWhileRunning('keep my draft')) })
+    const approvalReplies: Array<string | null> = []
+    const origPerfNow = performance.now.bind(performance)
+    let fakeNow = 10_000
+    performance.now = () => fakeNow
+    try {
+      await renderComposer(true, {
+        isRunning: true,
+        approvalPrompt: createElement(ExternalAgentPermissionCard, {
+          request: {
+            requestId: 'perm-1',
+            tabId,
+            title: 'Run echo "hi" && pwd',
+            kind: 'execute',
+            description: JSON.stringify({ CommandLine: 'echo "hi" && pwd', WaitMsBeforeAsync: 5000 }),
+            options: [
+              { optionId: 'opt-allow', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'opt-deny', name: 'Deny', kind: 'reject_once' }
+            ]
+          },
+          cwd: '/repo',
+          queuedCount: 2,
+          onReply: async (optionId) => { approvalReplies.push(optionId) }
+        })
+      })
+      const composerBox = container.querySelector<HTMLElement>('[data-startup-composer]')!
+      const approvalCard = container.querySelector<HTMLFormElement>('[data-approval-prompt]')!
+      expect(composerBox.hidden).toBe(true)
+      expect(approvalCard).not.toBeNull()
+      expect(approvalCard.textContent).toContain('+1')
+      const choiceLabels = [...approvalCard.querySelectorAll('label')].map((el) => el.textContent)
+      expect(choiceLabels).toEqual(['1Allow', '2Deny'])
+      expect(approvalCard.querySelector('[aria-label="Approval details"]')).toBeNull()
+
+      // Escape maps to reject_once after the arm delay.
+      fakeNow += 1000
+      await act(async () => {
+        approvalCard.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(approvalReplies).toEqual(['opt-deny'])
+    } finally {
+      performance.now = origPerfNow
+    }
+
+    // Clearing the approval restores the composer surface with the in-progress draft intact.
+    await renderComposer(true, { isRunning: true })
+    expect(container.querySelector<HTMLElement>('[data-startup-composer]')!.hidden).toBe(false)
+    expect(container.querySelector('[data-approval-prompt]')).toBeNull()
+    expect(control!.textContent).toContain('keep my draft')
   })
 })

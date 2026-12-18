@@ -7,7 +7,7 @@
  * Enter the user was still typing into a draft must not become an answer.
  */
 import { failureMessage } from '../../lib/ipc-error'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Questionnaire } from '@shadcn/react/questionnaire'
 import { ArrowDown, ShieldAlert } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,6 +19,12 @@ import { Textarea } from '../ui/textarea'
 import { MAX_APPROVAL_REASON_LENGTH } from '../../../../shared/tool-settings'
 
 const ARM_MS = 600
+const DENY_WITH_REASON_VALUE = '__pig_deny_with_reason__'
+
+export interface ApprovalChoiceOption {
+  value: string
+  label: string
+}
 
 export function useApprovalPrompt(sessionId: string | null): ExtensionPrompt | undefined {
   return useExtensionPrompts((state) =>
@@ -28,10 +34,62 @@ export function useApprovalPrompt(sessionId: string | null): ExtensionPrompt | u
 
 export function ApprovalPrompt({ sessionId, autoFocus = true }: { sessionId: string | null; autoFocus?: boolean }) {
   const prompt = useApprovalPrompt(sessionId)
-  return prompt ? <ApprovalCard key={prompt.id} prompt={prompt} autoFocus={autoFocus} /> : null
+  const t = useT()
+  if (!prompt) return null
+  const options = (prompt.options ?? []).map((value) => ({ value, label: value }))
+  return (
+    <ApprovalCardView
+      key={prompt.id}
+      title={prompt.title}
+      message={prompt.message}
+      options={options}
+      autoFocus={autoFocus}
+      allowDenyWithReason
+      subtitle={(
+        <>
+          {prompt.approvalController ? (
+            <p className="mt-1 px-1 text-xs text-muted-foreground" data-approval-session>
+              {t('permissions.approvalControlledSession', { id: prompt.owner })}
+            </p>
+          ) : null}
+          {prompt.approvalSource?.kind === 'subagent' ? (
+            <p className="mt-1 px-1 text-xs text-muted-foreground" data-approval-source>
+              {t('permissions.approvalSubagent', { title: prompt.approvalSource.title, id: prompt.approvalSource.id })}
+              {' '}{t('permissions.subagentGrantHint')}
+            </p>
+          ) : null}
+        </>
+      )}
+      onAnswer={(value, reason) => {
+        void replyExtensionPrompt(prompt.id, value, reason).catch((error) => toast.error(failureMessage(error)))
+      }}
+    />
+  )
 }
 
-function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocus: boolean }) {
+export function ApprovalCardView({
+  title,
+  message,
+  options,
+  autoFocus = true,
+  allowDenyWithReason = false,
+  escapeValue,
+  headerExtra,
+  subtitle,
+  onAnswer
+}: {
+  title: string
+  message?: string
+  options: readonly ApprovalChoiceOption[]
+  autoFocus?: boolean
+  /** Appends a denial-with-reason input choice (only for protocols that accept freeform refusal reasons). */
+  allowDenyWithReason?: boolean
+  /** Explicit answer sent on Escape; defaults to the last option when omitted. */
+  escapeValue?: string | null
+  headerExtra?: ReactNode
+  subtitle?: ReactNode
+  onAnswer: (value: string | null, reason?: string) => Promise<void> | void
+}) {
   const t = useT()
   const form = useRef<HTMLFormElement>(null)
   const details = useRef<HTMLDivElement>(null)
@@ -48,20 +106,27 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
   const [hovered, setHovered] = useState<string | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
   const highlighted = hovered ?? focused
-  const options = prompt.options ?? []
-  const denyOption = options.at(-1)
-  const reasonOption = t('permissions.denyWithReason')
-  const choices = useMemo(() => denyOption === undefined ? options : [...options, reasonOption], [options, denyOption, reasonOption])
+  const denyOption = options.at(-1)?.value
+  const reasonOptionLabel = t('permissions.denyWithReason')
+  const choices = useMemo<ApprovalChoiceOption[]>(
+    () => allowDenyWithReason && denyOption !== undefined
+      ? [...options, { value: DENY_WITH_REASON_VALUE, label: reasonOptionLabel }]
+      : [...options],
+    [options, allowDenyWithReason, denyOption, reasonOptionLabel]
+  )
   // Declared up front so the item is active (not inert) on the first render and can take focus.
-  const items = useMemo(() => [{ name: 'approval', required: true, choices: choices.map((value) => ({ value })) }], [choices])
-  const answer = (value: string, reason?: string) => {
+  const items = useMemo(() => [{ name: 'approval', required: true, choices: choices.map(({ value }) => ({ value })) }], [choices])
+  const answer = (value: string | null, denialReason?: string) => {
     if (answered.current) return
     answered.current = true
-    void replyExtensionPrompt(prompt.id, value, reason).catch((error) => toast.error(failureMessage(error)))
+    void Promise.resolve(onAnswer(value, denialReason)).catch((error) => {
+      answered.current = false
+      toast.error(failureMessage(error))
+    })
   }
 
   const choose = (value: string) => {
-    if (value === reasonOption) {
+    if (allowDenyWithReason && value === DENY_WITH_REASON_VALUE) {
       reasonVisited.current = true
       setReasonOpen(true)
       reasonInput.current?.focus({ preventScroll: true })
@@ -79,7 +144,7 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
     observer.observe(viewport)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [prompt.message])
+  }, [message])
 
   const armedAt = useRef(performance.now() + ARM_MS)
   useEffect(() => {
@@ -93,7 +158,7 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
       const target = reasonVisited.current ? radios?.[options.length - 1] : radios?.[0]
       target?.focus({ preventScroll: true })
     }
-  }, [autoFocus, reasonOpen])
+  }, [autoFocus, reasonOpen, options.length])
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLFormElement>) => {
     if (reasonOpen && (event.target === reasonInput.current || event.key === 'Escape')) {
@@ -119,16 +184,25 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
       event.stopPropagation()
       return
     }
+    if (event.key === 'Escape') {
+      const target = escapeValue !== undefined ? escapeValue : denyOption
+      if (target === undefined) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) answer(target)
+      return
+    }
     // Focus alone highlights a choice without checking it, and Questionnaire's Enter ignores an
     // unchecked choice, so Enter answers with the focused choice itself.
-    const focusedIndex = event.key === 'Enter' && event.target instanceof HTMLInputElement ? choices.indexOf(event.target.value) : -1
-    const index = event.key === 'Escape' ? options.length - 1 : /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : focusedIndex
+    const focusedValue = event.key === 'Enter' && event.target instanceof HTMLInputElement ? event.target.value : null
+    const focusedIndex = focusedValue === null ? -1 : choices.findIndex((choice) => choice.value === focusedValue)
+    const index = /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : focusedIndex
     const option = choices[index]
     if (option === undefined) return
     // Prevented before Questionnaire's own shortcut, which would only select the choice.
     event.preventDefault()
     event.stopPropagation()
-    if (!event.repeat) choose(option)
+    if (!event.repeat) choose(option.value)
   }
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -137,7 +211,7 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
       return
     }
     const value = new FormData(event.currentTarget).get('approval')
-    if (typeof value === 'string' && choices.includes(value)) choose(value)
+    if (typeof value === 'string' && choices.some((choice) => choice.value === value)) choose(value)
   }
 
   return (
@@ -154,20 +228,11 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
       <Questionnaire.Item name="approval" required className="m-0 min-w-0 border-0 p-0">
         <Questionnaire.Title className="flex items-center gap-1.5 px-1 text-sm font-medium">
           <ShieldAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
-          {prompt.title}
+          <span className="min-w-0 flex-1 break-words">{title}</span>
+          {headerExtra}
         </Questionnaire.Title>
-        {prompt.approvalController ? (
-          <p className="mt-1 px-1 text-xs text-muted-foreground" data-approval-session>
-            {t('permissions.approvalControlledSession', { id: prompt.owner })}
-          </p>
-        ) : null}
-        {prompt.approvalSource?.kind === 'subagent' ? (
-          <p className="mt-1 px-1 text-xs text-muted-foreground" data-approval-source>
-            {t('permissions.approvalSubagent', { title: prompt.approvalSource.title, id: prompt.approvalSource.id })}
-            {' '}{t('permissions.subagentGrantHint')}
-          </p>
-        ) : null}
-        {prompt.message ? (
+        {subtitle}
+        {message ? (
           <>
             <div
               ref={details}
@@ -177,7 +242,7 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
               tabIndex={detailsOverflow ? 0 : undefined}
               className="mt-1 max-h-40 overflow-y-auto px-1 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground focus-visible:rounded-sm focus-visible:outline-1 focus-visible:outline-focus-ring"
             >
-              <Questionnaire.Description ref={detailsContent}>{prompt.message}</Questionnaire.Description>
+              <Questionnaire.Description ref={detailsContent}>{message}</Questionnaire.Description>
             </div>
             {detailsOverflow ? (
               <p id={scrollHintId} className="mt-1 flex items-center gap-1 px-1 text-xs font-medium text-muted-foreground">
@@ -190,23 +255,23 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
         <Questionnaire.Choices className="mt-2 flex flex-col gap-0.5" onPointerLeave={() => setHovered(null)}>
           {choices.map((option) => (
             <Questionnaire.Choice
-              key={option}
-              value={option}
+              key={option.value}
+              value={option.value}
               // A mouse click has a detail; the synthetic click of Space or arrow keys does not.
-              onClick={(event) => { if (event.detail > 0) choose(option) }}
-              onPointerMove={() => setHovered(option)}
-              data-highlighted={highlighted === option ? '' : undefined}
+              onClick={(event) => { if (event.detail > 0) choose(option.value) }}
+              onPointerMove={() => setHovered(option.value)}
+              data-highlighted={highlighted === option.value ? '' : undefined}
               className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors data-highlighted:bg-glass-prompt-foreground/8 solid:data-highlighted:bg-accent solid:data-highlighted:text-accent-foreground"
             >
               <Questionnaire.ChoiceInput
                 className="sr-only"
-                onFocus={() => setFocused(option)}
-                onBlur={() => setFocused((current) => (current === option ? null : current))}
+                onFocus={() => setFocused(option.value)}
+                onBlur={() => setFocused((current) => (current === option.value ? null : current))}
               />
               <Questionnaire.ChoiceShortcut
                 render={<Kbd className="bg-glass-prompt-foreground/8 text-glass-prompt-foreground solid:bg-muted solid:text-muted-foreground" />}
               />
-              <Questionnaire.ChoiceLabel className="truncate">{option}</Questionnaire.ChoiceLabel>
+              <Questionnaire.ChoiceLabel className="truncate">{option.label}</Questionnaire.ChoiceLabel>
             </Questionnaire.Choice>
           ))}
         </Questionnaire.Choices>
@@ -218,8 +283,8 @@ function ApprovalCard({ prompt, autoFocus }: { prompt: ExtensionPrompt; autoFocu
               className="max-h-12 min-h-6 resize-none overflow-y-auto rounded-none border-0 border-b px-0 py-0 leading-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               aria-label={t('permissions.denialReason')}
               value={reason}
-              onFocus={() => setFocused(reasonOption)}
-              onBlur={() => setFocused(current => current === reasonOption ? null : current)}
+              onFocus={() => setFocused(DENY_WITH_REASON_VALUE)}
+              onBlur={() => setFocused(current => current === DENY_WITH_REASON_VALUE ? null : current)}
               onChange={event => setReason(event.target.value)}
               placeholder={t('permissions.denialReasonPlaceholder')}
               maxLength={MAX_APPROVAL_REASON_LENGTH}

@@ -219,20 +219,14 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
   const composerDisabled = isCreating || (state !== 'ready' && state !== 'running' && !isConnecting)
   const controlsDisabled = composerDisabled || isRunning || isConnecting
 
+  const activePermission = pendingPermissions[0]
+
   return (
-    <div className={cn(chatColumn, '@container/composer-column shrink-0 pb-4 pt-2 flex flex-col gap-2')}>
+    <div className={cn(chatColumn, '@container/composer-column shrink-0 pb-3.5 pt-2 flex flex-col gap-2')}>
       {state === 'error' && sessionError ? (
         <p role="alert" className="px-1 text-xs text-destructive">{sessionError}</p>
       ) : null}
       {activePlan && activePlan.length > 0 ? <ExternalAgentPlanCard entries={activePlan} /> : null}
-      {pendingPermissions.map((req) => (
-        <ExternalAgentPermissionCard
-          key={req.requestId}
-          request={req}
-          cwd={cwd}
-          onReply={(optionId) => replyPermission(tabId, req.requestId, optionId)}
-        />
-      ))}
       <ExternalAgentComposer
         tabId={tabId}
         provider={provider}
@@ -244,6 +238,16 @@ const ExternalAgentBottomDock = memo(function ExternalAgentBottomDock({
         usage={usage}
         steeringQueue={steeringQueue}
         followUpQueue={followUpQueue}
+        approvalPrompt={activePermission ? (
+          <ExternalAgentPermissionCard
+            key={activePermission.requestId}
+            request={activePermission}
+            cwd={cwd}
+            autoFocus={active}
+            queuedCount={pendingPermissions.length}
+            onReply={(optionId) => replyPermission(tabId, activePermission.requestId, optionId)}
+          />
+        ) : undefined}
         isRunning={isRunning}
         syncing={isSyncing}
         disabled={composerDisabled}
