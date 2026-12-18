@@ -66,6 +66,7 @@ async function runFixture(): Promise<void> {
     },
     shell: { openPath: async () => '', showItemInFolder: () => {} },
     clipboard: { writeText: () => {} },
+    dialog: { showSaveDialog: async () => ({ canceled: true }) },
     BrowserWindow: { getAllWindows: () => [], fromWebContents: () => win }
   }))
 

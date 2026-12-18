@@ -15,18 +15,19 @@ import type { OpenTab } from '../src/renderer/src/stores/sessions/types'
 
 const FILE_TAB = 'file:/p\u0000src/y.ts'
 
-const tab = (id: string, kind: OpenTab['kind'], cwd: string): OpenTab => ({
+const tab = (id: string, kind: OpenTab['kind'], cwd: string, extra?: Partial<OpenTab>): OpenTab => ({
   id,
   cwd,
   kind,
   title: id,
-  loadState: 'ready'
+  loadState: 'ready',
+  ...extra
 })
 
 const sessionA = tab('session-a', 'project', '/p')
 const standaloneX = tab('browser:x', 'browser', '')
 const sessionB = tab('session-b', 'project', '/p')
-const fileY = tab(FILE_TAB, 'file', '/p')
+const fileY = tab(FILE_TAB, 'file', '/p', { preview: true })
 const sessionZ = tab('session-z', 'project', '/other')
 const diff = tab('diff:/p', 'diff', '/p')
 const standaloneW = tab('terminal:w', 'terminal', '')
@@ -69,11 +70,17 @@ describe('a dragged half written back into the flat list', () => {
     expect(applyVisibleOrder(all, ids(sameScopeTabs(all, sessionA)))).toBe(all)
   })
 
-  test('a file tab is never part of what is written to disk', () => {
+  test('a preview file tab is never part of what is written to disk while pinned file tabs are', () => {
     expect(persistableIds(sameScopeTabs(all, sessionA))).toEqual(['session-a', 'session-b', 'diff:/p'])
+    const pinnedFile = tab('file:/p\u0000src/pinned.ts', 'file', '/p', { preview: false })
+    expect(persistableIds([sessionA, pinnedFile, fileY, diff])).toEqual([
+      'session-a',
+      'file:/p\u0000src/pinned.ts',
+      'diff:/p'
+    ])
   })
 
-  test('a dragged file tab still changes place now', () => {
+  test('a dragged preview file tab still changes place now', () => {
     const next = applyVisibleOrder(all, [FILE_TAB, 'session-a', 'session-b', 'diff:/p'])
     expect(ids(sameScopeTabs(next, sessionA))[0]).toBe(FILE_TAB)
     expect(persistableIds(sameScopeTabs(next, sessionA))).toEqual(['session-a', 'session-b', 'diff:/p'])

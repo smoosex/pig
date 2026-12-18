@@ -136,6 +136,7 @@ async function fixture() {
       return {
         sessionId: sessionManager.getSessionId(),
         sessionManager,
+        messages: [],
         settingsManager: createSettings(),
         getAllTools: () => [],
         getActiveToolNames: () => [],

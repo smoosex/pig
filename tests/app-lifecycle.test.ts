@@ -127,6 +127,7 @@ async function fixture(mode: string): Promise<void> {
     'window-surface': { applyWindowSurfaceStyle: noop, syncWindowTitleBarOverlay: noop },
     'ipc/index': { registerIpc: noop },
     'ipc/terminal': { shutdownTerminals: () => { events.push('terminal:cleanup'); return terminalCleanup.promise } },
+    'ipc/external-agents': { prewarmExternalAgentTabs: noop, shutdownExternalAgents: asyncNoop },
     'features/processes/index': { shutdownProcesses: asyncNoop },
     'sandbox/service': { shutdownSandbox: asyncNoop },
     'features/terminal/history': { pruneTerminalHistories: asyncNoop },

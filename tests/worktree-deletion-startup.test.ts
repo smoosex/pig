@@ -58,6 +58,7 @@ async function fixture(failure: Failure): Promise<void> {
     'quit-confirmation': { confirmQuit: async () => true, needsQuitConfirmation: () => false, registerQuitConfirmIpc: () => {} },
     'ipc/index': { registerIpc: noop },
     'ipc/terminal': { shutdownTerminals: asyncNoop },
+    'ipc/external-agents': { prewarmExternalAgentTabs: noop, shutdownExternalAgents: asyncNoop },
     'features/processes/index': { shutdownProcesses: asyncNoop },
     'sandbox/service': { shutdownSandbox: asyncNoop },
     'features/terminal/history': { pruneTerminalHistories: asyncNoop },

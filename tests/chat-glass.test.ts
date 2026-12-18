@@ -305,9 +305,7 @@ async function fixture(scenario: string): Promise<void> {
       assert.ok(surface.classList.contains('solid:shadow-md'))
       assert.ok(surface.classList.contains('solid:ring-0'))
       assert.ok(!surface.classList.contains('bg-chat-background'))
-      assert.ok(surface.classList.contains('transition-[background-color,box-shadow]'))
-      assert.ok(surface.classList.contains('duration-200'))
-      assert.ok(surface.classList.contains('motion-reduce:transition-none'))
+      assert.ok(!surface.className.includes('transition-'), 'glass/solid surface toggles instantaneously without transition storms')
       assert.ok(!surface.className.includes('opacity-'))
       const header = host.querySelector<HTMLElement>('[data-app-header]')!
       const strip = host.querySelector<HTMLElement>('[data-tab-strip]')!

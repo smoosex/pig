@@ -354,7 +354,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'models:custom-save-model', args: ['ollama', { id: 'qwen3:32b', reasoning: true, vision: false, contextWindow: 128000, maxTokens: 16384 }] },
     { channel: 'models:custom-remove-model', args: ['ollama', 'qwen3:32b'] },
     { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] },
-    { channel: 'external-agent:warm-provider', args: ['agy'] },
+    { channel: 'external-agent:warm-provider', args: ['agy', undefined] },
     { channel: 'external-agent:get-account-quota', args: ['agy', true] },
     { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] },
     { channel: 'external-agent:read-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },
