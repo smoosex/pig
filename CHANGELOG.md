@@ -6,6 +6,11 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-18
+
+### Fixed
+- **Windows In-App Update Hang**: Removed `SpiderBanner::Show` from `MUI_PAGE_CUSTOMFUNCTION_SHOW` in `build/installer.nsh`, which caused a Win32 cross-thread UI deadlock on `--updated --force-run` updates; Windows in-app updates now display NSIS's native progress window directly, skip all wizard pages, and automatically relaunch Pig on completion.
+
 ## [0.0.7] - 2026-12-18
 
 ### Added
@@ -92,7 +97,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.7...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.8...HEAD
+[0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5

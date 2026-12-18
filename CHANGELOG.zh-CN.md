@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-18
+
+### 修复
+- **Windows 应用内更新卡死**：移除 `build/installer.nsh` 中位于 UI 线程回调（`MUI_PAGE_CUSTOMFUNCTION_SHOW`）的 `SpiderBanner::Show` 调用以消除 Win32 跨线程死锁；Windows 应用内更新现直接展示 NSIS 原生安装进度窗，跳过全部向导页并在覆盖完成后自动重启 Pig。
+
 ## [0.0.7] - 2026-12-18
 
 ### 新增
@@ -92,7 +97,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.7...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.8...HEAD
+[0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/smoosex/pig/compare/v0.0.4...v0.0.5
