@@ -51,7 +51,7 @@ $PIG_DIR/bot/
 
 ### 权限上限、审批矩阵与模型分工
 
-- **权限上限**：Bot 主会话权限独立存 `session-permissions/<botSessionId>.json`，首次初始化默认 `full-access`（切 `default` 时沙箱仅放行 Bot 专用目录，不放开整个 `$PIG_DIR`）。后台 `read` 任务锁死 `read-only`；`write` 任务以派活时刻 Bot 权限为上限，绝不提权。
+- **权限上限**：Bot 主会话权限独立存 `session-permissions/<botSessionId>.json`，启动时固定为 `full-access`（界面不提供切换按钮；底层仍保留上限与审批矩阵校验，若被外部覆写为 `default` 时沙箱仅放行 Bot 专用目录，不放开整个 `$PIG_DIR`）。后台 `read` 任务锁死 `read-only`；`write` 任务以派活时刻 Bot 权限为上限，绝不提权。
   - `full-access`：已打开 Git 项目默认 worktree、`inPlace`、`bot_open_project`、`newProject`、干净已合并 worktree 清理均免弹审批；**非 Git 写任务确认共用目录**；**脏或未合并 worktree 的 `bot_cleanup_worktree` 即使 `full-access` 仍强制弹确认卡**。
   - `default`：已打开 Git 项目默认 worktree 免弹派活审批（后台受沙箱与越界审批约束）；`inPlace`、`newProject`、非 Git 写、`bot_open_project`、worktree 清理均弹审批确认。
   - `read-only`：拒绝一切写派活、注册与清理；`bot_request_move_project` 仅唤起前端确认弹窗，三态均允许。
@@ -76,7 +76,7 @@ $PIG_DIR/bot/
   - 极简顶栏左侧依次为圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环）、`KanbanToggleButton`、分隔线与 `BotOrbButton`，右侧为导出会话按钮（HTML/JSONL）。
   - 顶部 `BotLiveTaskBar` 仅在有活跃或待汇报任务时展开，居中对齐 `max-w-3xl`，按 `blocked_approval > running/starting > stopping` 最多显示 3 张胶囊（超出折叠 `+M 个任务`），提供实时阶段、跳转现场与精确停止。
   - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `show_widget` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
-  - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持 `@` 项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、模型/思考与权限切换器，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
+  - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持输入 `@` 提及项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、合并式模型与底部思考强度阶梯条，不展示权限与 `@` 工具栏按钮，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
   - 左侧按需浮动抽屉 `BotTaskDrawer`（与看板筛选抽屉共用 `SlideOverDrawer`，Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
 - **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Session 顶部显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。
 - **快捷键**：`bot.toggle`（`⌘⇧B` / `Ctrl+Shift+B`）、`bot.toggleTasks`（`⌘⇧T` / `Ctrl+Shift+T`），均接入 [工作区快捷键](workspace.md)；Bot 页内无弹窗/抽屉且未编辑时 `Esc` 返回工作区。

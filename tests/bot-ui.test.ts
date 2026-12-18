@@ -436,41 +436,51 @@ async function fixture() {
     composerHost.querySelector('.\\@container\\/composer-tools'),
     'wraps BotComposer toolbar controls in @container/composer-tools so labels match workspace ComposerToolbar'
   )
-  const modelTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Claude Sonnet 4.5"]')
-  assert.ok(modelTrigger, 'renders workspace ModelPicker trigger with active Bot model')
+  const modelTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Claude Sonnet 4.5 · Medium"]')
+  assert.ok(modelTrigger, 'renders combined model + thinking trigger with active Bot model and thinking level')
   assert.equal(modelTrigger.dataset.variant, 'ghost')
+  assert.equal(
+    composerHost.querySelector('button[aria-label="Medium"]'),
+    null,
+    'merges thinking controls into the single model trigger instead of rendering a separate button'
+  )
   await act(async () => { modelTrigger.click() })
   const geminiOption = document.querySelector<HTMLButtonElement>('button[data-model="google::gemini-2.5-pro"]')
-  assert.ok(geminiOption, 'opens workspace searchable model popover')
+  assert.ok(geminiOption, 'opens searchable model popover with bottom thinking bar')
   await act(async () => { geminiOption.click() })
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   assert.deepEqual(setModelCalls, [{ provider: 'google', id: 'gemini-2.5-pro' }])
 
-  const thinkingTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Medium"]')
-  assert.ok(thinkingTrigger, 'renders workspace ThinkingPicker trigger with active thinking level')
-  await act(async () => { thinkingTrigger.click() })
   assert.equal(
     document.querySelector('button[aria-label="Remember thinking level for this model"]'),
     null,
     'omits session-only remember-thinking pin in BotComposer'
   )
-  const highOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-hover-highlight-row]'))
-    .find((btn) => btn.textContent?.includes('High'))
-  assert.ok(highOption, 'lists thinking levels in workspace ThinkingPicker popover')
-  await act(async () => { highOption.click() })
+  const increaseThinking = document.querySelector<HTMLButtonElement>('button[aria-label="Raise thinking effort"]')
+  assert.ok(increaseThinking, 'renders bottom stepped thinking slider bar inside the same popover')
+  await act(async () => { increaseThinking.click() })
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   assert.deepEqual(setThinkingCalls, ['high'])
+  await act(async () => { modelTrigger.click() })
 
-  // Receiving controls_changed(null) clears BotComposer's selected model and resets/disables thinking.
+  // Receiving controls_changed(null) clears BotComposer's selected model and hides thinking badge until a model is chosen.
   await act(async () => {
     useBotStore.getState().applyEvent({ type: 'controls_changed', controls: null })
   })
-  assert.equal(composerHost.querySelector('button[aria-label="Claude Sonnet 4.5"]'), null, 'clears previous model button when controls become null')
+  assert.equal(
+    composerHost.querySelector('button[aria-label="Claude Sonnet 4.5 · Medium"]'),
+    null,
+    'clears previous model button when controls become null'
+  )
   const clearedModelTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Model"]')
-  assert.ok(clearedModelTrigger, 'renders fallback model label when controls become null')
-  const clearedThinkingTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Off"]')
-  assert.ok(clearedThinkingTrigger, 'resets thinking picker to Off when controls become null')
-  assert.equal(clearedThinkingTrigger.disabled, true, 'disables thinking picker when controls become null')
+  assert.ok(clearedModelTrigger, 'renders fallback model label without thinking suffix when controls become null')
+  await act(async () => { clearedModelTrigger.click() })
+  assert.equal(
+    document.querySelector('button[aria-label="Raise thinking effort"]'),
+    null,
+    'shows choose-model-first placeholder instead of thinking slider when controls are null'
+  )
+  await act(async () => { clearedModelTrigger.click() })
 
   const input = composerHost.querySelector<HTMLElement>('[data-slot="input-group-control"]')!
   assert.ok(input, 'Bot renders the shared Tiptap composer editor control')
@@ -506,14 +516,22 @@ async function fixture() {
   assert.equal(options().length, 0)
   assert.equal(useBotStore.getState().draftInput, '看看 ')
   assert.equal(sends.length, 0, 'accepting a mention does not send')
-  const mentionButton = composerHost.querySelector<HTMLButtonElement>('button[aria-expanded="false"][aria-label*="project" i]')!
-  assert.ok(mentionButton)
-  await act(async () => mentionButton.click())
-  assert.equal(options().length, 2, 'toolbar opens the same unfiltered list')
+  assert.equal(
+    composerHost.querySelector('[data-bot-permission-trigger]'),
+    null,
+    'BotComposer hides the permission mode button (full-access by default)'
+  )
+  assert.equal(
+    composerHost.querySelector('button[aria-label*="project" i]'),
+    null,
+    'BotComposer hides the @ mention toolbar button'
+  )
+  await act(async () => { pasteIntoBot('@') })
+  assert.equal(options().length, 2, 'typing @ opens the unfiltered project list')
   await act(async () => { press('Escape') })
   assert.equal(options().length, 0)
   await act(async () => { press('Enter') })
-  assert.deepEqual(sends.at(-1), { text: '看看', projectMentions: ['/repo/pig'] })
+  assert.deepEqual(sends.at(-1), { text: '看看 @', projectMentions: ['/repo/pig'] })
 
   // Long paste (>20 lines) turns into an inline PastedTextChip in BotComposer and sends inline textAttachments
   const longText = Array.from({ length: 24 }, (_, idx) => `log line ${idx + 1}`).join('\n')

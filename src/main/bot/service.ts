@@ -378,9 +378,9 @@ export class BotService {
       })
     }
 
-    // Ensure Bot main session defaults to full-access on first initialization (only if not yet explicitly set).
+    // Bot operates in full-access by default; restore full-access if an older override persisted another mode.
     const perm = sessionPermission(state.sessionId)
-    if (!perm.overridden) {
+    if (!perm.overridden || perm.mode !== 'full-access') {
       await saveSessionPermission(state.sessionId, 'full-access')
     }
 

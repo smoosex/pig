@@ -1756,7 +1756,6 @@ export const en: Messages = {
       issuesGroup: 'Board issues',
       send: 'Send',
       stopTurn: 'Stop current turn',
-      permissionLabel: 'Bot permission mode',
       defaultHint: 'Enter to send, Shift+Enter for newline',
       replyingToYou: 'Replying to your message',
       replyingToBot: 'Replying to Bot',

@@ -1753,7 +1753,6 @@ export const zh = {
       issuesGroup: '看板事项',
       send: '发送',
       stopTurn: '停止当前思考',
-      permissionLabel: 'Bot 权限模式',
       defaultHint: 'Enter 发送，Shift+Enter 换行',
       replyingToYou: '回复你的消息',
       replyingToBot: '回复 Bot',

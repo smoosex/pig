@@ -4,17 +4,16 @@
  * - Image paste/drop thumbnails + zoom preview, inline long-paste chips, and external OS file/folder drops
  * - Strict IME composition guard + workspace sendShortcut & composer.focus shortcut parity
  * - Dual-group `@` mention picker for opened projects AND Kanban issues (prioritizing issues of mentioned projects)
- * - Independent Bot model/thinking picker + low-key permission mode switcher (defaults to full-access)
+ * - Independent Bot model/thinking picker (Bot runs with full-access permissions by default)
  */
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, type Editor } from '@tiptap/react'
-import { ArrowUp, AtSign, Eye, FolderKanban, Reply, ShieldCheck, ShieldOff, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, FolderKanban, Reply, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ThinkingLevel } from '../../../../shared/api'
 import { fileMentionText } from '../../../../shared/file-mentions'
 import type { KanbanIssue } from '../../../../shared/kanban'
 import { baseName } from '../../../../shared/paths'
-import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/permissions'
 import { skillMentionText } from '../../../../shared/skill-mentions'
 import { useT } from '../../hooks/useT'
 import { api } from '../../ipc/api'
@@ -32,7 +31,7 @@ import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLay
 import { trimComposer } from '../composer/document'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../composer/file-drag'
 import { issueMentionLabel, issueMentionMatches, issueMentionText, type IssueMention } from '../composer/issue-mentions'
-import { ModelPicker, ThinkingPicker } from '../composer/ModelControls'
+import { ComposerModelThinkingPicker } from '../composer/ModelControls'
 import { tabMentionText, type TabMention } from '../composer/tab-mentions'
 import { useComposerEditor } from '../composer/useComposerEditor'
 import { useComposerImages } from '../composer/useComposerImages'
@@ -40,25 +39,12 @@ import { FileMentionContext } from '../FileMentionChip'
 import { ImagePreview } from '../ImagePreview'
 import { KanbanStatusIcon } from '../kanban/kanban-icons'
 import { Button } from '../ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger
-} from '../ui/dropdown-menu'
 import { InputGroupButton } from '../ui/input-group'
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 const BOT_DRAFT_KEY = 'bot'
 const EMPTY_LEVELS: ThinkingLevel[] = ['off']
-
-const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
-  'read-only': Eye,
-  default: ShieldCheck,
-  'full-access': ShieldOff
-}
 
 type BotMentionChoice =
   | { kind: 'project'; cwd: string; name: string }
@@ -183,10 +169,8 @@ export const BotComposer = memo(function BotComposer({
   const clearReplyTarget = useBotStore((s) => s.clearReplyTarget)
   const streaming = useBotStore((s) => s.streaming)
   const controls = useBotStore((s) => s.controls)
-  const permissionMode = useBotStore((s) => s.permissionMode)
   const sendMessage = useBotStore((s) => s.sendMessage)
   const abortCurrentTurn = useBotStore((s) => s.abortCurrentTurn)
-  const setPermissionMode = useBotStore((s) => s.setPermissionMode)
   const setModel = useBotStore((s) => s.setModel)
   const setThinking = useBotStore((s) => s.setThinking)
   const sendShortcut = useSettingsStore((s) => s.sendShortcut)
@@ -202,7 +186,7 @@ export const BotComposer = memo(function BotComposer({
   const boxRef = useRef<HTMLDivElement>(null)
   const selectedRef = useRef<HTMLButtonElement>(null)
   const listId = useId()
-  const [picker, setPicker] = useState<BotMentionTarget | 'toolbar' | null>(null)
+  const [picker, setPicker] = useState<BotMentionTarget | null>(null)
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [sending, setSending] = useState(false)
   const [controlsPending, setControlsPending] = useState(false)
@@ -268,10 +252,7 @@ export const BotComposer = memo(function BotComposer({
     }
     const onSelection = () => {
       const target = readBotMentionTarget(editor)
-      setPicker((current) => {
-        if (target) return target
-        return current === 'toolbar' ? current : null
-      })
+      setPicker(target)
       if (target) setSelectedIndex(0)
     }
     editor.on('update', onUpdate)
@@ -282,7 +263,7 @@ export const BotComposer = memo(function BotComposer({
     }
   }, [editor])
 
-  const query = picker && picker !== 'toolbar' ? picker.query.toLowerCase() : ''
+  const query = picker ? picker.query.toLowerCase() : ''
 
   const choices = useMemo<BotMentionChoice[]>(() => {
     const projectChoices: BotMentionChoice[] = projects
@@ -314,7 +295,6 @@ export const BotComposer = memo(function BotComposer({
     return [...projectChoices, ...matchingIssues]
   }, [projects, kanbanItems, projectMentions, query, t])
 
-  const hasAnyCandidates = projects.length > 0 || kanbanItems.length > 0
   const mentionOpen = !dragKind && picker !== null && choices.length > 0
   const selected = Math.min(selectedIndex, Math.max(0, choices.length - 1))
 
@@ -448,7 +428,7 @@ export const BotComposer = memo(function BotComposer({
   ])
 
   function selectChoice(choice: BotMentionChoice) {
-    if (editor && picker && picker !== 'toolbar') {
+    if (editor && picker) {
       const live = readBotMentionTarget(editor) ?? picker
       editor.chain().focus().deleteRange({ from: live.from, to: live.to }).run()
     } else {
@@ -511,7 +491,6 @@ export const BotComposer = memo(function BotComposer({
     [projectMentions]
   )
 
-  const ModeIcon = MODE_ICONS[permissionMode]
   const hasDraft = Boolean(
     draftFlags.hasText ||
     draftFlags.hasAttachments ||
@@ -714,95 +693,19 @@ export const BotComposer = memo(function BotComposer({
 
   const toolbar = (
     <ComposerControls
-      leading={<>
-        <ModelPicker
+      leading={
+        <ComposerModelThinkingPicker
           model={controls?.model ?? null}
           models={models}
-          refreshing={refreshing}
-          onSelectModel={(item) => runControl(() => setModel(item.provider, item.id))}
-          pending={controlsPending}
-          error={controlsError}
-          disabled={controlsPending}
-        />
-        <ThinkingPicker
           thinkingLevel={controls?.thinkingLevel ?? 'off'}
           thinkingLevels={controls?.thinkingLevels ?? EMPTY_LEVELS}
+          refreshing={refreshing}
+          onSelectModel={(item) => runControl(() => setModel(item.provider, item.id))}
           onSelectThinking={(level) => runControl(() => setThinking(level))}
           pending={controlsPending}
           error={controlsError}
-          disabled={controlsPending || (controls?.thinkingLevels ?? EMPTY_LEVELS).length <= 1}
         />
-
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-bot-permission-trigger
-                  aria-label={`${t('bot.composer.permissionLabel')}: ${t(`permissions.mode.${permissionMode}`)}`}
-                  className={cn(
-                    'rounded-full text-muted-foreground hover:text-foreground',
-                    permissionMode === 'read-only' && 'text-warning'
-                  )}
-                >
-                  <ModeIcon className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              {t('bot.composer.permissionLabel')} · {t(`permissions.mode.${permissionMode}`)}
-            </TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent side="top" align="start" className="w-68" onCloseAutoFocus={(e) => e.preventDefault()}>
-            <DropdownMenuRadioGroup
-              value={permissionMode}
-              onValueChange={(value) => {
-                void setPermissionMode(value as PermissionMode).catch((error) => toast.error(failureMessage(error)))
-              }}
-            >
-              {PERMISSION_MODES.map((item) => {
-                const Icon = MODE_ICONS[item]
-                return (
-                  <DropdownMenuRadioItem key={item} value={item} className="items-start">
-                    <Icon className="mt-0.5 size-3.5" />
-                    <span className="flex min-w-0 flex-col">
-                      <span>{t(`permissions.mode.${item}`)}</span>
-                      <span className="text-xs text-muted-foreground">{t(`permissions.modeHint.${item}`)}</span>
-                    </span>
-                  </DropdownMenuRadioItem>
-                )
-              })}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {hasAnyCandidates ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('bot.composer.mentionProject')}
-                aria-expanded={mentionOpen}
-                className="rounded-full text-muted-foreground hover:text-foreground"
-                onClick={() => {
-                  const next = mentionOpen ? null : 'toolbar'
-                  editor?.commands.focus()
-                  setPicker(next)
-                  setSelectedIndex(0)
-                }}
-              >
-                <AtSign className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('bot.composer.mentionProject')}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </>}
+      }
       trailing={
         streaming && !hasDraft ? (
           <Tooltip>
