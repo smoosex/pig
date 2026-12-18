@@ -59,6 +59,7 @@ async function fixture(failure: Failure): Promise<void> {
     'ipc/index': { registerIpc: noop },
     'ipc/terminal': { shutdownTerminals: asyncNoop },
     'ipc/external-agents': { prewarmExternalAgentTabs: noop, shutdownExternalAgents: asyncNoop },
+    'ipc/updater': { startAutoUpdateChecks: noop, shutdownUpdater: noop, launchPendingUpdateInstaller: () => false },
     'features/processes/index': { shutdownProcesses: asyncNoop },
     'sandbox/service': { shutdownSandbox: asyncNoop },
     'features/terminal/history': { pruneTerminalHistories: asyncNoop },

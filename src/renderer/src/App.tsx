@@ -63,6 +63,7 @@ import { Composer } from './components/Composer'
 import { ProjectSessionHome } from './components/ProjectSessionHome'
 import { SessionGreeting } from './components/SessionGreeting'
 import { subscribeSettingsChanges, useSettingsStore } from './stores/settings'
+import { subscribeUpdaterEvents } from './stores/updater'
 import { applyDocumentTheme } from './lib/theme'
 import type { AppStage } from './lib/radial-reveal'
 import { prewarmHighlighter } from './lib/highlight'
@@ -905,6 +906,7 @@ export default function App() {
   const modelCatalogLoading = useModelCatalogStore((s) => s.loading)
 
   useEffect(subscribeSettingsChanges, [])
+  useEffect(subscribeUpdaterEvents, [])
   useEffect(() => {
     void usePersonaMoodStore.getState().init()
   }, [])

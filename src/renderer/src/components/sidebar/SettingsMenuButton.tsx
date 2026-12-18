@@ -3,9 +3,10 @@
  * Language submenus, and the full Settings page entry at the bottom.
  */
 import { useMemo, useState } from 'react'
-import { Globe, Languages, Monitor, Moon, Palette, Settings, Sun } from 'lucide-react'
+import { ArrowUpCircle, Globe, Languages, Monitor, Moon, Palette, Settings, Sun } from 'lucide-react'
 import { LOCALES, type MessageKey } from '../../../../shared/i18n'
 import { BUILT_IN_THEMES, type PaletteId, type ThemePreviewColors } from '../../../../shared/themes'
+import { hasVisibleUpdate } from '../../../../shared/updater'
 import type { Appearance, LocaleSetting } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { shortcutText, useShortcut } from '../../lib/shortcuts'
@@ -13,6 +14,8 @@ import { LANGUAGE_LABELS } from '../../lib/theme'
 import { useEffectiveScheme } from '../../lib/useDarkMode'
 import { cn } from '../../lib/utils'
 import { useSettingsStore } from '../../stores/settings'
+import { useUpdaterStore } from '../../stores/updater'
+import { useWidgetStore } from '../../stores/widgets'
 import { ShortcutKbd } from '../ShortcutKbd'
 import {
   DropdownMenu,
@@ -75,6 +78,8 @@ export function SettingsMenuButton({
   const setTheme = useSettingsStore((s) => s.setTheme)
   const setLocale = useSettingsStore((s) => s.setLocale)
   const settingsShortcut = useShortcut('settings.toggle')
+  const updateState = useUpdaterStore((s) => s.state)
+  const visibleUpdate = updateState && hasVisibleUpdate(updateState) ? updateState : null
 
   const [open, setOpen] = useState(false)
   const [tooltipOpen, setTooltipOpen] = useState(false)
@@ -213,6 +218,22 @@ export function SettingsMenuButton({
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
+          {visibleUpdate?.release ? (
+            <DropdownMenuItem
+              onSelect={() => {
+                useUpdaterStore.getState().requestScrollToCard()
+                useWidgetStore.getState().requestSettings({ section: 'general' })
+                onOpenSettings()
+              }}
+            >
+              <ArrowUpCircle className="text-primary" />
+              <span className="truncate">
+                {t(visibleUpdate.status === 'downloaded' ? 'updates.menuReady' : 'updates.menuAvailable', {
+                  version: visibleUpdate.release.version
+                })}
+              </span>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onSelect={onOpenSettings}>
             <Settings />
             <span>{t('sidebar.settings')}</span>

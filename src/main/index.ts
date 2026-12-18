@@ -59,6 +59,7 @@ interface DeferredServices {
   ipc: typeof import('./ipc/index')
   terminal: typeof import('./ipc/terminal')
   externalAgents: typeof import('./ipc/external-agents')
+  updater: typeof import('./ipc/updater')
   processes: typeof import('./features/processes/index')
   quit: typeof import('./quit-confirmation')
   registry: typeof import('./pi/session-registry')
@@ -78,6 +79,7 @@ function loadDeferredServices(): Promise<DeferredServices> {
     import('./ipc/index'),
     import('./ipc/terminal'),
     import('./ipc/external-agents'),
+    import('./ipc/updater'),
     import('./features/processes/index'),
     import('./quit-confirmation'),
     import('./pi/session-registry'),
@@ -87,8 +89,8 @@ function loadDeferredServices(): Promise<DeferredServices> {
     import('./mcp/manager'),
     import('./mcp/settings'),
     import('./sandbox/service')
-  ]).then(([ipc, terminal, externalAgents, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox]) => {
-    services = { ipc, terminal, externalAgents, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox }
+  ]).then(([ipc, terminal, externalAgents, updater, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox]) => {
+    services = { ipc, terminal, externalAgents, updater, processes, quit, registry, sessionRemoval, modelSettings, modelCatalog, mcpManager, mcpSettings, sandbox }
     return services
   })
   return servicesPromise
@@ -175,6 +177,7 @@ app.whenReady().then(async () => {
     .then(() => loaded.modelCatalog.startModelCatalog())
     .catch((error) => console.error('Model runtime initialization failed:', error))
   loaded.ipc.registerIpc()
+  loaded.updater.startAutoUpdateChecks()
   loaded.quit.registerQuitConfirmIpc()
   forwardSessionNames()
   installTabCloseMenu()
@@ -237,16 +240,22 @@ app.on('before-quit', (event) => {
     new Promise((resolve) => setTimeout(resolve, QUIT_DEADLINE_MS))
   ])
   const mandatory = loadDeferredServices()
-    .then((loaded) => Promise.allSettled([
-      loaded.terminal.shutdownTerminals(),
-      loaded.externalAgents.shutdownExternalAgents(),
-      loaded.processes.shutdownProcesses(),
-      sessionsStopped
-    ]))
+    .then((loaded) => {
+      loaded.updater.shutdownUpdater()
+      return Promise.allSettled([
+        loaded.terminal.shutdownTerminals(),
+        loaded.externalAgents.shutdownExternalAgents(),
+        loaded.processes.shutdownProcesses(),
+        sessionsStopped
+      ])
+    })
     .then(async (results) => {
       const sandbox = services ? await Promise.allSettled([services.sandbox.shutdownSandbox()]) : []
       const errors = [...results, ...sandbox].flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
       if (errors.length) throw new AggregateError(errors, 'Pig cleanup failed')
     })
-  void exitAfterCleanup(mandatory, sessionsStopped, (code) => app.exit(code))
+  void exitAfterCleanup(mandatory, sessionsStopped, (code) => {
+    if (code === 0) services?.updater.launchPendingUpdateInstaller()
+    app.exit(code)
+  })
 })

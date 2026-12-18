@@ -292,6 +292,21 @@ const api: SessionApi = {
       return () => ipcRenderer.off('external-agent:event', handler)
     }
   },
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:get-state'),
+    check: (manual) => ipcRenderer.invoke('updater:check', manual),
+    download: () => ipcRenderer.invoke('updater:download'),
+    cancelDownload: () => ipcRenderer.invoke('updater:cancel-download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    openReleasePage: () => ipcRenderer.invoke('updater:open-release-page'),
+    setAutoCheck: (enabled) => ipcRenderer.invoke('updater:set-auto-check', enabled),
+    skipVersion: (version) => ipcRenderer.invoke('updater:skip-version', version),
+    onStateChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: import('../shared/updater').UpdateState) => listener(state)
+      ipcRenderer.on('updater:state-changed', handler)
+      return () => ipcRenderer.off('updater:state-changed', handler)
+    }
+  },
   listProjects: () => ipcRenderer.invoke('session:list-projects'),
   discoverOpenedWorktrees: () => ipcRenderer.invoke('project:discover-opened-worktrees'),
   listWorktreeSessions: (projectCwd: string, cwd: string) =>

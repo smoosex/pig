@@ -53,3 +53,15 @@ Pig 使用双语 `CHANGELOG.md`（英文）+ `CHANGELOG.zh-CN.md`（简体中文
    - 生成 `SHA256SUMS.txt`；
    - 将双语更新内容（`What's New` + `更新内容` + `Full Changelog`）放在顶部，下方附 `Downloads` 安装包清单与首次启动说明；
    - 若对应 tag 的 Release 已存在，重传附件并调用 `gh release edit --notes-file` 同步刷新正文。
+
+## 应用内更新机制
+
+- 实现位于 `src/shared/updater.ts`、`src/main/updater/`、`src/main/ipc/updater.ts`、`src/renderer/src/stores/updater.ts`、`src/renderer/src/components/sidebar/UpdateSidebarPill.tsx` 与 `src/renderer/src/components/settings/UpdateSettingsCard.tsx`（入口在 `设置 → 通用设置 → 软件更新`、侧栏底部更新胶囊及设置菜单）。
+- **检查策略**：仅检查 GitHub 正式版（`/releases/latest`，自动跳过 prerelease / draft），带 ETag 缓存避免触碰匿名限流；打包版启动 12 秒后按用户偏好（`$PIG_DIR/settings.json#updates`）后台静默检查并每 8 小时复查，**发现更新时只做提醒，不自动下载**。
+- **更新日志解析**：直接复用本流水线产出的双语 Release 正文（`## What's New` / `## 更新内容`），按当前界面语言展示给用户。
+- **下载与安全校验**：下载 URL 严格限制为 `https://github.com/smoosex/pig/releases/download/` 及受信任 GitHub 资产重定向域名；下载前先拉取同版本的 `SHA256SUMS.txt`，流式计算 SHA-256，校验失败立即删除 `.part` 临时文件，并在启动安装器前二次复核磁盘文件 SHA-256 防篡改。
+- **平台安装行为**：
+  - **Windows**：复用 `quit-confirmation`（有活跃任务先弹窗确认），待 `before-quit` 完成全部会话/终端/外部 Agent 清理后以 `['--updated', '--force-run']` 启动已校验的 NSIS 安装程序；配合 `build/installer.nsh` 跳过向导页并只显示紧凑进度窗，覆盖完成后自动关窗并拉起新版 Pig（首次手动安装仍保留完整向导与自定义目录选择）；新版启动后自动清理 `$PIG_DIR/updates/` 下版本号 `<= 当前版本` 的安装包缓存。
+  - **macOS**：当前采用 ad-hoc 签名，校验完成后点击「退出并打开安装包」先经 `quit-confirmation` 与 `before-quit` 安全关闭 Pig（避免拖入 `/Applications` 时报 `"Pig" is in use`），再在 `app.exit(0)` 前通过 `/usr/bin/open` 打开对应架构的 `.dmg`；新版从 `/Applications` 启动后通过 `hdiutil info` 精准定位并温和 `hdiutil detach` `$PIG_DIR/updates/` 下 `<= 当前版本` 的残留 DMG 卷（若用户直接在挂载卷内运行则跳过），随后清理对应缓存目录。
+  - **其他平台（Linux 等）**：跳转对应 GitHub Release 页面手动下载。
+

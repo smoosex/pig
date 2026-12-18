@@ -32,6 +32,7 @@ import { ModelThinkingPicker } from './ModelThinkingPicker'
 import { ReviewSettings } from './ReviewSettings'
 import { SubagentSettings } from './SubagentSettings'
 import { WebSearchSettings } from './WebSearchSettings'
+import { UpdateSettingsCard } from './UpdateSettingsCard'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 
 const FEATURE_NAMES: Record<WidgetSettingsSubtarget, string> = {
@@ -338,6 +339,7 @@ export function GeneralPane() {
           ) : null}
         </SettingsCard>
       </div>
+      <UpdateSettingsCard />
 
       <Dialog open={activeFeature !== null} onOpenChange={(open) => { if (!open) closeFeatureDialog() }}>
         <DialogContent

@@ -20,6 +20,7 @@ import { SurfaceStyleToggle } from './sidebar/SurfaceStyleToggle'
 import { DreamStatusButton } from './sidebar/DreamStatus'
 import { useProjectAction } from './sidebar/project-action'
 import { QuickStartSidebarPill } from './onboarding/QuickStartGuide'
+import { UpdateSidebarPill } from './sidebar/UpdateSidebarPill'
 
 export const Sidebar = memo(function Sidebar({
   onOpenSettings,
@@ -78,6 +79,10 @@ export const Sidebar = memo(function Sidebar({
           </p>
         )}
         <QuickStartSidebarPill workspaceRestoreReady={workspaceRestoreReady} />
+        <UpdateSidebarPill
+          onOpenSettings={onOpenSettings}
+          onPreloadSettings={onPreloadSettings}
+        />
         <div className="flex shrink-0 items-center gap-0.5 px-1 pb-2">
           <div className={glassOrbSlot}>
             <SettingsMenuButton

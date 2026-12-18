@@ -128,6 +128,7 @@ async function fixture(mode: string): Promise<void> {
     'ipc/index': { registerIpc: noop },
     'ipc/terminal': { shutdownTerminals: () => { events.push('terminal:cleanup'); return terminalCleanup.promise } },
     'ipc/external-agents': { prewarmExternalAgentTabs: noop, shutdownExternalAgents: asyncNoop },
+    'ipc/updater': { startAutoUpdateChecks: noop, shutdownUpdater: noop, launchPendingUpdateInstaller: () => false },
     'features/processes/index': { shutdownProcesses: asyncNoop },
     'sandbox/service': { shutdownSandbox: asyncNoop },
     'features/terminal/history': { pruneTerminalHistories: asyncNoop },

@@ -210,6 +210,15 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.openPreviewImageExternally('pig-file://local/%2Ftmp%2Fshot.png')
   await api.revealPreviewImageExternally('pig-file://local/%2Ftmp%2Fshot.png')
   await api.savePreviewImageAs({ url: 'pig-file://local/%2Ftmp%2Fshot.png' })
+  await api.updater.getState()
+  await api.updater.check(true)
+  await api.updater.download()
+  await api.updater.cancelDownload()
+  await api.updater.install()
+  await api.updater.openReleasePage()
+  await api.updater.setAutoCheck(false)
+  await api.updater.skipVersion('0.0.6')
+  api.updater.onStateChanged(() => {})()
   api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
   api.terminal.onAgentOpenRequest(() => {})()
@@ -370,8 +379,17 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'files:save-as', args: ['/repo', 'src/entry.ts'] },
     { channel: 'files:open-preview-image-externally', args: ['pig-file://local/%2Ftmp%2Fshot.png'] },
     { channel: 'files:reveal-preview-image-externally', args: ['pig-file://local/%2Ftmp%2Fshot.png'] },
-    { channel: 'files:save-preview-image-as', args: [{ url: 'pig-file://local/%2Ftmp%2Fshot.png' }] }
+    { channel: 'files:save-preview-image-as', args: [{ url: 'pig-file://local/%2Ftmp%2Fshot.png' }] },
+    { channel: 'updater:get-state', args: [] },
+    { channel: 'updater:check', args: [true] },
+    { channel: 'updater:download', args: [] },
+    { channel: 'updater:cancel-download', args: [] },
+    { channel: 'updater:install', args: [] },
+    { channel: 'updater:open-release-page', args: [] },
+    { channel: 'updater:set-auto-check', args: [false] },
+    { channel: 'updater:skip-version', args: ['0.0.6'] }
   ])
+  assert.ok(listeners.includes('updater:state-changed'))
   assert.ok(listeners.includes('external-agent:event'))
   assert.ok(listeners.includes('spaces:changed'))
   assert.ok(listeners.includes('projects:request-move'))

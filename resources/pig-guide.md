@@ -112,3 +112,4 @@ Minimal valid example:
 - **Data directory**: Packaged Pig stores all app and isolated SDK agent state under `~/.pig` (dev builds use `<repo>/.pig`; the `PIG_DIR` environment variable takes precedence). Pig does not share `~/.pi/agent` with the standalone Pi CLI.
 - **Do not hand-edit managed files**: Manage settings, providers, themes, MCP, skills, permissions, persona, memory, and kanban through Pig's UI or dedicated built-in tools.
 - **Reopening Onboarding**: Re-launch the setup wizard or restore the sidebar Quick Start checklist anytime from `Settings → General`.
+- **Software Updates**: Pig checks for new stable GitHub Releases in the background (configurable in `Settings → General → Software Updates`), displays bilingual release notes in-app before downloading, verifies installer downloads against `SHA256SUMS.txt`, and opens the verified `.dmg` on macOS or launches the Windows NSIS installer after graceful shutdown.
