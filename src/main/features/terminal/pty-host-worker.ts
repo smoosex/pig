@@ -62,6 +62,7 @@ interface Session {
   paused: boolean
   watchdog?: NodeJS.Timeout
   killTimer?: NodeJS.Timeout
+  killed?: boolean
   /** The PTY fd is closed; the exit event follows once waitpid reports. */
   closed: boolean
   exited: boolean
@@ -291,10 +292,15 @@ function close(id: string, history: 'keep' | 'discard', notifyClosed?: boolean, 
 }
 
 function kill(session: Session, signal?: 'SIGHUP' | 'SIGTERM'): void {
-  if (session.killTimer) return
+  if (session.killed || session.killTimer) return
+  session.killed = true
+  if (process.platform === 'win32') {
+    // node-pty throws when any signal argument is passed on Windows; parameterless kill closes ConPTY and its process tree.
+    session.pty.kill()
+    return
+  }
   // SIGHUP is what closing a terminal sends by default; external CLI TUIs that ignore SIGHUP can request SIGTERM.
   session.pty.kill(signal)
-  if (process.platform === 'win32') return
   let complete!: () => void
   const pending = new Promise<void>((resolve) => { complete = resolve })
   pendingKills.add(pending)

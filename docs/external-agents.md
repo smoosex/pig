@@ -10,7 +10,7 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 | `src/shared/external-agents-reducer.ts` | 主进程与渲染进程共用的纯 turn 归约、摘要与尾部对账逻辑 |
 | `src/shared/tab-ids.ts` | 外部会话标签 ID 规范：`ext:<provider>:<externalSessionId>` |
 | `src/main/external-agents/types.ts` | Provider 与 Transport 抽象接口 |
-| `src/main/external-agents/binary.ts` | 跳过第三方包装脚本（如 `.super.engineering/bin`）解析真实 CLI 路径、`mtime+size` 版本缓存与干净子进程环境 |
+| `src/main/external-agents/binary.ts` | 跳过第三方包装脚本（如 `.super.engineering/bin`）解析真实 CLI 路径、`mtime+size` 版本缓存、干净子进程环境与 Windows `.cmd`/`.bat` 的 BatBadBut 安全命令封装 |
 | `src/main/external-agents/settings.ts` | `$PIG_DIR/settings.json` 下 `externalAgents` 命名空间的并发安全读写 |
 | `src/main/external-agents/snapshots.ts` | `$PIG_DIR/external-agents/snapshots/` 下 Pig 自有轻量 UI 快照（分层截断超大工具输出/Diff、保留最近 30 轮与 `remoteUpdatedAt`） |
 | `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
@@ -26,7 +26,9 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 
 - **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`（可附带官方 `--model` / `--effort` 还原该会话记录的模型与思考强度）、`agy login`、`agy --version`、`agy usage --json`。
 - **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
-- **环境净化**：子进程统一通过 `sanitizedExternalEnv` 剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`）。
+- **环境净化与跨平台进程管理**：
+  - 子进程统一通过 `sanitizedExternalEnv` 大小写不敏感地剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`），并在 Windows 上去重仅大小写不同的环境键（如 `Path`/`PATH`）。
+  - Windows 上若外部 CLI 解析为 `.cmd`/`.bat` shim（如 npm 全局安装），stdio 子进程（`--version`、`usage --json`、`agy acp`）统一经 `prepareExternalCommand` 以 `cmd.exe /d /e:on /v:off /s /c` + `windowsVerbatimArguments: true` 与 BatBadBut 安全转义启动并隐藏控制台窗口（`windowsHide: true`）；PTY 视图经 `prepareExternalPtyCommand` 传递预转义命令行字符串并在 `pty-host-worker.ts` 退出时调用无参 `pty.kill()` 避免 `node-pty` 在 Windows 抛异常；ACP 守护进程关闭时通过 `taskkill /T /F` 整树回收子进程。点击设置页「重新检测」时会先刷新系统 `PATH`（Windows 读取注册表 Machine+User `Path` 并展开 `%VAR%`，macOS/Linux 重探登录 Shell），无需重启 Pig 即可识别运行期间新安装的 CLI。工作区与工作区外文档路径比对对 Windows 盘符路径做大小写不敏感归一化。
 - **与 Pi 运行时隔离**：
   - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化）以及原生审批卡（`ApprovalCardView`，审批期间以 `hidden` 原位替换输入框保留草稿、支持数字键/方向键/`Esc` 与 600ms 防误触、按队列逐条展示且不提供 ACP 不支持的拒绝理由输入），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]`/`@[browser:]`/`@[terminal:]` 工具提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。
   - 外部 Agent 的 PTY 通过独立 `ExternalTerminalBridge` 启动并传入 `history: null`，不写入普通终端历史，也不向 Pi 的 `terminal_*` 工具暴露。

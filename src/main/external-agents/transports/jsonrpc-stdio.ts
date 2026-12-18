@@ -2,8 +2,10 @@
  * Minimal, zero-dependency JSON-RPC 2.0 client over NDJSON stdio for external agent subprocesses.
  * Reusable across ACP (`agy`) and future JSON-RPC stdio providers (e.g. `codex app-server`).
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { resolveWindowsTaskkill } from '../../windows-shell'
+import { prepareExternalCommand } from '../binary'
 
 const KILL_GRACE_MS = 1_000
 const MAX_STDERR_CHARS = 4_096
@@ -56,12 +58,14 @@ export class JsonRpcStdioClient {
   private exited = false
 
   constructor(private readonly options: JsonRpcStdioOptions) {
-    this.child = spawn(options.file, options.args, {
+    const prepared = prepareExternalCommand(options.file, options.args, { env: options.env })
+    this.child = spawn(prepared.file, prepared.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
-      windowsHide: true
+      windowsHide: true,
+      ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
     })
 
     let resolveExited!: () => void
@@ -148,9 +152,22 @@ export class JsonRpcStdioClient {
   private signalTree(signal: NodeJS.Signals): void {
     const pid = this.child.pid
     if (!pid) return
+    if (process.platform === 'win32') {
+      // `child.kill` on Windows only stops the direct child (leaving cmd.exe/MCP grandchildren alive);
+      // `taskkill /T /F` tears down the whole process tree, falling back to `child.kill()` on error or timeout.
+      if (signal === 'SIGTERM') {
+        execFile(resolveWindowsTaskkill(), ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, (error) => {
+          if (error && !this.exited) {
+            try { this.child.kill() } catch { /* already gone */ }
+          }
+        })
+      } else if (!this.exited) {
+        try { this.child.kill() } catch { /* already gone */ }
+      }
+      return
+    }
     try {
-      if (process.platform !== 'win32') process.kill(-pid, signal)
-      else this.child.kill(signal)
+      process.kill(-pid, signal)
     } catch { /* already gone */ }
   }
 

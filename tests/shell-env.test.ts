@@ -4,7 +4,9 @@ import {
   applyFallbackPath,
   importShellEnvironment,
   mergeShellEnvironment,
+  mergeWindowsPath,
   parseShellEnvironment,
+  refreshSystemPath,
   shellCandidates,
   type ShellProbe
 } from '../src/main/shell-env'
@@ -234,4 +236,46 @@ test('an explicitly requested shell is the only candidate', () => {
     if (previousShell === undefined) delete process.env.SHELL
     else process.env.SHELL = previousShell
   }
+})
+
+test('mergeWindowsPath expands env vars, preserves key casing, and deduplicates case-insensitively', () => {
+  const target: NodeJS.ProcessEnv = {
+    Path: 'C:\\Windows\\System32;C:\\Users\\smoose\\.local\\bin',
+    LOCALAPPDATA: 'C:\\Users\\smoose\\AppData\\Local'
+  }
+  const added = mergeWindowsPath(
+    target,
+    'c:\\windows\\system32\\;"C:\\Users\\SMOOSE\\.local\\bin";%LOCALAPPDATA%\\agy\\bin;C:\\Tools\\bin\\'
+  )
+  assert.equal(added, 2)
+  assert.equal(
+    target.Path,
+    'C:\\Windows\\System32;C:\\Users\\smoose\\.local\\bin;C:\\Users\\smoose\\AppData\\Local\\agy\\bin;C:\\Tools\\bin\\'
+  )
+  assert.equal(target.PATH, undefined)
+  assert.equal(mergeWindowsPath(target, 'C:\\Tools\\bin'), 0)
+})
+
+test('refreshSystemPath merges Windows registry PATH and tolerates probe failures', async () => {
+  const target: NodeJS.ProcessEnv = {
+    Path: 'C:\\Windows\\System32',
+    LocalAppData: 'C:\\Users\\smoose\\AppData\\Local'
+  }
+  const added = await refreshSystemPath({
+    platform: 'win32',
+    target,
+    readWindowsPath: async () => 'C:\\Windows\\System32;%LOCALAPPDATA%\\agy\\bin'
+  })
+  assert.equal(added, 1)
+  assert.equal(target.Path, 'C:\\Windows\\System32;C:\\Users\\smoose\\AppData\\Local\\agy\\bin')
+
+  const failed = await refreshSystemPath({
+    platform: 'win32',
+    target,
+    readWindowsPath: async () => {
+      throw new Error('registry unavailable')
+    }
+  })
+  assert.equal(failed, 0)
+  assert.equal(target.Path, 'C:\\Windows\\System32;C:\\Users\\smoose\\AppData\\Local\\agy\\bin')
 })

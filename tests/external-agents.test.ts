@@ -11,7 +11,13 @@ mock.module('electron', () => ({ app: { isPackaged: false } }))
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { locateCliBinary, sanitizedExternalEnv } from '../src/main/external-agents/binary'
+import {
+  isWindowsBatchFile,
+  locateCliBinary,
+  prepareExternalCommand,
+  prepareExternalPtyCommand,
+  sanitizedExternalEnv
+} from '../src/main/external-agents/binary'
 import { ExternalAgentHost, type ExternalAgentWindow } from '../src/main/external-agents/host'
 import { classifyAgyCommands, parseAgyUsageJson } from '../src/main/external-agents/providers/agy/index'
 import { readExternalAgentSnapshot, writeExternalAgentSnapshot } from '../src/main/external-agents/snapshots'
@@ -40,11 +46,13 @@ import {
 } from '../src/shared/external-agents'
 import {
   coalesceExternalStreamEvent,
+  externalPathComparisonKey,
   extractExternalArtifacts,
   extractExternalTurnForkMessageId,
   isSafeExternalArtifactPath,
   matchExternalArtifact,
-  reduceTurnEvents
+  reduceTurnEvents,
+  sameExternalPath
 } from '../src/shared/external-agents-reducer'
 import { externalAgentTabId, externalArtifactTabId, parseExternalAgentTabId } from '../src/shared/tab-ids'
 
@@ -1712,6 +1720,138 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
     ])
     expect(matchExternalArtifact(artifacts, '/private/Users/alice/.gemini/antigravity-cli/brain/c1/plan.md')?.name).toBe('plan.md')
     expect(externalArtifactTabId('ext:agy:c1', '/Users/alice/plan.md')).toBe('ext-doc:ext:agy:c1\u0000/Users/alice/plan.md')
+  })
+
+  test('Windows compatibility: BatBadBut-safe .cmd/.bat wrapping, case-insensitive env/PATH lookup, and path matching', () => {
+    expect(isWindowsBatchFile('C:\\Users\\Alice\\AppData\\Roaming\\npm\\agy.cmd')).toBe(true)
+    expect(isWindowsBatchFile('C:\\Tools\\agy.BAT . ')).toBe(true)
+    expect(isWindowsBatchFile('C:\\Tools\\agy.exe')).toBe(false)
+
+    // Non-Windows or native .exe launches directly without cmd.exe.
+    expect(prepareExternalCommand('/usr/local/bin/agy', ['acp'], { platform: 'darwin' })).toEqual({
+      file: '/usr/local/bin/agy',
+      args: ['acp']
+    })
+    expect(prepareExternalCommand('C:\\Tools\\agy.exe', ['acp'], { platform: 'win32' })).toEqual({
+      file: 'C:\\Tools\\agy.exe',
+      args: ['acp']
+    })
+
+    // Windows .cmd shims wrap through cmd.exe with BatBadBut-safe quoting and windowsVerbatimArguments.
+    const winEnv = { COMSPEC: 'C:\\Windows\\System32\\cmd.exe' }
+    const winExists = (p: string) => p.toLowerCase() === 'c:\\windows\\system32\\cmd.exe'
+    const cmdPrepared = prepareExternalCommand(
+      'C:/Program Files/My Tools/agy.cmd',
+      ['--resume', 'sess-1', '--model', 'a&calc "quoted" %PATH%\\'],
+      { platform: 'win32', env: winEnv, exists: winExists }
+    )
+    expect(cmdPrepared.file).toBe('C:\\Windows\\System32\\cmd.exe')
+    expect(cmdPrepared.windowsVerbatimArguments).toBe(true)
+    expect(cmdPrepared.args.slice(0, 5)).toEqual(['/d', '/e:on', '/v:off', '/s', '/c'])
+    expect(cmdPrepared.args[5]).toBe(
+      '""C:\\Program Files\\My Tools\\agy.cmd" "--resume" "sess-1" "--model" "a&calc ""quoted"" %%cd:~,%PATH%%cd:~,%\\\\""'
+    )
+
+    // PTY launch produces a single verbatim command-line string for node-pty WindowsPtyAgent.
+    const ptyPrepared = prepareExternalPtyCommand(
+      'C:\\Users\\Alice\\AppData\\Roaming\\npm\\agy.cmd',
+      ['--resume', 'sess-1'],
+      { platform: 'win32', env: winEnv, exists: winExists }
+    )
+    expect(ptyPrepared.file).toBe('C:\\Windows\\System32\\cmd.exe')
+    expect(ptyPrepared.args).toBe(
+      '/d /e:on /v:off /s /c ""C:\\Users\\Alice\\AppData\\Roaming\\npm\\agy.cmd" "--resume" "sess-1""'
+    )
+    expect(prepareExternalPtyCommand('C:\\Tools\\agy.exe', ['login'], { platform: 'win32' })).toEqual({
+      file: 'C:\\Tools\\agy.exe',
+      args: ['login']
+    })
+
+    // Reject CR/LF/NUL injection and embedded quotes in batch file path.
+    expect(() => prepareExternalCommand('C:\\agy.cmd', ['ok\ncalc'], { platform: 'win32', env: winEnv, exists: winExists })).toThrow(TypeError)
+    expect(() => prepareExternalCommand('C:\\agy.cmd', ['ok\rcalc'], { platform: 'win32', env: winEnv, exists: winExists })).toThrow(TypeError)
+    expect(() => prepareExternalCommand('C:\\bad"name.cmd', ['acp'], { platform: 'win32', env: winEnv, exists: winExists })).toThrow(TypeError)
+
+    // Case-insensitive env sanitization + Windows key collision deduplication.
+    const cleanWinEnv = sanitizedExternalEnv(
+      {
+        Path: 'C:\\Old',
+        PATH: 'C:\\New',
+        pig_dir: 'C:\\pig',
+        Pi_Coding_Agent_Dir: 'C:\\pi',
+        Electron_Run_As_Node: '1',
+        Super_Engineering_Session: 'x',
+        superconductor_id: 'y',
+        USERPROFILE: 'C:\\Users\\Alice'
+      },
+      'win32'
+    )
+    expect(cleanWinEnv).toEqual({ PATH: 'C:\\New', USERPROFILE: 'C:\\Users\\Alice' })
+
+    // Windows PATH parsing (mixed-case `Path`, quoted entries, wrapper skipping, npm/WinGet fallback dirs).
+    const existingWinFiles = new Set([
+      'c:\\users\\alice\\.super.engineering\\bin\\agy.cmd',
+      'c:\\users\\alice\\appdata\\roaming\\npm\\agy.cmd'
+    ])
+    const foundFallback = locateCliBinary('agy', null, {
+      platform: 'win32',
+      homeDir: 'C:\\Users\\Alice',
+      env: {
+        Path: '"C:\\Users\\Alice\\.super.engineering\\bin";C:\\Empty',
+        APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming'
+      },
+      isExecutable: (p) => existingWinFiles.has(p.toLowerCase()),
+      isWrapper: (p) => p.toLowerCase().includes('.super.engineering')
+    })
+    expect(foundFallback.path).toBe('C:\\Users\\Alice\\AppData\\Roaming\\npm\\agy.cmd')
+
+    // Windows drive/folder case-insensitive cwd & artifact matching.
+    expect(externalPathComparisonKey('C:\\Users\\Alice\\Repo\\')).toBe('c:/users/alice/repo')
+    expect(externalPathComparisonKey('C:\\')).toBe('c:/')
+    expect(sameExternalPath('C:\\Users\\Alice\\Repo\\', 'c:/users/alice/repo')).toBe(true)
+    expect(sameExternalPath('C:\\Users\\Alice\\Repo', 'C:\\Users\\Alice\\Repo2')).toBe(false)
+
+    const winTurns: ExternalAgentTurn[] = [
+      {
+        id: 't0',
+        userText: 'Plan on Windows',
+        streaming: false,
+        blocks: [
+          {
+            kind: 'tool',
+            toolCall: {
+              id: 'tc-win-1',
+              name: 'write_file',
+              title: 'Write plan',
+              kind: 'edit',
+              status: 'completed',
+              locations: [
+                { path: 'C:\\Users\\Alice\\.gemini\\antigravity-cli\\brain\\c1\\plan.md' },
+                { path: 'c:/users/alice/repo/src/index.ts' }
+              ],
+              content: []
+            }
+          },
+          {
+            kind: 'text',
+            text: 'Updated [plan](file:///c:/users/alice/.gemini/antigravity-cli/brain/c1/plan.md#L2).'
+          }
+        ]
+      }
+    ]
+    const winArtifacts = extractExternalArtifacts(winTurns, 'C:\\Users\\Alice\\Repo', 0)
+    expect(winArtifacts).toEqual([
+      {
+        path: 'C:/Users/Alice/.gemini/antigravity-cli/brain/c1/plan.md',
+        name: 'plan.md',
+        source: 'tool',
+        turnIndex: 0
+      }
+    ])
+    expect(matchExternalArtifact(winArtifacts, 'c:\\users\\alice\\.gemini\\antigravity-cli\\brain\\c1\\plan.md')?.path).toBe(
+      'C:/Users/Alice/.gemini/antigravity-cli/brain/c1/plan.md'
+    )
+    expect(matchExternalArtifact(winArtifacts, 'file:///C:/Users/ALICE/.gemini/antigravity-cli/brain/c1/plan.md')?.name).toBe('plan.md')
   })
 
   test('tab-id helpers and open-project-sessions persist valid external-agent tabs and reject malformed ones', async () => {

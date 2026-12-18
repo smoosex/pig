@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { resolveWindowsBackgroundShell } from './windows-shell'
 
 const PROBE_MARKER = '__PIG_SHELL_ENV__'
 // Interactive is what sources the rc files holding the user's PATH and API keys; the marker
@@ -16,6 +17,10 @@ const PROBE_MARKER = '__PIG_SHELL_ENV__'
 const PROBE_COMMAND = `printf '%s\\0' '${PROBE_MARKER}'; env -0`
 const PROBE_TIMEOUT_MS = 4_000
 const MAX_PROBE_BYTES = 1024 * 1024
+const WINDOWS_PATH_SCRIPT =
+  "$m=[Environment]::GetEnvironmentVariable('Path','Machine');" +
+  "$u=[Environment]::GetEnvironmentVariable('Path','User');" +
+  "Write-Output ($m + ';' + $u)"
 // A GUI launch has no SHELL, so the platform defaults stand in; zsh first because that is what
 // macOS has shipped as the login shell since 10.15.
 const FALLBACK_SHELLS = ['/bin/zsh', '/bin/bash', '/bin/sh']
@@ -182,6 +187,152 @@ export async function importShellEnvironment(
     `Shell environment probe failed (${failures.join('; ')}); added ${pathEntries} fallback PATH entries`
   )
   return { imported: 0, pathEntries }
+}
+
+function readEnvValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const direct = env[name]
+  if (direct !== undefined) return direct
+  const upper = name.toUpperCase()
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === upper && v !== undefined) return v
+  }
+  return undefined
+}
+
+function expandWindowsEnvVars(value: string, env: NodeJS.ProcessEnv): string {
+  return value.replace(/%([^%]+)%/g, (match, name: string) => readEnvValue(env, name) ?? match)
+}
+
+function normalizeWindowsPathEntry(entry: string): string {
+  const unquoted = entry.trim().replace(/^"(.*)"$/, '$1').trim()
+  if (!unquoted) return ''
+  const stripped = /^[a-zA-Z]:[\\/]+$/.test(unquoted)
+    ? `${unquoted.slice(0, 2)}\\`
+    : unquoted.replace(/[\\/]+$/, '')
+  return stripped.replace(/\//g, '\\').toLowerCase()
+}
+
+/**
+ * Merges newly added Windows registry PATH directories into `target` (preserving existing order
+ * and deduplicating case-insensitively), returning how many new entries were added.
+ */
+export function mergeWindowsPath(target: NodeJS.ProcessEnv, registryPath: string): number {
+  const pathKey = Object.keys(target).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+  const currentRaw = target[pathKey] ?? ''
+  const entries: string[] = []
+  const seen = new Set<string>()
+
+  const push = (raw: string, expand: boolean): number => {
+    let added = 0
+    for (const part of raw.split(';')) {
+      const trimmed = part.trim()
+      if (!trimmed) continue
+      const expanded = expand ? expandWindowsEnvVars(trimmed, target) : trimmed
+      const clean = expanded.replace(/^"(.*)"$/, '$1').trim()
+      const key = normalizeWindowsPathEntry(clean)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      entries.push(clean)
+      added += 1
+    }
+    return added
+  }
+
+  push(currentRaw, false)
+  const added = push(registryPath, true)
+  if (added > 0) target[pathKey] = entries.join(';')
+  return added
+}
+
+function execText(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      { timeout: PROBE_TIMEOUT_MS, maxBuffer: MAX_PROBE_BYTES, encoding: 'utf8', windowsHide: true },
+      (error, stdout) => {
+        if (error) reject(error)
+        else resolve(stdout)
+      }
+    )
+  })
+}
+
+async function queryWindowsRegPath(keyPath: string): Promise<string> {
+  try {
+    const stdout = await execText('reg.exe', ['query', keyPath, '/v', 'Path'])
+    const match = stdout.match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)$/im)
+    return match?.[1]?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+async function readWindowsRegistryPath(): Promise<string> {
+  const runner = resolveWindowsBackgroundShell(WINDOWS_PATH_SCRIPT)
+  if (runner.kind === 'powershell') {
+    try {
+      const stdout = await execText(runner.file, runner.args)
+      const value = stdout.trim()
+      if (value) return value
+    } catch {
+      // Fall back to reg.exe if PowerShell fails or is restricted.
+    }
+  }
+  const [machine, user] = await Promise.all([
+    queryWindowsRegPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'),
+    queryWindowsRegPath('HKCU\\Environment')
+  ])
+  return [machine, user].filter(Boolean).join(';')
+}
+
+let inFlightPathRefresh: Promise<number> | null = null
+
+/**
+ * Refreshes `process.env.PATH` from the OS after tools are installed while Pig is already running:
+ * reads Machine+User registry `Path` on Windows (where running processes ignore `WM_SETTINGCHANGE`),
+ * or re-probes the login shell on macOS/Linux.
+ */
+export async function refreshSystemPath(
+  options: {
+    platform?: NodeJS.Platform
+    target?: NodeJS.ProcessEnv
+    readWindowsPath?: () => Promise<string>
+    shell?: string
+    probe?: ShellProbe
+  } = {}
+): Promise<number> {
+  const isDefaultCall =
+    options.platform === undefined &&
+    options.target === undefined &&
+    options.readWindowsPath === undefined &&
+    options.shell === undefined &&
+    options.probe === undefined
+  if (isDefaultCall && inFlightPathRefresh) return inFlightPathRefresh
+
+  const run = (async (): Promise<number> => {
+    const platform = options.platform ?? process.platform
+    const target = options.target ?? process.env
+    if (platform === 'win32') {
+      try {
+        const registryPath = await (options.readWindowsPath ?? readWindowsRegistryPath)()
+        return mergeWindowsPath(target, registryPath)
+      } catch {
+        return 0
+      }
+    }
+    const result = await importShellEnvironment({
+      ...(options.shell ? { shell: options.shell } : {}),
+      ...(options.probe ? { probe: options.probe } : {})
+    })
+    return result.pathEntries
+  })()
+
+  if (!isDefaultCall) return run
+  inFlightPathRefresh = run.finally(() => {
+    if (inFlightPathRefresh === run) inFlightPathRefresh = null
+  })
+  return inFlightPathRefresh
 }
 
 /** The requested shell, else the login shell candidates that exist on this machine. */

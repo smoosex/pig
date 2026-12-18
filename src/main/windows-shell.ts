@@ -128,6 +128,15 @@ export function resolveWindowsFallbackShellConfig(
   return { shell: resolveCmdExecutable(env, exists), args: ['/d', '/s', '/c'], kind: 'cmd' }
 }
 
+/** Absolute path to `cmd.exe` (preferring `COMSPEC` -> PATH -> System32), falling back to `'cmd.exe'`. */
+export function resolveWindowsCmdExe(
+  options: Pick<WindowsShellLookup, 'env' | 'exists'> = {}
+): string {
+  const env = options.env ?? process.env
+  const exists = options.exists ?? existsSync
+  return resolveCmdExecutable(env, exists)
+}
+
 /** Absolute path to `taskkill.exe` when present, falling back to PATH lookup. */
 export function resolveWindowsTaskkill(
   options: Pick<WindowsShellLookup, 'env' | 'exists'> = {}

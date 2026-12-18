@@ -36,10 +36,12 @@ import type {
 } from '../ipc/api'
 import {
   coalesceExternalStreamEvent,
+  externalPathComparisonKey,
   formatPromptDisplayText,
   reconcileReplayedTurns,
   reduceTurnEvent,
-  reduceTurnEvents
+  reduceTurnEvents,
+  sameExternalPath
 } from '../../../shared/external-agents-reducer'
 import type { PastedTextDisplayMetadata } from '../../../shared/pasted-text'
 import { failureMessage } from '../lib/ipc-error'
@@ -272,14 +274,16 @@ export function reduceExternalAgentEvent(
     case 'artifacts':
       return { ...current, artifacts: event.artifacts, artifactRevision: current.artifactRevision + 1 }
 
-    case 'artifact-changed':
+    case 'artifact-changed': {
+      const key = externalPathComparisonKey(event.path)
       return {
         ...current,
         artifactFileRevisions: {
           ...current.artifactFileRevisions,
-          [event.path]: (current.artifactFileRevisions[event.path] ?? 0) + 1
+          [key]: (current.artifactFileRevisions[key] ?? 0) + 1
         }
       }
+    }
 
     case 'queue-update':
       return { ...current, steeringQueue: event.steering, followUpQueue: event.followUp }
@@ -549,7 +553,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       const results = await Promise.all(installed.map((p) => api.externalAgents.listSessions(p.id, cwd)))
       const exact = results
         .flat()
-        .filter((item) => !item.cwd || item.cwd === cwd)
+        .filter((item) => !item.cwd || sameExternalPath(item.cwd, cwd))
         .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
       set((state) => ({ historyByCwd: { ...state.historyByCwd, [cwd]: exact } }))
       return exact

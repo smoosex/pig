@@ -18,7 +18,7 @@ import {
   type FileOptions
 } from '@pierre/diffs/react'
 import { toast } from 'sonner'
-import { matchExternalArtifact } from '../../../../shared/external-agents-reducer'
+import { externalPathComparisonKey, matchExternalArtifact } from '../../../../shared/external-agents-reducer'
 import { api, type FileStamp } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
@@ -117,7 +117,8 @@ export default function ExternalDocView({
   const t = useT()
   const dark = useDarkMode()
   const artifactRevision = useExternalAgentsStore((s) => s.sessions[sourceTabId]?.artifactRevision ?? 0)
-  const fileWatchRevision = useExternalAgentsStore((s) => s.sessions[sourceTabId]?.artifactFileRevisions[path] ?? 0)
+  const artifactKey = useMemo(() => externalPathComparisonKey(path), [path])
+  const fileWatchRevision = useExternalAgentsStore((s) => s.sessions[sourceTabId]?.artifactFileRevisions[artifactKey] ?? 0)
   const [doc, setDoc] = useState<ArtifactDocState>({
     status: 'loading',
     preview: 'text',

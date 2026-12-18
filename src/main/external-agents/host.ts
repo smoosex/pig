@@ -34,12 +34,14 @@ import {
   type ExternalAgentViewMode
 } from '../../shared/external-agents'
 import {
+  externalPathComparisonKey,
   extractExternalTurnForkMessageId,
   formatPromptDisplayText,
   isSafeExternalArtifactPath
 } from '../../shared/external-agents-reducer'
 import { externalAgentTabId } from '../../shared/tab-ids'
 import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
+import { refreshSystemPath } from '../shell-env'
 import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
 import { loadExternalAgentsSettings, updateExternalAgentProviderSettings } from './settings'
 import { normalizeSavedConfig, readExternalAgentSnapshot, writeExternalAgentSnapshot } from './snapshots'
@@ -240,6 +242,7 @@ export class ExternalAgentHost {
   ) {}
 
   async listProviders(refresh = false): Promise<ExternalAgentProviderStatus[]> {
+    if (refresh) await refreshSystemPath()
     const settings = await loadExternalAgentsSettings()
     return Promise.all(
       listExternalAgentProviders().map(async (provider) => {
@@ -1025,7 +1028,7 @@ export class ExternalAgentHost {
   async resolveArtifactPath(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<string> {
     const session = this.owned(win, tabId)
     const normalized = isSafeExternalArtifactPath(rawPath)
-    if (!normalized || !session.allowedArtifacts.has(normalized)) {
+    if (!normalized || !session.allowedArtifacts.has(externalPathComparisonKey(normalized))) {
       throw new Error('Artifact path is not authorized for this external agent session')
     }
     const parent = dirname(normalized)
@@ -1063,18 +1066,23 @@ export class ExternalAgentHost {
     const normalized = isSafeExternalArtifactPath(rawPath)
     if (!normalized) throw new Error('Artifact path is not authorized for this external agent session')
     const resolved = await this.resolveArtifactPath(win, tabId, normalized)
-    const existing = session.artifactWatches.get(normalized)
+    const watchKey = externalPathComparisonKey(normalized)
+    const existing = session.artifactWatches.get(watchKey)
     if (existing) {
       existing.refs += 1
       return
     }
     const parentDir = dirname(resolved)
     const targetName = basename(resolved)
+    const targetNameKey = process.platform === 'win32' ? targetName.toLowerCase() : targetName
     const entry: ArtifactWatchEntry = {
       refs: 1,
       timer: null,
       watcher: watch(parentDir, { persistent: false }, (_eventType, filename) => {
-        if (filename !== null && filename !== undefined && String(filename) !== targetName) return
+        if (filename !== null && filename !== undefined) {
+          const changed = process.platform === 'win32' ? String(filename).toLowerCase() : String(filename)
+          if (changed !== targetNameKey) return
+        }
         if (entry.timer) clearTimeout(entry.timer)
         entry.timer = setTimeout(() => {
           entry.timer = null
@@ -1086,9 +1094,9 @@ export class ExternalAgentHost {
     entry.watcher.on('error', () => {
       if (entry.timer) clearTimeout(entry.timer)
       try { entry.watcher.close() } catch { /* ignore */ }
-      if (session.artifactWatches.get(normalized) === entry) session.artifactWatches.delete(normalized)
+      if (session.artifactWatches.get(watchKey) === entry) session.artifactWatches.delete(watchKey)
     })
-    session.artifactWatches.set(normalized, entry)
+    session.artifactWatches.set(watchKey, entry)
   }
 
   unwatchArtifact(win: ExternalAgentWindow, tabId: string, rawPath: string): void {
@@ -1096,13 +1104,14 @@ export class ExternalAgentHost {
     if (!session || session.win !== win) return
     const normalized = isSafeExternalArtifactPath(rawPath)
     if (!normalized) return
-    const entry = session.artifactWatches.get(normalized)
+    const watchKey = externalPathComparisonKey(normalized)
+    const entry = session.artifactWatches.get(watchKey)
     if (!entry) return
     entry.refs -= 1
     if (entry.refs > 0) return
     if (entry.timer) clearTimeout(entry.timer)
     try { entry.watcher.close() } catch { /* ignore */ }
-    session.artifactWatches.delete(normalized)
+    session.artifactWatches.delete(watchKey)
   }
 
   private clearArtifactWatches(session: ManagedSession): void {
@@ -1413,7 +1422,7 @@ export class ExternalAgentHost {
     if (!artifacts?.length) return
     for (const item of artifacts) {
       const safe = isSafeExternalArtifactPath(item.path)
-      if (safe) session.allowedArtifacts.add(safe)
+      if (safe) session.allowedArtifacts.add(externalPathComparisonKey(safe))
     }
   }
 

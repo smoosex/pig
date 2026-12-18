@@ -64,7 +64,7 @@ export type TerminalHistoryOnClose = 'keep' | 'discard'
 export type PtyHostRequest =
   | { type: 'shutdown' }
   | {
-    type: 'spawn'; id: string; file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number
+    type: 'spawn'; id: string; file: string; args: string[] | string; cwd: string; env: Record<string, string>; cols: number; rows: number
     history?: TerminalHistoryTarget | null
   }
   | { type: 'write'; id: string; data: string; binary?: boolean }

@@ -12,7 +12,7 @@ import type {
   ExternalAgentQuotaBucket,
   ExternalAgentQuotaGroup
 } from '../../../../shared/external-agents'
-import { sanitizedExternalEnv } from '../../binary'
+import { prepareExternalCommand, sanitizedExternalEnv } from '../../binary'
 import { asRecord, asString } from '../../transports/acp-daemon'
 import { createAcpProvider, discoverStandardSkillNames } from '../../transports/acp-session'
 
@@ -99,10 +99,14 @@ export function parseAgyUsageJson(stdout: string): ExternalAgentQuotaGroup[] {
 
 async function fetchAgyAccountQuota(binaryPath: string): Promise<ExternalAgentAccountQuota> {
   try {
-    const { stdout } = await execFileAsync(binaryPath, ['usage', '--json'], {
-      env: sanitizedExternalEnv(),
+    const env = sanitizedExternalEnv()
+    const prepared = prepareExternalCommand(binaryPath, ['usage', '--json'], { env })
+    const { stdout } = await execFileAsync(prepared.file, prepared.args, {
+      env,
       timeout: 12_000,
-      maxBuffer: 512 * 1024
+      maxBuffer: 512 * 1024,
+      windowsHide: true,
+      ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
     })
     return { provider: 'agy', fetchedAt: Date.now(), groups: parseAgyUsageJson(stdout) }
   } catch (error) {

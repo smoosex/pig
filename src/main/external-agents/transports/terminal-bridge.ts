@@ -5,6 +5,7 @@
  */
 import type { PtyHostMessage, PtyHostRequest } from '../../../shared/terminal'
 import type { PtyHostProcess } from '../../features/terminal/host'
+import { prepareExternalPtyCommand } from '../binary'
 import type { ExternalAgentTerminalLaunchSpec } from '../types'
 
 export interface ExternalTerminalCallbacks {
@@ -39,14 +40,20 @@ export class ExternalTerminalBridge {
   ): Promise<void> {
     if (this.shutdownPromise) return Promise.reject(new Error('External agent terminal host is shutting down'))
     if (this.ptys.has(tabId)) return Promise.reject(new Error('External agent terminal is already running'))
+    let prepared: { file: string; args: string[] | string }
+    try {
+      prepared = prepareExternalPtyCommand(spec.file, spec.args, { env: spec.env })
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+    }
     const worker = this.ensureWorker()
     return new Promise<void>((resolve, reject) => {
       this.ptys.set(tabId, { callbacks, exited: false, closing: false, spawn: { resolve, reject }, exitWaiters: [] })
       worker.postMessage({
         type: 'spawn',
         id: tabId,
-        file: spec.file,
-        args: spec.args,
+        file: prepared.file,
+        args: prepared.args,
         cwd,
         env: spec.env,
         cols,

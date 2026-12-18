@@ -417,8 +417,32 @@ const BLOCKED_ARTIFACT_SEGMENTS = new Set([
 
 const BLOCKED_ARTIFACT_BASENAMES = /^(?:\.env(?:\..+)?|auth\.json|credentials\.json|secrets?\..+|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\.(?:pem|key|p12|pfx|db|sqlite|sqlite3))$/i
 
+const WINDOWS_DRIVE_PATH_RE = /^[a-zA-Z]:\//
+
 function normalizeSlashes(input: string): string {
   return input.replace(/\\/g, '/')
+}
+
+/**
+ * Canonical comparison key for absolute paths across POSIX and Windows.
+ * Normalizes slashes, trims trailing slashes (preserving root `/` and `c:/`), and folds case on
+ * Windows drive paths so `C:\Users\Alice\Repo` matches `c:/users/alice/repo`.
+ */
+export function externalPathComparisonKey(rawPath: string): string {
+  const slashed = normalizeSlashes(rawPath.trim())
+  const isWin = WINDOWS_DRIVE_PATH_RE.test(slashed)
+  const trimmed = isWin
+    ? slashed.replace(/\/+$/, '') || slashed.slice(0, 3)
+    : slashed === '/'
+      ? '/'
+      : slashed.replace(/\/+$/, '')
+  const normalized = isWin && trimmed.length === 2 ? `${trimmed}/` : trimmed
+  return isWin ? normalized.toLowerCase() : normalized
+}
+
+export function sameExternalPath(a: string, b: string): boolean {
+  if (!a || !b) return false
+  return externalPathComparisonKey(a) === externalPathComparisonKey(b)
 }
 
 function stripFragmentAndQuery(raw: string): string {
@@ -477,9 +501,11 @@ export function isSafeExternalArtifactPath(rawPath: string): string | null {
 
 function isInsideCwd(normalizedFile: string, cwd: string): boolean {
   if (!cwd) return false
-  const root = normalizeSlashes(cwd).replace(/\/+$/, '')
+  const root = externalPathComparisonKey(cwd)
   if (!root) return false
-  return normalizedFile === root || normalizedFile.startsWith(`${root}/`)
+  const file = externalPathComparisonKey(normalizedFile)
+  if (file === root) return true
+  return file.startsWith(root.endsWith('/') ? root : `${root}/`)
 }
 
 function extractInputPathFromJson(inputText?: string): string | null {
@@ -511,22 +537,24 @@ export function extractExternalArtifacts(
     for (const item of existing) {
       const safe = isSafeExternalArtifactPath(item.path)
       if (!safe || isInsideCwd(safe, cwd)) continue
-      byPath.set(safe, { ...item, path: safe })
+      byPath.set(externalPathComparisonKey(safe), { ...item, path: safe })
     }
   }
 
   const record = (raw: string, source: 'tool' | 'link', turnIndex: number) => {
     const safe = isSafeExternalArtifactPath(raw)
     if (!safe || isInsideCwd(safe, cwd)) return
+    const key = externalPathComparisonKey(safe)
     const name = safe.slice(safe.lastIndexOf('/') + 1)
-    const prev = byPath.get(safe)
+    const prev = byPath.get(key)
     if (!prev) {
-      byPath.set(safe, { path: safe, name, source, turnIndex })
+      byPath.set(key, { path: safe, name, source, turnIndex })
       return
     }
-    byPath.set(safe, {
-      path: safe,
-      name,
+    const preferredPath = source === 'tool' && prev.source !== 'tool' ? safe : prev.path
+    byPath.set(key, {
+      path: preferredPath,
+      name: preferredPath.slice(preferredPath.lastIndexOf('/') + 1),
       source: prev.source === 'tool' || source === 'tool' ? 'tool' : 'link',
       turnIndex: Math.max(prev.turnIndex, turnIndex)
     })
@@ -575,6 +603,6 @@ export function matchExternalArtifact(
   if (!normalized) return null
   const direct = artifacts.find((item) => item.path === normalized)
   if (direct) return direct
-  const folded = stripMacPrivatePrefix(normalized)
-  return artifacts.find((item) => stripMacPrivatePrefix(item.path) === folded) ?? null
+  const targetKey = externalPathComparisonKey(stripMacPrivatePrefix(normalized))
+  return artifacts.find((item) => externalPathComparisonKey(stripMacPrivatePrefix(item.path)) === targetKey) ?? null
 }

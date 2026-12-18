@@ -1136,7 +1136,8 @@ export const createTabsSlice: SessionSlice<
 
     openExternalArtifactTab: (cwd, sourceTabId, path) => {
       const id = externalArtifactTabId(sourceTabId, path)
-      const name = path.slice(path.lastIndexOf('/') + 1) || path
+      const sep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+      const name = (sep >= 0 ? path.slice(sep + 1) : path) || path
       ++selectionVersion
       set((state) => {
         const existing = state.openTabs.find((tab) => tab.id === id)
