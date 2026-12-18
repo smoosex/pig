@@ -44,16 +44,19 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
   provider,
   providerName,
   cwd,
+  canFork,
   active
 }: {
   tabId: string
   provider: ExternalAgentProviderId
   providerName: string
   cwd: string
+  canFork: boolean
   active: boolean
 }) {
   const t = useT()
   const turns = useExternalAgentsStore((s) => s.sessions[tabId]?.turns ?? EMPTY_TURNS)
+  const sessionState = useExternalAgentsStore((s) => s.sessions[tabId]?.state ?? 'idle')
   const turnStart = useExternalAgentsStore((s) => s.sessions[tabId]?.turnStart ?? 0)
   const hasMoreTurns = useExternalAgentsStore((s) => s.sessions[tabId]?.hasMoreTurns ?? false)
   const loadingOlder = useExternalAgentsStore((s) => s.sessions[tabId]?.loadingOlder ?? false)
@@ -69,6 +72,12 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
     [tabId]
   )
   const isSynthetic = tabId.includes(':creating-') || tabId.includes(':auth-')
+  const handleForkTurn = useCallback(
+    async (_turn: Turn, turnIndex: number) => {
+      await useSessionsStore.getState().forkExternalAgentTab(tabId, turnIndex)
+    },
+    [tabId]
+  )
   const tryOpenArtifact = useCallback(
     (absolutePath: string) => {
       const artifacts = useExternalAgentsStore.getState().sessions[tabId]?.artifacts
@@ -147,6 +156,8 @@ const ExternalAgentConversation = memo(function ExternalAgentConversation({
             bookmarkSessionId={isSynthetic ? undefined : tabId}
             cwd={cwd}
             sessionActions={false}
+            onForkTurn={canFork && !isSynthetic ? handleForkTurn : undefined}
+            forkDisabled={sessionState !== 'ready'}
             branchViewId={tabId}
             windowStart={turnStart}
             readWindowStart={readWindowStart}
@@ -284,6 +295,7 @@ export function ExternalAgentGuiView({
         provider={provider}
         providerName={providerName}
         cwd={cwd}
+        canFork={Boolean(capabilities.fork)}
         active={active}
       />
       <ExternalAgentBottomDock

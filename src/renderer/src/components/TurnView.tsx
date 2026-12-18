@@ -149,6 +149,8 @@ function AgentTurnView({
   bookmarkSessionId,
   cwd: explicitCwd,
   onNeedProcess,
+  onFork,
+  forkDisabled = false,
   actions = true,
   sessionActions = true
 }: {
@@ -158,6 +160,8 @@ function AgentTurnView({
   cwd?: string | null
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
+  onFork?: () => Promise<void>
+  forkDisabled?: boolean
   /** Off for the leftovers after a standalone command, which have no reply of their own. */
   actions?: boolean
   /** Hides Pi-session-only controls (retry, edit, fork) while keeping copy & timestamp. */
@@ -409,7 +413,15 @@ function AgentTurnView({
                     <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
                   </span>
                 ) : null}
-                <AssistantMessageActions turn={turn} sessionId={sessionId} bookmarkSessionId={effectiveBookmarkSession} tps={turnTps(turn)} sessionActions={sessionActions} />
+                <AssistantMessageActions
+                  turn={turn}
+                  sessionId={sessionId}
+                  bookmarkSessionId={effectiveBookmarkSession}
+                  tps={turnTps(turn)}
+                  sessionActions={sessionActions}
+                  onFork={onFork}
+                  forkDisabled={forkDisabled}
+                />
               </div>
             ) : null}
           </div>
@@ -435,6 +447,8 @@ export const TurnView = memo(function TurnView({
   cwd,
   onNeedProcess,
   onAbortBash,
+  onFork,
+  forkDisabled = false,
   sessionActions = true
 }: {
   sessionId?: string
@@ -443,9 +457,11 @@ export const TurnView = memo(function TurnView({
   turn: Turn
   onNeedProcess?: (turnId: string) => Promise<void>
   onAbortBash?: () => Promise<void>
+  onFork?: () => Promise<void>
+  forkDisabled?: boolean
   sessionActions?: boolean
 }) {
-  if (!turn.bash) return <AgentTurnView sessionId={sessionId} bookmarkSessionId={bookmarkSessionId} cwd={cwd} turn={turn} onNeedProcess={onNeedProcess} sessionActions={sessionActions} />
+  if (!turn.bash) return <AgentTurnView sessionId={sessionId} bookmarkSessionId={bookmarkSessionId} cwd={cwd} turn={turn} onNeedProcess={onNeedProcess} onFork={onFork} forkDisabled={forkDisabled} sessionActions={sessionActions} />
   const rest = withoutCommand(turn)
   return (
     <>

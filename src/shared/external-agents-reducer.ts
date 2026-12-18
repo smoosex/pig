@@ -110,6 +110,36 @@ function sameTokenTotals(a?: ExternalAgentTokenTotals, b?: ExternalAgentTokenTot
   )
 }
 
+/** Returns the last step-keyed provider `messageId` in a turn (used for per-turn ACP `session/fork`). */
+export function extractExternalTurnForkMessageId(turn: ExternalAgentTurn): string | undefined {
+  for (let i = turn.blocks.length - 1; i >= 0; i--) {
+    const block = turn.blocks[i]
+    if ((block.kind === 'text' || block.kind === 'thought') && block.messageId) {
+      return block.messageId
+    }
+  }
+  return undefined
+}
+
+function mergeMissingMessageIds(
+  existing: ExternalAgentTurnBlock[],
+  incoming: ExternalAgentTurnBlock[]
+): ExternalAgentTurnBlock[] | null {
+  if (existing.length !== incoming.length) return null
+  let next: ExternalAgentTurnBlock[] | null = null
+  for (let i = 0; i < existing.length; i++) {
+    const cur = existing[i]
+    const inc = incoming[i]
+    if ((cur.kind === 'text' && inc.kind === 'text') || (cur.kind === 'thought' && inc.kind === 'thought')) {
+      if (!cur.messageId && inc.messageId) {
+        next ??= existing.slice()
+        next[i] = { ...cur, messageId: inc.messageId }
+      }
+    }
+  }
+  return next
+}
+
 /**
  * Reuses existing settled turn references when an incoming turn window matches by id (or prefix /
  * trailing alignment when snapshot ids differ), preserving live timestamps, per-turn usage, and
@@ -131,9 +161,15 @@ export function reconcileReplayedTurns(
         ? existing[index - suffixOffset]
         : undefined)
     if (match) {
-      if (turn.usage && !sameTokenTotals(match.usage, turn.usage)) {
+      const upgradedBlocks = mergeMissingMessageIds(match.blocks, turn.blocks)
+      const needsUsage = Boolean(turn.usage && !sameTokenTotals(match.usage, turn.usage))
+      if (upgradedBlocks || needsUsage) {
         allSame = false
-        return { ...match, usage: turn.usage }
+        return {
+          ...match,
+          ...(upgradedBlocks ? { blocks: upgradedBlocks } : {}),
+          ...(needsUsage ? { usage: turn.usage } : {})
+        }
       }
       if (allSame && existing[index] !== match) allSame = false
       return match
@@ -199,10 +235,19 @@ function applyTurnEventMutable(
     case 'thought-chunk': {
       const last = ensureLast()
       const prev = last.blocks.at(-1)
-      if (prev && prev.kind === 'thought') {
-        last.blocks[last.blocks.length - 1] = { ...prev, text: prev.text + event.text }
+      if (prev && prev.kind === 'thought' && (!event.messageId || !prev.messageId || prev.messageId === event.messageId)) {
+        last.blocks[last.blocks.length - 1] = {
+          ...prev,
+          text: prev.text + event.text,
+          ...(event.messageId ?? prev.messageId ? { messageId: event.messageId ?? prev.messageId } : {})
+        }
       } else {
-        last.blocks.push({ kind: 'thought', text: event.text, ...(now !== undefined ? { startedAt: now } : {}) })
+        last.blocks.push({
+          kind: 'thought',
+          text: event.text,
+          ...(event.messageId ? { messageId: event.messageId } : {}),
+          ...(now !== undefined ? { startedAt: now } : {})
+        })
       }
       last.streaming = isRunning
       if (last.startedAt === undefined && now !== undefined) last.startedAt = now

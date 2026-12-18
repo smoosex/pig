@@ -221,6 +221,12 @@ export function registerExternalAgentsIpc(): void {
     }
     return host.getTurnWindow(win, assertTabId(tabId), from, count)
   })
+  handle('external-agent:fork-session', (win, tabId: string, turnIndex: number) => {
+    if (!Number.isInteger(turnIndex) || turnIndex < 0) {
+      throw new Error('Invalid turn index')
+    }
+    return host.forkSession(win, assertTabId(tabId), turnIndex)
+  })
 
   handle('external-agent:switch-mode', (win, raw: unknown) => {
     const p = assertObject<Record<string, unknown>>(raw, 'switch mode request')

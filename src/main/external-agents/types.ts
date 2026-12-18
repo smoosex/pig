@@ -68,6 +68,7 @@ export interface ExternalAgentGuiHandle {
   setConfigOption(configId: string, value: string): Promise<ExternalAgentConfigOption[]>
   replyPermission(requestId: string, optionId: string | null): void
   getTurnWindow(from: number, count: number, options?: { consumeSummary?: boolean }): Promise<ExternalAgentTurnPage>
+  ensureFullHistory?(): Promise<void>
   getCachedHistory(): {
     turns: ExternalAgentTurn[]
     totalTurns: number
@@ -96,6 +97,8 @@ export interface ExternalAgentProvider {
     binaryPath: string
     cwd: string
     externalSessionId?: string
+    /** When set, branches from an existing external session via ACP `session/fork` instead of creating or resuming. */
+    forkFrom?: { sessionId: string; messageId?: string }
     appVersion: string
     /** Launch with official `--dangerously-skip-permissions` when explicitly opted in by the user. */
     skipPermissions?: boolean

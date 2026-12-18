@@ -26,6 +26,8 @@ export interface ExternalAgentCapabilities {
   skipPermissions?: boolean
   /** Supports read-only account quota inspection via official CLI subcommand (e.g. `agy usage --json`). */
   accountQuota?: boolean
+  /** Supports branching into a new independent session from a settled reply (e.g. ACP `session/fork`). */
+  fork?: boolean
 }
 
 export interface ExternalAgentProviderStatus {
@@ -241,7 +243,7 @@ export type ExternalAgentEvent =
     }
   | { tabId: string; kind: 'session-meta'; title?: string; externalSessionId?: string; skipPermissions?: boolean }
   | { tabId: string; kind: 'user-chunk'; text: string; images?: ExternalAgentPromptImage[] }
-  | { tabId: string; kind: 'thought-chunk'; text: string }
+  | { tabId: string; kind: 'thought-chunk'; text: string; messageId?: string }
   | { tabId: string; kind: 'text-chunk'; text: string; messageId?: string }
   | { tabId: string; kind: 'tool-call'; toolCall: ExternalAgentToolCall }
   | { tabId: string; kind: 'plan'; entries: ExternalAgentPlanEntry[] }
@@ -260,7 +262,7 @@ export type ExternalAgentEvent =
   | { tabId: string; kind: 'terminal-failed'; message: string }
 
 export type ExternalAgentTurnBlock =
-  | { kind: 'thought'; text: string; startedAt?: number; endedAt?: number }
+  | { kind: 'thought'; text: string; messageId?: string; startedAt?: number; endedAt?: number }
   | { kind: 'text'; text: string; messageId?: string }
   | { kind: 'tool'; toolCall: ExternalAgentToolCall }
 
@@ -378,6 +380,7 @@ export interface ExternalAgentsApi {
     } & ExternalAgentTerminalSize
   ) => Promise<ExternalAgentOpenResult>
   getTurnWindow: (tabId: string, from: number, count: number) => Promise<ExternalAgentTurnPage>
+  forkSession: (tabId: string, turnIndex: number) => Promise<ExternalAgentOpenResult>
   switchMode: (
     params: { tabId: string; mode: ExternalAgentViewMode } & ExternalAgentTerminalSize
   ) => Promise<ExternalAgentOpenResult>

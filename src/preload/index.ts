@@ -265,6 +265,7 @@ const api: SessionApi = {
     createSession: (params) => ipcRenderer.invoke('external-agent:create-session', params),
     openSession: (params) => ipcRenderer.invoke('external-agent:open-session', params),
     getTurnWindow: (tabId, from, count) => ipcRenderer.invoke('external-agent:get-turn-window', tabId, from, count),
+    forkSession: (tabId, turnIndex) => ipcRenderer.invoke('external-agent:fork-session', tabId, turnIndex),
     switchMode: (params) => ipcRenderer.invoke('external-agent:switch-mode', params),
     sendPrompt: (tabId, prompt, behavior) => ipcRenderer.invoke('external-agent:send-prompt', tabId, prompt, behavior),
     queueAction: (tabId, queueId, action) => ipcRenderer.invoke('external-agent:queue-action', tabId, queueId, action),

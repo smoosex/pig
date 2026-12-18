@@ -19,6 +19,7 @@ const DEFAULT_UPDATED_AT_CACHE_MS = 10_000
 export interface AcpCapabilities {
   supportsResume: boolean
   supportsList: boolean
+  supportsFork: boolean
 }
 
 export interface AcpSessionReceiver {
@@ -109,7 +110,8 @@ export class AcpDaemon {
             asRecord(agentCaps?.sessionCapabilities) ?? asRecord(agentCaps?.session_capabilities)
           const caps: AcpCapabilities = {
             supportsResume: Boolean(sessionCaps && 'resume' in sessionCaps && sessionCaps.resume !== false),
-            supportsList: Boolean(sessionCaps && 'list' in sessionCaps && sessionCaps.list !== false)
+            supportsList: Boolean(sessionCaps && 'list' in sessionCaps && sessionCaps.list !== false),
+            supportsFork: Boolean(sessionCaps && 'fork' in sessionCaps && sessionCaps.fork !== false)
           }
           this.capabilities = caps
           return caps

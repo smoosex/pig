@@ -245,6 +245,8 @@ export interface SessionsStore {
     mode?: ExternalAgentViewMode,
     options?: { skipPermissions?: boolean }
   ) => Promise<string>
+  /** Forks an external CLI agent session after `turnIndex` and opens the new independent tab. */
+  forkExternalAgentTab: (tabId: string, turnIndex: number) => Promise<string | null>
   /** Updates cached title or active mode on an open external-agent tab. */
   updateExternalAgentTab: (
     tabId: string,

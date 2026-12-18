@@ -21,7 +21,7 @@ const execFileAsync = promisify(execFile)
 // `agy acp` emits built-in slash commands and skills together without a category field.
 const AGY_BUILTIN_COMMANDS = new Set([
   'agent', 'agents', 'boost', 'browser', 'changelog', 'clear', 'compact', 'config', 'context',
-  'cost', 'effort', 'exit', 'export', 'goal', 'grill-me', 'help', 'init', 'learn', 'login',
+  'cost', 'effort', 'exit', 'export', 'fork', 'goal', 'grill-me', 'help', 'init', 'learn', 'login',
   'logout', 'mcp', 'mode', 'model', 'models', 'new', 'permissions', 'plan', 'plugin', 'plugins',
   'quit', 'remote-control', 'resume', 'review', 'sandbox', 'schedule', 'settings', 'status',
   'teamwork', 'update', 'usage'
@@ -129,7 +129,8 @@ export const agyProvider = createAcpProvider({
     usage: true,
     listHistory: true,
     skipPermissions: true,
-    accountQuota: true
+    accountQuota: true,
+    fork: true
   },
   acpArgs: (skip) => (skip ? ['acp', '--dangerously-skip-permissions'] : ['acp']),
   terminalArgs: (sessionId, { skipPermissions, model, thoughtLevel } = {}) => [

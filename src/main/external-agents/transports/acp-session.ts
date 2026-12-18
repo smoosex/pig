@@ -414,6 +414,7 @@ export interface CreateAcpGuiSessionParams {
   args: string[]
   cwd: string
   externalSessionId?: string
+  forkFrom?: { sessionId: string; messageId?: string }
   appVersion: string
   cachedSnapshot?: ExternalAgentSessionSnapshot | null
   carryOverHistory?: ExternalAgentCarryOverHistory
@@ -561,7 +562,10 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
       case 'agent_thought_chunk': {
         const chunk = extractPromptChunk(update.content)
-        if (chunk.text) emitEvent({ tabId, kind: 'thought-chunk', text: chunk.text })
+        if (chunk.text) {
+          const messageId = typeof update.messageId === 'string' ? update.messageId : undefined
+          emitEvent({ tabId, kind: 'thought-chunk', text: chunk.text, ...(messageId ? { messageId } : {}) })
+        }
         break
       }
       case 'agent_message_chunk': {
@@ -763,7 +767,40 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     if (params.beforeSessionLoad) await params.beforeSessionLoad()
 
     let sessionResult: unknown = null
-    if (params.externalSessionId) {
+    if (params.forkFrom) {
+      if (!caps.supportsFork) throw new Error('External agent does not support forking sessions')
+      const forkParams: Record<string, unknown> = {
+        sessionId: params.forkFrom.sessionId,
+        cwd,
+        mcpServers: [],
+        ...(params.forkFrom.messageId
+          ? { _meta: { jetbrains: { air: { fork: { messageId: params.forkFrom.messageId } } } } }
+          : {})
+      }
+      sessionResult = await daemon.request('session/fork', forkParams, SESSION_TIMEOUT_MS)
+      const createdId = asString(asRecord(sessionResult)?.sessionId)
+      if (!createdId) throw new Error('ACP server did not return a sessionId')
+      sessionId = createdId
+      daemon.registerSession(sessionId, receiver)
+      registered = true
+      if (params.carryOverHistory) {
+        const seed = params.carryOverHistory
+        historyTurns = seed.turns.map((turn) => ({ ...turn, streaming: false, optimistic: false }))
+        const total = Math.max(seed.totalTurns, historyTurns.length)
+        baseStartIndex = total - historyTurns.length
+        fullHistoryLoaded = seed.fullHistoryLoaded && baseStartIndex === 0
+        if (!title && seed.title) title = seed.title
+        if (commands.length === 0 && seed.commands.length > 0) {
+          commands = normalizeAcpCommands(seed.commands, params.classifyCommands, cwd)
+        }
+        if (!usage && seed.usage) usage = seed.usage
+        if (seed.artifacts?.length && artifacts.length === 0) artifacts = seed.artifacts
+        syncArtifacts(false)
+        initialTurnPage = sliceTailTurnPage(historyTurns, total, fullHistoryLoaded, false)
+      } else {
+        initialTurnPage = { turns: [], startIndex: 0, totalTurns: 0, hasMore: false, summary: [] }
+      }
+    } else if (params.externalSessionId) {
       sessionId = params.externalSessionId
       daemon.registerSession(sessionId, receiver)
       registered = true
@@ -925,6 +962,16 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     },
     replyPermission(requestId: string, optionId: string | null) {
       pendingPermissions.get(requestId)?.(optionId)
+    },
+    async ensureFullHistory(): Promise<void> {
+      if (fullHistoryLoaded) return
+      if (promptInFlight) throw new Error('Wait for the current turn to finish before loading earlier history')
+      fullLoadPromise ??= (async () => {
+        await runSessionLoad(sessionId)
+        syncArtifacts(true)
+        pendingSummary = true
+      })().finally(() => { fullLoadPromise = null })
+      await fullLoadPromise
     },
     async getTurnWindow(from: number, count: number, options?: { consumeSummary?: boolean }): Promise<ExternalAgentTurnPage> {
       const safeCount = Math.max(1, Math.min(200, Math.floor(count)))

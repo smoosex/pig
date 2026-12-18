@@ -27,7 +27,7 @@ export function answerText(turn: Turn): string {
 }
 
 export function AssistantMessageActions({
-  turn, sessionId, bookmarkSessionId, tps, sessionActions = true
+  turn, sessionId, bookmarkSessionId, tps, sessionActions = true, onFork, forkDisabled = false
 }: {
   turn: Turn
   sessionId?: string
@@ -35,6 +35,9 @@ export function AssistantMessageActions({
   bookmarkSessionId?: string
   tps: string | null
   sessionActions?: boolean
+  /** Custom fork callback for non-Pi conversations (e.g. external CLI agents with ACP `session/fork`). */
+  onFork?: () => Promise<void>
+  forkDisabled?: boolean
 }) {
   const t = useT()
   const locale = useSettingsStore((state) => state.locale)
@@ -104,6 +107,18 @@ export function AssistantMessageActions({
       toast.error(t(action === 'fork' ? 'turn.forkFailed' : 'turn.messageActionFailed'), {
         description: error instanceof Error ? error.message : String(error)
       })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function forkExternal(): Promise<void> {
+    if (!onFork || forkDisabled || pending || !turn.replyEntryId) return
+    setPending(true)
+    try {
+      await onFork()
+    } catch (error) {
+      toast.error(t('turn.forkFailed'), { description: failureMessage(error) })
     } finally {
       setPending(false)
     }
@@ -185,6 +200,11 @@ export function AssistantMessageActions({
             </DropdownMenuItem>
             {sessionActions ? (
               <DropdownMenuItem disabled={!canChange} onSelect={() => void change('fork')}>
+                <GitFork />
+                {t('turn.createFork')}
+              </DropdownMenuItem>
+            ) : onFork ? (
+              <DropdownMenuItem disabled={forkDisabled || pending || !turn.replyEntryId} onSelect={() => void forkExternal()}>
                 <GitFork />
                 {t('turn.createFork')}
               </DropdownMenuItem>

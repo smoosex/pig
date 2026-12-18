@@ -41,6 +41,7 @@ import {
 import {
   coalesceExternalStreamEvent,
   extractExternalArtifacts,
+  extractExternalTurnForkMessageId,
   isSafeExternalArtifactPath,
   matchExternalArtifact,
   reduceTurnEvents
@@ -52,6 +53,7 @@ interface RpcLogEntry {
   args: string[]
   method: string
   sessionId?: string
+  forkMessageId?: string
 }
 
 function withTempDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
@@ -147,7 +149,11 @@ if (args[0] === 'usage' && args[1] === '--json') {
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n')
 const ok = (id, result) => send({ jsonrpc: '2.0', id, result })
 const upd = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } })
-const chunk = (sessionUpdate, text) => ({ sessionUpdate, content: { type: 'text', text } })
+const chunk = (sessionUpdate, text, messageId) => ({
+  sessionUpdate,
+  content: { type: 'text', text },
+  ...(messageId ? { messageId } : {})
+})
 const logRpc = (method, extra = {}) =>
   appendFileSync(LOG_PATH, JSON.stringify({ pid: process.pid, args, method, ...extra }) + '\\n', 'utf8')
 
@@ -156,6 +162,9 @@ let currentThought = 'high'
 let currentMode = 'default'
 let activePrompt = null
 let pendingPermission = null
+let msgSeq = 0
+let forkSeq = 0
+const nextMsgId = () => 'msg-step-' + (++msgSeq)
 
 const configOptions = () => [
   { id: 'model', name: 'Model', category: 'model', currentValue: currentModel, options: [{ value: 'model-a', name: 'Model A' }, { value: 'model-b', name: 'Model B' }] },
@@ -177,12 +186,15 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   }
 
   const { id, method, params } = msg
-  if (method) logRpc(method, { sessionId: params?.sessionId })
+  if (method) {
+    const forkMessageId = params?._meta?.jetbrains?.air?.fork?.messageId
+    logRpc(method, { sessionId: params?.sessionId, ...(forkMessageId ? { forkMessageId } : {}) })
+  }
 
   if (method === 'initialize') {
     return ok(id, {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {}, list: {}, close: {} } }
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {}, list: {}, close: {}, fork: {} } }
     })
   }
   if (method === 'session/list') {
@@ -200,6 +212,19 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     sendCommands(params.sessionId)
     return ok(id, { sessionId: params.sessionId, configOptions: configOptions() })
   }
+  if (method === 'session/fork') {
+    const forkMessageId = params?._meta?.jetbrains?.air?.fork?.messageId
+    if (forkMessageId !== undefined && (typeof forkMessageId !== 'string' || !forkMessageId.startsWith('msg-'))) {
+      return send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid fork point messageId' } })
+    }
+    const sid = 'sess-fork-' + (++forkSeq)
+    sendCommands(sid)
+    return ok(id, {
+      sessionId: sid,
+      configOptions: configOptions(),
+      _meta: { antigravity: { tier: { name: 'Google AI Ultra' } } }
+    })
+  }
   if (method === 'session/new' || method === 'session/load') {
     currentModel = 'model-a'
     currentThought = 'high'
@@ -208,11 +233,11 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
       if (sid === 'sess-big-35') {
         for (let i = 1; i <= 35; i++) {
           upd(sid, chunk('user_message_chunk', 'Question ' + i))
-          upd(sid, chunk('agent_message_chunk', 'Answer ' + i))
+          upd(sid, chunk('agent_message_chunk', 'Answer ' + i, 'msg-replay-' + i))
         }
       } else {
         upd(sid, chunk('user_message_chunk', 'Previous question'))
-        upd(sid, chunk('agent_message_chunk', 'Previous answer'))
+        upd(sid, chunk('agent_message_chunk', 'Previous answer', 'msg-replay-prev'))
       }
     }
     sendCommands(sid)
@@ -245,7 +270,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
       setTimeout(() => {
         if (activePrompt?.id === id) {
           activePrompt = null
-          upd(sid, chunk('agent_message_chunk', 'Delayed done'))
+          upd(sid, chunk('agent_message_chunk', 'Delayed done', nextMsgId()))
           ok(id, { stopReason: 'end_turn' })
         }
       }, 90)
@@ -306,7 +331,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
         }
       })
     }
-    upd(sid, chunk('agent_message_chunk', 'Echo:' + text))
+    upd(sid, chunk('agent_message_chunk', 'Echo:' + text, nextMsgId()))
     return ok(id, {
       stopReason: 'end_turn',
       usage: { inputTokens: 200, cachedReadTokens: 50, cachedWriteTokens: 0, outputTokens: 30, totalTokens: 280 }
@@ -485,7 +510,9 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
           expect(handle.snapshot.commands[0]?.name).toBe('review')
           expect(handle.snapshot.turnPage?.turns).toHaveLength(1)
           expect(handle.snapshot.turnPage?.turns[0].userText).toBe('Previous question')
-          expect(handle.snapshot.turnPage?.turns[0].blocks).toEqual([{ kind: 'text', text: 'Previous answer' }])
+          expect(handle.snapshot.turnPage?.turns[0].blocks).toEqual([
+            { kind: 'text', text: 'Previous answer', messageId: 'msg-replay-prev' }
+          ])
 
           // Open a second large 35-turn session concurrently on the SAME resident daemon: returns last 20 turns only.
           const bigHandle = await createAcpGuiSession({
@@ -1017,6 +1044,25 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         expect(retiredApprovals.length).toBe(retiredBefore + 1)
         expect(retiredApprovals.at(-1)?.id).toBe(approval.id)
 
+        // Per-turn Fork on an earlier turn sends ACP `_meta.jetbrains.air.fork.messageId` and trims history;
+        // tail Fork on the final turn omits `_meta` and preserves the full conversation.
+        const forkedEarly = await host.forkSession(winA, qTab, 0)
+        expect(forkedEarly.tabId).toMatch(/^ext:agy:sess-fork-/)
+        expect(forkedEarly.tabId).not.toBe(qTab)
+        expect(forkedEarly.turnPage?.totalTurns).toBe(1)
+        expect(forkedEarly.turnPage?.turns).toHaveLength(1)
+        const forkRpcsAfterEarly = readRpcLog(logPath).filter((r) => r.method === 'session/fork')
+        expect(forkRpcsAfterEarly).toHaveLength(1)
+        expect(forkRpcsAfterEarly[0].forkMessageId).toMatch(/^msg-step-/)
+
+        // Forking the final turn omits `_meta` (universal tail fork) and works on the forked session itself.
+        const forkedTail = await host.forkSession(winA, forkedEarly.tabId, 0)
+        expect(forkedTail.tabId).toMatch(/^ext:agy:sess-fork-/)
+        expect(forkedTail.turnPage?.totalTurns).toBe(1)
+        const forkRpcsAfterTail = readRpcLog(logPath).filter((r) => r.method === 'session/fork')
+        expect(forkRpcsAfterTail).toHaveLength(2)
+        expect(forkRpcsAfterTail[1].forkMessageId).toBeUndefined()
+
         // External-agent bookmarks read/locate settled GUI turns and reject terminal mode.
         const bmTurn = await host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')
         expect(bmTurn.externalAgent.id).toBe(qTab)
@@ -1026,6 +1072,7 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         await expect(host.locateBookmarkTurn(winA, qTab, 999)).rejects.toThrow(/no longer exists/)
         const clearedBeforeTerm = clearedApprovals.length
         await host.switchMode(winA, { tabId: qTab, mode: 'terminal', cols: 80, rows: 24 })
+        await expect(host.forkSession(winA, qTab, 0)).rejects.toThrow(/GUI mode/)
         expect(clearedApprovals.length).toBeGreaterThan(clearedBeforeTerm)
         expect(clearedApprovals.at(-1)).toBe(qTab)
         await expect(host.readBookmarkTurn(winA, qTab, 0, 'Fresh Agy')).rejects.toThrow(/terminal mode/)
@@ -1153,6 +1200,17 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
       const sameList = [settledA]
       expect(reconcileReplayedTurns(sameList, [replayedSame])).toBe(sameList)
       expect(reconcileReplayedTurns(sameList, [replayedSame])[0].usage).toEqual(settledA.usage)
+      // Reconciling a replayed turn that adds missing messageIds upgrades the cached turn without losing timestamps/usage.
+      const replayedWithMessageId = makeTurn('turn-1', 'Hello', 'World', {
+        blocks: [
+          { kind: 'thought', text: 'Think', messageId: 'msg-t1' },
+          { kind: 'text', text: 'World', messageId: 'msg-a1' }
+        ]
+      })
+      const upgraded = reconcileReplayedTurns(sameList, [replayedWithMessageId])
+      expect(upgraded[0].startedAt).toBe(1000)
+      expect(upgraded[0].usage).toEqual(settledA.usage)
+      expect(extractExternalTurnForkMessageId(upgraded[0])).toBe('msg-a1')
       const appended = reconcileReplayedTurns(sameList, [replayedSame, replayedNew])
       expect(appended).toHaveLength(2)
       expect(appended[0]).toBe(settledA)

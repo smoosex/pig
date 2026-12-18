@@ -54,6 +54,12 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 7. **桌面通知**：
    - GUI 模式复用 Pig 全局「回复完成通知」与「权限请求通知」开关及可见性机制（`visibleNotificationSessions` 与 `openNotifiedSession` 均包含 `external-agent` 标签）：整串回复/排队真正完成且非手动停止或打断时发送完成通知；ACP 发起权限请求且标签不在眼前时发送仅含「拒绝」操作的系统通知，点击通知聚焦并切到对应外部标签，会话关闭、异常退出或切入终端模式时同步清理未决通知。
    - 终端模式仅传输 PTY 字节流，不解析完成边界，不触发完成或权限桌面通知。
+8. **任意轮次分叉（Fork）**：
+   - 若 provider 声明 `capabilities.fork` 且 ACP 守护进程支持 `sessionCapabilities.fork`，GUI 模式下每条已落定回复的 `…` 菜单提供与原生一致的「创建分支（Create fork）」入口：
+     - 选中更早的历史轮次时，提取该轮最后一条带 `messageId` 的思考/文本块（若当前为截断的 `session/resume` 快照，按需先执行一次 `session/load` 补齐 `messageId`），通过标准 ACP `session/fork` 附带 `_meta.jetbrains.air.fork.messageId` 从该轮之后精准分叉；
+     - 选中最后一条回复时直接调用 `session/fork`（无 `_meta`），覆盖所有支持尾部 Fork 的 ACP 服务端；
+     - 新分叉会话直接复用常驻守护进程打开为独立标签并继承模型/思考强度与跳过权限设置，同时按 `turnIndex` 裁剪历史轮次与工作区外文档白名单。
+   - 注：`agy` 的 `/rewind`（含文件快照回滚）仅在交互式 TUI 终端模式可用，当前 `agy acp` 协议未开放 rewind RPC。
 
 ## 扩展新 Provider
 

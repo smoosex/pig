@@ -33,7 +33,11 @@ import {
   type ExternalAgentTurnPage,
   type ExternalAgentViewMode
 } from '../../shared/external-agents'
-import { formatPromptDisplayText, isSafeExternalArtifactPath } from '../../shared/external-agents-reducer'
+import {
+  extractExternalTurnForkMessageId,
+  formatPromptDisplayText,
+  isSafeExternalArtifactPath
+} from '../../shared/external-agents-reducer'
 import { externalAgentTabId } from '../../shared/tab-ids'
 import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
 import { getExternalAgentProvider, listExternalAgentProviders } from './registry'
@@ -563,6 +567,156 @@ export class ExternalAgentHost {
     const page = await handle.getTurnWindow(from, count)
     if (page.summary) this.persistSnapshotInBackground(session, handle, { refreshRemoteUpdatedAt: false })
     return page
+  }
+
+  async forkSession(
+    win: ExternalAgentWindow,
+    tabId: string,
+    turnIndex: number
+  ): Promise<ExternalAgentOpenResult> {
+    if (this.shuttingDown) throw new Error('External agent host is shutting down')
+    const session = this.owned(win, tabId)
+    if (!session.provider.capabilities.fork) {
+      throw new Error(`${session.provider.name} does not support forking sessions`)
+    }
+    if (session.mode !== 'gui' || !session.guiHandle) {
+      throw new Error('External agent is not active in GUI mode')
+    }
+    if (session.loginOnly || !session.externalSessionId || session.externalSessionId.startsWith('auth-') || session.externalSessionId.startsWith('creating-')) {
+      throw new Error('Session is not ready to fork')
+    }
+    if (session.busyOp || session.promptInFlight || session.state === 'running') {
+      throw new Error('Wait for the current turn to finish before creating a fork')
+    }
+
+    const sourceHandle = session.guiHandle
+    session.busyOp = true
+    try {
+      const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+      if (this.sessions.get(tabId) !== session || session.guiHandle !== sourceHandle || this.shuttingDown) {
+        throw new Error('Source session changed while preparing fork')
+      }
+
+      let cached = sourceHandle.getCachedHistory()
+      if (turnIndex < 0 || turnIndex >= cached.totalTurns) {
+        throw new Error('Turn not found')
+      }
+      let baseStart = cached.totalTurns - cached.turns.length
+      const initialTurn = turnIndex >= baseStart ? cached.turns[turnIndex - baseStart] : undefined
+      const needsFullHistory =
+        turnIndex < baseStart ||
+        (turnIndex < cached.totalTurns - 1 &&
+          (!initialTurn || !extractExternalTurnForkMessageId(initialTurn)) &&
+          !cached.fullHistoryLoaded)
+      if (needsFullHistory && sourceHandle.ensureFullHistory) {
+        await sourceHandle.ensureFullHistory()
+        if (this.sessions.get(tabId) !== session || session.guiHandle !== sourceHandle || this.shuttingDown) {
+          throw new Error('Source session changed while preparing fork')
+        }
+        cached = sourceHandle.getCachedHistory()
+        baseStart = cached.totalTurns - cached.turns.length
+      }
+
+      if (turnIndex < baseStart || turnIndex >= cached.totalTurns) {
+        throw new Error('Turn not found')
+      }
+      const targetTurn = cached.turns[turnIndex - baseStart]
+      if (!targetTurn || targetTurn.streaming || targetTurn.optimistic) {
+        throw new Error('Wait for this reply to finish before creating a fork')
+      }
+      const isLastTurn = turnIndex === cached.totalTurns - 1
+      const messageId = extractExternalTurnForkMessageId(targetTurn)
+      if (!isLastTurn && !messageId) {
+        throw new Error('Cannot fork from this earlier turn because no provider message anchor is available')
+      }
+
+      const sourceSnap = sourceHandle.snapshot
+      const slicedTurns = cached.turns.slice(0, turnIndex - baseStart + 1).map((turn, idx) => ({
+        ...turn,
+        id: `turn-${baseStart + idx + 1}`,
+        streaming: false,
+        optimistic: false
+      }))
+      const filteredArtifacts = sourceSnap.artifacts?.filter((item) => item.turnIndex <= turnIndex)
+      const carryOverHistory: ExternalAgentCarryOverHistory = {
+        turns: slicedTurns,
+        totalTurns: turnIndex + 1,
+        fullHistoryLoaded: cached.fullHistoryLoaded && baseStart === 0,
+        title: session.title,
+        commands: sourceSnap.commands,
+        usage: isLastTurn ? sourceSnap.usage : (sourceSnap.usage?.tier ? { used: 0, size: 0, tier: sourceSnap.usage.tier } : null),
+        ...(filteredArtifacts?.length ? { artifacts: filteredArtifacts } : {})
+      }
+
+      const provisionalTabId = externalAgentTabId(session.provider.id, `pending-${randomUUID()}`)
+      let forkedHandle: ExternalAgentGuiHandle
+      forkedHandle = await session.provider.createGuiSession({
+        tabId: provisionalTabId,
+        binaryPath,
+        cwd: session.cwd,
+        appVersion: this.appVersion,
+        skipPermissions: session.skipPermissions,
+        forkFrom: {
+          sessionId: session.externalSessionId,
+          ...(!isLastTurn && messageId ? { messageId } : {})
+        },
+        carryOverHistory,
+        callbacks: {
+          onEvent: (event) => {
+            const mapped = this.remapPendingEvent(provisionalTabId, forkedHandle?.externalSessionId, event)
+            if (!mapped) return
+            const live = this.sessions.get(mapped.tabId)
+            if (live) this.forwardGuiEvent(live, mapped)
+            else this.emitToWindow(win, this.decorateEvent(session.provider, session.skipPermissions, mapped))
+          },
+          onExit: (reason) => {
+            const realTabId = forkedHandle
+              ? externalAgentTabId(session.provider.id, forkedHandle.externalSessionId)
+              : provisionalTabId
+            this.handleGuiExit(realTabId, reason)
+          }
+        }
+      })
+
+      if (this.shuttingDown || win.isDestroyed()) {
+        await forkedHandle.close().catch(() => {})
+        throw new Error('Window closed while creating fork')
+      }
+
+      const newTabId = externalAgentTabId(session.provider.id, forkedHandle.externalSessionId)
+      const forkedSession: ManagedSession = {
+        tabId: newTabId,
+        win,
+        provider: session.provider,
+        externalSessionId: forkedHandle.externalSessionId,
+        cwd: session.cwd,
+        title: forkedHandle.snapshot.title || session.title || session.provider.name,
+        mode: 'gui',
+        skipPermissions: session.skipPermissions,
+        state: 'ready',
+        guiHandle: forkedHandle,
+        loginOnly: false,
+        busyOp: false,
+        connectingGui: false,
+        switchingPermissions: false,
+        promptInFlight: false,
+        steeringQueue: [],
+        followUpQueue: [],
+        steerInterrupting: false,
+        userCancelled: false,
+        savedConfig: { ...session.savedConfig },
+        allowedArtifacts: new Set(),
+        artifactWatches: new Map()
+      }
+      this.registerArtifacts(forkedSession, forkedHandle.snapshot.artifacts)
+      this.sessions.set(newTabId, forkedSession)
+      await this.reapplySavedConfig(forkedSession, forkedHandle)
+      this.persistSnapshotInBackground(forkedSession, forkedHandle, { refreshRemoteUpdatedAt: true })
+      this.emit(forkedSession, { tabId: newTabId, kind: 'state', state: 'ready', mode: 'gui' })
+      return this.toOpenResult(forkedSession, forkedHandle.snapshot)
+    } finally {
+      session.busyOp = false
+    }
   }
 
   async readBookmarkTurn(

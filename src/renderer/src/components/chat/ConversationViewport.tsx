@@ -44,7 +44,9 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
   leadingUserTurn,
   registerTurn,
   onNeedProcess,
-  onAbortBash
+  onAbortBash,
+  onForkTurn,
+  forkDisabled
 }: {
   sessionId?: string
   bookmarkSessionId?: string
@@ -57,8 +59,14 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
   registerTurn: (key: string, element: HTMLDivElement | null) => void
   onNeedProcess?: (turnId: string) => Promise<void>
   onAbortBash?: () => Promise<void>
+  onForkTurn?: (turn: Turn, turnIndex: number) => Promise<void>
+  forkDisabled?: boolean
 }) {
   const ref = useCallback((element: HTMLDivElement | null) => registerTurn(turnKey, element), [registerTurn, turnKey])
+  const onFork = useMemo(
+    () => (onForkTurn ? () => onForkTurn(turn, turnIndex) : undefined),
+    [onForkTurn, turn, turnIndex]
+  )
   return (
     <MessageScrollerItem
       messageId={turnKey}
@@ -79,6 +87,8 @@ const VisibleTurnRow = memo(function VisibleTurnRow({
         turn={turn}
         onNeedProcess={onNeedProcess}
         onAbortBash={onAbortBash}
+        onFork={onFork}
+        forkDisabled={forkDisabled}
       />
     </MessageScrollerItem>
   )
@@ -92,6 +102,8 @@ export function ConversationViewport({
   bookmarkSessionId,
   cwd,
   sessionActions = true,
+  onForkTurn,
+  forkDisabled = false,
   branchViewId,
   windowStart,
   readWindowStart,
@@ -113,6 +125,9 @@ export function ConversationViewport({
   bookmarkSessionId?: string
   cwd?: string | null
   sessionActions?: boolean
+  /** Custom per-turn fork handler for non-Pi providers (e.g. external CLI agents). */
+  onForkTurn?: (turn: Turn, turnIndex: number) => Promise<void>
+  forkDisabled?: boolean
   branchViewId: string
   /** Index of `historical[0]` in the branch: everything below it is still on disk or in main cache. */
   windowStart: number
@@ -362,6 +377,8 @@ export function ConversationViewport({
               registerTurn={registerTurn}
               onNeedProcess={onNeedProcess}
               onAbortBash={onAbortBash}
+              onForkTurn={onForkTurn}
+              forkDisabled={forkDisabled}
             />
           ))}
           {hasMoreBelow ? (

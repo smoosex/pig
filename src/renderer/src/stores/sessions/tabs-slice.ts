@@ -99,6 +99,7 @@ export const createTabsSlice: SessionSlice<
   | 'openTerminalTab'
   | 'createExternalAgentTab'
   | 'openExternalAgentSessionTab'
+  | 'forkExternalAgentTab'
   | 'updateExternalAgentTab'
   | 'openExternalArtifactTab'
   | 'setBrowserTarget'
@@ -1070,6 +1071,38 @@ export const createTabsSlice: SessionSlice<
       }))
       persistToolSelection(tab)
       return id
+    },
+
+    forkExternalAgentTab: async (tabId, turnIndex) => {
+      const sourceTab = get().openTabs.find((item) => item.id === tabId)
+      if (!sourceTab || sourceTab.kind !== 'external-agent') {
+        throw new Error(`Open external agent tab not found: ${tabId}`)
+      }
+      const selection = ++selectionVersion
+      const result = await api.externalAgents.forkSession(tabId, turnIndex)
+      useExternalAgentsStore.getState().hydrateOpenResult(result)
+      const tab = makeExternalAgentTab({
+        id: result.tabId,
+        cwd: result.cwd,
+        title: result.title || sourceTab.title || result.provider,
+        provider: result.provider,
+        externalSessionId: result.externalSessionId,
+        mode: result.mode,
+        ...(result.skipPermissions ? { skipPermissions: true } : {})
+      })
+      const selected = selection === selectionVersion
+      set((current) => {
+        const exists = current.openTabs.some((item) => item.id === tab.id)
+        const openTabs = exists ? current.openTabs : [...current.openTabs, tab]
+        if (!selected) return exists ? current : { openTabs }
+        return {
+          openTabs,
+          ...activeTabPatch(current, tab.id, tab.cwd),
+          currentProjectCwd: tab.cwd
+        }
+      })
+      if (selected) persistToolSelection(tab)
+      return tab.id
     },
 
     updateExternalAgentTab: (tabId, patch) => set((current) => {
