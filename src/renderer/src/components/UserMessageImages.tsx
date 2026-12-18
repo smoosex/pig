@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import { useT } from '../hooks/useT'
 import { cn } from '../lib/utils'
+import { ImageCopyContextMenu } from './ImageCopyContextMenu'
 
 export const MAX_VISIBLE_USER_IMAGES = 6
 
@@ -103,43 +104,44 @@ export function UserMessageImages({
         {visible.map(({ key, src }, index) => {
           const isOverflowTile = index === MAX_VISIBLE_USER_IMAGES - 1 && overflowCount > 0
           return (
-            <button
-              key={key}
-              type="button"
-              data-user-image-tile={index}
-              aria-label={t('composer.previewImage')}
-              onClick={() => onSelect(index)}
-              className={cn(
-                'group/tile relative cursor-pointer overflow-hidden bg-muted/35 p-0 text-left outline-none',
-                'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
-                tileLayoutClass(visible.length, index)
-              )}
-            >
-              <img
-                src={src}
-                alt=""
-                loading="lazy"
-                decoding="async"
+            <ImageCopyContextMenu key={key} src={src}>
+              <button
+                type="button"
+                data-user-image-tile={index}
+                aria-label={t('composer.previewImage')}
+                onClick={() => onSelect(index)}
                 className={cn(
-                  isSingle
-                    ? 'block max-h-72 max-w-full min-h-20 min-w-28 w-auto object-cover'
-                    : 'block size-full object-cover',
-                  'transition-transform duration-200 group-hover/tile:scale-[1.025] motion-reduce:transition-none'
+                  'group/tile relative cursor-pointer overflow-hidden bg-muted/35 p-0 text-left outline-none',
+                  'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
+                  tileLayoutClass(visible.length, index)
                 )}
-              />
-              {isOverflowTile ? (
-                <span
-                  data-user-images-overflow
+              >
+                <img
+                  src={src}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
                   className={cn(
-                    'pointer-events-none absolute right-2 bottom-2 z-10 inline-flex h-6 min-w-9 items-center justify-center rounded-full px-2 text-xs font-semibold tabular-nums',
-                    'bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] text-glass-prompt-foreground shadow-glass-button ring-1 ring-glass-card-border',
-                    'solid:bg-popover/95 solid:bg-none solid:text-foreground solid:shadow-sm solid:ring-border'
+                    isSingle
+                      ? 'block max-h-72 max-w-full min-h-20 min-w-28 w-auto object-cover'
+                      : 'block size-full object-cover',
+                    'transition-transform duration-200 group-hover/tile:scale-[1.025] motion-reduce:transition-none'
                   )}
-                >
-                  +{overflowCount}
-                </span>
-              ) : null}
-            </button>
+                />
+                {isOverflowTile ? (
+                  <span
+                    data-user-images-overflow
+                    className={cn(
+                      'pointer-events-none absolute right-2 bottom-2 z-10 inline-flex h-6 min-w-9 items-center justify-center rounded-full px-2 text-xs font-semibold tabular-nums',
+                      'bg-glass-popover-background bg-[image:var(--glass-popover-sheen)] text-glass-prompt-foreground shadow-glass-button ring-1 ring-glass-card-border',
+                      'solid:bg-popover/95 solid:bg-none solid:text-foreground solid:shadow-sm solid:ring-border'
+                    )}
+                  >
+                    +{overflowCount}
+                  </span>
+                ) : null}
+              </button>
+            </ImageCopyContextMenu>
           )
         })}
       </div>

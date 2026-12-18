@@ -775,4 +775,95 @@ describe('ImagePreview in-pane viewer', () => {
       surface.remove()
     }
   })
+
+  test('sent and returned message images support right-click context menu copy', async () => {
+    await ensureDom()
+    const { act, createElement: h } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
+    const { UserMessageImages } = await import('../src/renderer/src/components/UserMessageImages')
+    const { Answer } = await import('../src/renderer/src/components/turn/TurnMessages')
+
+    useSettingsStore.setState({ localeSetting: 'zh-CN', locale: 'zh-CN' })
+
+    const clipboardWrites: Array<{ items: Record<string, Blob> }> = []
+    class MockClipboardItem {
+      readonly items: Record<string, Blob>
+      constructor(items: Record<string, Blob>) {
+        this.items = items
+      }
+    }
+    Object.assign(globalThis, { ClipboardItem: MockClipboardItem })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async (items: Array<{ items: Record<string, Blob> }>) => {
+          clipboardWrites.push(...items)
+        }
+      }
+    })
+
+    const sentPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const answerBlockB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const markdownPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+
+    const rightClickAndCopy = async (target: Element) => {
+      await act(async () => {
+        target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+      })
+      const item = document.body.querySelector<HTMLElement>('[data-image-context-copy]')
+      assert.ok(item, 'opens right-click context menu with Copy image item')
+      assert.equal(item.textContent?.trim(), '复制图片')
+      await act(async () => {
+        item.click()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            'div',
+            null,
+            h(UserMessageImages, {
+              images: [{ key: 'u1', src: sentPng }],
+              attachedToText: false,
+              onSelect: () => {}
+            }),
+            h(Answer, {
+              blocks: [
+                { type: 'text', text: `![reply](${markdownPng})` },
+                { type: 'image', image: { type: 'image', mimeType: 'image/png', data: answerBlockB64 } }
+              ]
+            })
+          )
+        )
+      })
+
+      // 1. Sent user image tile
+      const userTile = host.querySelector<HTMLElement>('[data-user-image-tile="0"]')
+      assert.ok(userTile)
+      await rightClickAndCopy(userTile)
+      assert.equal(clipboardWrites.length, 1)
+      assert.equal(clipboardWrites[0]!.items['image/png']!.type, 'image/png')
+
+      // 2. Returned inline Markdown image & returned image block
+      const replyImages = [...host.querySelectorAll<HTMLImageElement>('img[data-gallery-image-src]')]
+      assert.equal(replyImages.length, 2)
+      await rightClickAndCopy(replyImages[0]!)
+      assert.equal(clipboardWrites.length, 2)
+      await rightClickAndCopy(replyImages[1]!)
+      assert.equal(clipboardWrites.length, 3)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
 })

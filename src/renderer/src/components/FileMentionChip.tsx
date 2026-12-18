@@ -21,6 +21,7 @@ import { useSessionFileChanges } from '../stores/file-changes'
 import { useFilesStore } from '../stores/files'
 import { useSessionsStore, type ProjectGroup } from '../stores/sessions'
 import { FileTypeIcon } from './files/FileTypeIcon'
+import { ImageCopyContextMenu } from './ImageCopyContextMenu'
 import { ImageGalleryContext, ImagePreview } from './ImagePreview'
 import {
   INLINE_CODE_CLASS,
@@ -664,7 +665,7 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
       : undefined
 
   if (!resolvedSrc || insideLink) {
-    return (
+    const img = (
       <img
         src={resolvedSrc}
         alt={alt ?? ''}
@@ -676,6 +677,7 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
         className="my-1.5 block max-h-96 max-w-full rounded-lg object-contain sm:max-w-lg"
       />
     )
+    return resolvedSrc ? <ImageCopyContextMenu src={resolvedSrc}>{img}</ImageCopyContextMenu> : img
   }
 
   const openPreview = (triggerEl: HTMLElement | null) => {
@@ -685,27 +687,29 @@ export const MarkdownChatImage: NonNullable<Components['img']> = function Markdo
 
   return (
     <>
-      <img
-        src={resolvedSrc}
-        data-gallery-image-src={resolvedSrc}
-        alt={alt ?? ''}
-        title={title}
-        width={width}
-        height={height}
-        loading="lazy"
-        decoding="async"
-        role="button"
-        tabIndex={0}
-        aria-label={alt || t('composer.previewImage')}
-        onClick={(event) => openPreview(event.currentTarget)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            openPreview(event.currentTarget)
-          }
-        }}
-        className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
-      />
+      <ImageCopyContextMenu src={resolvedSrc}>
+        <img
+          src={resolvedSrc}
+          data-gallery-image-src={resolvedSrc}
+          alt={alt ?? ''}
+          title={title}
+          width={width}
+          height={height}
+          loading="lazy"
+          decoding="async"
+          role="button"
+          tabIndex={0}
+          aria-label={alt || t('composer.previewImage')}
+          onClick={(event) => openPreview(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              openPreview(event.currentTarget)
+            }
+          }}
+          className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
+        />
+      </ImageCopyContextMenu>
       {!gallery && preview ? <ImagePreview src={preview} onClose={() => setPreview(null)} /> : null}
     </>
   )

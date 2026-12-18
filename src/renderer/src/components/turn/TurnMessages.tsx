@@ -11,6 +11,7 @@ import { useSessionsStore } from '../../stores/sessions'
 import { Bubble, BubbleContent } from '../ui/bubble'
 import { Button } from '../ui/button'
 import { Message, MessageContent } from '../ui/message'
+import { ImageCopyContextMenu } from '../ImageCopyContextMenu'
 import { ImageGalleryContext, ImageGalleryScope, ImagePreview } from '../ImagePreview'
 import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { MarkdownImageContext, MarkdownInlineCodeContext, MarkdownLinkContext, MarkdownText } from '../MarkdownText'
@@ -231,24 +232,26 @@ function AnswerImage({ src }: { src: string }) {
   const t = useT()
   const gallery = useContext(ImageGalleryContext)
   return (
-    <img
-      className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
-      src={src}
-      data-gallery-image-src={src}
-      loading="lazy"
-      decoding="async"
-      role="button"
-      tabIndex={0}
-      aria-label={t('composer.previewImage')}
-      onClick={(event) => gallery?.open(src, event.currentTarget)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          gallery?.open(src, event.currentTarget)
-        }
-      }}
-      alt=""
-    />
+    <ImageCopyContextMenu src={src}>
+      <img
+        className="my-1.5 block max-h-96 max-w-full cursor-zoom-in rounded-lg object-contain focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none sm:max-w-lg"
+        src={src}
+        data-gallery-image-src={src}
+        loading="lazy"
+        decoding="async"
+        role="button"
+        tabIndex={0}
+        aria-label={t('composer.previewImage')}
+        onClick={(event) => gallery?.open(src, event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            gallery?.open(src, event.currentTarget)
+          }
+        }}
+        alt=""
+      />
+    </ImageCopyContextMenu>
   )
 }
 

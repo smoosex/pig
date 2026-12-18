@@ -212,6 +212,7 @@ export const zh = {
     continue: '继续',
     copied: '已复制',
     copy: '复制',
+    copyImage: '复制图片',
     copyAll: '复制全文',
     zoomIn: '放大',
     zoomOut: '缩小',

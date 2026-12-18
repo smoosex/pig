@@ -210,6 +210,7 @@ export const en: Messages = {
     continue: 'Continue',
     copied: 'Copied',
     copy: 'Copy',
+    copyImage: 'Copy image',
     copyAll: 'Copy all',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
