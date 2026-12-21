@@ -20,11 +20,11 @@ Pig 使用双语 `CHANGELOG.md`（英文）+ `CHANGELOG.zh-CN.md`（简体中文
 2. **准备版本号与双语 Changelog**：
    - 运行 `bun run release:prepare <version>`（或手动按 Keep a Changelog 格式更新 `package.json`、`CHANGELOG.md`、`CHANGELOG.zh-CN.md` 及底部 compare 链接）。
    - 确认中英文两个文件的 `## [<version>] - YYYY-MM-DD` 章节内容完整、语义一致、分类清晰（英文 `Added` / `Improved` / `Fixed`，中文 `新增` / `优化` / `修复`），并将 `## [Unreleased]` 清空留给下一版本。
-3. **本地校验**：
+3. **本地校验**（必须先跑全量测试）：
    ```bash
+   bun run test
    bun run release:notes <version> --check-package
    bun run typecheck
-   bun run test
    ```
 4. **提交与打 Tag**：
    - 将 `package.json`、`CHANGELOG.md`、`CHANGELOG.zh-CN.md` 合并提交：

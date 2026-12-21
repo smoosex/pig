@@ -196,10 +196,11 @@ function runCli(argv: string[]): void {
   console.log('Updated: package.json, CHANGELOG.md, CHANGELOG.zh-CN.md')
   console.log('\nNext steps:')
   console.log('  1. Review and polish CHANGELOG.md and CHANGELOG.zh-CN.md')
-  console.log(`  2. Verify release notes: bun run release:notes ${version} --check-package`)
-  console.log('  3. Run checks: bun run typecheck && bun run test')
-  console.log(`  4. Commit & tag: git commit -am "chore(release): set version to ${version}" && git tag -a v${version} -m "Release v${version}"`)
-  console.log(`  5. Push when ready: git push origin main && git push origin v${version}`)
+  console.log('  2. Run the full test suite first: bun run test')
+  console.log(`  3. Verify release notes: bun run release:notes ${version} --check-package`)
+  console.log('  4. Run typecheck: bun run typecheck')
+  console.log(`  5. Commit & tag: git commit -am "chore(release): set version to ${version}" && git tag -a v${version} -m "Release v${version}"`)
+  console.log(`  6. Push when ready: git push origin main && git push origin v${version}`)
 }
 
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)

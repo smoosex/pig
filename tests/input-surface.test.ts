@@ -6,6 +6,7 @@ async function fixture() {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
   GlobalRegistrator.register({ url: 'http://localhost' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  Object.assign(window, { api: { supportsGlass: false } })
   const { act, createElement: h } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { Input } = await import('../src/renderer/src/components/ui/input')
