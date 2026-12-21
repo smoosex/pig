@@ -19,6 +19,7 @@
 - 底部操作统一 DialogFooter／AlertDialogFooter：普通弹窗有顶部细分隔线，二次确认无分隔线；不加独立背景或负边距。
 - 取消／关闭用 ghost，普通默认尺寸，按钮间距 8px。主操作靠右，危险操作 destructive；辅助信息或独立删除入口靠左。
 - 只滚动正文区域，标题和底栏留在滚动区外（正文复用全局超细 hover 滚动条）。通常由 DialogContent 的 p-4 提供留白，p-0 容器须给底栏补 p-4。
+- `disableHoverableContent` 模式下，快速掠过按钮时只显示最后停留处的 Tooltip。由共享 `TooltipTrigger` 在移出时取消同批次尚未渲染的打开请求，不给业务按钮加延时。
 - `DialogContent`、`AlertDialogContent` 与 `PopoverContent` 在未显式指定 `autoFocus` 输入控件或自定义 `onOpenAutoFocus` 时，默认统一聚焦无轮廓的弹层容器本身，绝不按 DOM 顺序自动选中首个按钮（避免工具栏图标按钮、取消／危险操作或关闭按钮在打开瞬间出现聚焦环并触发零延迟 Tooltip），同时保留 `Esc` 关闭、`Tab` 导航和关闭后焦点恢复；`Dialog`、`AlertDialog`、`Popover`、`DropdownMenu`、`ContextMenu` 与 `Select` 的 `Content` 原语在 `onCloseAutoFocus` 期间统一调用 `suppressTooltipOnRestoredFocus` 屏蔽回焦触发的零延迟 Tooltip，不靠各业务组件分散禁止焦点恢复。二次确认用 `DialogContent confirmation` 或 `AlertDialogContent`（隐藏底栏分隔线）。需要打开即输入的表单框显式声明 `autoFocus`。
 
 ## 输入框

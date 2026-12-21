@@ -72,6 +72,30 @@ async function fixture(): Promise<void> {
     await act(async () => trigger.focus())
     assert.equal(tooltip()?.textContent, 'Details', 'keyboard navigation still opens focused tooltips')
 
+    const buttons = ['First', 'Second', 'Last'].map(label => React.createElement(
+      Tooltip, { key: label },
+      React.createElement(TooltipTrigger, { asChild: true }, React.createElement('button', null, label)),
+      React.createElement(TooltipContent, null, label)
+    ))
+    await act(async () => root.render(React.createElement(TooltipProvider, {
+      disableHoverableContent: true, children: buttons
+    })))
+    const [first, second, last] = host.querySelectorAll('button')
+    await act(async () => first!.focus())
+    await act(async () => first!.blur())
+    // Sweep across adjacent triggers before React commits any of the pointer updates.
+    await act(async () => {
+      first!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+      first!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: second! }))
+      second!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+      second!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: last! }))
+      last!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+    })
+    const visibleTips = () => Array.from(document.querySelectorAll('[role="tooltip"]'), node => node.textContent)
+    assert.deepEqual(visibleTips(), ['Last'])
+    await act(async () => last!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+    assert.deepEqual(visibleTips(), [])
+
     // Closing in-app overlays restores DOM focus without reopening the trigger's tooltip.
     for (const customRestore of [false, true]) {
       function DialogCase() {

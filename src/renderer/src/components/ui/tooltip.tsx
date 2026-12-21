@@ -5,7 +5,10 @@ import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+const PendingTooltipContext = React.createContext<React.RefObject<(() => void) | null> | null>(null)
+
 interface TooltipWindowState {
+  disableHoverableContent: boolean
   suppressRestoredFocus: React.RefObject<boolean>
   subscribeBlur: (listener: () => void) => () => void
 }
@@ -35,6 +38,7 @@ function isOverlayFocusRestoreSuppressed(): boolean {
 
 function TooltipProvider({
   delayDuration = 0,
+  disableHoverableContent = false,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
@@ -61,6 +65,7 @@ function TooltipProvider({
 
   const windowState = React.useMemo<TooltipWindowState>(
     () => ({
+      disableHoverableContent,
       suppressRestoredFocus,
       subscribeBlur: (listener) => {
         blurListenersRef.current.add(listener)
@@ -69,7 +74,7 @@ function TooltipProvider({
         }
       }
     }),
-    []
+    [disableHoverableContent]
   )
 
   return (
@@ -77,6 +82,7 @@ function TooltipProvider({
       <TooltipPrimitive.Provider
         data-slot="tooltip-provider"
         delayDuration={delayDuration}
+        disableHoverableContent={disableHoverableContent}
         {...props}
       >
         {children}
@@ -94,28 +100,46 @@ function Tooltip({
   const windowState = React.useContext(TooltipWindowContext)
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
   const open = openProp ?? uncontrolledOpen
-  const changeOpen = React.useCallback((next: boolean) => {
+  const cancelPending = React.useRef<(() => void) | null>(null)
+  const closeOnLeave = props.disableHoverableContent ?? windowState?.disableHoverableContent
+  const changeOpen = React.useCallback(function changeOpen(next: boolean) {
+    // Radix compares against the committed open prop, so a leave in the same batch can lose its close.
+    cancelPending.current = next && closeOnLeave ? () => changeOpen(false) : null
     if (openProp === undefined) setUncontrolledOpen(next)
     onOpenChange?.(next)
-  }, [onOpenChange, openProp])
+  }, [closeOnLeave, onOpenChange, openProp])
+
+  React.useLayoutEffect(() => {
+    if (open) cancelPending.current = null
+  }, [open])
 
   React.useEffect(() => {
     if (!open || !windowState) return
     return windowState.subscribeBlur(() => changeOpen(false))
   }, [changeOpen, open, windowState])
 
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} open={open} onOpenChange={changeOpen} />
+  return (
+    <PendingTooltipContext.Provider value={cancelPending}>
+      <TooltipPrimitive.Root data-slot="tooltip" {...props} open={open} onOpenChange={changeOpen} />
+    </PendingTooltipContext.Provider>
+  )
 }
 
 function TooltipTrigger({
+  onPointerLeave,
   onFocus,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
   const windowState = React.useContext(TooltipWindowContext)
+  const cancelPending = React.useContext(PendingTooltipContext)
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
       {...props}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event)
+        if (!event.defaultPrevented) cancelPending?.current?.()
+      }}
       onFocus={(event) => {
         onFocus?.(event)
         if (
