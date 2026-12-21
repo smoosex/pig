@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-21
+
+### 新增
+- **搜索框清除按钮**：为对话框、设置页、模型选择器、工作区筛选器与看板等搜索框新增悬停显示的圆形清除按钮。
+- **模型控制合并**：将 Bot 输入框中的模型选择与思考强度选择合并为一个选择器。
+
+### 修复
+- **浮层提示恢复**：修复浮层关闭并恢复焦点后提示框意外重新出现的问题。
+
 ## [0.0.8] - 2026-12-18
 
 ### 修复
@@ -97,7 +106,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.8...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.9...HEAD
+[0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6

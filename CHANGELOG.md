@@ -6,6 +6,15 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-21
+
+### Added
+- **Search Input Clear Button**: Added a circular clear button that appears on hover across search fields in dialogs, settings, model pickers, workspace filters, and Kanban.
+- **Combined Model Controls**: Combined the Bot composer’s model and thinking-level selectors into one picker.
+
+### Fixed
+- **Overlay Tooltip Restoration**: Prevented tooltips from reappearing when overlays restore focus after closing.
+
 ## [0.0.8] - 2026-12-18
 
 ### Fixed
@@ -97,7 +106,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.8...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.9...HEAD
+[0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/smoosex/pig/compare/v0.0.5...v0.0.6
