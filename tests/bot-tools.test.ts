@@ -98,6 +98,7 @@ function harness(opts: {
 
   createBotExtension(host)(fakePi)
   return {
+    taskManager,
     tools,
     hooks,
     sent,
@@ -161,7 +162,7 @@ describe('Bot extension tools and §5.5 permission matrix', () => {
     expect(soulReminders).toHaveLength(1)
     expect(withSoul[2]).toBe(soulReminders[0]) // stays pinned right after user message across intra-turn tool calls
     expect(soulReminders[0].content).toBe(
-      '[Style reminder: Let your SOUL set the tone, and let your current mood (pleasant, calm, rested) color it. Plain text is hidden — reply to the user ONLY via `send_message` (and use `bot_start_task` for project edits, commands, or multi-file checks). Keep speaking in your own natural voice rather than falling back into a generic assistant report or mentioning background delegation.]'
+      '[Style reminder: Let your SOUL set the tone, and let your current mood (pleasant, calm, rested) color it. Plain text is hidden — reply to the user ONLY via `send_message` (and reuse `bot_followup_task` for related work; use `bot_start_task` only for distinct project work). Keep speaking in your own natural voice rather than falling back into a generic assistant report or mentioning background delegation.]'
     )
 
     // 2. Without SOUL (personaExtension inactive): still injects the single Bot style reminder right after the latest user message.
@@ -175,7 +176,7 @@ describe('Bot extension tools and §5.5 permission matrix', () => {
     expect(defaultReminders).toHaveLength(1)
     expect(withoutSoul[2]).toBe(defaultReminders[0])
     expect(defaultReminders[0].content).toBe(
-      '[Style reminder: Plain text is hidden — reply to the user ONLY via `send_message` (and use `bot_start_task` for project edits, commands, or multi-file checks). Keep speaking in your own natural voice rather than falling back into a generic assistant report or mentioning background delegation.]'
+      '[Style reminder: Plain text is hidden — reply to the user ONLY via `send_message` (and reuse `bot_followup_task` for related work; use `bot_start_task` only for distinct project work). Keep speaking in your own natural voice rather than falling back into a generic assistant report or mentioning background delegation.]'
     )
   })
 
@@ -243,6 +244,37 @@ describe('Bot extension tools and §5.5 permission matrix', () => {
     approve(true)
     await expect(pending).rejects.toThrow(/permission mode changed/)
     expect(h.sideEffects).toEqual([])
+  })
+
+  test('project discovery exposes task topics; corrections steer or interrupt the same run before continuing', async () => {
+    const { tools, taskManager, delegatedInputs } = harness({})
+    const task = {
+      taskId: 't1', title: 'Avatar', projectCwd: '/repo/pig', mode: 'write', status: 'running',
+      workspace: { kind: 'project', cwd: '/repo/pig' }, activeRunId: 'r1', runs: [{ runId: 'r1' }]
+    } as BotTask
+    taskManager.listTasks = async () => [task]
+    taskManager.getTask = async () => task
+    const projects = await tools.get('bot_list_projects')!.execute('call', {})
+    expect(JSON.parse(projects.content[0].text).projects[0].recentTasks[0]).toMatchObject({ taskId: 't1', title: 'Avatar' })
+    const calls: string[] = []
+    taskManager.steerTask = async (taskId, instruction, _mode, _check, expected) => {
+      calls.push(`steer:${expected}:${instruction}`)
+      return { taskId, runId: 'r1', status: 'running' }
+    }
+    taskManager.stopTaskFromTool = async (_id, expected) => {
+      calls.push(`stop:${expected}`)
+      return { task: { ...task, status: 'stopped', runs: [{ ...task.runs[0]!, stopOrigin: 'bot' }] } }
+    }
+    const followup = taskManager.followupTask
+    taskManager.followupTask = async (...args) => {
+      calls.push(`resume:${args[0]}:${args[1]}`)
+      return followup(...args)
+    }
+    const send = tools.get('bot_followup_task')!.execute
+    await send('a', { taskId: 't1', instruction: 'also save PNG' })
+    await send('b', { taskId: 't1', instruction: 'switch to SVG', delivery: 'interrupt' })
+    expect(calls).toEqual(['steer:r1:also save PNG', 'stop:r1', 'resume:t1:switch to SVG'])
+    expect(delegatedInputs).toHaveLength(0)
   })
 
   test('bot_stop_task reports the settled receipt only when supplied by the manager', async () => {

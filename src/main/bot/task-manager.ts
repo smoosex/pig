@@ -45,6 +45,17 @@ export interface BotBackendLaunchParams {
 export interface BotBackendLaunchResult {
   sessionId: string
   sessionTaskId?: string
+  afterRegistered?: () => void
+}
+
+export interface BotBackendSteerParams {
+  taskId: string
+  runId: string
+  sessionId: string
+  sessionTaskId: string
+  mode: BotTask['mode']
+  callerPermissionMode: PermissionMode
+  instruction: string
 }
 
 export interface BotTaskManagerDeps {
@@ -61,6 +72,7 @@ export interface BotTaskManagerDeps {
   removeWorktree: (projectCwd: string, cwd: string, authorization: { taskId: string; confirmation?: string; check?: () => void }) => Promise<void>
   worktreeDeletionInfo: (projectCwd: string, cwd: string) => Promise<{ worktree: GitWorktree; dirty: boolean; unmerged: boolean; snapshot?: string }>
   launchBackendSession: (params: BotBackendLaunchParams) => Promise<BotBackendLaunchResult>
+  steerBackendSession?: (params: BotBackendSteerParams) => Promise<void> | void
   stopSession: (sessionId: string, origin: SessionStopOrigin) => Promise<void>
   cleanupSessionProcesses?: (sessionId: string) => Promise<void> | void
   restoreSessionCapabilities?: (sessionId: string) => Promise<void> | void
@@ -307,7 +319,7 @@ export class BotTaskManager {
     taskId: string,
     instruction: string,
     callerPermissionMode: PermissionMode,
-    options?: { modelOverride?: BotModelOverride; thinkingOverride?: ThinkingLevel }
+    options?: { modelOverride?: BotModelOverride; thinkingOverride?: ThinkingLevel; check?: () => void; expectedLastRunId?: string }
   ): Promise<BotDelegateTaskAck> {
     const cleanInstruction = instruction.trim()
     if (!cleanInstruction) throw new Error('Follow-up instruction is required')
@@ -339,6 +351,9 @@ export class BotTaskManager {
     const updated = await this.deps.store.updateTasks((tasks) => {
       const target = tasks.find((t) => t.taskId === taskId)
       if (!target) throw new Error(`Bot task not found: ${taskId}`)
+      options?.check?.()
+      if (target.status === 'taken_over') throw new Error('The user has taken over this session')
+      if (options?.expectedLastRunId && target.runs.at(-1)?.runId !== options.expectedLastRunId) throw new Error('Task changed before follow-up')
       if (target.activeRunId) throw new Error('Cannot follow up while a run is already active; stop it first')
       if (this.cleaningTasks.has(taskId) || target.workspace.cleanedUpAt) throw new Error('Task worktree is being cleaned up or has already been removed')
       target.runs.push(newRun)
@@ -499,7 +514,10 @@ export class BotTaskManager {
         target.updatedAt = Date.now()
         return { tasks, result: structuredClone(target) }
       })
-      if (runningTask) this.deps.onTaskUpdated?.(runningTask)
+      if (runningTask) {
+        this.deps.onTaskUpdated?.(runningTask)
+        launched.afterRegistered?.()
+      }
     } catch (error) {
       if (this.stopRequests.has(runId)) return
       const message = error instanceof Error ? error.message : String(error)
@@ -761,20 +779,50 @@ export class BotTaskManager {
     if (updated) this.deps.onTaskUpdated?.(updated)
   }
 
+  async steerTask(taskId: string, instruction: string, callerPermissionMode: PermissionMode, check?: () => void, expectedRunId?: string) {
+    const text = instruction.trim()
+    if (!text) throw new Error('Steering instruction is required')
+    const task = await this.getTask(taskId)
+    if (!task) throw new Error(`Bot task not found: ${taskId}`)
+    if (task.mode === 'write' && callerPermissionMode === 'read-only') {
+      throw new Error('Read-only mode cannot steer write tasks')
+    }
+    const run = task.runs.find((candidate) => candidate.runId === task.activeRunId)
+    if (expectedRunId && run?.runId !== expectedRunId) throw new Error('Task changed before steering')
+    if (task.status !== 'running' || run?.status !== 'running' || !run.sessionId || !run.sessionTaskId) {
+      throw new Error(`Only a running Bot task can be steered (current: ${task.status}, run: ${run?.status ?? 'none'})`)
+    }
+    if (run.stopOrigin || this.stopRequests.has(run.runId) || this.sessionStops.has(run.sessionId) || this.finalizations.has(run.runId)) {
+      throw new Error('Bot task is stopping or finishing')
+    }
+    if (!this.deps.steerBackendSession) throw new Error('Bot task steering is unavailable')
+    // Keep caller validation and the backend's live instance check synchronous with enqueue.
+    check?.()
+    await this.deps.steerBackendSession({
+      taskId, runId: run.runId, sessionId: run.sessionId, sessionTaskId: run.sessionTaskId,
+      mode: task.mode, callerPermissionMode, instruction: text
+    })
+    return { taskId, runId: run.runId, status: 'running' as const }
+  }
+
   async stopTask(taskId: string, origin: BotStopOrigin = 'user'): Promise<BotTask> {
     return (await this.requestStop(taskId, origin, false)).task
   }
 
-  async stopTaskFromTool(taskId: string): Promise<BotStopResult> {
-    return this.requestStop(taskId, 'bot', true)
+  async stopTaskFromTool(taskId: string, expectedRunId?: string, check?: () => void): Promise<BotStopResult> {
+    return this.requestStop(taskId, 'bot', true, expectedRunId, check)
   }
 
   private async requestStop(
     taskId: string,
     origin: BotStopOrigin,
-    inline: boolean
+    inline: boolean,
+    expectedRunId?: string,
+    check?: () => void
   ): Promise<BotStopResult> {
     const task = await this.getTask(taskId)
+    check?.()
+    if (expectedRunId && task?.activeRunId !== expectedRunId) throw new Error('Task changed before interruption')
     if (!task) throw new Error(`Bot task not found: ${taskId}`)
     const run = task.runs.find((r) => r.runId === task.activeRunId)
     if (!run) return { task }

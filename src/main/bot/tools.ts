@@ -133,6 +133,9 @@ const startTaskSchema = obj({
 })
 
 const followupSchema = obj({
+  delivery: opt(oneOf(['auto', 'steer', 'interrupt'] as const, {
+    description: 'auto (default): continue an idle task or steer its current run. steer: active run only. interrupt: stop obsolete work first, then resume with the new instruction. Never use to bypass approval.'
+  })),
   taskId: str({ minLength: 1 }),
   instruction: str({ minLength: 1, description: 'Clear specification of what to continue, fix, or verify next in this task’s workspace.' }),
   modelOverride: opt(obj({ provider: str({ minLength: 1 }), id: str({ minLength: 1 }) })),
@@ -318,12 +321,23 @@ export function createBotExtension(host: BotToolsHost) {
     pi.registerTool(defineTool({
       name: 'bot_list_projects',
       label: 'List open projects',
-      description: 'List currently opened Pig project directories available for your project runs.',
+      description: 'Find opened and managed projects, including those hidden from the sidebar, with recent task topics. Check before creating a project; reuse the matching taskId or project cwd.',
       parameters: emptySchema,
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: false },
       async execute() {
-        const projects = await host.listOpenedProjects()
-        return jsonResult({ projects })
+        const [projects, tasks] = await Promise.all([host.listOpenedProjects(), host.taskManager.listTasks()])
+        const topics = new Map<string, BotTask[]>()
+        for (const task of tasks.sort((a, b) => b.updatedAt - a.updatedAt)) {
+          const recent = topics.get(task.projectCwd) ?? []
+          if (recent.length < 6) recent.push(task)
+          topics.set(task.projectCwd, recent)
+        }
+        return jsonResult({ projects: projects.map(project => ({
+          ...project,
+          recentTasks: (topics.get(project.cwd) ?? []).map(({ taskId, title, mode, status, workspace }) => ({
+            taskId, title, mode, status, cleanedUp: Boolean(workspace.cleanedUpAt)
+          }))
+        })) })
       }
     }))
 
@@ -376,7 +390,7 @@ export function createBotExtension(host: BotToolsHost) {
     pi.registerTool(defineTool({
       name: 'bot_start_task',
       label: 'Start project task',
-      description: 'Start working on an existing project (`projectCwd`) OR create and start building a brand-new project (`newProject: { folderName }`) asynchronously (<50ms Fast Ack; existing Git repos default to an isolated bot/<slug>-<shortId> worktree, or modify the primary checkout directly when inPlace=true upon explicit user request; newly created projects run directly in ~/pig_projects/<folderName> without cluttering Pig’s sidebar). Returns immediately with status="starting"; call send_message (type="text") in the SAME turn to tell the user in first person that YOU are working on it now (never say "background" or "delegating") and end your turn without polling.',
+      description: 'Only for a distinct task. For continuations, confirmations and corrections use bot_followup_task instead. Check bot_list_projects before creating a folder. Start working on an existing project (`projectCwd`) OR create and start building a brand-new project (`newProject: { folderName }`) asynchronously (<50ms Fast Ack; existing Git repos default to an isolated bot/<slug>-<shortId> worktree, or modify the primary checkout directly when inPlace=true upon explicit user request; newly created projects run directly in ~/pig_projects/<folderName> without cluttering Pig’s sidebar). Returns immediately with status="starting"; call send_message (type="text") in the SAME turn to tell the user in first person that YOU are working on it now (never say "background" or "delegating") and end your turn without polling.',
       parameters: startTaskSchema,
       async execute(_id, rawParams, signal, _update, ctx) {
         const params = assertValid(startTaskSchema, rawParams, 'bot_start_task')
@@ -474,7 +488,7 @@ export function createBotExtension(host: BotToolsHost) {
           if (params.status === 'active') return t.status === 'starting' || t.status === 'running' || t.status === 'blocked_approval'
           return t.status === params.status
         })
-        return jsonResult({ tasks: filtered.slice(0, 50) })
+        return jsonResult({ tasks: filtered.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50) })
       }
     }))
 
@@ -526,18 +540,52 @@ export function createBotExtension(host: BotToolsHost) {
     pi.registerTool(defineTool({
       name: 'bot_followup_task',
       label: 'Follow up on project task',
-      description: 'Continue or retry your work on an existing stopped, failed, interrupted, or completed project task in its preserved workspace/worktree (<50ms Fast Ack). Tell the user in first person that YOU are continuing/retrying it now without mentioning "background" or "delegating". Omit modelOverride/thinkingOverride to use the Bot default execution model & thinking setting (or Pig global default if unset); pass them when the user explicitly requests a specific model or thinking level for this run.',
+      description: 'Use the SAME task and session for confirmations, corrections, follow-ups and retries. By default steer a running task or start a new run in its existing session if idle. Use delivery="interrupt" to stop and redirect obsolete work; stop does not undo prior effects. Model changes require a new run. Tell the user in first person that YOU are continuing/retrying it now without mentioning "background" or "delegating". Omit modelOverride/thinkingOverride to use the Bot default execution model & thinking setting (or Pig global default if unset); pass them when the user explicitly requests a specific model or thinking level for this run.',
       parameters: followupSchema,
-      async execute(_id, rawParams) {
+      async execute(_id, rawParams, signal) {
         const params = assertValid(followupSchema, rawParams, 'bot_followup_task')
-        const mode = host.getPermissionMode()
-        host.onSideEffect('bot_followup_task')
-        const ack = await host.taskManager.followupTask(params.taskId, params.instruction, mode, {
-          modelOverride: params.modelOverride,
-          thinkingOverride: params.thinkingOverride
-        })
-        host.onProjectTouched?.(ack.projectCwd)
-        return jsonResult(ack)
+        const { taskId, instruction, delivery = 'auto' } = params
+        if (!instruction.trim()) throw new Error('Follow-up instruction is required')
+        const guard = guardPermission(host, signal)
+        try {
+          const manager = host.taskManager
+          const task = await manager.getTask(taskId)
+          guard.check()
+          if (!task) throw new Error(`Bot task not found: ${taskId}`)
+          if (task.mode === 'write' && guard.mode === 'read-only') throw new Error('Read-only mode cannot redirect write tasks')
+          if (task.status === 'blocked_approval' && delivery !== 'interrupt') throw new Error('Approval is pending. Ask the user to resolve it or explicitly change direction.')
+          host.onSideEffect('bot_followup_task')
+          const runId = task.activeRunId
+          if (delivery === 'steer' || (runId && delivery === 'auto')) {
+            if (!runId) throw new Error('No active run to steer')
+            if (params.modelOverride || params.thinkingOverride) throw new Error('Cannot switch models while steering; interrupt or wait for completion')
+            if (task.status === 'starting') await manager.waitForLaunch(runId)
+            const ack = await manager.steerTask(taskId, instruction, guard.mode, guard.check, runId)
+            host.onProjectTouched?.(task.projectCwd)
+            return jsonResult({ ...ack, delivery: 'steer' })
+          }
+          if (runId) {
+            const stopped = await manager.stopTaskFromTool(taskId, runId, guard.check)
+            if (stopped.task.status !== 'stopped' || stopped.task.runs.at(-1)?.stopOrigin !== 'bot') {
+              throw new Error('Task stopped or changed independently; inspect it before continuing')
+            }
+          }
+          try {
+            guard.check()
+            const ack = await manager.followupTask(taskId, instruction, guard.mode, {
+              modelOverride: params.modelOverride, thinkingOverride: params.thinkingOverride,
+              expectedLastRunId: task.runs.at(-1)?.runId, check: guard.check
+            })
+            host.onProjectTouched?.(ack.projectCwd)
+            host.onTaskDelegated?.(taskId, params.issueNumbers)
+            return jsonResult(ack)
+          } catch (error) {
+            if (runId) throw new Error(`Previous run stopped; follow-up failed: ${error instanceof Error ? error.message : String(error)}`)
+            throw error
+          }
+        } finally {
+          guard.dispose()
+        }
       }
     }))
 

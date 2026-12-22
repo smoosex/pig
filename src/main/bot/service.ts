@@ -6,7 +6,11 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { bindBackendSteer, steerBackendSession } from './steer'
+import { reserveSessionControl } from '../pi/session-control-lock'
+import { listProjectFiles } from '../pi/session-loader'
+import { readSessionHeader } from '../pi/session-jsonl'
 import { app, BrowserWindow } from 'electron'
 import { SessionManager, type AgentSession, type AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import { isThinkingLevel, type SessionControls, type ThinkingLevel } from '../../shared/api'
@@ -51,6 +55,8 @@ import { botMainFeatureIds } from '../features/registry'
 import {
   createPendingSession,
   getLive,
+  isNavigatingSessionBranch,
+  openSession,
   prepareSession,
   renameSession,
   restoreManagedOverlay,
@@ -223,6 +229,7 @@ export class BotService {
       },
       worktreeDeletionInfo: (projectCwd, cwd) => projectWorktrees.deletionInfo(projectCwd, cwd),
       launchBackendSession: (params) => this.launchBackendSession(params),
+      steerBackendSession,
       stopSession: (sessionId, origin) => stopSessionExecution(sessionId, origin),
       cleanupSessionProcesses: (sessionId) => closeSessionProcesses(sessionId),
       restoreSessionCapabilities: (sessionId) => this.restoreManagedSession(sessionId),
@@ -957,36 +964,62 @@ export class BotService {
       throw new Error('An open Pig window is required to run background project sessions')
     }
     const state = await this.store.ensureState()
-    const pending = createPendingSession(params.cwd, win, { draft: false })
-    const sessionId = pending.sessionId
+    // Legacy tasks can have many sessions. A failed launch with no session must not break the chain.
+    const previous = params.task.runs.findLast(run => run.sessionId)
+    const sessionId = previous?.sessionId ?? createPendingSession(params.cwd, win, { draft: false }).sessionId
+    const lease = reserveSessionControl(sessionId)
     this.launchingSessions.add(sessionId)
     try {
-      return await this.startManagedSession(sessionId, win, state.sessionId, params)
+      if (previous) {
+        if (resolve(previous.cwd) !== resolve(params.cwd)) throw new Error('Task workspace changed')
+        await this.resumeManagedSession(sessionId, params.cwd, win)
+      }
+      return await this.startManagedSession(sessionId, win, state.sessionId, params, lease.token, Boolean(previous))
     } catch (error) {
-      await this.restoreManagedSession(sessionId)
+      if (!previous) await this.restoreManagedSession(sessionId)
       throw error
     } finally {
+      lease.release()
       this.launchingSessions.delete(sessionId)
     }
   }
 
-  private async startManagedSession(sessionId: string, win: BrowserWindow, controllerId: string, params: BotBackendLaunchParams): Promise<BotBackendLaunchResult> {
+  private async resumeManagedSession(sessionId: string, cwd: string, win: BrowserWindow): Promise<void> {
+    if (this.restoringOverlays.has(sessionId) || this.backendTracker.active(sessionId) || isNavigatingSessionBranch(sessionId)) {
+      throw new Error('Task session is busy')
+    }
+    if (!getLive(sessionId)) {
+      const paths = (await listProjectFiles(cwd)).filter(path => path.endsWith(`_${sessionId}.jsonl`))
+      if (paths.length !== 1) throw new Error('Original Bot session missing or ambiguous; cannot resume')
+      const header = readSessionHeader(paths[0]!)
+      if (header.sessionId !== sessionId || resolve(header.cwd) !== resolve(cwd)) throw new Error('Original Bot session changed')
+      const opened = await openSession(paths[0]!, win)
+      if (opened.sessionId !== sessionId || resolve(opened.cwd) !== resolve(cwd)) throw new Error('Original Bot session changed')
+    }
+    const live = getLive(sessionId)
+    if (live && (!managedOverlays.has(sessionId) || resolve(live.cwd) !== resolve(cwd) ||
+        !live.agentSession.isIdle || live.agentSession.isBashRunning || isSessionRunActive(live.agentSession))) {
+      throw new Error('Original session is busy or no longer Bot-managed')
+    }
+  }
+
+  private async startManagedSession(sessionId: string, win: BrowserWindow, controllerId: string, params: BotBackendLaunchParams, controlToken: symbol, resuming: boolean): Promise<BotBackendLaunchResult> {
     // Enforce permission ceiling (never escalate above Bot's current mode; read tasks locked to read-only).
-    const mode = restrictPermissionMode(params.permissionMode, sessionPermission(controllerId).mode)
+    const ceiling = restrictPermissionMode(params.permissionMode, sessionPermission(controllerId).mode)
+    const mode = resuming ? restrictPermissionMode(ceiling, sessionPermission(sessionId).mode) : ceiling
     if (params.task.mode === 'write' && mode === 'read-only') throw new Error('Bot is no longer authorized to launch a write task')
-    await saveSessionPermission(sessionId, mode)
+    if (!resuming || sessionPermission(sessionId).mode !== mode) await saveSessionPermission(sessionId, mode)
 
     managedOverlays.set(sessionId, { mode: params.task.mode, browser: params.capabilities?.browser })
 
     const live = await prepareSession(sessionId)
-    const attempt = params.task.runs.findIndex((run) => run.runId === params.run.runId) + 1
-    const title = attempt > 1 ? `[Bot #${attempt}] ${params.task.title}` : `[Bot] ${params.task.title}`
-    await renameSession(sessionId, title).catch(() => {})
+    if (resolve(live.cwd) !== resolve(params.cwd) || live.agentSession.sessionId !== sessionId) throw new Error('Task session changed')
+    if (!resuming) await renameSession(sessionId, `[Bot] ${params.task.title}`).catch(() => {})
 
     // Model & thinking inheritance: TaskManager resolves per-run override -> Bot settings default -> Pig global default.
-    if (params.modelOverride) {
-      await setSessionModel(sessionId, params.modelOverride.provider, params.modelOverride.id)
-    }
+    const defaults = resuming && !params.modelOverride ? (await readDefaultSettings()).effective : undefined
+    const model = params.modelOverride ?? defaults?.model
+    if (model) await setSessionModel(sessionId, model.provider, model.id, controlToken)
     if (params.thinkingOverride) {
       // Apply directly on the managed AgentSession so settings-supported levels (including off/minimal)
       // work without rejecting hidden composer levels or mutating global remembered model preferences.
@@ -995,7 +1028,10 @@ export class BotService {
         throw new Error(`Thinking level not supported: ${params.thinkingOverride}`)
       }
       live.agentSession.setThinkingLevel(params.thinkingOverride)
+    } else if (defaults?.thinkingLevel) {
+      live.agentSession.setThinkingLevel(defaults.thinkingLevel)
     }
+    if (getLive(sessionId) !== live || !managedOverlays.has(sessionId)) throw new Error('Task session closed during setup')
 
     // Notify renderer project tree if this project is pinned in the sidebar.
     if ((await listOpenedCwds()).includes(params.task.projectCwd)) {
@@ -1011,7 +1047,7 @@ export class BotService {
       controllerId,
       sourceTitle: `${basename(params.task.projectCwd)} · ${params.task.title}`,
       check: () => {
-        if (!getLive(sessionId)) throw new Error('Managed session closed')
+        if (getLive(sessionId) !== live) throw new Error('Managed session closed')
       },
       allows: () => false
     })
@@ -1053,17 +1089,27 @@ export class BotService {
       })
       this.progressUnsubs.set(sessionId, unsubProgress)
     }
+    bindBackendSteer(live.agentSession, { tracker, controllerId, sessionTaskId, mode })
     const submission = promptSession(sessionId, { text: params.prompt }, {
+      controlToken,
       literal: true,
       beforeSubmit: () => {
         tracker.assertSubmissionActive(sessionTaskId)
-        if (restrictPermissionMode(mode, sessionPermission(controllerId).mode) !== mode) {
+        if (getLive(sessionId) !== live || !managedOverlays.has(sessionId)) throw new Error('Task session changed before submission')
+        if (sessionPermission(sessionId).mode !== mode || restrictPermissionMode(mode, sessionPermission(controllerId).mode) !== mode) {
           throw new Error('Bot permissions changed before the managed task started')
         }
       }
     })
     tracker.submitted(sessionTaskId, submission)
-    return { sessionId, sessionTaskId }
+    return {
+      sessionId, sessionTaskId,
+      // An immediate rejection may settle before the ledger records this tracker ID.
+      afterRegistered: () => {
+        const snapshot = tracker.status(controllerId, sessionTaskId)
+        if (snapshot.status !== 'running') this.onManagedTaskFinished(snapshot)
+      }
+    }
   }
 
   private async restoreManagedSession(sessionId: string): Promise<void> {

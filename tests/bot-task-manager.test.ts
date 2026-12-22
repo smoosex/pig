@@ -143,6 +143,51 @@ describe('BotTaskManager and BotNoticeQueue', () => {
     expect(task?.workspace.kind).toBe('project')
   })
 
+  test('steering submits literal input to the current tracker task and keeps its original receipt path', async () => {
+    const calls: unknown[] = []
+    const { manager, projectCwd, launched, noticeQueue } = await makeFixture({
+      steerBackendSession: params => { calls.push(params) }
+    })
+    const { taskId, runId } = await manager.delegateTask({ projectCwd, title: 'Inspect', intent: 'Inspect', mode: 'read' }, 'read-only')
+    await manager.waitForLaunch(runId)
+    const before = await manager.getTask(taskId)
+    expect(await manager.steerTask(taskId, ' /literal ', 'read-only')).toEqual({ taskId, runId, status: 'running' })
+    expect(calls).toEqual([{
+      taskId, runId, sessionId: 'sess-1', sessionTaskId: 'stask-1', mode: 'read',
+      callerPermissionMode: 'read-only', instruction: '/literal'
+    }])
+    expect(await manager.getTask(taskId)).toEqual(before)
+    expect(launched).toHaveLength(1)
+    expect(noticeQueue.list()).toEqual([])
+    await manager.handleSessionTaskFinished({
+      taskId: 'stask-1', sessionId: 'sess-1', status: 'completed', startedAt: Date.now(),
+      durationMs: 1, reply: 'Finished', cost: 0, usageIncomplete: false, children: 0
+    })
+    expect((await manager.getTask(taskId))?.latestReceipt?.summary).toBe('Finished')
+    expect(noticeQueue.list().map(n => n.runId)).toEqual([runId])
+    await expect(manager.steerTask(taskId, 'again', 'full-access')).rejects.toThrow('completed')
+    expect(calls).toHaveLength(1)
+  })
+
+  test('steering rejects cancellation, permission escalation, pending approval, stop and takeover', async () => {
+    let submissions = 0
+    const { manager, projectCwd } = await makeFixture({ steerBackendSession: () => { submissions++ } })
+    const { taskId, runId } = await manager.delegateTask({ projectCwd, title: 'Edit', intent: 'Edit', mode: 'write' }, 'default')
+    await manager.waitForLaunch(runId)
+    await expect(manager.steerTask(taskId, '  ', 'default')).rejects.toThrow('required')
+    await expect(manager.steerTask(taskId, 'edit', 'read-only')).rejects.toThrow('Read-only')
+    await expect(manager.steerTask(taskId, 'edit', 'default', () => { throw new Error('cancelled') })).rejects.toThrow('cancelled')
+    await manager.markApprovalBlocked('sess-1', 'approval', 'Approve?')
+    await expect(manager.steerTask(taskId, 'edit', 'default')).rejects.toThrow('blocked_approval')
+    await manager.markApprovalResolved('sess-1')
+    await manager.handleBeforeSessionStop('sess-1', 'takeover')
+    await expect(manager.steerTask(taskId, 'edit', 'default')).rejects.toThrow('stopping')
+    await manager.handleAfterSessionStop('sess-1')
+    await manager.takeoverTask(taskId)
+    await expect(manager.steerTask(taskId, 'edit', 'default')).rejects.toThrow('taken_over')
+    expect(submissions).toBe(0)
+  })
+
   test('propagates user stopOrigin, cleans up lingering processes, and enqueues task_stopped_by_user notice', async () => {
     const { manager, projectCwd, noticeQueue, cleanedProcesses } = await makeFixture()
     const ack = await manager.delegateTask({

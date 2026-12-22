@@ -70,6 +70,13 @@ async function fixture() {
     utilityProcess: {}
   }))
 
+  const models = await import('../src/main/pi/model-settings')
+  mock.module(fileURLToPath(new URL('../src/main/pi/model-settings.ts', import.meta.url)), () => ({
+    ...models,
+    readDefaultSettings: async () => ({ effective: { model: null, thinkingLevel: null } })
+  }))
+
+  const steered: unknown[] = []
   let seq = 0
   const liveSessions = new Map<string, {
     sessionId: string
@@ -142,6 +149,13 @@ async function fixture() {
         sessionId,
         sessionName: undefined as string | undefined,
         isIdle: true,
+        get isStreaming(): boolean { return !this.isIdle },
+        waitForIdle: async () => {},
+        agent: {
+          signal: new AbortController().signal,
+          steer: (message: unknown) => steered.push(message),
+          hasQueuedMessages: () => false
+        },
         isBashRunning: false,
         model: { provider: 'anthropic', id: 'alpha' },
         setThinkingLevel: () => {},
@@ -348,10 +362,22 @@ async function fixture() {
       body: '缓存排查完了，命中率一切正常！'
     })
 
+    const followup = await service.taskManager.followupTask(ack2.taskId, 'Continue with that option', 'full-access')
+    await service.taskManager.waitForLaunch(followup.runId)
+    const continued = await service.getTask(ack2.taskId)
+    assert.equal(continued?.status, 'running', continued?.latestReceipt?.summary)
+    assert.deepEqual(continued.runs.map(run => run.sessionId), [idleSessionId, idleSessionId])
+    assert.notEqual(continued.runs[0]!.sessionTaskId, continued.runs[1]!.sessionTaskId)
+    await service.taskManager.steerTask(ack2.taskId, '/literal correction', 'full-access')
+    assert.equal(steered.length, 1)
+    assert.deepEqual((steered[0] as { content: unknown }).content, [{ type: 'text', text: '/literal correction' }])
+    await service.taskManager.stopTaskFromTool(ack2.taskId)
+
     // User manually types into the completed session in Workspace -> automatic takeover detaches ManagedOverlay!
     await service.handleUserPromptInSession(idleSessionId)
     const afterPromptTask = await service.getTask(ack2.taskId)
     assert.equal(afterPromptTask?.status, 'taken_over')
+    await assert.rejects(service.taskManager.followupTask(ack2.taskId, 'Continue', 'full-access'), /taken over/)
     assert.equal(managedOverlays.has(idleSessionId), false, 'typing into an idle Bot session detaches ManagedOverlay before user turn')
     assert.equal(approvalDelegation(idleSessionId), undefined)
 

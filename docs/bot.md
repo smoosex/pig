@@ -19,6 +19,8 @@ $PIG_DIR/bot/
 所有持久化沿用 `writeFileAtomic`，遇解析或 I/O 错误直接报错，不以默认值覆盖坏数据。
 
 - **单时间线与启动落点**：Bot 维护唯一一条常驻时间线（无多会话列表、无新建或重置上下文入口，长历史交由 OM 与自动压缩承接）；`lastSurface: 'workspace' | 'bot'` 记住上次视图（首次升级默认 `'workspace'`），重启直达对应视图且不播放进场扩散动画。
+- **先匹配话题，再建项目**：Bot 优先根据引用和对话确定任务，不明确时查询账本；新建目录前先查 `bot_list_projects`（含未加入侧栏的托管目录及每个项目最近 6 个任务）。同话题的确认、修订和重试走 `bot_followup_task`；不同任务但项目相关时用已有 `projectCwd`。由模型判断语义，不自动迁移目录或拼接旧会话。
+- **续派和改口**：空闲任务新建 Run，复用最近一次有会话的 Session 和原工作区；已关闭时按目录、ID 和 JSONL 文件头验证后打开。已接管、已清理、原会话丢失或身份不符时不另建会话。`bot_followup_task` 默认向运行中的原 Run 插话（仅表示入队，不保证已消费），`delivery: steer` 限运行中；`delivery: interrupt` 经原停止流程结算后在同会话续发，已执行的操作不会回滚。等待审批时不能用插话代替审批，单纯停止用 `bot_stop_task`。
 - **实体与代际保护**：`BotTask`（`starting | running | blocked_approval | completed | failed | stopped | taken_over | interrupted`、`workspace`、`latestReceipt`、`delivery`）与 `BotRun`（含 `stopOrigin`）拆开记账；重试／续派建新 Run，旧 Run 迟到回调不得覆盖新状态。应用异常重启后仅将活跃态标为 `interrupted`，不改写已终结记录；只读任务回执不采集共享仓库既有未提交变更。
 - **执行与送达解耦**：后台 Run 结束先原子落盘 `latestReceipt` 再入队终结 Notice（由 `bot_stop_task` 本次发起并直接返回终结回执的除外）；Bot 本轮模型失败时保留结果与 `delivery.state = pending/failed`，允许补发但绝不重跑后台任务。
 
