@@ -5,6 +5,7 @@
 ## Pi SDK 补丁清单
 
 - Pi SDK 当前固定为 1.9.0，直接依赖 `pi-ai` 同步固定为 1.9.0。
+- `patches/@earendil-works%2Fpi-ai@1.9.0.patch` 将 `dist/utils/oauth-page.js` 的本地 OAuth 成功与失败页图标替换为 Pig。图标从 `build/icon.png` 缩至 144×144 后内嵌，显示为 72×72，不依赖外部请求。
 - `patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch` 与 `patches/@earendil-works%2Fpi-mcp@1.9.0.patch` 保留六项上游尚未合入的改动：允许自定义 `preamble` 而保留默认 tools/rules/docs；MCP HTTP 传输、OAuth 登录及刷新（含拆入 `@earendil-works/pi-mcp/oauth` 的 `createMcpAuthProvider`／`startMcpSignIn`／`completeMcpSignIn`）统一注入宿主 `fetch`，并等待异步 `openUrl` 以传播打开失败；从包入口导出 `resolveModelScopeFromModels`（含类型声明）；扩展 `ToolDefinition`／`defineTool`／`registerTool` 的参数推导改用 pi-schema 的 `Static`（继续兼容 SDK 内部 TypeBox schema）；jiti 增加 `pi-schema` 与 `pi-schema/formats` 的宿主入口 alias，确保独立 TS 资源可加载；`PromptOptions.beforeStart` 在异步输入/鉴权预检及并发流式复查后、`_startRun` 前同步执行宿主门控，抛出即拒绝，不留下 busy 状态或启动压缩。
 - `tests/sdk-preflight-patch.test.ts` 以真实 SDK 阻塞输入/鉴权验证取消后零运行/请求/工具执行。
 - 内置功能注册、子 agent 排除和权限来源验证统一用 `src/main/features/registry.ts`（`<inline:<id>>`），不能复制路径实现。

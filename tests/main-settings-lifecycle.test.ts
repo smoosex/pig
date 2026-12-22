@@ -302,6 +302,7 @@ async function fixture(name: string): Promise<void> {
           return
         }
         assert.equal(typeof options?.getDeviceId, 'function', 'login must supply the SDK installation-ID callback')
+        assert.equal(options?.agentName, 'Pig')
         const id = options?.getDeviceId?.()
         assert.ok(id)
         assert.equal(JSON.parse(readFileSync(join(agentDir, 'settings.json'), 'utf8')).deviceId, id, 'the ID is on disk before the SDK login flow uses it')

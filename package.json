@@ -127,6 +127,7 @@
     "@xterm/addon-webgl@0.19.0": "patches/@xterm%2Faddon-webgl@0.19.0.patch",
     "bot-avatars@0.2.2": "patches/bot-avatars@0.2.2.patch",
     "thinking-orbs@0.3.2": "patches/thinking-orbs@0.3.2.patch",
+    "@earendil-works/pi-ai@1.9.0": "patches/@earendil-works%2Fpi-ai@1.9.0.patch",
     "@earendil-works/pi-coding-agent@1.9.0": "patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch",
     "@earendil-works/pi-mcp@1.9.0": "patches/@earendil-works%2Fpi-mcp@1.9.0.patch"
   }

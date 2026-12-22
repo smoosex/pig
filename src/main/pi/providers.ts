@@ -206,7 +206,7 @@ export async function loginProvider(
         if (url) void shell.openExternal(url).catch((error) => console.error('Could not open login URL:', error))
         send({ kind: 'notify', event: payload })
       }
-    }, deviceId === undefined ? undefined : { getDeviceId: () => deviceId })
+    }, deviceId === undefined ? undefined : { agentName: 'Pig', getDeviceId: () => deviceId })
     abort.signal.throwIfAborted()
     try {
       await runtime.refresh({ providers: [providerId], signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) })
