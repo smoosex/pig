@@ -541,6 +541,13 @@ export const zh = {
   terminal: {
     copyId: '复制终端 ID',
     releaseAgent: '释放 Agent 控制',
+    userControlling: '你正在控制',
+    takeOver: '接管',
+    returnAgent: '交回 Agent',
+    stopAgent: '停止',
+    agentReturnedPrompt: '终端控制权已交回给你。请先读取当前终端屏幕，确认我的操作结果，再继续刚才的任务，不要重复执行已经完成的命令。',
+    resumeFailed: '终端控制权已交回，但未能发送续跑消息。请在原会话中继续。',
+    agentControlling: 'Agent 正在控制',
     agentControlled: '此终端由 Agent 控制，点击释放；仍可手动输入',
     releaseAgentWarning: 'Agent 正在运行。直接释放可能中断终端操作，且 Agent 仍可能重新接管。建议先停止 Agent；已发出的命令不会撤回或自动停止。',
     releaseAgentIdle: 'Agent 当前未运行。释放控制不会关闭终端或停止命令，之后 Agent 仍可重新接管。',

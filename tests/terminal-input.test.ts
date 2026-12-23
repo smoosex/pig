@@ -21,6 +21,14 @@ if (process.argv.includes('--terminal-input-fixture')) {
   let receiveEvent!: (event: import('../src/shared/terminal').TerminalEvent) => void
   const acks: number[] = []
   let agentState!: (state: import('../src/shared/terminal-agent').TerminalAgentState) => void
+  const resumed: string[] = []
+  mock.module('../src/renderer/src/stores/widgets', () => ({
+    sendWidgetReply: async (_surface: string, sessionId: string, text: string) => {
+      assert.match(text, /屏幕|screen/)
+      resumed.push(sessionId)
+      return true
+    }
+  }))
   let streaming = true
   let abortFailure = false
   const aborted: string[] = []
@@ -86,8 +94,11 @@ if (process.argv.includes('--terminal-input-fixture')) {
     ack: async (_id: string, length: number) => { acks.push(length) },
     clear: async (id: string) => { clears.push(id) },
     onAgentState(listener: typeof agentState) { agentState = listener; return () => {} },
+    setAgentControl: async (terminalId: string, agentSessionId: string, agentControlMode: 'user' | 'agent') => {
+      agentState({ terminalId, agentSessionId, agentControlMode, agentActive: true })
+    },
     releaseAgent: async (id: string, expected: string) => { released.push([id, expected]) },
-    getAgentState: async (terminalId: string) => ({ terminalId, agentSessionId: null }),
+    getAgentState: async (terminalId: string) => ({ terminalId, agentSessionId: null, agentActive: false }),
     create: async (_id: string, _cwd: string | null, cols: number, rows: number) => {
       creates.push([cols, rows])
       if (rejectCreate) throw new Error('shell create failed')
@@ -187,15 +198,26 @@ if (process.argv.includes('--terminal-input-fixture')) {
   await act(async () => { renderPanel(true) })
   assert.equal(delayedTerminal.focuses, 1, 'explicitly returning to the pane still focuses it')
   const clickButton = async (pattern: RegExp) => {
-    const button = [...document.querySelectorAll('button')].find((node) => pattern.test(node.textContent || node.getAttribute('aria-label') || ''))
+    const button = [...document.querySelectorAll('button')].find((node) => pattern.test(node.getAttribute('aria-label') || node.textContent || ''))
     assert.ok(button, `missing button: ${pattern}`)
     await act(async () => { button.click() })
   }
-  const control = async (agentSessionId: string | null) => {
-    await act(async () => { agentState({ terminalId: 'terminal:retry', agentSessionId }) })
+  const control = async (agentSessionId: string | null, agentActive = true) => {
+    await act(async () => { agentState({ terminalId: 'terminal:retry', agentSessionId, agentActive }) })
   }
   // Agent controls never steal the pane's focus or forward dialog focus into its activation callback.
   await control('owner')
+  assert.ok(document.querySelector('[data-terminal-agent-aura]'))
+  assert.ok(document.querySelector('[data-terminal-control-bar]'))
+  await clickButton(/^接管$|^Take over$/i)
+  assert.ok(document.querySelector('[data-terminal-agent-aura="user"]'))
+  assert.deepEqual(aborted, [])
+  await clickButton(/^交回 Agent$|^Return to agent$/i)
+  assert.deepEqual(resumed, ['owner'])
+  await clickButton(/^停止$|^Stop$/i)
+  assert.deepEqual(aborted.splice(0), ['owner'])
+  assert.deepEqual(released.splice(0), [['terminal:retry', 'owner']])
+  await control('owner', false)
   await clickButton(/释放 Agent 控制|Release agent control/i)
   abortFailure = true
   await clickButton(/停止 Agent 并释放|Stop agent and release/i)
@@ -210,6 +232,9 @@ if (process.argv.includes('--terminal-input-fixture')) {
   await clickButton(/停止 Agent 并释放|Stop agent and release/i)
   assert.equal(released.length, 1, 'stale confirmation must not release a new owner')
   assert.equal(aborted.length, 1, 'stale confirmation must not stop a different agent')
+  await control('replacement', false)
+  assert.equal(document.querySelector('[data-terminal-agent-aura]'), null)
+  assert.equal(document.querySelector('[data-terminal-control-bar]'), null)
   streaming = false
   await act(async () => { renderPanel(true) })
   await clickButton(/^取消$|^Cancel$/i)

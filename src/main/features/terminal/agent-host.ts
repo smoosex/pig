@@ -18,6 +18,7 @@ export interface TerminalAgentHost {
   switchTab(sessionId: string, terminalId: string, activate: boolean, signal?: AbortSignal): Promise<TerminalToolResult>
   release(sessionId: string): Promise<TerminalToolResult>
   close(sessionId: string, signal?: AbortSignal): Promise<TerminalToolResult>
+  onAgentEnd(sessionId: string): void
   sessionClosed(sessionId: string): void
 }
 

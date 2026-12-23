@@ -84,6 +84,13 @@ async function fixture() {
   answer(event, second.request.requestId, { terminalId: 'terminal:agent' })
   expect((await second.pending).text).toContain('Control acquired')
   expect(handlers.get('terminal:get-agent-state')!(event, 'terminal:agent').agentSessionId).toBe('s1')
+  const transfer = handlers.get('terminal:set-agent-control')!
+  expect(() => transfer(other, 'terminal:agent', 's1', 'user')).toThrow('Unknown terminal')
+  expect(() => transfer(event, 'terminal:agent', 's2', 'user')).toThrow('control changed')
+  expect(() => transfer(event, 'terminal:agent', 's1', 'bad')).toThrow('Invalid terminal control mode')
+  transfer(event, 'terminal:agent', 's1', 'user')
+  await expect(agent.tabs('s1')).rejects.toThrow('user has taken control')
+  transfer(event, 'terminal:agent', 's1', 'agent')
   const { saveSessionPermission } = await import('../src/main/permissions/store')
   const { applyLocaleSetting } = await import('../src/main/i18n')
   applyLocaleSetting('en')

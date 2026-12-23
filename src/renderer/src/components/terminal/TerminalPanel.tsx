@@ -1,12 +1,14 @@
 /** The tab owns xterm and its shell; this panel only attaches the view and exposes Agent release. */
 import { Activity, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bot, LoaderCircle } from 'lucide-react'
+import { Bot, GripVertical, LoaderCircle } from 'lucide-react'
+import './terminal-agent.css'
 import type { TerminalAgentState } from '../../../../shared/terminal-agent'
 import { attachTerminal, ensureTerminal, setTerminalActive } from '../../terminal/runtime'
 import { useWorkspaceVisible } from '../WorkspaceLayout'
 import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
+import { sendWidgetReply } from '../../stores/widgets'
 import { useSessionsStore } from '../../stores/sessions'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
@@ -39,6 +41,52 @@ export default function TerminalPanel({ terminalId, cwd, active, onFocus }: {
   )
 }
 
+function TerminalControlBar({ user, pending, toggle, stop }: {
+  user: boolean; pending: boolean; toggle: () => void; stop: () => void
+}) {
+  const t = useT()
+  const drag = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  return (
+    <div className="pointer-events-none absolute inset-2 z-10">
+      <div
+        data-terminal-control-bar
+        className="pointer-events-auto absolute flex max-w-full cursor-grab touch-none items-center gap-2 rounded-full border border-border bg-card py-1 pr-1 pl-2 text-xs font-medium text-card-foreground shadow-lg select-none active:cursor-grabbing"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return
+          event.preventDefault()
+          const bar = event.currentTarget
+          const bounds = bar.parentElement!.getBoundingClientRect()
+          const rect = bar.getBoundingClientRect()
+          drag.current = {
+            x: event.clientX - rect.left + bounds.left, y: event.clientY - rect.top + bounds.top,
+            width: bounds.width - rect.width, height: bounds.height - rect.height
+          }
+          bar.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current
+          if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+          // Relative offsets keep the bar inside its pane when a split is resized.
+          const percent = (value: number, span: number) => Math.max(0, Math.min(1, value / Math.max(1, span))) * 100 + '%'
+          event.currentTarget.style.setProperty('--bar-x', percent(event.clientX - start.x, start.width))
+          event.currentTarget.style.setProperty('--bar-y', percent(event.clientY - start.y, start.height))
+        }}
+        onLostPointerCapture={() => { drag.current = null }}
+      >
+        <GripVertical aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        <span className={user ? 'size-2 shrink-0 rounded-full bg-muted-foreground' : 'size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse'} aria-hidden />
+        <span className="truncate">{t(user ? 'terminal.userControlling' : 'terminal.agentControlling')}</span>
+        <Button size="xs" disabled={pending} className="cursor-pointer rounded-full" onClick={toggle}>
+          {t(user ? 'terminal.returnAgent' : 'terminal.takeOver')}
+        </Button>
+        <Button size="xs" disabled={pending} variant="destructive" className="cursor-pointer rounded-full" onClick={stop}>
+          {t('terminal.stopAgent')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: string | null }) {
   const t = useT()
   const [state, setState] = useState<TerminalAgentState | null>(null)
@@ -54,6 +102,7 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
   })
   useEffect(() => {
     alive.current = true
+    let disposed = false
     let pushed = false
     const apply = (next: TerminalAgentState) => {
       latest.current = next
@@ -65,23 +114,38 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
       apply(next)
     })
     void ensureTerminal(terminalId, cwd).then(() => api.terminal.getAgentState(terminalId)).then((next) => {
-      if (alive.current && !pushed) apply(next)
+      if (!disposed && !pushed) apply(next)
     }).catch((reason: unknown) => {
-      if (alive.current) setError(failureMessage(reason))
+      if (!disposed && !pushed) setError(failureMessage(reason))
     })
-    return () => { alive.current = false; unsubscribe() }
+    return () => { disposed = true; alive.current = false; unsubscribe() }
   }, [terminalId, cwd])
 
-  const release = async (stop: boolean) => {
-    if (!target || lock.current) return
+  const owner = state?.agentSessionId
+  const user = state?.agentControlMode === 'user'
+  const changeControl = async (action: 'toggle' | 'stop' | 'release', expected = owner) => {
+    if (!expected || lock.current) return
     lock.current = true
     setPending(true)
     setError(null)
     try {
-      if (latest.current?.agentSessionId !== target) throw new Error(t('terminal.agentControlChanged'))
-      if (stop) await api.abort(target)
-      if (latest.current?.agentSessionId !== target) throw new Error(t('terminal.agentControlChanged'))
-      await api.terminal.releaseAgent(terminalId, target)
+      if (latest.current?.agentSessionId !== expected) throw new Error(t('terminal.agentControlChanged'))
+      if (action === 'toggle') {
+        await api.terminal.setAgentControl(terminalId, expected, user ? 'agent' : 'user')
+        if (user && latest.current?.agentSessionId === expected) {
+          // The prompt can span the entire next turn. Keep takeover and stop available meanwhile.
+          const returned = latest.current
+          void sendWidgetReply('session', expected, t('terminal.agentReturnedPrompt')).then(sent => {
+            if (!sent) throw new Error(t('terminal.resumeFailed'))
+          }).catch(reason => {
+            if (alive.current && latest.current === returned) setError(failureMessage(reason))
+          })
+        }
+        return
+      }
+      if (action === 'stop' && running) await api.abort(expected)
+      if (latest.current?.agentSessionId !== expected) throw new Error(t('terminal.agentControlChanged'))
+      await api.terminal.releaseAgent(terminalId, expected)
       if (alive.current) setTarget(null)
     } catch (reason) {
       if (alive.current) setError(failureMessage(reason))
@@ -91,11 +155,21 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
     }
   }
 
+  const confirmRelease = () => {
+    setError(null)
+    setTarget(state?.agentSessionId ?? null)
+  }
+
   return <>
-    <div className="absolute top-2 right-3 flex max-w-xs flex-col items-end gap-2">
-      {state?.agentSessionId ? <Tooltip>
+    {state?.agentSessionId && state.agentActive ? <>
+      <div data-terminal-agent-aura={user ? 'user' : 'agent'} aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-lg" />
+      <TerminalControlBar key={owner} user={user} pending={pending}
+        toggle={() => void changeControl('toggle')} stop={() => void changeControl('stop')} />
+    </> : null}
+    <div className="absolute top-2 right-3 z-10 flex max-w-xs flex-col items-end gap-2">
+      {state?.agentSessionId && !state.agentActive ? <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="icon-sm" variant="outline" aria-label={t('terminal.releaseAgent')} onClick={() => { setError(null); setTarget(state.agentSessionId) }}><Bot /></Button>
+          <Button size="icon-sm" variant="outline" aria-label={t('terminal.releaseAgent')} onClick={confirmRelease}><Bot /></Button>
         </TooltipTrigger>
         <TooltipContent>{t('terminal.agentControlled')}</TooltipContent>
       </Tooltip> : null}
@@ -110,9 +184,9 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
         {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
         <AlertDialogFooter>
           {running
-            ? <Button variant="outline" disabled={pending} onClick={() => void release(false)}>{t('terminal.releaseDirectly')}</Button>
+            ? <Button variant="outline" disabled={pending} onClick={() => void changeControl('release', target)}>{t('terminal.releaseDirectly')}</Button>
             : <AlertDialogCancel disabled={pending}>{t('terminal.cancel')}</AlertDialogCancel>}
-          <Button disabled={pending} onClick={() => void release(running)}>{pending ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : null}{t(running ? 'terminal.stopAndRelease' : 'terminal.releaseControl')}</Button>
+          <Button disabled={pending} onClick={() => void changeControl(running ? 'stop' : 'release', target)}>{pending ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : null}{t(running ? 'terminal.stopAndRelease' : 'terminal.releaseControl')}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

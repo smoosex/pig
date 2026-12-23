@@ -173,6 +173,13 @@ export function registerTerminalIpc(sessions?: Pick<TerminalAgentDeps, 'sessionW
     if (!controller) throw new Error('Terminal Agent tools are unavailable')
     return controller.state(win, id)
   })
+  ipcMain.handle('terminal:set-agent-control', (event, id: string, expectedSessionId: string, mode: unknown) => {
+    const win = ui(event, id)
+    if (typeof expectedSessionId !== 'string' || !expectedSessionId) throw new Error('Invalid terminal session id')
+    if (mode !== 'user' && mode !== 'agent') throw new Error('Invalid terminal control mode')
+    if (!controller) throw new Error('Terminal Agent tools are unavailable')
+    controller.setAgentControl(win, id, expectedSessionId, mode)
+  })
   ipcMain.handle('terminal:release-agent', (event, id: string, expectedSessionId: string) => {
     const win = ui(event, id)
     if (typeof expectedSessionId !== 'string' || !expectedSessionId) throw new Error('Invalid terminal session id')

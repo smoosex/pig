@@ -174,6 +174,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.terminal.ack('terminal:one', 512)
   await api.terminal.close('terminal:one')
   await api.terminal.getAgentState('terminal:one')
+  await api.terminal.setAgentControl('terminal:one', 'session-1', 'user')
   await api.terminal.releaseAgent('terminal:one', 'session-1')
   await api.terminal.answerAgentOpen('request-1', { terminalId: 'terminal:two' })
   await api.getMemoryDetail('session-1')
@@ -344,6 +345,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'terminal:ack', args: ['terminal:one', 512] },
     { channel: 'terminal:close', args: ['terminal:one'] },
     { channel: 'terminal:get-agent-state', args: ['terminal:one'] },
+    { channel: 'terminal:set-agent-control', args: ['terminal:one', 'session-1', 'user'] },
     { channel: 'terminal:release-agent', args: ['terminal:one', 'session-1'] },
     { channel: 'terminal:agent-open-answer', args: ['request-1', { terminalId: 'terminal:two' }] },
     { channel: 'memory:detail', args: ['session-1'] },

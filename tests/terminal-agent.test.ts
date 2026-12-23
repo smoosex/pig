@@ -36,6 +36,43 @@ function fixture() {
 }
 
 describe('terminal agent control', () => {
+  test('takeover pauses all terminal tools and invalidates in-flight and queued input across handback', async () => {
+    const { controller, win, writes, add } = fixture()
+    const id = 'terminal:new-1'
+    await controller.open('a')
+    add('terminal:other')
+    const pending = controller.press('a', 'Enter')
+    const queued = controller.type('a', 'stale', true)
+    await Promise.resolve()
+    controller.setAgentControl(win, id, 'a', 'user')
+    controller.onAgentEnd('a')
+    expect(controller.state(win, id)).toMatchObject({ agentControlMode: 'user', agentActive: true })
+    const blocked = [controller.open('a'), controller.switchTab('a', 'terminal:other', true),
+      controller.release('a'), controller.close('a'), controller.tabs('a'), controller.read('a', 1)]
+    controller.setAgentControl(win, id, 'a', 'agent')
+    for (const result of await Promise.allSettled([pending, queued, ...blocked])) {
+      expect(result.status === 'rejected' && result.reason.message).toContain('user has taken control')
+    }
+    await controller.type('a', 'fresh', false)
+    expect(writes).toEqual(['fresh'])
+  })
+
+  test('turn end hides the overlay without releasing the claim; only terminal use brings it back', async () => {
+    const { controller, win, changed } = fixture()
+    await controller.open('a')
+    const state = () => controller.state(win, 'terminal:new-1')
+    expect(state().agentActive).toBe(true)
+    controller.onAgentEnd('a')
+    const count = changed.length
+    controller.onAgentEnd('a')
+    await controller.tabs('a')
+    expect(changed.length).toBe(count)
+    expect(state()).toMatchObject({ agentSessionId: 'a', agentActive: false })
+    await controller.read('a', 10)
+    expect(state().agentActive).toBe(true)
+    expect(changed.length).toBe(count + 1)
+  })
+
   test('open is background, one claim per session, another live session cannot take over', async () => {
     const f = fixture()
     expect((await f.controller.open('a')).text).toContain('UI selection was not changed')
@@ -58,7 +95,7 @@ describe('terminal agent control', () => {
     f.deps.requestTab = async () => { f.add('terminal:late'); abort.abort(new Error('stopped')); return 'terminal:late' }
     await expect(f.controller.open('a', undefined, abort.signal)).rejects.toThrow('stopped')
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(f.controller.state(f.win, 'terminal:late').agentSessionId).toBe('a')
+    expect(f.controller.state(f.win, 'terminal:late')).toMatchObject({ agentSessionId: 'a', agentActive: false })
   })
 
   test('reload keeps control, actual session close releases; stale confirmations cannot release a new holder', async () => {

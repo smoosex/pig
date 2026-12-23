@@ -26,7 +26,7 @@ async function fixture() {
     await expect(tool('terminal_tabs').execute('0', {}, signal, undefined, ctx as never)).rejects.toThrow('unavailable')
     const calls: unknown[][] = []
     const forward = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); return { text: name } }
-    registerTerminalAgentHost({ tabs: forward('tabs'), open: forward('open'), read: forward('read'), type: forward('type'), press: forward('press'), release: forward('release'), wait: forward('wait'), switchTab: forward('switch'), close: forward('close'), sessionClosed() {} } satisfies TerminalAgentHost)
+    registerTerminalAgentHost({ tabs: forward('tabs'), open: forward('open'), read: forward('read'), type: forward('type'), press: forward('press'), release: forward('release'), wait: forward('wait'), switchTab: forward('switch'), close: forward('close'), onAgentEnd() {}, sessionClosed() {} } satisfies TerminalAgentHost)
     await tool('terminal_tabs').execute('1', {}, signal, undefined, ctx as never)
     await tool('terminal_open').execute('2', { terminalId: 'terminal:user' }, signal, undefined, ctx as never)
     await tool('terminal_read').execute('3', {}, signal, undefined, ctx as never)

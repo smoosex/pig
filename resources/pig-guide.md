@@ -16,7 +16,7 @@ Reference for answering questions about Pig itself—its workspace features, Bot
 
 - **Files**: The file tree and search results show Git status beside each changed file (M modified, A added, U untracked, R renamed, ! conflicted). A dot marks folders with changes, including deletions. Open **Changes** to see deleted files.
 - **Changes Diff & Code Review**: Inspect live working-tree diffs, leave inline review comments, and run code review (`Settings → General → Review`).
-- **Terminal & Background Processes**: Built-in PTY terminal tabs plus managed non-interactive background processes with exit notifications.
+- **Terminal & Background Processes**: Built-in PTY terminal tabs plus managed non-interactive background processes with exit notifications. While an agent controls a terminal during a turn, glowing edges and a draggable bar indicate control. You can still type. **Take over** pauses terminal tools and cancels pending input. **Return to agent** asks the session to read the screen and continue. **Stop** on the bar stops the agent and releases control without sending Ctrl+C. Stopping in chat keeps the pairing; use the Bot icon between turns to release it.
 - **Embedded Browser**: Native browser tabs with DevTools and element/text annotation pins that attach directly to your prompt.
 - **Interactive Widgets**: Structured cards (forms, choices, tables, direct settings links) rendered inline inside conversations.
 - **Web Search & Fetch**: Built-in web search/fetch providers configured in `Settings → General → Web`.

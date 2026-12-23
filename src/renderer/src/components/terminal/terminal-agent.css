@@ -1,0 +1,51 @@
+/* The terminal cursor usually lives on the last line. Float above it without resizing xterm. */
+[data-terminal-control-bar] {
+  left: var(--bar-x, 50%);
+  top: var(--bar-y, max(50%, 100% - 2.5rem));
+  translate: calc(-1 * var(--bar-x, 50%)) calc(-1 * var(--bar-y, 100%));
+}
+
+[data-terminal-agent-aura] {
+  --glow: color-mix(in srgb, var(--primary) 58%, var(--info));
+  --edge: color-mix(in srgb, var(--glow) 56%, transparent);
+  box-shadow: inset 0 0 0 2px var(--edge), inset 0 0 22px var(--edge),
+    inset 0 0 48px color-mix(in srgb, var(--glow) 16%, transparent);
+}
+
+[data-terminal-agent-aura]::before,
+[data-terminal-agent-aura]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+[data-terminal-agent-aura]::before {
+  inset-inline: -30%;
+  background: radial-gradient(ellipse 36% 36px at 28% top, var(--edge), transparent),
+    radial-gradient(ellipse 42% 48px at 68% bottom, var(--edge), transparent);
+}
+
+[data-terminal-agent-aura]::after {
+  top: auto;
+  height: min(24%, 5rem);
+  background: radial-gradient(var(--edge) 1px, transparent 1px) center / 7px 7px;
+  mask-image: linear-gradient(transparent, var(--foreground));
+  opacity: 0.55;
+}
+
+[data-terminal-agent-aura="user"] {
+  opacity: 0.45;
+}
+
+[data-terminal-agent-aura="user"]::before,
+[data-terminal-agent-aura="user"]::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-terminal-agent-aura="agent"] { animation: terminal-breathe 2.4s ease-in-out infinite alternate; }
+  [data-terminal-agent-aura]::before { animation: terminal-drift 4s ease-in-out infinite alternate; }
+}
+
+@keyframes terminal-breathe { from { opacity: 0.64; } to { opacity: 1; } }
+@keyframes terminal-drift { from { transform: translateX(-16%); } to { transform: translateX(16%); } }

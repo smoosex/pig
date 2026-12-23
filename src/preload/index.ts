@@ -238,6 +238,7 @@ const api: SessionApi = {
     ack: (terminalId, length) => ipcRenderer.invoke('terminal:ack', terminalId, length),
     close: (terminalId) => ipcRenderer.invoke('terminal:close', terminalId),
     getAgentState: (terminalId) => ipcRenderer.invoke('terminal:get-agent-state', terminalId),
+    setAgentControl: (terminalId, expectedSessionId, mode) => ipcRenderer.invoke('terminal:set-agent-control', terminalId, expectedSessionId, mode),
     releaseAgent: (terminalId, expectedSessionId) => ipcRenderer.invoke('terminal:release-agent', terminalId, expectedSessionId),
     answerAgentOpen: (requestId, result) => ipcRenderer.invoke('terminal:agent-open-answer', requestId, result),
     onAgentOpenRequest: (listener) => {

@@ -544,6 +544,13 @@ export const en: Messages = {
   terminal: {
     copyId: 'Copy terminal ID',
     releaseAgent: 'Release agent control',
+    userControlling: "You're in control",
+    takeOver: 'Take over',
+    returnAgent: 'Return to agent',
+    stopAgent: 'Stop',
+    agentReturnedPrompt: 'I have returned terminal control to you. Read the current screen first, check what changed, then resume the previous task without repeating completed commands.',
+    resumeFailed: 'Control was returned, but the resume message was not sent. Continue in the original session.',
+    agentControlling: 'Agent is in control',
     agentControlled: 'An agent controls this terminal. Click to release; manual input remains available.',
     releaseAgentWarning: 'The agent is running. Releasing control may interrupt terminal actions, and the agent may take control again. Stop the agent first if possible. Commands already sent will not be undone or stopped.',
     releaseAgentIdle: 'The agent is not running. Releasing control keeps the terminal and its commands running. The agent can take control again later.',

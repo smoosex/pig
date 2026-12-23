@@ -35,6 +35,8 @@
 
 - Agent 终端能力由内置内联扩展 `terminal`（`src/main/features/terminal/extension.ts`）提供（固定启用，子 agent 排除），经同目录 `agent-host.ts` 调用 `TerminalAgentController`，提供 `terminal_tabs/open/read/type/press/release/wait/switch/close` 九个 deferred 工具。
 - main 的 `TerminalAgentController` 校验会话所属窗口并维护独占控制，一个会话同时控制一个终端；接管另一个释放旧控制，不结束 shell。
+- 终端租约与本轮活动分开：打开、切换、读取、输入或等待时点亮四边流光、底部点阵和可拖动控制条；`agent_end` / `agent_settled` 仅熄灭光效，保留右上角释放入口。仅列出标签或开始无关轮次不点亮。光效不拦截手动输入，不改变 PTY 尺寸。
+- 控制条「接管」保留独占配对并切为用户控制，取消在途读取、等待、审批和排队操作；期间该会话所有终端工具（含 open/switch/release）拒绝执行，回合结束不隐藏用户控制条。「交回 Agent」换新租约并向原会话发送先读屏再继续的提示。「停止」中止运行中的会话后释放控制；聊天区停止仅结束回合，不释放配对。
 - 新建经 `terminal:agent-open-request/answer` 让所属 renderer 在会话 worktree 后台创建，`ensureTerminal` 初始化并停放同一 xterm，等待 shell 就绪才应答，不切标签、不抢焦点；拒绝迟到应答后清理孤立标签。
 - worker 用 `@xterm/headless` 和同版本 Unicode11 解析 PTY 输出，串行处理输出、resize、快照，滚动历史最多 5000 行、读取最多 500 行／32768 字符，返回光标、备用屏幕、输入模式及输出版本，不把 headless 自动响应再写回 PTY。
 - Cmd+K 经 worker 发有序 clear 标记，前后输出与两端 parser 同序，不能只清 renderer 历史。

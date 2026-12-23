@@ -28,7 +28,11 @@ export interface TerminalAgentDeps {
   authorizeInput(win: BrowserWindow, sessionId: string, terminalId: string, input: TerminalInput, signal: AbortSignal): Promise<TerminalInputAuthorization>
   changed(win: BrowserWindow, state: TerminalAgentState): void
 }
+const takeoverMessage = 'The user has taken control of the terminal. Stop terminal operations immediately. Do not retry, switch terminals or bypass this with another tool. Wait for the user to return control.'
+
 interface Claim {
+  userControlled?: boolean
+  active: boolean
   win: BrowserWindow
   sessionId: string
   abort: AbortController
@@ -62,7 +66,8 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 export class TerminalAgentController implements TerminalAgentHost {
   private claims = new Map<string, Claim>()
-  private operations = new Map<string, Promise<unknown>>()
+  // Invalidate even calls still waiting behind an approval when takeover and return happen back-to-back.
+  private operations = new Map<string, { tail: Promise<unknown>; cancel: AbortController }>()
   /** Terminals a session created through terminal_open; only those may be closed by that session. */
   private created = new Map<string, { win: BrowserWindow; sessionId: string }>()
 
@@ -81,13 +86,50 @@ export class TerminalAgentController implements TerminalAgentHost {
       this.clear(id, claim)
       claim = undefined
     }
-    return { terminalId: id, agentSessionId: claim?.sessionId ?? null }
+    return { terminalId: id, agentSessionId: claim?.sessionId ?? null, agentActive: claim?.active ?? false,
+      agentControlMode: claim?.userControlled ? 'user' : 'agent' }
+  }
+
+  setAgentControl(win: BrowserWindow, id: string, sessionId: string, mode: 'user' | 'agent'): void {
+    const state = this.state(win, id)
+    if (state.agentSessionId !== sessionId || state.agentControlMode === mode || !state.agentActive) {
+      throw new Error('Terminal control changed; check the current owner')
+    }
+    const claim = this.claims.get(id)!
+    if (mode === 'user') {
+      claim.userControlled = true
+      const reason = new Error(takeoverMessage)
+      this.operations.get(sessionId)?.cancel.abort(reason)
+      claim.abort.abort(reason)
+    } else {
+      // Old reads, approvals and writes must never resume under the returned lease.
+      this.claims.set(id, { win, sessionId, active: true, abort: new AbortController() })
+    }
+    this.deps.changed(win, { ...state, agentControlMode: mode })
+  }
+
+  private assertAgentControl(sessionId: string): void {
+    for (const claim of this.claims.values()) {
+      if (claim.sessionId === sessionId && claim.userControlled) throw new Error(takeoverMessage)
+    }
+  }
+
+  private setActive(id: string, claim: Claim, active: boolean): void {
+    if (claim.active === active) return
+    claim.active = active
+    this.deps.changed(claim.win, { terminalId: id, agentSessionId: claim.sessionId, agentActive: active })
+  }
+
+  onAgentEnd(sessionId: string): void {
+    for (const [id, claim] of this.claims) {
+      if (claim.sessionId === sessionId && !claim.userControlled) this.setActive(id, claim, false)
+    }
   }
 
   private clear(id: string, claim: Claim, reason = new Error('Terminal control was released or transferred')): void {
     this.claims.delete(id)
     claim.abort.abort(reason)
-    this.deps.changed(claim.win, { terminalId: id, agentSessionId: null })
+    this.deps.changed(claim.win, { terminalId: id, agentSessionId: null, agentActive: false })
   }
 
   terminalClosed(win: BrowserWindow, id: string): void {
@@ -121,6 +163,7 @@ export class TerminalAgentController implements TerminalAgentHost {
 
   private controlled(sessionId: string): { win: BrowserWindow; id: string; claim: Claim } {
     const win = this.window(sessionId)
+    this.assertAgentControl(sessionId)
     for (const tab of this.deps.host.list(win)) {
       if (this.state(win, tab.terminalId).agentSessionId === sessionId) return { win, id: tab.terminalId, claim: this.claims.get(tab.terminalId)! }
     }
@@ -134,13 +177,21 @@ export class TerminalAgentController implements TerminalAgentHost {
   }
 
   /** Queue whole input operations, not individual chunks. Cancelled queued calls never send input. */
-  private serial<T>(sessionId: string, operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private serial<T>(sessionId: string, operation: (queue: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted()
-    const run = () => { signal?.throwIfAborted(); return operation() }
+    try { this.assertAgentControl(sessionId) } catch (error) { return Promise.reject(error) }
     const previous = this.operations.get(sessionId)
-    const result = previous ? previous.then(run, run) : Promise.resolve().then(run)
-    this.operations.set(sessionId, result)
-    const cleanup = () => { if (this.operations.get(sessionId) === result) this.operations.delete(sessionId) }
+    const queue = previous && !previous.cancel.signal.aborted ? previous.cancel : new AbortController()
+    const run = () => {
+      signal?.throwIfAborted()
+      queue.signal.throwIfAborted()
+      return operation(queue.signal)
+    }
+    const result = previous ? previous.tail.then(run, run) : Promise.resolve().then(run)
+    this.operations.set(sessionId, { tail: result, cancel: queue })
+    const cleanup = () => {
+      if (this.operations.get(sessionId)?.tail === result) this.operations.delete(sessionId)
+    }
     void result.then(cleanup, cleanup)
     if (!signal) return result
     return new Promise((resolve, reject) => {
@@ -153,6 +204,7 @@ export class TerminalAgentController implements TerminalAgentHost {
 
   async tabs(sessionId: string): Promise<TerminalToolResult> {
     const win = this.window(sessionId)
+    this.assertAgentControl(sessionId)
     const tabs = this.deps.host.list(win).map(tab => ({
       terminalId: tab.terminalId, initialDirectory: tab.info.cwd, shell: tab.info.shell,
       status: tab.exited ? 'exited' : tab.info.pid ? 'running' : 'starting',
@@ -163,11 +215,13 @@ export class TerminalAgentController implements TerminalAgentHost {
   }
 
   open(sessionId: string, terminalId?: string, signal?: AbortSignal): Promise<TerminalToolResult> {
-    return this.serial(sessionId, async () => {
+    return this.serial(sessionId, async queue => {
       const win = this.window(sessionId)
       // No abort check after an accepted answer: the answer handler validated the session's window, and a
       // tab created for this call must be claimed even if the user stopped, or its background shell is orphaned.
-      const id = terminalId ?? await this.deps.requestTab(win, sessionId, signal)
+      const id = terminalId ?? await this.deps.requestTab(win, sessionId, signal ? AbortSignal.any([signal, queue]) : queue)
+      // A tab accepted just before takeover stays with the user, never replace the paused claim.
+      queue.throwIfAborted()
       if (terminalId === undefined) this.created.set(id, { win, sessionId })
       const tab = this.deps.host.list(win).find(item => item.terminalId === id)
       if (!tab) throw new Error('No initialized terminal with that id in this window. Call terminal_tabs.')
@@ -176,9 +230,11 @@ export class TerminalAgentController implements TerminalAgentHost {
       if (owner && owner !== sessionId) throw new Error('That terminal is controlled by another session')
       if (owner !== sessionId) {
         for (const [otherId, claim] of this.claims) if (claim.sessionId === sessionId) this.clear(otherId, claim)
-        const claim: Claim = { win, sessionId, abort: new AbortController() }
-        this.claims.set(id, claim)
-        this.deps.changed(win, { terminalId: id, agentSessionId: sessionId })
+        const active = !signal?.aborted
+        this.claims.set(id, { win, sessionId, active, abort: new AbortController() })
+        this.deps.changed(win, { terminalId: id, agentSessionId: sessionId, agentActive: active })
+      } else if (!signal?.aborted) {
+        this.setActive(id, this.claims.get(id)!, true)
       }
       return { text: `Terminal: ${id}\nControl acquired. The UI selection was not changed. Read with terminal_read before sending input.` }
     }, signal)
@@ -188,6 +244,7 @@ export class TerminalAgentController implements TerminalAgentHost {
     if (!Number.isInteger(lines) || lines < 1 || lines > 500) throw new Error('Invalid terminal line limit')
     return this.serial(sessionId, async () => {
       const { win, id, claim } = this.controlled(sessionId)
+      this.setActive(id, claim, true)
       const reading = signal ? AbortSignal.any([signal, claim.abort.signal]) : claim.abort.signal
       const snapshot = await this.deps.host.snapshot(win, id, lines, reading)
       this.check(sessionId, id, claim, signal)
@@ -204,6 +261,7 @@ export class TerminalAgentController implements TerminalAgentHost {
   private input(sessionId: string, input: TerminalInput, build: (modes: { bracketedPaste: boolean; applicationCursor: boolean }) => string, signal?: AbortSignal): Promise<TerminalToolResult> {
     return this.serial(sessionId, async () => {
       const { win, id, claim } = this.controlled(sessionId)
+      this.setActive(id, claim, true)
       const tab = this.deps.host.list(win).find(item => item.terminalId === id)!
       if (tab.exited) throw new Error('The terminal shell has exited')
       const reading = signal ? AbortSignal.any([signal, claim.abort.signal]) : claim.abort.signal
@@ -247,6 +305,7 @@ export class TerminalAgentController implements TerminalAgentHost {
     // Waiting must not hold the input queue: switch/close must be able to invalidate this claim.
     signal?.throwIfAborted()
     const { win, id, claim } = this.controlled(sessionId)
+    this.setActive(id, claim, true)
     const deadline = AbortSignal.timeout(timeout)
     const cancel = AbortSignal.any([deadline, claim.abort.signal, ...(signal ? [signal] : [])])
     let base = afterVersion
