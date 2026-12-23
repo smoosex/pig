@@ -1,3 +1,4 @@
+/** Tab-strip gestures and shared pane hit testing and docking for sidebar sessions. */
 import { useEffect, useRef, useState } from 'react'
 import {
   useSensor,
@@ -33,6 +34,39 @@ export function computeSplitPosition(rect: DOMRect, clientX: number, clientY: nu
   if (relY < 0.25) return 'top'
   if (relY > 0.75) return 'bottom'
   return relX < 0.5 ? 'left' : 'right'
+}
+
+type PaneDrop = Exclude<TabStripDropTarget, 'tab-strip-reintegrate' | null>
+
+export function paneDropAtPoint({ clientX, clientY }: PointerEvent): PaneDrop | null {
+  const selector = '[data-pane-id]:not([data-pane-retained], [data-pane-collapsing])'
+  let pane: HTMLElement | null = null
+  for (const element of document.elementsFromPoint?.(clientX, clientY) ?? []) {
+    if (element.closest('[data-tab-strip]')) continue
+    pane = element.closest<HTMLElement>(selector)
+    if (pane) break
+  }
+  // A native surface may leave no DOM hit; keep the strip's geometric fallback.
+  pane ??= document.querySelector<HTMLElement>(selector)
+  if (!pane?.dataset.paneId) return null
+  const position = computeSplitPosition(pane.getBoundingClientRect(), clientX, clientY)
+  return position ? { paneId: pane.dataset.paneId, position } : null
+}
+
+export function dockTab(tabId: string, target: PaneDrop) {
+  const { activeTabId, openTabs, setActive } = useSessionsStore.getState()
+  if (!activeTabId || !openTabs.some((tab) => tab.id === tabId)) return
+  const layout = useSplitLayoutStore.getState()
+  const group = groupOfTab(layout.groups, activeTabId)
+  if (group) {
+    const pane = findPaneNode(group.root, target.paneId)
+    if (!pane || pane.tabId === tabId) return
+    layout.splitPane(pane.id, tabId, target.position)
+  } else {
+    if (activeTabId !== target.paneId || activeTabId === tabId || !openTabs.some((tab) => tab.id === activeTabId)) return
+    layout.splitTab(activeTabId, tabId, target.position)
+  }
+  setActive(tabId)
 }
 
 function getSourcePaneId(
@@ -211,51 +245,9 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
         return
       }
 
-      const elements =
-        typeof document.elementsFromPoint === 'function'
-          ? document.elementsFromPoint(e.clientX, e.clientY)
-          : []
-      const tabStripEl = getTabBarElement()
-
-      let paneEl: Element | null = null
-      for (const el of elements) {
-        if (el.closest?.('[data-tab-strip]') || (tabStripEl && tabStripEl.contains(el))) {
-          continue
-        }
-        const found = el.closest?.('[data-pane-id]')
-        if (found && found.getAttribute('data-pane-id')) {
-          if (found.closest?.('[data-tab-strip]') || (tabStripEl && tabStripEl.contains(found))) {
-            continue
-          }
-          paneEl = found
-          break
-        }
-      }
-
-      if (!paneEl) {
-        const fallbackPane = document.querySelector('[data-pane-id]')
-        if (fallbackPane && typeof fallbackPane.getBoundingClientRect === 'function') {
-          const rect = fallbackPane.getBoundingClientRect()
-          if (
-            e.clientX >= rect.left &&
-            e.clientX <= rect.right &&
-            e.clientY >= rect.top &&
-            e.clientY <= rect.bottom
-          ) {
-            paneEl = fallbackPane
-          }
-        }
-      }
-
-      const pos = paneEl ? computeSplitPosition(paneEl.getBoundingClientRect(), e.clientX, e.clientY) : null
-      if (paneEl && pos) {
-        const nextDrop = { paneId: paneEl.getAttribute('data-pane-id')!, position: pos }
-        updateDropTarget(nextDrop)
-        useSplitLayoutStore.getState().setDragOver(nextDrop)
-      } else {
-        updateDropTarget(null)
-        useSplitLayoutStore.getState().setDragOver(null)
-      }
+      const nextDrop = paneDropAtPoint(e)
+      updateDropTarget(nextDrop)
+      useSplitLayoutStore.getState().setDragOver(nextDrop)
     }
 
     window.addEventListener('pointermove', handlePointerMove)
@@ -310,28 +302,13 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
       clearDrag()
       if (isGroupDrag(String(active.id), sourcePaneId)) return
 
-      const currentActiveTab = useSessionsStore.getState().activeTabId
       const tabId =
         sourceNode?.tabId ??
         (typeof (active.data?.current as Record<string, unknown> | undefined)?.tabId === 'string'
           ? ((active.data?.current as Record<string, unknown>).tabId as string)
           : String(active.id))
 
-      if (!useSessionsStore.getState().openTabs.some((tab) => tab.id === tabId)) return
-      const layout = useSplitLayoutStore.getState()
-      const visibleGroup = groupOfTab(groups, currentActiveTab)
-      if (visibleGroup) {
-        // Docking into the group on screen; the tab leaves whichever group it held before.
-        const target = findPaneNode(visibleGroup.root, targetSplit.paneId)
-        if (!target || target.tabId === tabId) return
-        layout.splitPane(target.id, tabId, targetSplit.position)
-      } else {
-        // A standalone tab on screen starts a group of its own; other groups are left as they are.
-        if (!currentActiveTab || currentActiveTab !== targetSplit.paneId || currentActiveTab === tabId ||
-          !useSessionsStore.getState().openTabs.some((tab) => tab.id === currentActiveTab)) return
-        layout.splitTab(currentActiveTab, tabId, targetSplit.position)
-      }
-      useSessionsStore.getState().setActive(tabId)
+      dockTab(tabId, targetSplit)
       return
     }
 

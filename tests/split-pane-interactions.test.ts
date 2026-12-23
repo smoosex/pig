@@ -831,6 +831,40 @@ async function fixture(scenario: string): Promise<void> {
         if (selected !== 'D') assert.equal(split.getState().groups[0]?.activePaneId, a)
       }
       assert.equal(sessions.getState().workspaceError, null)
+    } else if (scenario === 'sidebar-dnd') {
+      const { SessionList } = await import('../src/renderer/src/components/sidebar/SessionList')
+      sessions.setState({ activateTab: async id => sessions.getState().setActive(id) })
+      await act(async () => root.render(h(SessionList, { sessions: tabs })))
+      const pane = document.createElement('div')
+      pane.dataset.paneId = 'A'
+      pane.getBoundingClientRect = () => new DOMRect(200, 50, 800, 600)
+      document.elementsFromPoint = () => [pane]
+      const pointer = async (type: string, x: number, y: number, title?: string) => {
+        const target = title ? host.querySelector('button[title="' + title + '"]')! : window
+        await act(async () => {
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, clientX: x, clientY: y
+          }))
+        })
+      }
+      await pointer('pointerdown', 80, 90, 'B')
+      assert.equal(sessions.getState().activeTabId, 'B')
+      await pointer('pointermove', 850, 300)
+      assert.equal(sessions.getState().activeTabId, 'A')
+      assert.deepEqual(split.getState().dragOver, { paneId: 'A', position: 'right' })
+      await pointer('pointerup', 850, 300)
+      assert.deepEqual(tabIds(), ['A', 'B'])
+      assert.equal(sessions.getState().activeTabId, 'B')
+      pane.dataset.paneId = paneOfTab(split.getState().groups, 'A')!.id
+      await pointer('pointerdown', 80, 120, 'C')
+      await pointer('pointermove', 450, 60)
+      await pointer('pointercancel', 450, 60)
+      assert.equal(split.getState().dragOver, null)
+      assert.deepEqual(tabIds(), ['A', 'B'])
+      await pointer('pointerdown', 80, 120, 'C')
+      await pointer('pointermove', 450, 60)
+      await pointer('pointerup', 450, 60)
+      assert.deepEqual(tabIds(), ['C', 'A', 'B'])
     } else if (scenario === 'tab-dnd') {
       const core = await import('@dnd-kit/core')
       const OriginalContext = core.DndContext
@@ -1400,6 +1434,7 @@ else
     'close-cross-scope',
     'close-file',
     'close-diff',
+    'sidebar-dnd',
     'tab-dnd',
     'menus',
     'timers',

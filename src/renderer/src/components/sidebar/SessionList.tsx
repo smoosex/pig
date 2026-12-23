@@ -6,6 +6,7 @@ import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
 import { ExternalAgentSwitchViewItem } from '../TabContextMenu'
 import { withSessionForks, type SessionFork } from '../../../../shared/session-lineage'
 import { api } from '../../ipc/api'
+import { useSessionSplitDrag } from './use-session-split-drag'
 import { useProjectAction } from './project-action'
 import { cn } from '../../lib/utils'
 import { instantPress } from '../../lib/instant-press'
@@ -78,6 +79,7 @@ const SessionRow = memo(function SessionRow({ tab, fork }: { tab: OpenTab; fork:
   const extUnread = useExternalAgentsStore((state) => (isExternal ? (state.sessions[session.id]?.unread ?? false) : false))
   const streaming = isExternal ? extConnState === 'running' : piStreaming
   const unread = isExternal ? extUnread : piUnread
+  const startSplitDrag = useSessionSplitDrag(session.id)
   const activateTab = useSessionsStore((state) => state.activateTab)
   const closeTab = useSessionsStore((state) => state.closeTab)
   const rename = useSessionRename(session.id, session.meta?.path)
@@ -109,7 +111,7 @@ const SessionRow = memo(function SessionRow({ tab, fork }: { tab: OpenTab; fork:
                 size="xs"
                 className={cn('h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-md px-0 text-left text-xs font-normal', sidebarButtonSurface)}
                 title={session.loadError || session.title}
-                {...instantPress(() => void activateTab(session.id))}
+                {...instantPress(() => void activateTab(session.id), { onPointerDown: startSplitDrag })}
               >
                 {isExternal && session.externalAgent ? (
                   <ExternalAgentIcon provider={session.externalAgent.provider} className="size-3.5 shrink-0 text-muted-foreground" />
