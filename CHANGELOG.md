@@ -6,6 +6,23 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-23
+
+### Added
+- **Terminal control**: Glowing edges and a draggable bar show when an agent is using the terminal. Take over, hand it back, or stop the agent without interrupting the shell.
+- **Sidebar split views**: Drag a session from the sidebar onto any edge of a pane in the same worktree to split it.
+- **Git status in Files**: File names and badges show Git status. Colored dots on folders reveal changes even when collapsed.
+
+### Improved
+- **Bot follow-ups**: Continue a task in its original session, add instructions while it runs, or interrupt it to change direction. Bot checks for related projects before creating a new one.
+- **Image messages**: Single images and galleries now scale proportionally to give long captions more room.
+- **Website**: Explore Pig through bilingual documentation and interactive demos on the homepage.
+
+### Fixed
+- **Project spaces**: Projects added from Bot now open in the default space. Existing projects keep their assigned space.
+- **Tooltips**: Fixed tooltips that flickered, overlapped, or stayed visible when moving between buttons or switching between the workspace, Bot, and Kanban.
+- **Sign-in**: OpenAI sign-in now identifies the app as Pig, and local OAuth callback pages display the Pig icon.
+
 ## [0.0.9] - 2026-12-21
 
 ### Added
@@ -106,7 +123,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.10...HEAD
+[0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/smoosex/pig/compare/v0.0.6...v0.0.7
