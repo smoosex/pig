@@ -13,6 +13,7 @@ Reference for answering questions about Pig itself—its workspace features, Bot
 
 ## 2. Built-in Workbench Features
 
+- **Files**: The file tree and search results show Git status beside each changed file (M modified, A added, U untracked, R renamed, ! conflicted). A dot marks folders with changes, including deletions. Open **Changes** to see deleted files.
 - **Changes Diff & Code Review**: Inspect live working-tree diffs, leave inline review comments, and run code review (`Settings → General → Review`).
 - **Terminal & Background Processes**: Built-in PTY terminal tabs plus managed non-interactive background processes with exit notifications.
 - **Embedded Browser**: Native browser tabs with DevTools and element/text annotation pins that attach directly to your prompt.

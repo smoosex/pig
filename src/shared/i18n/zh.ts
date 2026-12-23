@@ -496,6 +496,7 @@ export const zh = {
     newFolderLabel: '新文件夹的名称',
     emptyTree: '这个工作区是空的',
     showIgnored: '显示 Git 忽略的文件',
+    containsChanges: '包含 Git 变更',
     hideIgnored: '隐藏 Git 忽略的文件',
     newFile: '新建文件…',
     newFolder: '新建文件夹…',

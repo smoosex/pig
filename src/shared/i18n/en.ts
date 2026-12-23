@@ -499,6 +499,7 @@ export const en: Messages = {
     newFolderLabel: 'Name of the new folder',
     emptyTree: 'This worktree is empty',
     showIgnored: 'Show files Git ignores',
+    containsChanges: 'Contains Git changes',
     hideIgnored: 'Hide files Git ignores',
     newFile: 'New File…',
     newFolder: 'New Folder…',

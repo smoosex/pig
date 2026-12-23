@@ -508,10 +508,15 @@ async function runFixture(name: string): Promise<void> {
       assert.ok(!fileRow.className.includes('backdrop-blur'))
     }
 
+    const changedFolder = () => row('src')?.querySelector('[aria-label="包含 Git 变更"]')
+    assert.ok(changedFolder(), 'collapsed directories reflect changes before reading their children')
+    assert.ok(changedFolder()!.classList.contains('text-warning'), 'mixed changes use the modified color')
+    assert.equal(row('node_modules')!.querySelector('[aria-label="包含 Git 变更"]'), null)
+
     // A directory reads its own level, once, and its rows land under it.
     await click(row('src'))
     assert.deepEqual(treeCalls, ['', 'src'])
-    assert.deepEqual(rowTexts(), ['node_modules', 'src', 'work.ts', 'readme.md'])
+    assert.deepEqual(rowTexts(), ['node_modules', 'src', 'work.tsM', 'readme.md'])
     await click(row('src'))
     assert.deepEqual(rowTexts(), ['node_modules', 'src', 'readme.md'])
     await click(row('src'))
@@ -520,7 +525,7 @@ async function runFixture(name: string): Promise<void> {
     // What git ignores is listed but dimmed, and the footer toggle hides it outright.
     assert.match(row('node_modules')!.className, /text-muted-foreground/)
     await click(container.querySelector('[data-workspace-filter] button[aria-pressed]'))
-    assert.deepEqual(rowTexts(), ['src', 'work.ts', 'readme.md'])
+    assert.deepEqual(rowTexts(), ['src', 'work.tsM', 'readme.md'])
     const ignoredToggle = container.querySelector('[data-workspace-filter] button[aria-pressed="true"]')!
     assert.ok(ignoredToggle.classList.contains('aria-pressed:bg-sidebar-foreground/12'))
     assert.ok(ignoredToggle.classList.contains('aria-pressed:hover:bg-sidebar-foreground/12!'))
@@ -553,7 +558,27 @@ async function runFixture(name: string): Promise<void> {
     await click(container.querySelector('[aria-label="定位当前文件"]'))
     assert.ok(row('src/work.ts'))
     assert.deepEqual(revealed, ['src/work.ts'])
+    api.readWorktreeDiff = async () => worktree({ all: [
+      ...full.all,
+      { path: 'src/nested/conflict.ts', status: 'conflicted', additions: null, deletions: null }
+    ] })
+    await act(async () => useDiffStore.getState().loadWorktree(CWD))
+    assert.ok(changedFolder()!.classList.contains('text-destructive'), 'nested conflicts override mixed changes')
+    api.readWorktreeDiff = async () => worktree({ all: [
+      { path: 'unopened/deep.ts', origPath: 'src/nested/old.ts', status: 'renamed', additions: 0, deletions: 0 }
+    ] })
+    await act(async () => useDiffStore.getState().loadWorktree(CWD))
+    assert.equal(row('src/work.ts')!.textContent, 'work.ts')
+    assert.ok(changedFolder(), 'a rename still marks ancestors of the original path')
+    assert.ok(row('src')!.querySelector('.truncate.text-info'))
+    assert.ok(changedFolder()!.classList.contains('text-info'))
     await filter('筛选文件', 'deep')
+    assert.equal(row('unopened/deep.ts')!.textContent, 'unopened/deep.tsR')
+    assert.ok(row('unopened/deep.ts')!.querySelector('.truncate.text-info'))
+    assert.ok(row('unopened/deep.ts')!.querySelector('[aria-hidden].text-info'))
+    api.readWorktreeDiff = async () => worktree()
+    await act(async () => useDiffStore.getState().loadWorktree(CWD))
+    assert.equal(row('unopened/deep.ts')!.textContent, 'unopened/deep.ts')
     assert.ok(row('unopened/deep.ts'), 'search includes directories that were never expanded')
     assert.match(container.textContent!, /结果不完整/)
     await filter('筛选文件', 'late')
@@ -563,6 +588,7 @@ async function runFixture(name: string): Promise<void> {
     assert.match(container.querySelector('[role="alert"]')!.textContent!, /Search failed/)
     await filter('筛选文件', '')
     assert.ok(row('src/work.ts'), 'clearing search restores the expanded tree')
+    assert.equal(changedFolder(), null, 'a clean snapshot removes directory markers')
     assert.ok(searches.includes('deep') && cancellations >= 2)
   } else if (name === 'width') {
     const writes: Partial<SidebarPrefs>[] = []
@@ -617,7 +643,7 @@ async function runFixture(name: string): Promise<void> {
     await render(CWD, false)
     await click(switcher('文件'))
     await click(row('src'))
-    assert.deepEqual(rowTexts(), ['src', 'work.ts', 'readme.md'])
+    assert.deepEqual(rowTexts(), ['src', 'work.tsM', 'readme.md'])
     assert.equal(watchCalls, 1)
     assert.equal(unwatchCalls, 0)
 
@@ -653,7 +679,7 @@ async function runFixture(name: string): Promise<void> {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(filterInput, '')
       filterInput.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
-    assert.deepEqual(rowTexts(), ['src', 'work.ts', 'readme.md', 'fresh.ts'])
+    assert.deepEqual(rowTexts(), ['src', 'work.tsM', 'readme.md', 'fresh.ts'])
   }
 
   await act(async () => {

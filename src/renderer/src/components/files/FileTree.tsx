@@ -14,6 +14,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { ChevronRight, ChevronsDownUp, Crosshair, Eye, EyeOff, Folder, FolderOpen } from 'lucide-react'
 import { watchWorktreeFiles, useFilesStore } from '../../stores/files'
+import { useDiffStore } from '../../stores/diff'
+import type { DiffFileEntry, DiffFileStatus } from '../../ipc/api'
+import { STATUS_META } from '../diff/file-entry'
 import { useSessionsStore } from '../../stores/sessions'
 import { useT } from '../../hooks/useT'
 import { cn, popoverScroll } from '../../lib/utils'
@@ -29,6 +32,27 @@ import { useFileFilter } from './useFileFilter'
 import { WorkspaceFilter } from '../panel/WorkspaceFilter'
 import { fileDragProps } from '../composer/file-drag'
 
+// Include ancestors even when the directory hasn't been expanded or the file was removed.
+function indexChanges(entries: readonly DiffFileEntry[]) {
+  const files = new Map<string, DiffFileStatus>()
+  const directories = new Map<string, DiffFileStatus>()
+  const markParents = (path: string, status: DiffFileStatus) => {
+    for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
+      const directory = path.slice(0, end)
+      const previous = directories.get(directory)
+      if (previous === status || previous === 'conflicted') break
+      // Mixed folders use the modified color unless any descendant has a conflict.
+      directories.set(directory, previous && status !== 'conflicted' ? 'modified' : status)
+    }
+  }
+  for (const { path, origPath, status } of entries) {
+    files.set(path, status)
+    markParents(path, status)
+    if (origPath) markParents(origPath, status)
+  }
+  return { files, directories }
+}
+
 export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolean }) {
   const t = useT()
   const reduced = useReducedMotion()
@@ -37,6 +61,11 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
   const [menuTarget, setMenuTarget] = useState<{ path: string; kind: 'file' | 'directory' | 'link' } | null>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
   const hiddenCwdRef = useRef<string | null>(hidden ? cwd : null)
+  const changes = useDiffStore((state) => {
+    const worktree = state.worktrees[cwd]
+    return !worktree?.watchError && worktree?.diff?.git ? worktree.diff.all : undefined
+  })
+  const git = useMemo(() => indexChanges(changes ?? []), [changes])
   const trees = useFilesStore((state) => state.trees[cwd])
   const searchRevision = useFilesStore((state) => state.searchRevisions[cwd] ?? 0)
   const expanded = useFilesStore((state) => state.expanded[cwd])
@@ -150,6 +179,10 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
                     />
                   )
                 }
+                const directory = entry.kind === 'directory'
+                const status = (directory ? git.directories : git.files).get(entry.path)
+                const meta = status && STATUS_META[status]
+                const iconClass = cn('size-3.5 shrink-0', meta?.className ?? 'text-muted-foreground')
                 return (
                   <button
                     key={entry.path}
@@ -186,13 +219,28 @@ export function FileTree({ cwd, hidden = false }: { cwd: string; hidden?: boolea
                     ) : (
                       <span className="size-3.5 shrink-0" />
                     )}
-                    {entry.kind === 'directory' ? (
-                      open ? <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                        : <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                    {directory ? (
+                      open ? <FolderOpen className={iconClass} /> : <Folder className={iconClass} />
                     ) : (
-                      <FileTypeIcon path={entry.path} className="size-3.5 shrink-0 text-muted-foreground" />
+                      <FileTypeIcon path={entry.path} className={iconClass} />
                     )}
-                    <span className="truncate">{filtering ? entry.path : entry.name}</span>
+                    <span className={cn('truncate', meta?.className)}>{filtering ? entry.path : entry.name}</span>
+                    {meta && !directory ? (
+                      <span
+                        className={cn('ml-auto w-3.5 shrink-0 text-center font-medium', meta.className)}
+                        title={t(meta.labelKey)}
+                        aria-label={t(meta.labelKey)}
+                      >
+                        {meta.letter}
+                      </span>
+                    ) : meta ? (
+                      <span
+                        role="img"
+                        className={cn('mr-1 ml-auto size-1.5 shrink-0 rounded-full bg-current', meta.className)}
+                        title={t('file.containsChanges')}
+                        aria-label={t('file.containsChanges')}
+                      />
+                    ) : null}
                   </button>
                 )
               })}
