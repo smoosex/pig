@@ -65,12 +65,14 @@ function tileLayoutClass(count: number, index: number): string {
 export function UserMessageImages({
   images,
   attachedToText,
+  captionLength = 0,
   onSelect,
   className
 }: {
   images: readonly UserMessageImageItem[]
   /** Softens the bottom corners when paired directly above a text bubble. */
   attachedToText: boolean
+  captionLength?: number
   onSelect: (index: number) => void
   className?: string
 }) {
@@ -80,6 +82,9 @@ export function UserMessageImages({
   const visible = images.slice(0, MAX_VISIBLE_USER_IMAGES)
   const overflowCount = Math.max(0, images.length - MAX_VISIBLE_USER_IMAGES)
   const isSingle = visible.length === 1
+  // Give longer captions more line width without measuring each message on resize.
+  const wide = attachedToText && captionLength > 80
+  const width = Math.min(40, Math.max(isSingle ? 20 : 23, 20 + (captionLength - 80) / 12))
 
   return (
     <div
@@ -98,8 +103,10 @@ export function UserMessageImages({
         className={cn(
           'overflow-hidden',
           attachedToText ? 'rounded-t-[10px] rounded-b-xs' : 'rounded-[10px]',
-          gridLayoutClass(visible.length)
+          gridLayoutClass(visible.length),
+          wide && 'max-w-full items-start'
         )}
+        style={wide ? { width: `${width}rem` } : undefined}
       >
         {visible.map(({ key, src }, index) => {
           const isOverflowTile = index === MAX_VISIBLE_USER_IMAGES - 1 && overflowCount > 0
@@ -113,7 +120,8 @@ export function UserMessageImages({
                 className={cn(
                   'group/tile relative cursor-pointer overflow-hidden bg-muted/35 p-0 text-left outline-none',
                   'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
-                  tileLayoutClass(visible.length, index)
+                  tileLayoutClass(visible.length, index),
+                  wide && 'aspect-auto'
                 )}
               >
                 <img
@@ -122,9 +130,11 @@ export function UserMessageImages({
                   loading="lazy"
                   decoding="async"
                   className={cn(
-                    isSingle
-                      ? 'block max-h-72 max-w-full min-h-20 min-w-28 w-auto object-cover'
-                      : 'block size-full object-cover',
+                    wide
+                      ? 'block w-full h-auto'
+                      : isSingle
+                        ? 'block max-h-72 max-w-full min-h-20 min-w-28 w-auto object-cover'
+                        : 'block size-full object-cover',
                     'transition-transform duration-200 group-hover/tile:scale-[1.025] motion-reduce:transition-none'
                   )}
                 />

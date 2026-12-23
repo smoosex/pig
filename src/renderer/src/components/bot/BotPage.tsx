@@ -2166,6 +2166,7 @@ function BotUserRow({
               <UserMessageImages
                 images={images}
                 attachedToText
+                captionLength={item.text.length}
                 onSelect={setPreviewIndex}
                 className="self-end"
               />

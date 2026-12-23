@@ -120,11 +120,10 @@ export const UserBubble = memo(function UserBubble({
   const textAttachments = message.pastedText?.attachments ?? []
   const segments = message.pastedText?.segments
   const expandedSkill = !segments && text ? parseExpandedSkillPrompt(text) : null
+  const caption = expandedSkill ? formatExpandedSkillPreview(expandedSkill) : text
   const copyText = message.pastedText && !segments
-    ? composePromptText(expandedSkill ? formatExpandedSkillPreview(expandedSkill) : message.pastedText.body, textAttachments)
-    : expandedSkill
-      ? formatExpandedSkillPreview(expandedSkill)
-      : text
+    ? composePromptText(caption, textAttachments)
+    : caption
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const imageSrcs = useMemo(() => images.map((item) => item.src), [images])
   const previewSrc = previewIndex !== null ? imageSrcs[previewIndex] ?? null : null
@@ -138,6 +137,7 @@ export const UserBubble = memo(function UserBubble({
     <UserMessageImages
       images={images}
       attachedToText={hasTextBubble}
+      captionLength={caption.length}
       onSelect={setPreviewIndex}
       className="self-end"
     />

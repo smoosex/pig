@@ -405,7 +405,7 @@ describe('ImagePreview in-pane viewer', () => {
     const root = createRoot(host)
 
     try {
-      await act(async () => {
+      const renderCaption = (text: string, imageCount = 1) => act(async () => {
         root.render(
           h(
             TooltipProvider,
@@ -415,21 +415,19 @@ describe('ImagePreview in-pane viewer', () => {
                 role: 'user',
                 timestamp: 1000,
                 content: [
-                  {
-                    type: 'image',
+                  ...Array.from({ length: imageCount }, () => ({
+                    type: 'image' as const,
                     mimeType: 'image/png',
                     data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
-                  },
-                  {
-                    type: 'text',
-                    text: '这个页面中的tab不要了，改为只能通过操作列进入策略命中和查看会话。其他不用动，明白我的意思吗'
-                  }
+                  })),
+                  { type: 'text', text }
                 ]
               }
             })
           )
         )
       })
+      await renderCaption('请检查这个页面')
 
       const stack = host.querySelector<HTMLElement>('[data-user-media-stack]')
       assert.ok(stack, 'wraps paired images and text in a shared media stack')
@@ -444,6 +442,26 @@ describe('ImagePreview in-pane viewer', () => {
         'uses tight top seam radius paired with the image bottom edge'
       )
       assert.equal(stack.querySelector('[data-slot="user-message-actions"]'), null, 'keeps action bar outside the media stack')
+      const grid = stack.querySelector<HTMLElement>('[data-user-images] > div')!
+      assert.ok(grid.classList.contains('max-w-80'), 'short captions keep the compact image')
+      await renderCaption('文'.repeat(200))
+      assert.equal(grid.style.width, '30rem')
+      assert.ok(grid.classList.contains('max-w-full'), 'narrow panes still constrain the gallery')
+      await renderCaption('文'.repeat(600))
+      assert.equal(grid.style.width, '40rem')
+      const image = grid.querySelector('img')!
+      assert.ok(image.classList.contains('w-full') && image.classList.contains('h-auto'))
+      assert.doesNotMatch(image.className, /\bmax-h-/, 'a height cap would leave gutters beside the scaled image')
+
+      await renderCaption('文'.repeat(600), 6)
+      assert.equal(grid.style.width, '40rem')
+      assert.ok(grid.classList.contains('grid-cols-3'))
+      const tiles = grid.querySelectorAll('[data-user-image-tile]')
+      assert.equal(tiles.length, 6)
+      for (const tile of tiles) {
+        assert.doesNotMatch(tile.className, /aspect-\[/)
+        assert.ok(tile.querySelector('img')?.classList.contains('h-auto'))
+      }
 
       await act(async () => {
         root.render(
