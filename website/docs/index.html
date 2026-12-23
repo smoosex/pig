@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-zh="Pig 使用文档">Pig documentation</title>
+  <link rel="icon" href="../assets/pig-icon-light.webp">
+  <link rel="stylesheet" href="../site.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../site.js"></script>
+</head>
+<body class="guide">
+  <header><a class="brand" href="../"><img src="../assets/pig-icon-light.webp" alt="">Pig</a>
+    <nav><a href="../" data-zh="首页">Home</a><a href="../demo.html" data-zh="交互演示">Live demo</a><a href="https://github.com/smoosex/pig">GitHub</a></nav>
+    <div class="tools">
+      <button class="language" data-zh="English">中文</button>
+      <button class="theme" aria-label="Toggle theme / 切换明暗主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button>
+      <a class="button primary" href="../#download" data-zh="下载">Download</a>
+    </div>
+  </header>
+  <main>
+    <nav>
+      <a href="#install" data-zh="安装 Pig">Install Pig</a>
+      <a href="#models" data-zh="连接模型">Connect a model</a>
+      <a href="#workspace" data-zh="第一个项目">Your first project</a>
+      <a href="#interactive" data-zh="交互卡片">Interactive UI</a>
+      <a href="#split" data-zh="浏览器与终端分屏">Browser and terminal splits</a>
+      <a href="#bot" data-zh="用 Bot 委派任务">Delegate with Bot</a>
+      <a href="#worktrees" data-zh="并行工作树">Parallel worktrees</a>
+      <a href="#board" data-zh="跨项目看板">Cross-project Kanban</a>
+      <a href="#permissions" data-zh="权限与审批">Permissions</a>
+      <a href="#persona" data-zh="性格">Personality</a>
+      <a href="#mood" data-zh="心情">Mood</a>
+      <a href="#memory" data-zh="两层记忆">Two layers of memory</a>
+      <a href="#appearance" data-zh="外观与主题">Appearance and themes</a>
+      <a href="#shortcuts" data-zh="键盘快捷键">Keyboard shortcuts</a>
+    </nav>
+    <article>
+      <h1 data-zh="使用文档">Documentation</h1>
+      <section id="install">
+        <h2 data-zh="安装 Pig">Install Pig</h2>
+        <a href="../#download" data-zh="下载 Pig">Download Pig</a>
+        <p data-zh="在 Mac 上打开「关于本机」。M 系列芯片选 Apple Silicon，Intel 处理器选 Intel。打开 DMG，把 Pig 拖到「应用程序」。">On a Mac, open About This Mac. For an Apple M-series chip, choose Apple Silicon. For an Intel processor, choose Intel. Open the DMG and drag Pig into Applications.</p>
+        <p data-zh="Windows 10 或 11 用户可打开「系统 → 系统信息 → 系统类型」。Intel、AMD 处理器选 x64，ARM 处理器选 ARM64。运行安装程序并选择安装目录。">On Windows 10 or 11, check System → About → System type. Choose x64 for Intel or AMD, or ARM64 for an ARM processor. Run the installer and choose a folder.</p>
+        <p data-zh="若系统阻止打开，请先对照发布页的 SHA256SUMS.txt 核验安装包，再按该版本的首次启动说明操作。Linux 构建尚未经过测试。">If the system blocks the app, verify the download against SHA256SUMS.txt on the release page before following the first-launch instructions. Linux builds are untested.</p>
+        <a href="https://github.com/smoosex/pig/releases/latest" data-zh="发布说明与校验值 ↗">Release notes and checksums ↗</a>
+
+      </section>
+      <section id="models">
+        <h2 data-zh="连接模型">Connect a model</h2>
+        <p data-zh="打开「设置 → 供应商」，选择服务商，通过浏览器登录或填写 API 密钥。使用兼容 OpenAI 或 Anthropic 的自定义服务时，填写供应商提供的接口地址和模型 ID。">Open Settings → Providers. Choose a provider and sign in through the browser or enter its API key. For a custom OpenAI- or Anthropic-compatible service, enter the endpoint and model ID supplied by your provider.</p>
+        <p data-zh="回到 Pig，在输入框旁选择模型。如果找不到模型，检查供应商连接状态和模型 ID。Pig 的登录状态与 Pi CLI 相互独立。">Return to Pig and select the model beside the message box. If it is missing, check the provider connection and model ID. Pig keeps its own login state, separate from the Pi CLI.</p>
+
+      </section>
+      <section id="workspace">
+        <h2 data-zh="第一个项目">Your first project</h2>
+        <p data-zh="在侧栏选择「添加项目」，打开本地目录。新建会话，切换到只读模式，试着问：「应用从哪个文件启动？从首页沿调用链追溯到入口。」">Choose Add project in the sidebar and open a local folder. Start a session, pick read-only mode and ask: “Which file starts this app? Trace the first screen back to it.”</p>
+        <p data-zh="在对话旁打开源码文件。需要修改时切回默认模式，先让它做一处小改动，在「变更」中检查差异。用终端启动项目，再打开浏览器标签检查效果。">Open a source file alongside the conversation. For edits, switch to default mode, request a small change and inspect the diff in Changes. Open a terminal to run your project and a browser tab to check the result.</p>
+        <img loading="lazy" width="2846" height="1872" data-shot="workspace" alt="">
+      </section>
+      <section id="interactive">
+        <h2 data-zh="交互卡片">Interactive UI</h2>
+        <p data-zh="在项目会话或 Bot 中，试着说：「做一个可以拖动控制点的缓动曲线编辑器，直接放在对话里。」智能体可以用沙箱中的 HTML、SVG 和 JavaScript 展示可操作的图表和小工具，也可以用原生表单收集选项。">In a project session or Bot, try “Build an easing curve editor with draggable handles right here in the chat.” Agents can use sandboxed HTML, SVG and JavaScript to display interactive charts and tools, or a native form to collect choices.</p>
+        <p data-zh="如果卡片提供了提交操作，可以先把选项填入输入框，检查后再发送。下方的网页示例只在本地运行，不会向模型发送内容。">When a card offers a reply, you can fill the composer first and review your choices before sending. The web example runs locally and sends nothing to a model.</p>
+        <a href="../#interactive" data-zh="试试缓动曲线编辑器 →">Try the easing editor →</a>
+      </section>
+      <section id="split">
+        <h2 data-zh="浏览器与终端分屏">Browser and terminal splits</h2>
+        <p data-zh="把浏览器标签拖到会话右侧，看到分屏提示后松开。试着让智能体「打开本地预览，切换明暗主题，点击文档链接，截图检查导航」。操作时右侧会显示光标和当前动作，你可以随时接管。">Drag a browser tab to the right edge of a conversation and release it when the split preview appears. Try “Open the local preview, switch themes and follow the Docs link. Take a screenshot to check the navigation.” Follow the cursor on the right or take over at any time.</p>
+        <img loading="lazy" width="2846" height="1872" data-shot="browser" alt="">
+        <p data-zh="终端标签也能这样分屏。你可以自己启动测试，让智能体等到测试结束再读输出，或者让它在内置终端输入命令。批准输入前先核对命令和工作目录，终端进程不在会话沙箱内。">Split a terminal tab the same way. Start the tests yourself and ask the agent to wait for the results, or ask it to enter a command in the terminal. Check the command and directory before approving input. Terminal processes run outside the session sandbox.</p>
+        <img loading="lazy" width="2846" height="1872" data-shot="terminal" alt="">
+      </section>
+      <section id="bot">
+        <h2 data-zh="用 Bot 委派任务">Delegate with Bot</h2>
+        <p data-zh="用 ⌘⇧B（Windows：Ctrl+Shift+B）打开 Bot。回复任务卡片可以继续原会话。运行中可以插话补充要求；方向变了，可以要求先停下再继续。停止不会撤销已经完成的操作，聊天也不能代替授权。">Press ⌘⇧B (Windows: Ctrl+Shift+B) to open Bot. Reply to a task card to continue its session. Add instructions while it runs, or ask Bot to stop and change direction. Stopping does not undo completed actions, and chat cannot replace approvals.</p>
+        <p data-zh="在「设置 → Bot」里选择头像和后台任务的默认执行模型。">Choose an avatar and the default model for background tasks in Settings → Bot.</p>
+        <img loading="lazy" width="1440" height="1080" data-shot="bot" alt="">
+        <a href="../demo.html#bot" data-zh="试用 Bot 演示 →">Try the Bot demo →</a>
+        <p data-zh="点击顶栏的 Bot，输入 @ 选择已打开的项目，再说明目标。例如：「@商城 找出结算页货币显示错误的原因，先解释，暂时别改。」">Open Bot from the top bar. Type @ to select an open project, then describe the outcome: “@shop Find why checkout shows the wrong currency. Explain it before editing.”</p>
+        <p data-zh="回复任务可以补充背景。比如「也检查一下移动端布局」是追加要求；「停止这次修改，只写回归测试」是改变方向。停止不会撤销已完成的改动，权限请求仍需单独审批。">Reply to the task to add context. Say “Also check the mobile layout” to add a constraint, or “Stop that change and only write a regression test” to change direction. Stopping does not undo edits. Permission requests still need approval.</p>
+        <p data-zh="在任务抽屉查看进度。想在项目会话中亲自继续时，再选择接管。">Use the task drawer to inspect progress. Take over only when you want to continue the session yourself.</p>
+
+      </section>
+      <section id="worktrees">
+        <h2 data-zh="并行工作树">Parallel worktrees</h2>
+        <p data-zh="同一个 Git 仓库要做两项独立修改时，给每个分支创建一份工作树。它们有独立的文件目录，可以一边重构，一边审查修复。需要安装 Git。">For two independent changes in a Git repository, create a worktree for each branch. Each has its own files, so a refactor can run while you review a fix. Git is required.</p>
+        <p data-zh="Bot 对已有 Git 项目的写入通常使用独立工作树。清理前查看变更，提交需要保留的内容，将分支合并到目标分支。别漏掉未跟踪的文件。">Bot normally isolates writes to existing Git projects in a worktree. Before cleanup, inspect the changes, commit what you need and merge the branch into your target branch. Check for untracked files too.</p>
+
+      </section>
+      <section id="board">
+        <h2 data-zh="跨项目看板">Cross-project Kanban</h2>
+        <p data-zh="从顶栏打开看板。新建事项，填写所属项目、预期结果和优先级。按项目筛选可以查看单个仓库的待办；清除筛选即可查看所有进行中的工作。">Open Kanban from the top bar. Create an issue with a project, a clear outcome and a priority. Filter by project when you need one repository’s queue, or clear the filter to review everything in progress.</p>
+        <p data-zh="随进展移动卡片。和 Bot 讨论事项时带上编号，方便把任务关联到对应卡片。">Move the card as work progresses. Use the issue number when discussing it with Bot so the task can be linked to the right card.</p>
+      </section>
+      <section id="permissions">
+        <h2 data-zh="权限与审批">Permissions</h2>
+        <p data-zh="排查问题先选只读模式，禁止文件写入。日常修改使用默认模式。批准请求前，先核对路径、命令或网络目标。">Start in read-only mode for investigation. It blocks file edits. Use default mode for everyday changes. Review the requested path, command or network destination before approving.</p>
+        <p data-zh="完全访问会解除常规限制，只适合可信任务。Windows 使用审批机制，没有系统级进程或网络沙箱。浏览器、终端和可信插件也不受统一的会话级沙箱隔离。">Full access removes normal restrictions. Only use it for trusted work. Windows uses approvals, not an OS process or network sandbox. Browser, terminal and trusted plugin actions are not covered by a single session-wide sandbox.</p>
+      </section>
+      <section id="persona">
+        <h2 data-zh="性格">Personality</h2>
+        <p data-zh="在「人格」页打开「灵魂」编辑 SOUL.md，描述搭档的性格和表达习惯。例如：「给建议时先说你最推荐哪种方案，再解释取舍。」在「关于你」里编辑 USER.md，告诉它怎么称呼你。">On the Persona tab, open Soul to edit SOUL.md. Try “Lead with your recommendation, then explain the trade-offs.” Open About you to edit USER.md and tell your agent what to call you.</p>
+        <p data-zh="打开「设置 → 人格与记忆」调整回复方式。把「默认用中文回答」这类长期偏好写进个人资料，把「使用 Bun 跑测试」之类的仓库约定写进项目的 AGENTS.md。">Use Settings → Persona &amp; Memory to customize how the agent responds. Put stable preferences such as “answer in Chinese” in your profile. Keep repository-specific instructions such as “use Bun for tests” in the project’s AGENTS.md.</p>
+      </section>
+      <section id="mood">
+        <h2 data-zh="心情">Mood</h2>
+        <p data-zh="在「设置 → 人格与记忆 → 人格」调整愉悦度、激活度和精力。心情只影响表达，不改变任务要求。关闭「自动变化」可固定状态。可选的情绪观察员会在后台分析用户消息和最终回复，产生额外模型调用和用量。">In Settings → Persona &amp; Memory → Persona, adjust pleasantness, activation and energy. Mood affects phrasing, not task requirements. Turn off automatic changes to freeze the state. The optional mood observer analyzes user messages and final replies in the background, adding model calls and usage.</p>
+      </section>
+      <section id="memory">
+        <h2 data-zh="两层记忆">Two layers of memory</h2>
+        <p data-zh="会话记忆把长对话整理成观察记录，帮助当前会话保留重要背景。长期记忆则是跨会话使用的 Markdown 文件。打开「长期记忆 → 浏览记忆文件」，查看或修改全局和项目笔记。">Session memory condenses long conversations into observations for the current session. Long-term memory uses Markdown files across sessions. Open Long-term memory → Browse memory files to inspect or edit global and project notes.</p>
+        <p data-zh="需要整理旧笔记时，手动启动 Dream 并指定主题；用「记忆体检」排查问题，查看回执后再决定是否修复。">Run Dream manually with a topic to organize older notes. Use Memory audit to investigate problems and review the findings before choosing a repair.</p>
+        <p data-zh="记忆帮助跨会话延续背景。偏好变化时记得检查已保存的信息，不要把密钥或密码写进记忆。">Memory helps carry context across conversations. Review saved information when preferences change, and keep API keys and passwords out of memory.</p>
+      </section>
+      <section id="appearance">
+        <h2 data-zh="外观与主题">Appearance and themes</h2>
+        <p data-zh="打开「设置 → 外观」，分别选择浅色和暗色主题。选择「系统」后，Pig 会随系统外观切换到对应的配色。">Open Settings → Appearance and choose a palette for each mode. Select System to switch between them with your desktop.</p>
+        <img loading="lazy" width="2846" height="1872" data-shot="appearance" alt="">
+      </section>
+      <section id="shortcuts">
+        <h2 data-zh="键盘快捷键">Keyboard shortcuts</h2>
+        <p data-zh="可在「设置 → 快捷键」修改以下默认按键。">Change these defaults in Settings → Shortcuts.</p>
+<table><thead><tr><th><span data-zh="操作">Action</span></th><th>macOS</th><th>Windows / Linux</th></tr></thead><tbody><tr><td><span data-zh="设置">Settings</span></td><td>⌘,</td><td>Ctrl+,</td></tr>
+<tr><td><span data-zh="添加项目">Add project</span></td><td>⌘⇧A</td><td>Ctrl+Shift+A</td></tr>
+<tr><td><span data-zh="Bot">Bot</span></td><td>⌘⇧B</td><td>Ctrl+Shift+B</td></tr>
+<tr><td><span data-zh="任务抽屉">Task drawer</span></td><td>⌘⇧T</td><td>Ctrl+Shift+T</td></tr>
+<tr><td><span data-zh="看板">Kanban</span></td><td>⌘⇧K</td><td>Ctrl+Alt+K</td></tr>
+<tr><td><span data-zh="聚焦输入框">Focus composer</span></td><td>⌘L</td><td>Ctrl+L</td></tr></tbody></table>
+        <img loading="lazy" width="2846" height="1872" data-shot="shortcuts" alt="">
+      </section>
+    </article>
+  </main>
+</body>
+</html>

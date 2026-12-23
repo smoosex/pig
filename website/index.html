@@ -1,126 +1,198 @@
 <!doctype html>
-<html lang="en" data-palette="pig" data-surface="glass">
+<html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pig — Personal Agent Desktop Workbench</title>
-  <meta name="description" content="Pig is a personal agent desktop app built on Pi SDK with traversable session trees, Bot mode, persona & two-layer memory, multi-worktree workflows, Interactive UI, sandboxing, Kanban, terminal, and embedded browser." />
-  <meta property="og:title" content="Pig — Personal Agent Desktop Workbench" />
-  <meta property="og:description" content="Open Pig right in your browser: try Liquid Glass, Interactive UI, Split Browser & Terminal, Sandbox approvals, Bot mode, Kanban, and download for macOS & Windows." />
-  <meta property="og:type" content="website" />
-  <link rel="icon" type="image/webp" href="./assets/pig-icon-light.webp" media="(prefers-color-scheme: light)" />
-  <link rel="icon" type="image/webp" href="./assets/pig-icon-dark.webp" media="(prefers-color-scheme: dark)" />
-  <link rel="stylesheet" href="./styles.css" />
-  <script>
-    // Apply saved appearance / palette before first paint to avoid flash.
-    (function () {
-      try {
-        var dark = localStorage.getItem('pig-web-dark');
-        if (dark === '1' || (dark === null && matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark');
-        }
-        var palette = localStorage.getItem('pig-web-palette');
-        if (palette) document.documentElement.dataset.palette = palette;
-        var surface = localStorage.getItem('pig-web-surface');
-        if (surface === 'solid' || surface === 'glass') document.documentElement.dataset.surface = surface;
-        var savedLang = localStorage.getItem('pig-web-lang');
-        var primary = (navigator.languages && navigator.languages[0]) || navigator.language || '';
-        var lang = savedLang === 'zh' || savedLang === 'en' ? savedLang : (/^zh(?:[-_]|$)/i.test(primary) ? 'zh' : 'en');
-        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-      } catch (e) {}
-    })();
-  </script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-zh="Pig — 个人智能体桌面工作台">Pig — Personal agent desktop</title>
+  <meta name="description" content="Run coding agents across projects in Pig. Review changes, run a terminal and test in a browser alongside your conversation on macOS and Windows.">
+  <link rel="icon" href="./assets/pig-icon-light.webp">
+  <link rel="stylesheet" href="./site.css">
+  <link rel="stylesheet" href="./showcase.css">
+  <script defer src="./site.js"></script>
+  <script type="module" src="./showcase.js"></script>
+  <script type="module" src="./curve.js"></script>
 </head>
 <body>
-  <div id="desktop-stage" class="desktop-stage">
-    <div id="pig-window" class="pig-window" role="application" aria-label="Pig Desktop Interactive Preview">
-      <!-- Top App Header -->
-      <header class="app-header">
-        <div class="header-leading">
-          <div class="traffic-lights" aria-hidden="false">
-            <button id="tl-close" class="traffic-dot close" type="button" title="Reset demo"></button>
-            <button id="tl-min" class="traffic-dot min" type="button" title="Toggle Glass / Solid"></button>
-            <button id="tl-max" class="traffic-dot max" type="button" title="Toggle Fullscreen"></button>
-          </div>
-          <button id="btn-left-toggle" class="orb-btn" type="button" aria-label="Toggle sidebar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
-          </button>
-          <button id="btn-kanban-toggle" class="orb-btn" type="button" aria-label="Toggle Kanban">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg>
-          </button>
-          <span class="header-sep" aria-hidden="true"></span>
-          <button id="btn-bot-toggle" class="bot-orb-btn" type="button" aria-label="Toggle Bot">
-            <span class="bot-orb-shell" aria-hidden="true"></span>
-            <svg class="bot-clover-svg" viewBox="0 0 100 100" aria-hidden="true">
-              <defs>
-                <radialGradient id="pig-bot-grad" cx="38%" cy="28%" r="70%">
-                  <stop offset="0%" stop-color="#9fe5ff"/>
-                  <stop offset="48%" stop-color="#41c4ff"/>
-                  <stop offset="100%" stop-color="#1982c4"/>
-                </radialGradient>
-              </defs>
-              <path fill="url(#pig-bot-grad)" d="M26.53 22.38A25 25 0 0 1 73.47 22.38A7 7 0 0 0 77.62 26.53A25 25 0 0 1 77.62 73.47A7 7 0 0 0 73.47 77.62A25 25 0 0 1 26.53 77.62A7 7 0 0 0 22.38 73.47A25 25 0 0 1 22.38 26.53A7 7 0 0 0 26.53 22.38Z"/>
-              <ellipse cx="38" cy="30" rx="14" ry="8" fill="#ffffff" opacity="0.34" transform="rotate(-18 38 30)"/>
-              <g class="bot-clover-eyes">
-                <rect x="35" y="42" width="9" height="14" rx="4.5" fill="#102536"/>
-                <rect x="56" y="42" width="9" height="14" rx="4.5" fill="#102536"/>
-                <circle cx="38" cy="46" r="2.1" fill="#ffffff" opacity="0.92"/>
-                <circle cx="59" cy="46" r="2.1" fill="#ffffff" opacity="0.92"/>
-              </g>
-            </svg>
-            <span class="bot-orb-lens" aria-hidden="true"></span>
-          </button>
-        </div>
-
-        <div class="header-tabs-wrap">
-          <div id="tab-strip" class="tab-strip" role="tablist"></div>
-        </div>
-
-        <div class="header-trailing">
-          <button id="btn-download-cta" class="header-cta" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-            <span id="header-download-label">Download</span>
-          </button>
-          <button id="btn-lang" class="header-chip" type="button" aria-label="Switch language">中</button>
-          <button id="btn-theme-mode" class="orb-btn" type="button" aria-label="Toggle dark mode">
-            <svg id="icon-theme-mode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-          </button>
-          <a class="orb-btn" href="https://github.com/smoosex/pig" target="_blank" rel="noreferrer" aria-label="GitHub Repository" title="GitHub">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.24c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.22 10.22 0 0 0 22 12.24C22 6.58 17.52 2 12 2Z"/></svg>
-          </a>
-          <button id="btn-right-toggle" class="orb-btn" type="button" aria-label="Toggle right panel">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
-          </button>
-        </div>
-      </header>
-
-      <!-- Workspace 3-Column Body -->
-      <div class="workspace-body">
-        <div id="mobile-backdrop" class="mobile-backdrop"></div>
-
-        <!-- Left Sidebar -->
-        <aside id="left-rail" class="left-rail" aria-label="Sidebar">
-          <div id="left-rail-scroll" class="rail-scroll"></div>
-          <div id="left-rail-footer" class="sidebar-footer"></div>
-        </aside>
-
-        <!-- Center Content Surface -->
-        <main id="center-surface" class="center-surface" aria-live="polite"></main>
-
-        <!-- Right Workspace Panel -->
-        <aside id="right-rail" class="right-rail" aria-label="Workspace files and changes">
-          <div id="right-tabs" class="right-tabs"></div>
-          <div id="right-rail-body" class="rail-scroll"></div>
-        </aside>
-
-        <!-- Dedicated Bot Stage Overlay -->
-        <section id="bot-stage" class="bot-stage" aria-hidden="true" aria-label="Personal Bot"></section>
-      </div>
+  <header class="topbar">
+    <a class="brand" href="./"><img src="./assets/pig-icon-light.webp" alt="">Pig</a>
+    <nav>
+      <a href="#features" data-zh="功能">Features</a>
+      <a href="./demo.html" data-zh="交互演示">Live demo</a>
+      <a href="./docs/" data-zh="文档">Docs</a>
+      <a href="https://github.com/smoosex/pig">GitHub</a>
+    </nav>
+    <div class="tools">
+      <button class="language" data-zh="English">中文</button>
+      <button class="theme" aria-label="Toggle theme / 切换明暗主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg></button>
+      <a class="button primary" href="#download" data-zh="下载">Download</a>
     </div>
-  </div>
-
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-  <script src="./app.js" defer></script>
+  </header>
+  <main>
+    <section class="hero">
+      <a class="news" href="https://github.com/smoosex/pig/releases/latest"><span data-zh="更新">Release</span><span data-zh="查看最新版本">What’s new in Pig</span> →</a>
+      <img class="app-icon" src="./assets/pig-icon-light.webp" width="68" height="68" alt="Pig">
+      <h1><span data-zh="有自己的性格，">A coding partner with personality.</span><span data-zh="也记得你的习惯。">And a memory for your work.</span></h1>
+      <p data-zh="在 Pig 里，给你的编程搭档写下性格，让心情随对话变化，把项目决定留给下次会话。打开 Bot，就能在一个对话里安排多个项目的工作。">Give your agent a voice, let its mood shift with the conversation, and keep project decisions across sessions. With Bot, one chat brings your projects together.</p>
+      <div class="actions">
+        <a class="button primary" href="#download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span data-zh="下载 Pig">Download Pig</span></a>
+        <a class="button" href="./demo.html" data-zh="在线体验 ↗">Try the demo ↗</a>
+        <a class="button" href="./docs/" data-zh="阅读文档">Read the docs</a>
+      </div>
+      <small data-zh="macOS 与 Windows · MIT 开源 · 使用你自己的模型账号">macOS and Windows · MIT licensed · Bring your own model accounts</small>
+    </section>
+    <section id="showcase" class="showcase" aria-label="Pig demo">
+      <div class="screen">
+        <div class="stage">
+          <img class="frame" data-shot="browser" width="2846" height="1872" alt="">
+          <div class="thread">
+            <p class="question"></p>
+            <p class="answer"></p>
+            <button data-call="browser"><span data-zh="调用 browser_click">Call browser_click</span></button>
+            <p class="inspection"></p>
+            <button data-call="terminal"><span data-zh="调用 terminal_wait">Call terminal_wait</span></button>
+            <p class="result"></p>
+          </div>
+          <a class="compose" href="./demo.html" aria-label="Explore Pig / 自由体验"></a>
+          <div class="web">
+            <img class="page-shot" alt="">
+            <button class="switch" aria-label="Toggle preview theme / 切换预览主题"></button>
+          </div>
+          <div class="drop-zone" hidden></div>
+          <div class="demo-strip" aria-hidden="true">
+            <div class="group-tab">
+              <svg viewBox="0 0 24 24"><rect width="7" height="18" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>
+              <span class="group-title"></span>
+            </div>
+            <div class="terminal-tab">
+              <svg viewBox="0 0 24 24"><path d="m7 11 2-2-2-2M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg>
+              <span data-zh="终端">Terminal</span>
+            </div>
+          </div>
+          <svg class="drag-cursor" aria-hidden="true" viewBox="0 0 24 24" hidden><path d="M2 1 21 14l-8 1-4 7Z"/></svg>
+          <div class="shell" hidden>
+            <img class="terminal-frame" data-shot="terminal" alt="">
+            <div class="output"><img width="1350" height="1215" alt="bun test · terminal-input, terminal-snapshot, browser-address-input"></div>
+          </div>
+        </div>
+      </div>
+      <div class="transport">
+        <span data-zh="交互模拟">Simulation</span>
+        <button data-view="browser" data-zh="浏览器">Browser</button>
+        <button data-view="terminal" data-zh="分屏">Split</button>
+        <button class="play"></button>
+        <input type="range" min="0" max="21000" step="100" value="0" aria-label="Demo timeline / 演示进度">
+        <button class="replay" data-zh="↺ 重播">↺ Replay</button>
+      </div>
+    </section>
+    <section id="features" class="block">
+      <h2 data-zh="和你磨合的搭档。">A partner that gets to know you.</h2>
+      <div class="highlights">
+        <article id="persona">
+          <strong data-zh="性格">Personality</strong>
+          <h3 data-zh="先举例，再讲原理。">Examples before theory.</h3>
+          <p data-zh="把你喜欢的说话方式写进「灵魂」。比如：「像结对编程的搭档一样，先给我一个能跑的小例子，再解释为什么。」">Write a voice into Soul: “Talk to me like a pair programmer. Start with a tiny example I can run, then explain why it works.”</p>
+          <a href="./docs/#persona" data-zh="设置性格 →">Define a personality →</a>
+          <img loading="lazy" width="1440" height="1080" data-shot="persona" alt="">
+        </article>
+        <article id="mood">
+          <strong data-zh="心情">Mood</strong>
+          <h3 data-zh="同一句好消息，不同的说法。">One small win, two ways to say it.</h3>
+          <p data-zh="「测试通过了。」或是「嘿，全绿啦！」愉悦度、激活度和精力会影响语气。你可以手动调整，也可以让心情自然变化。">“Tests passed.” Or “Hey, we’re green!” Pleasantness, activation and energy shape the phrasing. Adjust them yourself or let them change over time.</p>
+          <a href="./docs/#mood" data-zh="了解心情变化 →">Explore mood controls →</a>
+          <img loading="lazy" width="1440" height="1080" data-shot="mood" alt="">
+        </article>
+        <article id="memory">
+          <strong data-zh="记忆">Memory</strong>
+          <h3 data-zh="换个会话，接着上次的决定。">Pick up where you left off.</h3>
+          <p data-zh="会话记忆整理长对话里的线索。想让下次也能用上「导出日期统一用 UTC」？把决定记到项目里，随时可以查看和修改。">Session memory keeps track of long conversations. Need “Export all dates in UTC” next time? Keep it in a project note you can inspect and edit.</p>
+          <a href="./docs/#memory" data-zh="了解两层记忆 →">See how memory works →</a>
+          <img loading="lazy" width="1440" height="1080" data-shot="memory" alt="">
+        </article>
+        <article id="bot">
+          <strong data-zh="Bot">Bot</strong>
+          <h3 data-zh="一个对话，照看多个项目。">One conversation across projects.</h3>
+          <p data-zh="用 @ 指定项目，让 Bot 并行处理任务。中途可以插话，完成后会收到通知。还想再改一处？回复任务卡片，接着原会话做。">Mention projects with @ to run tasks in parallel. Add instructions as work progresses and get notified when it’s done. Reply to a task card to pick up the same thread.</p>
+          <a href="./demo.html#bot" data-zh="打开 Bot 交互演示 →">Try the Bot demo →</a>
+          <img loading="lazy" width="1552" height="1060" data-shot="bot-chat" alt="Bot · Pig">
+        </article>
+      </div>
+    </section>
+    <section id="interactive" class="block interactive">
+      <div class="intro">
+        <strong>Interactive UI</strong>
+        <h2 data-zh="让回答变成能用的工具。">A reply you can use.</h2>
+        <p data-zh="在会话或 Bot 里，让智能体把答案做成表单、图表或小工具。试试这张示例卡片：拖动两个圆点，预览动效，把喜欢的曲线复制到项目里。">Ask for a form, chart or tool right in a session or Bot. Try this example: drag the two handles, preview the motion and copy the curve into your project.</p>
+        <a href="./docs/#interactive" data-zh="了解交互卡片 →">Explore interactive cards →</a>
+      </div>
+      <div class="curve-demo">
+        <p class="request" data-zh="做个缓动曲线编辑器，让我试完直接复制 CSS。">Build an easing editor so I can try a curve and copy the CSS.</p>
+        <div class="curve-card">
+          <div class="curve-row"><strong data-zh="缓动曲线">Easing curve</strong><button class="reset" data-zh="重置">Reset</button></div>
+          <div class="curve-controls">
+            <svg class="plot" viewBox="-12 -12 224 224" aria-label="Cubic Bézier / 三次贝塞尔曲线">
+              <defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40"/></pattern></defs>
+              <rect width="200" height="200" fill="url(#grid)"/>
+              <path class="guides"/><path class="line"/>
+              <circle r="8" data-point="0"/><circle r="8" data-point="2"/>
+            </svg>
+            <div class="values">
+              <div class="presets">
+                <button data-values="0.42,0,1,1" data-zh="加速">Ease in</button>
+                <button data-values="0,0,0.58,1" data-zh="减速">Ease out</button>
+                <button data-values="0.65,0.05,0.35,0.95" data-zh="缓入缓出">Ease in-out</button>
+              </div>
+              <div class="coords">
+                <label>X₁<input type="number" min="0" max="1" step="0.01"></label>
+                <label>Y₁<input type="number" min="0" max="1" step="0.01"></label>
+                <label>X₂<input type="number" min="0" max="1" step="0.01"></label>
+                <label>Y₂<input type="number" min="0" max="1" step="0.01"></label>
+              </div>
+            </div>
+          </div>
+          <div class="curve-row"><div class="track"><i></i></div><button class="preview-motion" data-zh="▶ 预览">▶ Preview</button></div>
+          <div class="curve-row snippet"><code></code><button class="copy-curve"><span data-zh="复制 CSS">Copy CSS</span><span hidden data-zh="已复制">Copied</span></button></div>
+        </div>
+      </div>
+    </section>
+    <section id="split" class="block">
+      <h2 data-zh="左边聊，右边看它操作。">Chat on the left. Watch the work on the right.</h2>
+      <div class="split-demo">
+        <div class="tabs">
+          <button aria-pressed="true" data-image="browser"><strong data-zh="让智能体操作内置浏览器">Watch your agent use the browser</strong><span data-zh="让它点击导航、切换主题、截图检查。左边看会话，右边看光标落在哪儿，随时可以接管。">Ask it to follow links, switch themes and capture the result. Follow its cursor beside the chat or take over yourself.</span></button>
+          <button aria-pressed="false" data-image="terminal"><strong data-zh="和智能体共用一个终端">Share a live terminal</strong><span data-zh="你启动测试，它在同一个终端等结果、读输出。遇到失败，直接在左边追问，不用复制日志。">Start a test run and let your agent watch the output. Ask about a failure without copying logs into chat.</span></button>
+        </div>
+        <img loading="lazy" width="2846" height="1872" data-shot="browser" alt="">
+      </div>
+    </section>
+    <section class="block">
+      <h2 data-zh="从提出问题，到验证改动。">From a question to a working change.</h2>
+      <div class="tour">
+        <div class="tabs">
+          <button aria-pressed="true" data-image="review"><strong data-zh="对照代码审查改动">Review changes side by side</strong><span data-zh="把变更拖到对话旁边，对照每一行增删，继续追问实现细节。">Drag the diff beside the conversation. Check each change and ask about the lines that matter.</span></button>
+          <button aria-pressed="false" data-image="markdown"><strong data-zh="预览项目文档">Preview project docs</strong><span data-zh="直接打开 README，查看排版、图片和链接，不用切换应用。">Open a README to check the layout, images and links without leaving the workspace.</span></button>
+          <button aria-pressed="false" data-image="appearance"><strong data-zh="分别选择明暗配色">Choose a palette for each mode</strong><span data-zh="为浅色和暗色分别选择主题，让工作台随系统外观切换。">Pick light and dark palettes independently and let Pig follow your system appearance.</span></button>
+          <button aria-pressed="false" data-image="shortcuts"><strong data-zh="自定义快捷键">Make shortcuts your own</strong><span data-zh="为常用操作设置顺手的组合键，在会话、Bot 和看板之间切换。">Set your own keys for moving between sessions, Bot and the project board.</span></button>
+        </div>
+        <img loading="lazy" width="2846" height="1872" data-shot="review" alt="">
+      </div>
+    </section>
+    <section class="block faq">
+      <h2 data-zh="常见问题">Common questions</h2>
+      <details><summary data-zh="需要单独注册 Pig 账号吗？">Do I need a Pig account?</summary><p data-zh="不需要。在设置中连接自己的模型供应商，使用浏览器登录或填写 API 密钥。模型费用由供应商收取。">No. Connect your provider in Settings using its sign-in flow or an API key. Your provider handles model billing.</p><a href="./docs/#models" data-zh="连接模型 →">Connect a model →</a></details>
+      <details><summary data-zh="必须使用 Git 吗？">Is Git required?</summary><p data-zh="普通文件夹也能打开。要查看 Git 差异，或在多个工作树中同时修改代码，才需要安装 Git。">You can open a regular folder. Install Git to review repository diffs and run changes in parallel worktrees.</p><a href="./docs/#worktrees" data-zh="并行工作树 →">Work with branches →</a></details>
+      <details><summary data-zh="可以只看代码，不让智能体修改吗？">Can I explore without editing files?</summary><p data-zh="可以。将会话切换为只读模式，阻止内置文件工具写入。浏览器、终端和可信插件不受统一的会话沙箱隔离。">Yes. Read-only mode blocks writes by built-in file tools. Browser, terminal and trusted plugin actions are not covered by a single session-wide sandbox.</p><a href="./docs/#permissions" data-zh="了解权限 →">Learn about permissions →</a></details>
+    </section>
+    <section id="download" class="block">
+      <h2 data-zh="下载 Pig">Download Pig</h2>
+      <div class="actions">
+        <a class="button" data-os="arm64.dmg" href="https://github.com/smoosex/pig/releases/latest">macOS · Apple Silicon</a>
+        <a class="button" data-os="x64.dmg" href="https://github.com/smoosex/pig/releases/latest">macOS · Intel</a>
+        <a class="button" data-os="win-x64-setup.exe" href="https://github.com/smoosex/pig/releases/latest">Windows · x64</a>
+        <a class="button" data-os="win-arm64-setup.exe" href="https://github.com/smoosex/pig/releases/latest">Windows · ARM64</a>
+      </div>
+      <nav><a href="./docs/#install" data-zh="安装指南">Installation guide</a><a href="https://github.com/smoosex/pig/releases/latest" data-zh="版本说明与校验值 ↗">Release notes & checksums ↗</a></nav>
+    </section>
+  </main>
+  <footer><a class="brand" href="./"><img src="./assets/pig-icon-light.webp" alt="">Pig</a><nav><a href="./docs/" data-zh="文档">Docs</a><a href="https://github.com/smoosex/pig">GitHub ↗</a></nav></footer>
 </body>
 </html>

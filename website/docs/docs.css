@@ -1,0 +1,22 @@
+/* Reading layout for the standalone guide. */
+.guide header { border-bottom: 1px solid var(--rule) }
+.guide main { display: grid; grid-template-columns: 220px minmax(0,720px); gap: 6vw; padding: 54px 0 100px }
+.guide main nav { display: grid; align-self: start; gap: 0; position: sticky; top: 30px }
+.guide main nav a { padding: 9px 14px; border-radius: 9px }
+.guide main nav a:hover, .guide main nav a:focus { background: var(--surface); text-decoration: none }
+.guide h1 { font-size: clamp(36px,5vw,60px) }
+.guide section { padding: 40px 0; border-bottom: 1px solid var(--rule); scroll-margin-top: 10px }
+.guide h2 { font-size: clamp(26px,3vw,36px); text-align: left; margin: 0 }
+.guide section:target h2 { color: var(--accent) }
+.guide article p, .guide article a { display: block; margin-top: 18px; line-height: 1.8; color: var(--text) }
+.guide article a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 4px }
+.guide article img { display: block; width: 100%; height: auto; border-radius: 12px; margin-top: 26px }
+table { width: 100%; margin-top: 20px; border-collapse: collapse; text-align: left }
+th, td { padding: 12px 4px; border-bottom: 1px solid var(--rule) }
+@media(max-width:850px) {
+  .guide main { display: block; padding-top: 24px }
+  .guide main nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 32px; gap: 6px }
+  .guide main nav a { background: var(--surface); padding: 7px 10px }
+  .guide header { padding-bottom: 12px }
+  table { font-size: 13px }
+}

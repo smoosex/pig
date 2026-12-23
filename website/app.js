@@ -348,7 +348,7 @@
     leftOpen: window.innerWidth > 820,
     rightOpen: window.innerWidth >= 1080,
     mode: 'workspace', // 'workspace' | 'kanban' | 'settings'
-    botOpen: false,
+    botOpen: location.hash === '#bot',
     activeSpace: 0,
     spaceSlideDir: null, // 'left' | 'right' | null
     activeTab: 'welcome', // 'welcome' | 'split' | 'readme' | 'download' | 'file:...'
