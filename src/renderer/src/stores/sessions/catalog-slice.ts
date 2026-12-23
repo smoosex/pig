@@ -197,14 +197,15 @@ export const createCatalogSlice: SessionSlice<
       set((s) => ({ projects: upsertGroup(s.projects, project.cwd, project, true) }))
     },
 
-    openProject: async (path) => {
+    openProject: async (path, placement = 'active') => {
       if (path === undefined) {
         set({ projectPickerOpen: true })
         return
       }
       const project = await api.openProject(path)
       const activeSpaceId = useProjectSpacesStore.getState().activeSpaceId
-      if (activeSpaceId && activeSpaceId !== DEFAULT_SPACE_ID) {
+      // Unassigned projects resolve to the default space. Bot navigation must not reassign them.
+      if (placement === 'active' && activeSpaceId && activeSpaceId !== DEFAULT_SPACE_ID) {
         await useProjectSpacesStore.getState().assignProject(project.cwd, activeSpaceId)
       }
       projectMembershipVersion++

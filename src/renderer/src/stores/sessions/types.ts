@@ -171,7 +171,7 @@ export interface SessionsStore {
   openMoveProjectDialog: (target: MoveProjectDialogTarget) => void
   closeMoveProjectDialog: () => void
   moveProject: (input: MoveProjectInput) => Promise<RelocateProjectResult>
-  openProject: (path?: string) => Promise<void>
+  openProject: (path?: string, placement?: 'active' | 'preserve') => Promise<void>
   renameProject: (cwd: string, name: string) => Promise<ProjectGroup>
   relocateProject: (oldCwd: string, newPath: string) => Promise<RelocateProjectResult>
   mergeAgentProject: (project: ProjectGroup) => void

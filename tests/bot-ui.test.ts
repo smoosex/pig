@@ -704,7 +704,16 @@ async function fixture() {
   assert.ok(!unpinnedCard.textContent?.includes('Open session'), 'hides Open session before project is added to Pig')
   assert.ok(!unpinnedCard.textContent?.includes('View changes'), 'hides View changes before project is added to Pig')
 
+  const { useProjectSpacesStore } = await import('../src/renderer/src/stores/project-spaces')
+  const previousSpaces = useProjectSpacesStore.getState()
+  useProjectSpacesStore.setState({
+    spaces: [...previousSpaces.spaces, { id: 'other', name: 'Other' }],
+    activeSpaceId: 'other'
+  })
   await act(async () => { addAndViewBtn.click() })
+  assert.equal(useProjectSpacesStore.getState().assignments[unpinnedTask.projectCwd], undefined,
+    'Bot additions inherit the default space, not the active space')
+  useProjectSpacesStore.setState(previousSpaces)
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   assert.deepEqual(openProjectCalls, ['/pig_projects/demo-site'], 'adds project to Pig via openProject')
   assert.deepEqual(openedSessions, ['unpinned-1'], 'jumps to task session immediately after adding project')

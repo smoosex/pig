@@ -427,6 +427,18 @@ async function runUiFixture(): Promise<void> {
     assert.equal(useProjectSpacesStore.getState().activeSpaceId, 'space-2')
     assert.equal(useSessionsStore.getState().currentProjectCwd, '/repo/lumina')
 
+    Object.assign(window.api, { openProject: async (cwd: string) => ({ cwd, name: cwd, sessions: [] }) })
+    await act(async () => {
+      const { openProject } = useSessionsStore.getState()
+      await openProject('/repo/manual')
+      await openProject('/repo/bot', 'preserve')
+      await useSessionsStore.getState().selectProjectCwd('/repo/bot')
+    })
+    await flush()
+    assert.equal(useProjectSpacesStore.getState().assignments['/repo/manual'], 'space-2')
+    assert.equal(useProjectSpacesStore.getState().activeSpaceId, 'default')
+    assert.equal(useSessionsStore.getState().currentProjectCwd, '/repo/bot')
+
     // 3) EmptyProjectsView renders the greeting + 3 action cards (with Move Project when other spaces have projects,
     // and Terminal when globally empty)
     const { EmptyProjectsView } = await import('../src/renderer/src/components/EmptyProjectsView')

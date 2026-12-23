@@ -124,7 +124,7 @@ export function BotTaskCard({
     if (addingProject) return
     setAddingProject(true)
     try {
-      await useSessionsStore.getState().openProject(task.projectCwd)
+      await useSessionsStore.getState().openProject(task.projectCwd, 'preserve')
       if (hasSession) {
         navigation.onOpenSession(task)
       } else {
@@ -140,7 +140,7 @@ export function BotTaskCard({
   const handleTakeOver = async () => {
     try {
       if (!useSessionsStore.getState().projects.some((p) => p.cwd === task.projectCwd)) {
-        await useSessionsStore.getState().openProject(task.projectCwd)
+        await useSessionsStore.getState().openProject(task.projectCwd, 'preserve')
       }
       const updated = await takeOverTask(task.taskId)
       navigation.onOpenSession(updated)

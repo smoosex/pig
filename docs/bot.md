@@ -30,7 +30,7 @@ $PIG_DIR/bot/
   - Git 项目写任务默认自动创建 Bot 专属 worktree（基于当前 `HEAD`），原目录不动且完成后不自动合并、不自动删除；不静默复制原目录未提交改动，依赖本地改动须先向用户确认。
   - 用户显式要求修改主目录时可传 `inPlace: true` 原位运行写任务（同 `projectCwd` 原位写加互斥锁），后续 `bot_followup_task` 沿用原位目录，其他独立写任务仍恢复默认 worktree。
   - Git 项目只读任务直接只读分析，不建 worktree；非 Git 目录写任务需确认共用目录并按 `cwd` 串行互斥。
-  - `newProject: { folderName }` 在 `~/pig_projects/<folderName>` 异步预留并 `git init`，首次及续派任务直接在主目录 `main` 原位写，默认不自动加入左侧项目栏（任务卡提供「添加项目并查看」按需入列）。
+  - `newProject: { folderName }` 在 `~/pig_projects/<folderName>` 异步预留并 `git init`，首次及续派任务直接在主目录 `main` 原位写，默认不自动加入左侧项目栏（任务卡提供「添加项目并查看」按需入列）。Bot 添加、接管或跳转时，未分配的项目归默认空间，已有归属不变；打开后随项目切换空间。
 - **统一命名**（`src/main/worktrees.ts` 跳过 `naming: 'pending'` 与 `nameOnFirstPrompt`）：
   - 分支：`bot/<slug>-<shortId>`（slug 小写 ASCII/连字符 ≤32 字符，空值回退 `task`；`shortId` 为 `taskId` 前 6 位十六进制；总长 ≤80，冲突追加 `-2`…）。
   - 目录：`$PIG_DIR/worktrees/<projectStorageDir>/bot-<shortId>`；`.state.json` 记录 `owner: { kind: 'bot', taskId }`。

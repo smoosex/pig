@@ -1219,7 +1219,7 @@ export default function App() {
       let initialProject = findOpenedProject()
       if (!initialProject) {
         try {
-          await useSessionsStore.getState().openProject(rootCwd)
+          await useSessionsStore.getState().openProject(rootCwd, 'preserve')
         } catch (error) {
           toast.error(failureMessage(error))
           return
