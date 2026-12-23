@@ -19,8 +19,6 @@
 .thread button::before { content: ''; width: 1cqw; height: 1cqw; border: .16cqw dotted currentColor; border-radius: 50%; opacity: .7 }
 .thread button.done::before { content: '✓'; border: none; line-height: 1 }
 .thread button:hover { text-decoration: underline }
-.compose { position: absolute; inset: 83% 52.6% 3.6% 3.5%; border-radius: 1cqw; cursor: text }
-.compose:hover { outline: 1px solid var(--muted) }
 .page-shot { clip-path: inset(13.5% 1.55% 1.95% 50.42%) }
 .switch { position: absolute; left: 86.6%; top: 14%; width: 3.3%; aspect-ratio: 1; border-radius: .6cqw }
 .switch:lang(zh) { left: 89.1% }

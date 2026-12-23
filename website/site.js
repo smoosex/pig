@@ -1,4 +1,4 @@
-// The landing page, docs and desktop demo share a language preference.
+// The landing page and docs share a language preference.
 const assets = new URL('./assets/', document.currentScript.src)
 function updateScreenshots() {
   const root = document.documentElement
