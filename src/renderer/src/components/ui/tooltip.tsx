@@ -153,6 +153,42 @@ function TooltipTrigger({
   )
 }
 
+/** Pixel-aligned stage buttons replace one another under a stationary pointer. */
+function StageTooltip({ active, children, content }: {
+  active: boolean
+  children: React.ReactElement
+  content: React.ReactElement
+}) {
+  const trigger = React.useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = React.useState(false)
+  const windowState = React.useContext(TooltipWindowContext)
+
+  // Activity reconnects effects but preserves state. Recheck the actual hit on reveal,
+  // even if the hidden button never received pointerleave or the new one gets no move.
+  React.useLayoutEffect(() => {
+    setOpen(active && !windowState?.suppressRestoredFocus.current && !!trigger.current?.matches(":hover"))
+  }, [active, windowState])
+
+  return (
+    <Tooltip open={active && open} onOpenChange={setOpen}>
+      <TooltipTrigger
+        ref={trigger}
+        asChild
+        onPointerOver={(event) => {
+          if (!active || event.pointerType !== "mouse") return
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+          setOpen(true)
+        }}
+        onPointerLeave={() => setOpen(false)}
+      >
+        {children}
+      </TooltipTrigger>
+      {/* Hidden Activity suspends Radix Presence effects, so remove its portal explicitly. */}
+      {active && open && content}
+    </Tooltip>
+  )
+}
+
 function TooltipContent({
   className,
   sideOffset = 6,
@@ -177,6 +213,7 @@ function TooltipContent({
 }
 
 export {
+  StageTooltip,
   Tooltip,
   TooltipContent,
   TooltipProvider,

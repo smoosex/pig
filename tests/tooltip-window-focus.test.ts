@@ -96,6 +96,51 @@ async function fixture(): Promise<void> {
     await act(async () => last!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
     assert.deepEqual(visibleTips(), [])
 
+    // Workspace stays mounted; the other stages retain state across Activity hides.
+    const { StageTooltip } = await import('../src/renderer/src/components/ui/tooltip')
+    let hovered = ''
+    const stageButton = (label: string, active: boolean) => React.createElement(StageTooltip, {
+      active,
+      content: React.createElement(TooltipContent, null, label),
+      children: React.createElement('button', {
+        ref: (node: HTMLButtonElement | null) => {
+          if (node) Object.defineProperty(node, 'matches', {
+            configurable: true,
+            value: (selector: string) => selector === ':hover' && hovered === label
+          })
+        }
+      }, label)
+    })
+    const switchStage = async (board: boolean) => act(async () => {
+      root.render(React.createElement(TooltipProvider, {
+        disableHoverableContent: true,
+        children: [
+          React.createElement('div', { key: 'workspace', hidden: board }, stageButton('Bot', !board)),
+          React.createElement(React.Activity, {
+            key: 'board', mode: board ? 'visible' : 'hidden', children: stageButton('Back', board)
+          })
+        ]
+      }))
+    })
+    await switchStage(false)
+    const oldButton = host.querySelector('button')!
+    await act(async () => oldButton.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })))
+    assert.deepEqual(visibleTips(), ['Bot'])
+    await act(async () => oldButton.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })))
+    hovered = 'Back'
+    await switchStage(true)
+    assert.deepEqual(visibleTips(), ['Back'], 'stationary pointer transfers to the new stage')
+    const back = host.querySelectorAll('button')[1]!
+    hovered = ''
+    await act(async () => back.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+    assert.deepEqual(visibleTips(), [])
+    await act(async () => back.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+    assert.deepEqual(visibleTips(), ['Back'])
+    await switchStage(false)
+    assert.deepEqual(visibleTips(), [], 'no stale portal from either retained stage')
+    await switchStage(true)
+    assert.deepEqual(visibleTips(), [], 'reactivating a hidden Activity must not replay its last hover')
+
     // Closing in-app overlays restores DOM focus without reopening the trigger's tooltip.
     for (const customRestore of [false, true]) {
       function DialogCase() {

@@ -30,7 +30,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from './components/u
 import { Button } from './components/ui/button'
 import { ShortcutKbd } from './components/ShortcutKbd'
 import { Empty, EmptyDescription } from './components/ui/empty'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
+import { StageTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
 import { Sidebar } from './components/Sidebar'
 import { useDreamStore } from './stores/dream'
 import { registerKanbanStageBridge, useBotStore } from './stores/bot'
@@ -359,25 +359,27 @@ function HighlighterWarmup() {
   return null
 }
 
-function SidebarToggle({ onClick }: { onClick: () => void }) {
+function SidebarToggle({ active, onClick }: { active: boolean; onClick: () => void }) {
   const t = useT()
   return (
     <div className={glassOrbSlot}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className={cn('no-drag', glassOrbIconButton)}
-            {...instantPress(onClick)}
-            aria-label={t('app.sidebarLeft')}
-          >
-            <PanelLeft />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>
-          {t('app.sidebarLeft')} <ShortcutKbd action="sidebar.toggleLeft" />
-        </TooltipContent>
-      </Tooltip>
+      <StageTooltip
+        active={active}
+        content={
+          <TooltipContent>
+            {t('app.sidebarLeft')} <ShortcutKbd action="sidebar.toggleLeft" />
+          </TooltipContent>
+        }
+      >
+        <button
+          type="button"
+          className={cn('no-drag', glassOrbIconButton)}
+          {...instantPress(onClick)}
+          aria-label={t('app.sidebarLeft')}
+        >
+          <PanelLeft />
+        </button>
+      </StageTooltip>
     </div>
   )
 }
@@ -1441,7 +1443,7 @@ export default function App() {
           <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3', TITLEBAR_LEADING_INSET, !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
             {settingsOpen ? null : (
               <>
-                <SidebarToggle onClick={toggleLeftSidebar} />
+                <SidebarToggle active={workspaceActive && !onboardingOpen} onClick={toggleLeftSidebar} />
                 <KanbanToggleButton registerAnchor={workspaceActive} onClick={openKanban} />
                 <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
                 <BotOrbButton registerAnchor={workspaceActive} />

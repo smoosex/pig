@@ -15,7 +15,7 @@ import { registerBotOrbAnchor, useBotStore } from '../../stores/bot'
 import { usePersonaMoodStore } from '../../stores/persona-mood'
 import { cn } from '../../lib/utils'
 import { instantPress } from '../../lib/instant-press'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { StageTooltip, TooltipContent } from '../ui/tooltip'
 import { ShortcutKbd } from '../ShortcutKbd'
 
 const IDLE_POSE: MoodAvatarPose = Object.freeze({})
@@ -212,85 +212,87 @@ export const BotOrbButton = memo(function BotOrbButton({
   const showBadge = statusKind === 'approval' || statusKind === 'attention' || statusKind === 'unread'
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          ref={buttonRef}
-          type="button"
-          data-bot-orb-button
-          data-bot-mood-tone={moodTone}
-          aria-expanded={open}
-          aria-label={ariaLabel}
-          {...instantPress(() => toggleBot(buttonRef.current))}
-          onPointerEnter={() => { if (registerAnchor) setHovered(true) }}
-          onPointerLeave={() => setHovered(false)}
+    <StageTooltip
+      active={registerAnchor}
+      content={
+        <TooltipContent side="bottom" align="start">
+          <span>{tooltipTitle}</span>
+          {tooltipStatus ? <span className="ml-1.5 opacity-75">· {tooltipStatus}</span> : null}
+          <span className="ml-1.5 inline-flex"><ShortcutKbd action="bot.toggle" /></span>
+        </TooltipContent>
+      }
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        data-bot-orb-button
+        data-bot-mood-tone={moodTone}
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        {...instantPress(() => toggleBot(buttonRef.current))}
+        onPointerEnter={() => { if (registerAnchor) setHovered(true) }}
+        onPointerLeave={() => setHovered(false)}
+        className={cn(
+          'no-drag group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
+          (bouncing || moodMotion === 'bounce') && 'bot-orb-bounce motion-reduce:animate-none',
+          !bouncing && moodMotion === 'settle' && 'bot-orb-settle motion-reduce:animate-none',
+          className
+        )}
+      >
+        {/* Soft ambient glow radiating behind the crystal orb for priority status and mood cues */}
+        <span
+          aria-hidden="true"
+          data-bot-orb-aura={statusKind}
           className={cn(
-            'no-drag group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
-            (bouncing || moodMotion === 'bounce') && 'bot-orb-bounce motion-reduce:animate-none',
-            !bouncing && moodMotion === 'settle' && 'bot-orb-settle motion-reduce:animate-none',
-            className
+            'pointer-events-none absolute inset-0 rounded-full transition-[background-color,box-shadow] duration-300 motion-reduce:transition-none',
+            statusKind === 'approval' && 'bg-warning/16 shadow-[0_0_10px_2px_color-mix(in_srgb,var(--warning)_38%,transparent)] bot-orb-pulse motion-reduce:animate-none',
+            statusKind === 'attention' && 'bg-destructive/14 shadow-[0_0_9px_1px_color-mix(in_srgb,var(--destructive)_36%,transparent)]',
+            statusKind === 'unread' && 'bg-bot-orb-glow/40 shadow-[0_0_10px_var(--bot-orb-glow)]',
+            statusKind === 'idle' && (
+              (moodTone === 'warm' || moodTone === 'lively') && (moodAwake || moodTone === 'warm')
+                ? 'bg-primary/14 shadow-[0_0_10px_color-mix(in_srgb,var(--primary)_36%,transparent)]'
+                : (moodTone === 'subdued' || moodTone === 'tired') && moodAwake
+                  ? 'bg-muted-foreground/14 shadow-[0_0_9px_color-mix(in_srgb,var(--muted-foreground)_28%,transparent)]'
+                  : 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
+            )
           )}
-        >
-          {/* Soft ambient glow radiating behind the crystal orb for priority status and mood cues */}
+        />
+        {/* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */}
+        <span
+          aria-hidden="true"
+          data-bot-orb-shell
+          className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
+        />
+        {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the crystal orb */}
+        <OrbAvatar
+          type={avatar}
+          state={avatarState}
+          face={moodVisual?.face}
+          brightness={moodVisual?.brightness}
+          saturation={moodVisual?.saturation}
+          speed={moodVisual?.speed}
+          restPose={moodVisual?.restPose ?? IDLE_POSE}
+          paused={avatarPaused}
+        />
+        {/* Curved top glass lens reflection sweeping over the avatar (Glass only) */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0.5 rounded-full bg-[image:var(--glass-orb-sheen)] solid:hidden"
+        />
+        {/* Corner status micro-dot for actionable/unread cues only; running is already expressed by the hopping avatar */}
+        {showBadge ? (
           <span
             aria-hidden="true"
-            data-bot-orb-aura={statusKind}
+            data-bot-orb-badge={statusKind}
             className={cn(
-              'pointer-events-none absolute inset-0 rounded-full transition-[background-color,box-shadow] duration-300 motion-reduce:transition-none',
-              statusKind === 'approval' && 'bg-warning/16 shadow-[0_0_10px_2px_color-mix(in_srgb,var(--warning)_38%,transparent)] bot-orb-pulse motion-reduce:animate-none',
-              statusKind === 'attention' && 'bg-destructive/14 shadow-[0_0_9px_1px_color-mix(in_srgb,var(--destructive)_36%,transparent)]',
-              statusKind === 'unread' && 'bg-bot-orb-glow/40 shadow-[0_0_10px_var(--bot-orb-glow)]',
-              statusKind === 'idle' && (
-                (moodTone === 'warm' || moodTone === 'lively') && (moodAwake || moodTone === 'warm')
-                  ? 'bg-primary/14 shadow-[0_0_10px_color-mix(in_srgb,var(--primary)_36%,transparent)]'
-                  : (moodTone === 'subdued' || moodTone === 'tired') && moodAwake
-                    ? 'bg-muted-foreground/14 shadow-[0_0_9px_color-mix(in_srgb,var(--muted-foreground)_28%,transparent)]'
-                    : 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
-              )
+              'pointer-events-none absolute right-0.5 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] solid:bg-none solid:ring-1 solid:ring-background solid:shadow-none',
+              statusKind === 'approval' && 'bg-warning shadow-[0_0_6px_color-mix(in_srgb,var(--warning)_65%,transparent)]',
+              statusKind === 'attention' && 'bg-destructive shadow-[0_0_6px_color-mix(in_srgb,var(--destructive)_60%,transparent)]',
+              statusKind === 'unread' && 'bg-primary shadow-[0_0_6px_color-mix(in_srgb,var(--primary)_55%,transparent)]'
             )}
           />
-          {/* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */}
-          <span
-            aria-hidden="true"
-            data-bot-orb-shell
-            className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
-          />
-          {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the crystal orb */}
-          <OrbAvatar
-            type={avatar}
-            state={avatarState}
-            face={moodVisual?.face}
-            brightness={moodVisual?.brightness}
-            saturation={moodVisual?.saturation}
-            speed={moodVisual?.speed}
-            restPose={moodVisual?.restPose ?? IDLE_POSE}
-            paused={avatarPaused}
-          />
-          {/* Curved top glass lens reflection sweeping over the avatar (Glass only) */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0.5 rounded-full bg-[image:var(--glass-orb-sheen)] solid:hidden"
-          />
-          {/* Corner status micro-dot for actionable/unread cues only; running is already expressed by the hopping avatar */}
-          {showBadge ? (
-            <span
-              aria-hidden="true"
-              data-bot-orb-badge={statusKind}
-              className={cn(
-                'pointer-events-none absolute right-0.5 bottom-0.5 size-1.5 rounded-full bg-[image:var(--glass-badge-sheen)] solid:bg-none solid:ring-1 solid:ring-background solid:shadow-none',
-                statusKind === 'approval' && 'bg-warning shadow-[0_0_6px_color-mix(in_srgb,var(--warning)_65%,transparent)]',
-                statusKind === 'attention' && 'bg-destructive shadow-[0_0_6px_color-mix(in_srgb,var(--destructive)_60%,transparent)]',
-                statusKind === 'unread' && 'bg-primary shadow-[0_0_6px_color-mix(in_srgb,var(--primary)_55%,transparent)]'
-              )}
-            />
-          ) : null}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="start">
-        <span>{tooltipTitle}</span>
-        {tooltipStatus ? <span className="ml-1.5 opacity-75">· {tooltipStatus}</span> : null}
-        <span className="ml-1.5 inline-flex"><ShortcutKbd action="bot.toggle" /></span>
-      </TooltipContent>
-    </Tooltip>
+        ) : null}
+      </button>
+    </StageTooltip>
   )
 })

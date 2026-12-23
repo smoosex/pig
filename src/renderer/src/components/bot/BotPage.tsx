@@ -80,7 +80,7 @@ import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Message, MessageContent } from '../ui/message'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { StageTooltip, Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -591,56 +591,58 @@ export const BotPage = memo(function BotPage({
         {/* Mirror Workspace's [SidebarToggle, KanbanToggleButton, divider, BotOrbButton] slots so BotOrbButton stays pixel-aligned */}
         <div className="flex h-full shrink-0 items-center gap-1">
           <div className={glassOrbSlot}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  data-bot-tasks-trigger
-                  aria-label={tasksButtonLabel}
-                  aria-expanded={drawerOpen}
-                  onClick={() => toggleDrawer()}
-                  className={cn(
-                    'no-drag relative flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-glass-orb-background bg-[image:var(--glass-orb-sheen)] text-glass-prompt-foreground shadow-glass-orb outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none solid:bg-background solid:bg-none solid:text-foreground solid:shadow-none solid:ring-1 solid:ring-sidebar-border',
-                    drawerOpen && 'text-primary solid:ring-primary/50',
-                    approvals.length > 0 && 'text-warning'
-                  )}
-                >
-                  <Layers className="size-3" aria-hidden="true" />
-                  {approvals.length > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      data-bot-tasks-badge="approval"
-                      className="pointer-events-none absolute -inset-px rounded-full ring-1 ring-warning/75 shadow-[0_0_7px_color-mix(in_srgb,var(--warning)_45%,transparent)] bot-orb-pulse motion-reduce:animate-none"
-                    />
-                  ) : activeTaskCount > 0 ? (
-                    <svg
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                      data-bot-tasks-badge="running"
-                      className="pointer-events-none absolute -inset-px size-6 animate-spin text-primary/75 [animation-duration:1.4s] motion-reduce:animate-none"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="11"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeDasharray="18 52"
-                      />
-                    </svg>
+            <StageTooltip
+              active={visible}
+              content={
+                <TooltipContent side="bottom" align="start">
+                  <span>{t('bot.tasksButtonAll')}</span>
+                  {activeTaskCount > 0 ? (
+                    <span className="ml-1.5 text-muted-foreground">· {t('bot.tasksButton', { count: activeTaskCount })}</span>
                   ) : null}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" align="start">
-                <span>{t('bot.tasksButtonAll')}</span>
-                {activeTaskCount > 0 ? (
-                  <span className="ml-1.5 text-muted-foreground">· {t('bot.tasksButton', { count: activeTaskCount })}</span>
+                  <span className="ml-1.5 inline-flex"><ShortcutKbd action="bot.toggleTasks" /></span>
+                </TooltipContent>
+              }
+            >
+              <button
+                type="button"
+                data-bot-tasks-trigger
+                aria-label={tasksButtonLabel}
+                aria-expanded={drawerOpen}
+                onClick={() => toggleDrawer()}
+                className={cn(
+                  'no-drag relative flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-glass-orb-background bg-[image:var(--glass-orb-sheen)] text-glass-prompt-foreground shadow-glass-orb outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none solid:bg-background solid:bg-none solid:text-foreground solid:shadow-none solid:ring-1 solid:ring-sidebar-border',
+                  drawerOpen && 'text-primary solid:ring-primary/50',
+                  approvals.length > 0 && 'text-warning'
+                )}
+              >
+                <Layers className="size-3" aria-hidden="true" />
+                {approvals.length > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    data-bot-tasks-badge="approval"
+                    className="pointer-events-none absolute -inset-px rounded-full ring-1 ring-warning/75 shadow-[0_0_7px_color-mix(in_srgb,var(--warning)_45%,transparent)] bot-orb-pulse motion-reduce:animate-none"
+                  />
+                ) : activeTaskCount > 0 ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    data-bot-tasks-badge="running"
+                    className="pointer-events-none absolute -inset-px size-6 animate-spin text-primary/75 [animation-duration:1.4s] motion-reduce:animate-none"
+                  >
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="11"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeDasharray="18 52"
+                    />
+                  </svg>
                 ) : null}
-                <span className="ml-1.5 inline-flex"><ShortcutKbd action="bot.toggleTasks" /></span>
-              </TooltipContent>
-            </Tooltip>
+              </button>
+            </StageTooltip>
           </div>
           {onOpenKanban ? (
             <KanbanToggleButton registerAnchor={visible} onClick={onOpenKanban} data-bot-open-kanban />

@@ -17,7 +17,7 @@ import { useSessionsStore } from '../../stores/sessions'
 import { BotOrbButton } from '../bot/BotOrbButton'
 import { ShortcutKbd } from '../ShortcutKbd'
 import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { StageTooltip, TooltipContent } from '../ui/tooltip'
 import type { KanbanCardCallbacks } from './KanbanCard'
 import { KanbanFilterDrawer } from './KanbanFilterDrawer'
 import { KanbanHeader } from './KanbanHeader'
@@ -110,56 +110,60 @@ export const KanbanPage = memo(function KanbanPage({
         {/* Mirror Workspace/Bot [Slot 1, Slot 2, divider, BotOrbButton] so orbs stay pixel-aligned across all 3 stages */}
         <div data-header-leading className="flex h-full shrink-0 items-center gap-1">
           <div className={glassOrbSlot}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  ref={backBtnRef}
-                  type="button"
-                  data-kanban-back
-                  aria-label={t('kanban.closeBoard')}
-                  {...instantPress(handleBack)}
-                  className={cn('no-drag', glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
-                >
-                  <ArrowLeft />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" align="start">
-                <span>{t('kanban.closeBoard')}</span>
-                <span className="ml-1.5 inline-flex"><ShortcutKbd action="kanban.toggle" /></span>
-              </TooltipContent>
-            </Tooltip>
+            <StageTooltip
+              active={visible}
+              content={
+                <TooltipContent side="bottom" align="start">
+                  <span>{t('kanban.closeBoard')}</span>
+                  <span className="ml-1.5 inline-flex"><ShortcutKbd action="kanban.toggle" /></span>
+                </TooltipContent>
+              }
+            >
+              <button
+                ref={backBtnRef}
+                type="button"
+                data-kanban-back
+                aria-label={t('kanban.closeBoard')}
+                {...instantPress(handleBack)}
+                className={cn('no-drag', glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
+              >
+                <ArrowLeft />
+              </button>
+            </StageTooltip>
           </div>
 
           <div className={glassOrbSlot}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  data-kanban-filter-trigger
-                  data-kanban-filter-active={activeFilterCount > 0 ? '' : undefined}
-                  aria-label={t('kanban.filterIssues')}
-                  aria-expanded={filterDrawerOpen}
-                  onClick={toggleFilterDrawer}
-                  className={cn(
-                    'no-drag',
-                    glassOrbIconButton,
-                    activeFilterCount > 0
-                      ? 'bg-primary text-primary-foreground shadow-[0_1px_6px_color-mix(in_srgb,var(--primary)_40%,transparent)] solid:bg-primary/14 solid:text-primary solid:hover:bg-primary/20 solid:ring-1 solid:ring-primary/30 solid:shadow-none'
-                      : filterDrawerOpen
-                        ? 'text-primary ring-1 ring-primary/45 solid:bg-sidebar-accent solid:text-primary solid:ring-0'
-                        : 'solid:text-muted-foreground solid:hover:text-foreground'
-                  )}
-                >
-                  <ListFilter />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" align="start">
-                <span>{t('kanban.filterIssues')}</span>
-                {activeFilterCount > 0 ? (
-                  <span className="ml-1.5 opacity-75">· {activeFilterCount}</span>
-                ) : null}
-              </TooltipContent>
-            </Tooltip>
+            <StageTooltip
+              active={visible}
+              content={
+                <TooltipContent side="bottom" align="start">
+                  <span>{t('kanban.filterIssues')}</span>
+                  {activeFilterCount > 0 ? (
+                    <span className="ml-1.5 opacity-75">· {activeFilterCount}</span>
+                  ) : null}
+                </TooltipContent>
+              }
+            >
+              <button
+                type="button"
+                data-kanban-filter-trigger
+                data-kanban-filter-active={activeFilterCount > 0 ? '' : undefined}
+                aria-label={t('kanban.filterIssues')}
+                aria-expanded={filterDrawerOpen}
+                onClick={toggleFilterDrawer}
+                className={cn(
+                  'no-drag',
+                  glassOrbIconButton,
+                  activeFilterCount > 0
+                    ? 'bg-primary text-primary-foreground shadow-[0_1px_6px_color-mix(in_srgb,var(--primary)_40%,transparent)] solid:bg-primary/14 solid:text-primary solid:hover:bg-primary/20 solid:ring-1 solid:ring-primary/30 solid:shadow-none'
+                    : filterDrawerOpen
+                      ? 'text-primary ring-1 ring-primary/45 solid:bg-sidebar-accent solid:text-primary solid:ring-0'
+                      : 'solid:text-muted-foreground solid:hover:text-foreground'
+                )}
+              >
+                <ListFilter />
+              </button>
+            </StageTooltip>
           </div>
 
           <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
