@@ -4,14 +4,27 @@ import * as React from "react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useAnchoredOverlayOpen, useAnchoredOverlayVisibleRef } from "@/components/ui/anchored-overlay"
 import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
 function DropdownMenu({
   modal = false,
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
+  const anchored = useAnchoredOverlayOpen(open, defaultOpen, onOpenChange)
+  return (
+    <DropdownMenuPrimitive.Root
+      data-slot="dropdown-menu"
+      modal={modal}
+      {...props}
+      open={anchored.open}
+      onOpenChange={anchored.onOpenChange}
+    />
+  )
 }
 
 function DropdownMenuPortal({
@@ -41,6 +54,7 @@ function DropdownMenuContent({
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const anchorVisibleRef = useAnchoredOverlayVisibleRef()
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
@@ -55,6 +69,7 @@ function DropdownMenuContent({
         }}
         onCloseAutoFocus={(event) => {
           suppressTooltipOnRestoredFocus()
+          if (!anchorVisibleRef.current) event.preventDefault()
           onCloseAutoFocus?.(event)
         }}
       />

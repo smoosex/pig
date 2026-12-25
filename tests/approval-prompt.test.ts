@@ -247,6 +247,75 @@ async function fixture() {
   })
   assert.equal(replies.length, replyCount + 1, 'two simultaneous pane clicks submit just once')
   assert.equal(container.querySelectorAll('[data-approval-prompt]').length, 0)
+
+  // Hiding ComposerSurface for an approval card closes both uncontrolled menus (PermissionModeButton)
+  // and controlled popovers (model/capabilities/context) without reopening afterwards or stealing focus.
+  const { useState } = await import('react')
+  const { ComposerSurface } = await import('../src/renderer/src/components/composer/ComposerSurface')
+  const { useApprovalPrompt } = await import('../src/renderer/src/components/composer/ApprovalPrompt')
+  const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = await import('../src/renderer/src/components/ui/dropdown-menu')
+  const { Popover, PopoverContent, PopoverTrigger } = await import('../src/renderer/src/components/ui/popover')
+  const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
+  let controlledPopoverOpen = false
+  function ComposerWithOverlays() {
+    const approval = useApprovalPrompt('one')
+    const [popoverOpen, setPopoverOpen] = useState(false)
+    controlledPopoverOpen = popoverOpen
+    return h(
+      TooltipProvider,
+      null,
+      h(ApprovalPrompt, { sessionId: 'one', autoFocus: true }),
+      h(
+        ComposerSurface,
+        {
+          hidden: approval !== undefined,
+          toolbar: h(
+            'div',
+            null,
+            h(
+              DropdownMenu,
+              null,
+              h(DropdownMenuTrigger, { asChild: true }, h('button', { type: 'button', 'data-test-menu': '' }, 'Mode')),
+              h(DropdownMenuContent, null, h(DropdownMenuItem, null, 'Default'))
+            ),
+            h(
+              Popover,
+              { open: popoverOpen, onOpenChange: setPopoverOpen },
+              h(PopoverTrigger, { asChild: true }, h('button', { type: 'button', 'data-test-popover': '' }, 'Tools')),
+              h(PopoverContent, null, 'Capabilities')
+            )
+          )
+        },
+        null
+      )
+    )
+  }
+  await act(async () => root.render(h(ComposerWithOverlays)))
+  const menuTrigger = container.querySelector<HTMLButtonElement>('[data-test-menu]')!
+  await act(async () => {
+    menuTrigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }))
+    menuTrigger.click()
+  })
+  assert.ok(document.querySelector('[data-slot="dropdown-menu-content"]'), 'uncontrolled dropdown opens normally')
+  await add('dismiss-menu')
+  assert.equal(document.querySelector('[data-slot="dropdown-menu-content"]'), null, 'approval card closes anchored dropdown instead of leaving it at (0, 0)')
+  assert.equal(document.activeElement?.getAttribute('type'), 'radio', 'closing hidden menu does not steal focus from approval card')
+  now += 1000
+  await key(document.activeElement!, '1')
+  assert.equal(document.querySelector('[data-slot="dropdown-menu-content"]'), null, 'closed dropdown stays closed after approval settles')
+
+  const popoverTrigger = container.querySelector<HTMLButtonElement>('[data-test-popover]')!
+  await act(async () => { popoverTrigger.click() })
+  assert.ok(document.querySelector('[data-slot="popover-content"]'), 'controlled popover opens normally')
+  assert.equal(controlledPopoverOpen, true)
+  await add('dismiss-popover')
+  assert.equal(document.querySelector('[data-slot="popover-content"]'), null, 'approval card closes anchored popover')
+  assert.equal(controlledPopoverOpen, false, 'controlled popover open state syncs to false')
+  assert.equal(document.activeElement?.getAttribute('type'), 'radio', 'closing hidden popover does not steal focus from approval card')
+  now += 1000
+  await key(document.activeElement!, '1')
+  assert.equal(document.querySelector('[data-slot="popover-content"]'), null, 'closed popover stays closed after approval settles')
+
   await act(async () => root.unmount())
 }
 

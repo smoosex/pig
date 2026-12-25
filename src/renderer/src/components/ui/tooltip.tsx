@@ -4,6 +4,7 @@ import * as React from "react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useAnchoredOverlayVisible } from "@/components/ui/anchored-overlay"
 
 const PendingTooltipContext = React.createContext<React.RefObject<(() => void) | null> | null>(null)
 
@@ -98,20 +99,36 @@ function Tooltip({
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   const windowState = React.useContext(TooltipWindowContext)
+  const anchorVisible = useAnchoredOverlayVisible()
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
-  const open = openProp ?? uncontrolledOpen
+  const [prevAnchorVisible, setPrevAnchorVisible] = React.useState(anchorVisible)
+  if (prevAnchorVisible !== anchorVisible) {
+    setPrevAnchorVisible(anchorVisible)
+    if (!anchorVisible && openProp === undefined && uncontrolledOpen) {
+      setUncontrolledOpen(false)
+    }
+  }
+  const rawOpen = openProp ?? uncontrolledOpen
+  const open = anchorVisible && rawOpen
   const cancelPending = React.useRef<(() => void) | null>(null)
   const closeOnLeave = props.disableHoverableContent ?? windowState?.disableHoverableContent
   const changeOpen = React.useCallback(function changeOpen(next: boolean) {
+    const effective = anchorVisible ? next : false
     // Radix compares against the committed open prop, so a leave in the same batch can lose its close.
-    cancelPending.current = next && closeOnLeave ? () => changeOpen(false) : null
-    if (openProp === undefined) setUncontrolledOpen(next)
-    onOpenChange?.(next)
-  }, [closeOnLeave, onOpenChange, openProp])
+    cancelPending.current = effective && closeOnLeave ? () => changeOpen(false) : null
+    if (openProp === undefined) setUncontrolledOpen(effective)
+    onOpenChange?.(effective)
+  }, [anchorVisible, closeOnLeave, onOpenChange, openProp])
 
   React.useLayoutEffect(() => {
+    if (!anchorVisible && rawOpen) {
+      cancelPending.current = null
+      if (openProp === undefined) setUncontrolledOpen(false)
+      onOpenChange?.(false)
+      return
+    }
     if (open) cancelPending.current = null
-  }, [open])
+  }, [anchorVisible, onOpenChange, open, openProp, rawOpen])
 
   React.useEffect(() => {
     if (!open || !windowState) return

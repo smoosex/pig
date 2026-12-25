@@ -3,12 +3,24 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { focusDialogContent } from "@/components/ui/dialog"
+import { useAnchoredOverlayOpen, useAnchoredOverlayVisibleRef } from "@/components/ui/anchored-overlay"
 import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 
 function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  const anchored = useAnchoredOverlayOpen(open, defaultOpen, onOpenChange)
+  return (
+    <PopoverPrimitive.Root
+      data-slot="popover"
+      {...props}
+      open={anchored.open}
+      onOpenChange={anchored.onOpenChange}
+    />
+  )
 }
 
 function PopoverTrigger({
@@ -29,6 +41,7 @@ function PopoverContent({
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  const anchorVisibleRef = useAnchoredOverlayVisibleRef()
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -46,6 +59,7 @@ function PopoverContent({
         }}
         onCloseAutoFocus={(event) => {
           suppressTooltipOnRestoredFocus()
+          if (!anchorVisibleRef.current) event.preventDefault()
           onCloseAutoFocus?.(event)
         }}
       />

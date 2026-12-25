@@ -27,6 +27,7 @@ import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { computeSplitPosition } from '../use-tab-strip-dnd'
 import { useWorkspaceVisible, WorkspaceVisibility } from '../WorkspaceLayout'
+import { AnchoredOverlayBoundary } from '../ui/anchored-overlay'
 import { SplitPaneOverlay } from './SplitPaneOverlay'
 import { TabContextMenu } from '../TabContextMenu'
 import { TabKindIcon } from '../TabKindIcon'
@@ -429,23 +430,25 @@ export function SplitPaneContainer({
           useSessionsStore.getState().setActive(node.tabId)
         }}>
         <WorkspaceVisibility value={frameVisible}>
-          <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden">
-            {mode === 'visible' && group ? <PaneHeader
-              isActive={isActive}
-              tab={paneTab}
-              tabId={node.tabId}
-              title={tabTitle}
-              renameValue={paneTab?.title ?? ''}
-              onPointerDown={(event) => handleHeaderPointerDown(event, node)}
-              onSelect={() => {
-                setActivePane(node.id)
-                useSessionsStore.getState().setActive(node.tabId)
-              }}
-              onClose={() => closeTab(node.tabId)}
-            /> : null}
-            {renderPane(node, isActive)}
-            <SplitPaneOverlay position={isDraggingOver ? dragOver.position : null} />
-          </div>
+          <AnchoredOverlayBoundary visible={frameVisible}>
+            <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden">
+              {mode === 'visible' && group ? <PaneHeader
+                isActive={isActive}
+                tab={paneTab}
+                tabId={node.tabId}
+                title={tabTitle}
+                renameValue={paneTab?.title ?? ''}
+                onPointerDown={(event) => handleHeaderPointerDown(event, node)}
+                onSelect={() => {
+                  setActivePane(node.id)
+                  useSessionsStore.getState().setActive(node.tabId)
+                }}
+                onClose={() => closeTab(node.tabId)}
+              /> : null}
+              {renderPane(node, isActive)}
+              <SplitPaneOverlay position={isDraggingOver ? dragOver.position : null} />
+            </div>
+          </AnchoredOverlayBoundary>
         </WorkspaceVisibility>
       </PaneFrame>
     )

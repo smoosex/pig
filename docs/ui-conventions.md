@@ -21,6 +21,7 @@
 - 只滚动正文区域，标题和底栏留在滚动区外（正文复用全局超细 hover 滚动条）。通常由 DialogContent 的 p-4 提供留白，p-0 容器须给底栏补 p-4。
 - `disableHoverableContent` 模式下，快速掠过按钮时只显示最后停留处的 Tooltip。由共享 `TooltipTrigger` 在移出时取消同批次尚未渲染的打开请求，不给业务按钮加延时。
 - 工作区、Bot 和看板顶栏同位置的按钮用 `StageTooltip`，传入所在舞台的可见状态。隐藏时移除提示浮层，显示时重新判断悬停，不依赖切换过程中一定收到指针移出或移动事件。
+- 不卸载但隐藏锚点表面的容器（如审批卡片弹出时 `ComposerSurface` 置 `hidden`，或 `WorkspaceLayout`／`SplitPaneContainer` 隐藏工作区与侧栏）用 `AnchoredOverlayBoundary` 传出可见状态；`Popover`、`DropdownMenu`、`Select` 与 `Tooltip` 在边界隐藏时同步关闭且阻止向隐藏锚点回焦，防止浮层瞬移到窗口左上角 `(0, 0)` 或抢走审批卡片焦点。
 - `DialogContent`、`AlertDialogContent` 与 `PopoverContent` 在未显式指定 `autoFocus` 输入控件或自定义 `onOpenAutoFocus` 时，默认统一聚焦无轮廓的弹层容器本身，绝不按 DOM 顺序自动选中首个按钮（避免工具栏图标按钮、取消／危险操作或关闭按钮在打开瞬间出现聚焦环并触发零延迟 Tooltip），同时保留 `Esc` 关闭、`Tab` 导航和关闭后焦点恢复；`Dialog`、`AlertDialog`、`Popover`、`DropdownMenu`、`ContextMenu` 与 `Select` 的 `Content` 原语在 `onCloseAutoFocus` 期间统一调用 `suppressTooltipOnRestoredFocus` 屏蔽回焦触发的零延迟 Tooltip，不靠各业务组件分散禁止焦点恢复。二次确认用 `DialogContent confirmation` 或 `AlertDialogContent`（隐藏底栏分隔线）。需要打开即输入的表单框显式声明 `autoFocus`。
 
 ## 输入框

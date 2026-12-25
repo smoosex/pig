@@ -2,13 +2,25 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useAnchoredOverlayOpen, useAnchoredOverlayVisibleRef } from "@/components/ui/anchored-overlay"
 import { suppressTooltipOnRestoredFocus } from "@/components/ui/tooltip"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 function Select({
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+  const anchored = useAnchoredOverlayOpen(open, defaultOpen, onOpenChange)
+  return (
+    <SelectPrimitive.Root
+      data-slot="select"
+      {...props}
+      open={anchored.open}
+      onOpenChange={anchored.onOpenChange}
+    />
+  )
 }
 
 function SelectGroup({
@@ -64,6 +76,7 @@ function SelectContent({
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const anchorVisibleRef = useAnchoredOverlayVisibleRef()
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -75,6 +88,7 @@ function SelectContent({
         {...props}
         onCloseAutoFocus={(event) => {
           suppressTooltipOnRestoredFocus()
+          if (!anchorVisibleRef.current) event.preventDefault()
           onCloseAutoFocus?.(event)
         }}
       >

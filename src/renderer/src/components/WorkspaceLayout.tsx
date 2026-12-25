@@ -1,6 +1,7 @@
 /** Settings swap visibility without destroying workspace editors; sidebar rails switch width immediately. */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { cn } from '../lib/utils'
+import { AnchoredOverlayBoundary } from './ui/anchored-overlay'
 
 export const WorkspaceVisibility = createContext(true)
 export const useWorkspaceVisible = () => useContext(WorkspaceVisibility)
@@ -35,7 +36,9 @@ export function WorkspaceLayout({
           aria-hidden={settingsOpen}
           className={cn('absolute inset-y-0 left-0 w-62', settingsOpen ? 'hidden' : 'flex')}
         >
-          {left}
+          <AnchoredOverlayBoundary visible={!settingsOpen && workspaceVisible && (!leftCollapsed || leftFloating)}>
+            {left}
+          </AnchoredOverlayBoundary>
         </div>
         <div
           ref={setNavigationTarget}
@@ -47,10 +50,12 @@ export function WorkspaceLayout({
       </div>
       <div data-workspace-center className="relative flex min-h-0 min-w-0 flex-1">
         <WorkspaceVisibility value={!settingsOpen && workspaceVisible}>
-          <div data-workspace-content inert={settingsOpen} aria-hidden={settingsOpen}
-            className={cn('min-h-0 min-w-0 flex-1', settingsOpen ? 'hidden' : 'flex')}>
-            {children}
-          </div>
+          <AnchoredOverlayBoundary visible={!settingsOpen && workspaceVisible}>
+            <div data-workspace-content inert={settingsOpen} aria-hidden={settingsOpen}
+              className={cn('min-h-0 min-w-0 flex-1', settingsOpen ? 'hidden' : 'flex')}>
+              {children}
+            </div>
+          </AnchoredOverlayBoundary>
         </WorkspaceVisibility>
         {settingsOpen ? renderSettings(navigationTarget, true) : null}
       </div>
@@ -63,7 +68,9 @@ export function WorkspaceLayout({
           rightFloating && !settingsOpen ? 'overflow-visible' : 'overflow-hidden',
           settingsOpen && 'pointer-events-none')}
       >
-        {right}
+        <AnchoredOverlayBoundary visible={!settingsOpen && workspaceVisible && (!rightCollapsed || rightFloating)}>
+          {right}
+        </AnchoredOverlayBoundary>
       </div>
     </>
   )
