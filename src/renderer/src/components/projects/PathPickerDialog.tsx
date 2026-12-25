@@ -30,8 +30,10 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
   const t = useT()
   const addShortcut = useShortcut('projectPicker.addCurrent')
   const id = useId()
+  const pathRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const pointerRef = useRef<{ x: number; y: number } | null>(null)
   const triggerRef = useRef(document.activeElement as HTMLElement | null)
   const savingRef = useRef(false)
   const [target, setTarget] = useState<string | undefined>(initialPath)
@@ -87,7 +89,10 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
     const timer = setTimeout(() => {
       started = true
       void api.searchProjectDirectories(listing.path, needle, showHidden).then((next) => {
-        if (current) setSearch(next)
+        if (current) {
+          setSearch(next)
+          setActive(0)
+        }
       }, (failure: unknown) => {
         if (current) setSearchError(failureMessage(failure))
       })
@@ -112,12 +117,13 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
     return (listing?.directories ?? []).filter((folder) => folder.name.toLocaleLowerCase().includes(lower))
       .sort((a, b) => Number(b.name.toLocaleLowerCase().startsWith(lower)) - Number(a.name.toLocaleLowerCase().startsWith(lower)))
   }, [deepActive, search, listing, needle])
-  const selected = folders[active]
+  const activeIndex = folders.length ? Math.min(active, folders.length - 1) : 0
+  const selected = folders[activeIndex]
   const canAdd = !!listing && !loading && !adding && !browseError && pathInput === listing.path
 
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-directory-index="${active}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [active, folders])
+    listRef.current?.querySelector<HTMLElement>(`[data-directory-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, folders])
 
   const navigate = (path?: string) => {
     if (savingRef.current) return
@@ -149,18 +155,31 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
 
   const navigateKeys = (event: KeyboardEvent<HTMLElement>) => {
     if (loading || searching || adding) return
+    const targetEl = event.target instanceof HTMLElement ? event.target : null
+    const inPath = targetEl === pathRef.current
+    const inSearch = targetEl === searchRef.current
+    const inList = Boolean(targetEl && listRef.current?.contains(targetEl))
+
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      setActive((index) => folders.length ? (index + (event.key === 'ArrowDown' ? 1 : -1) + folders.length) % folders.length : 0)
-    } else if ((event.key === 'Enter' || (event.key === 'ArrowRight' && event.currentTarget === listRef.current)) && selected) {
+      if (!folders.length) return
+      setActive((index) => {
+        const current = Math.min(index, folders.length - 1)
+        return (current + (event.key === 'ArrowDown' ? 1 : -1) + folders.length) % folders.length
+      })
+      // Clicking a switch or toolbar button moves focus out of the search box; hand it back to
+      // the listbox on arrow navigation so a follow-up Enter opens the chosen folder instead of
+      // toggling that control again.
+      if (!inSearch && !inList) listRef.current?.focus({ preventScroll: true })
+    } else if (((event.key === 'Enter' && (inSearch || inList || targetEl === event.currentTarget)) || (event.key === 'ArrowRight' && inList)) && selected) {
       event.preventDefault()
       if (selected.kind !== 'file') navigate(selected.path)
       else if (selectedFile === selected.path) void add()
       else setSelectedFile(selected.path)
-    } else if ((event.key === 'ArrowLeft' || event.key === 'Backspace') && !query && event.currentTarget === listRef.current && listing?.parent) {
+    } else if (((event.key === 'ArrowLeft' && !inPath && (inList || inSearch || targetEl === event.currentTarget)) || (event.key === 'Backspace' && inList)) && !query && listing?.parent) {
       event.preventDefault()
       navigate(listing.parent)
-    } else if (event.key === 'Tab' && !event.shiftKey && query && selected && query !== selected.name && selected.name.toLocaleLowerCase().startsWith(query.toLocaleLowerCase())) {
+    } else if (event.key === 'Tab' && !event.shiftKey && inSearch && query && selected && query !== selected.name && selected.name.toLocaleLowerCase().startsWith(query.toLocaleLowerCase())) {
       event.preventDefault()
       setQuery(selected.name)
     }
@@ -187,7 +206,13 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
             void add()
           }
         }}
-        onKeyDown={(event) => { if (event.metaKey || event.ctrlKey) event.stopPropagation() }}
+        onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey) {
+            event.stopPropagation()
+            return
+          }
+          if (!event.nativeEvent.isComposing && !event.altKey) navigateKeys(event)
+        }}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -197,6 +222,7 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
           <Button variant="ghost" size="icon-sm" title={t('projectPicker.home')} aria-label={t('projectPicker.home')} disabled={adding} onClick={() => navigate(listing?.home)}><Home /></Button>
           <Button variant="ghost" size="icon-sm" title={t('projectPicker.parent')} aria-label={t('projectPicker.parent')} disabled={!listing?.parent || adding} onClick={() => navigate(listing!.parent!)}><ArrowUp /></Button>
           <Input
+            ref={pathRef}
             aria-label={t('projectPicker.path')}
             placeholder={t('projectPicker.pathPlaceholder')}
             value={pathInput}
@@ -233,10 +259,9 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
             aria-autocomplete="list"
             aria-expanded
             aria-controls={`${id}-folders`}
-            aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${active}` : undefined}
+            aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${activeIndex}` : undefined}
             onChange={(event) => { setQuery(event.target.value); setActive(0); setSelectedFile(null) }}
             onClear={() => { setQuery(''); setActive(0); setSelectedFile(null) }}
-            onKeyDown={(event) => { if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) navigateKeys(event) }}
           />
           <div className="flex h-8 shrink-0 flex-col justify-center gap-1">
             {/* Subfolder search only finds folders; in file mode it would hide the pickable files. */}
@@ -246,26 +271,30 @@ export function PathPickerDialog({ onClose, onSelect, title, description, confir
             </div> : null}
             <div className="flex h-3.5 items-center justify-end gap-2">
               <Label htmlFor={`${id}-hidden`} className="text-[0.6875rem] leading-none font-normal">{t('projectPicker.hidden')}</Label>
-              <Switch id={`${id}-hidden`} size="sm" checked={showHidden} disabled={adding} onCheckedChange={(checked) => { setShowHidden(checked); if (!deep) setQuery('') }} />
+              <Switch id={`${id}-hidden`} size="sm" checked={showHidden} disabled={adding} onCheckedChange={(checked) => { setShowHidden(checked); setActive(0); if (!deep) setQuery('') }} />
             </div>
           </div>
         </div>
         {browseError ?? searchError ?? error ? <p role="alert" className="break-words text-xs text-destructive">{browseError ?? searchError ?? error}</p> : null}
-        <div ref={listRef} id={`${id}-folders`} role="listbox" aria-label={t('projectPicker.folders')} aria-busy={loading || searching} aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${active}` : undefined} tabIndex={0} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) navigateKeys(event) }} className={cn('h-64 min-h-0 overflow-auto outline-none', dialogScroll)}>
-          {loading || searching ? <p role="status" className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t(loading ? 'projectPicker.loading' : 'projectPicker.searching')}</p> : !folders.length ? <p className="py-12 text-center text-xs text-muted-foreground">{t(query ? 'projectPicker.noMatch' : 'projectPicker.empty')}</p> : <SmoothHoverHighlight activeKey={active} highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent">
+        <div ref={listRef} id={`${id}-folders`} role="listbox" aria-label={t('projectPicker.folders')} aria-busy={loading || searching} aria-activedescendant={!loading && !searching && selected ? `${id}-folder-${activeIndex}` : undefined} tabIndex={0} className={cn('h-64 min-h-0 overflow-auto outline-none', dialogScroll)}>
+          {loading || searching ? <p role="status" className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t(loading ? 'projectPicker.loading' : 'projectPicker.searching')}</p> : !folders.length ? <p className="py-12 text-center text-xs text-muted-foreground">{t(query ? 'projectPicker.noMatch' : 'projectPicker.empty')}</p> : <SmoothHoverHighlight activeKey={activeIndex} highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent">
             {folders.map((folder, index) => <Button
               key={folder.path}
               id={`${id}-folder-${index}`}
               role="option"
-              aria-selected={folder.kind === 'file' ? selectedFile === folder.path : index === active}
+              aria-selected={folder.kind === 'file' ? selectedFile === folder.path : index === activeIndex}
               tabIndex={-1}
               variant="ghost"
               disabled={adding}
               data-directory-index={index}
               data-hover-highlight-row
-              data-hover-highlight-active={index === active ? '' : undefined}
+              data-hover-highlight-active={index === activeIndex ? '' : undefined}
               className="relative h-9 w-full justify-start gap-2 px-2 font-normal hover:bg-transparent!"
-              onPointerMove={() => setActive(index)}
+              onPointerMove={(event) => {
+                if (pointerRef.current?.x === event.clientX && pointerRef.current?.y === event.clientY) return
+                pointerRef.current = { x: event.clientX, y: event.clientY }
+                setActive(index)
+              }}
               onClick={() => { if (folder.kind === 'file') setSelectedFile(folder.path); else navigate(folder.path) }}
               onDoubleClick={() => { if (folder.kind === 'file') void add() }}
             >

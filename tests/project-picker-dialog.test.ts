@@ -116,10 +116,45 @@ async function fixture(): Promise<void> {
     assert.equal(input(search).value, 'beta')
     await key(search, 'Enter')
     assert.equal(input(path).value, '/home/beta')
+    // Back arrow from the empty search box returns to the parent directory as hinted below the list.
+    await key(search, 'ArrowLeft')
+    assert.equal(input(path).value, '/home')
+    await click('Parent folder')
+    assert.equal(input(path).value, '/')
+    await click('Home')
+    assert.equal(input(path).value, '/home')
+
+    // Arrow keys keep working even after clicking a switch moves focus out of the search box,
+    // and move focus to the listbox so Enter opens the chosen folder instead of toggling the switch.
+    const hiddenLabel = [...document.querySelectorAll<HTMLLabelElement>('label')].find((node) => node.textContent === 'Show hidden folders')!
+    const hiddenSwitch = document.getElementById(hiddenLabel.htmlFor)!
+    await act(async () => { hiddenSwitch.focus(); hiddenSwitch.click() })
+    await flush()
+    assert.equal(calls.at(-1)?.hidden, true)
+    assert.equal(document.activeElement, hiddenSwitch)
+    await act(async () => { hiddenSwitch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    await flush()
+    assert.equal(document.querySelector('[data-hover-highlight-active]')?.textContent, 'beta', 'ArrowDown advances selection from a focused switch')
+    assert.equal(document.activeElement, document.querySelector('[role="listbox"]'), 'arrow navigation hands focus to the listbox')
+    // A synthetic same-coordinate pointermove while scrolling under a resting cursor must not steal selection back.
+    const alphaOption = document.querySelector<HTMLButtonElement>('[data-directory-index="0"]')!
+    await act(async () => {
+      alphaOption.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 }))
+    })
+    assert.equal(document.querySelector('[data-hover-highlight-active]')?.textContent, 'alpha', 'real pointer movement updates selection')
+    await act(async () => {
+      document.querySelector('[role="listbox"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      alphaOption.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 }))
+    })
+    assert.equal(document.querySelector('[data-hover-highlight-active]')?.textContent, 'beta', 'same-coordinate pointermove does not undo keyboard selection')
+    await act(async () => {
+      document.querySelector('[role="listbox"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flush()
+    assert.equal(input(path).value, '/home/beta', 'Enter after arrow navigation opens the selected folder without toggling the switch')
+    assert.equal(hiddenSwitch.getAttribute('aria-checked'), 'true', 'switch state stays intact')
     await click('Parent folder')
     assert.equal(input(path).value, '/home')
-    await toggle('Show hidden folders')
-    assert.equal(calls.at(-1)?.hidden, true)
 
     await toggle('Search subfolders')
     await type(search, 'slow')

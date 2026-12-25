@@ -228,6 +228,15 @@ export function SmoothHoverHighlight({
   )
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    // Ignore synthetic same-coordinate pointermove events fired while keyboard scrollIntoView moves rows under a stationary cursor.
+    if (
+      !pointerControlsRef.current &&
+      pointerPositionRef.current &&
+      pointerPositionRef.current.x === event.clientX &&
+      pointerPositionRef.current.y === event.clientY
+    ) {
+      return
+    }
     pointerInsideRef.current = true
     pointerControlsRef.current = true
     pointerPositionRef.current = { x: event.clientX, y: event.clientY }
