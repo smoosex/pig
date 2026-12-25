@@ -1,9 +1,20 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { GLASS_SURFACE_ARGUMENT } from '../shared/surface-style'
-import type { DiffScope, DiffWatchError, FileStamp, ModelCatalog, SessionApi, WorktreeDeletionJob, SessionNameUpdate, SessionTreeView, SessionWindowMessage, SettingsAuthEvent, SystemUIEvent, FileMemorySettingsPatch, MemorySettingsPatch, WebSearchSettingsPatch, ExtensionUIEvent, SubagentListUpdate, SubagentSettingsPatch } from '../shared/api'
+import type { DiffScope, DiffWatchError, FileStamp, ModelCatalog, SessionApi, WindowState, WorktreeDeletionJob, SessionNameUpdate, SessionTreeView, SessionWindowMessage, SettingsAuthEvent, SystemUIEvent, FileMemorySettingsPatch, MemorySettingsPatch, WebSearchSettingsPatch, ExtensionUIEvent, SubagentListUpdate, SubagentSettingsPatch } from '../shared/api'
 
 /** Keep the IPC channel allowlist here; the renderer never receives ipcRenderer itself. */
 const api: SessionApi = {
+  windowControls: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    getState: () => ipcRenderer.invoke('window:get-state'),
+    onStateChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: WindowState) => listener(state)
+      ipcRenderer.on('window:state-changed', handler)
+      return () => ipcRenderer.off('window:state-changed', handler)
+    }
+  },
   bookmarks: {
     list: () => ipcRenderer.invoke('bookmarks:list'),
     add: (sessionId, turnId, entryId, title) => ipcRenderer.invoke('bookmarks:add', sessionId, turnId, entryId, title),

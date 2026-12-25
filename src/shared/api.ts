@@ -1101,7 +1101,20 @@ export interface SavePreviewImageAsPayload {
   suggestedName?: string
 }
 
+export interface WindowState {
+  maximized: boolean
+}
+
+export interface WindowControlsApi {
+  minimize: () => Promise<void>
+  toggleMaximize: () => Promise<WindowState>
+  close: () => Promise<void>
+  getState: () => Promise<WindowState>
+  onStateChanged: (listener: (state: WindowState) => void) => () => void
+}
+
 export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilitiesApi, SettingsEventsApi, QuitApi, CustomModelsApi {
+  windowControls: WindowControlsApi
   bookmarks: BookmarksApi
   kanban: KanbanApi
   spaces: ProjectSpacesApi

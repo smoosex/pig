@@ -3,6 +3,7 @@ import { registerBookmarksIpc } from './bookmarks'
 import { registerProjectIpc } from './projects'
 import { registerSettingsIpc } from './settings'
 import { registerSystemIpc } from './system'
+import { registerWindowIpc } from './window'
 import { registerDiffIpc } from './diff'
 import { registerFilesIpc } from './files'
 import { registerFeatureIpc } from './features'
@@ -34,6 +35,7 @@ export function registerIpc(): void {
   registerSessionAgentIpc()
   registerBotIpc()
   registerSystemIpc()
+  registerWindowIpc()
   registerDiffIpc()
   registerFilesIpc()
   registerFeatureIpc()

@@ -42,6 +42,7 @@ import { useExternalAgentsStore } from './stores/external-agents'
 import { BotOrbButton } from './components/bot/BotOrbButton'
 import { BotPage, type BotWorkspaceJumpOptions } from './components/bot/BotPage'
 import { BotPeekBubble } from './components/bot/BotPeekBubble'
+import { WindowControls } from './components/WindowControls'
 import { EmptyProjectsView } from './components/EmptyProjectsView'
 import { resolveAutoOpenOnboarding } from './lib/onboarding'
 import { KanbanPage } from './components/kanban/KanbanPage'
@@ -1651,6 +1652,7 @@ export default function App() {
             />
           </Activity>
         ) : null}
+        <WindowControls showDivider={onboardingOpen || !workspaceActive || !settingsOpen} />
       </div>
       <DreamDialogGate />
     </TooltipProvider>

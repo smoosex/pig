@@ -523,13 +523,8 @@ async function fixture(name: string): Promise<void> {
       process.env.PIG_DIR = join(root, 'settings')
       const { registerSettingsIpc } = await import('../src/main/ipc/settings')
       const { supportsGlass } = await import('../src/main/surface-support')
-      const { windowSurfaceOptions, windowTitleBarOverlayOptions } = await import('../src/main/window-surface')
+      const { windowSurfaceOptions } = await import('../src/main/window-surface')
       assert.equal(supportsGlass, supported)
-      if (osPlatform === 'darwin') {
-        assert.equal(windowTitleBarOverlayOptions(), undefined, 'macOS uses native traffic lights instead of titleBarOverlay')
-      } else {
-        assert.deepEqual(windowTitleBarOverlayOptions(), { color: '#00000000', symbolColor: '#1f2328', height: 40 })
-      }
       registerSettingsIpc()
       assert.equal((await handlers.get('settings:get')!({}) as import('../src/shared/api').AppSettings).surfaceStyle, supported ? 'glass' : 'solid')
       const setTheme = handlers.get('settings:set-theme')!
@@ -544,15 +539,7 @@ async function fixture(name: string): Promise<void> {
         assert.equal(next.appearance, appearance)
         assert.equal(nativeTheme.themeSource, appearance)
       }
-      if (osPlatform === 'darwin') {
-        assert.deepEqual(overlays, [], 'macOS never invokes setTitleBarOverlay')
-      } else {
-        assert.deepEqual(
-          overlays.slice(-3).map((overlay) => overlay.symbolColor),
-          ['#f3f4f6', '#1f2328', '#1f2328'],
-          'non-macOS caption button symbols track dark and light appearance changes'
-        )
-      }
+      assert.deepEqual(overlays, [], 'custom renderer window controls replace native setTitleBarOverlay')
       await setTheme({}, { appearance: 'dark' })
       await setTheme({}, { darkTheme: 'everforest' })
       assert.equal(nativeTheme.themeSource, 'dark', 'palette-only changes preserve the native appearance')

@@ -8,6 +8,7 @@
 - Tailwind 放在组件 className，优先间距刻度、size-*、分数尺寸与语义 token；刻度无法表达或 keyframes／伪元素才用 module.css 或任意值。
 - 间距刻度 `--spacing` 是 `0.25rem`，px 数值除以 4 即类名，例如 `px-[18px]` 改为 `px-4.5`；百分比优先 `max-w-1/2` 等分数。仅刻度无法表达、keyframes 或伪元素才用任意值／module.css。
 - 普通 UI 字体为 Geist Variable，中文引号使用 LXGW WenKai Lite；代码等宽字体为 Lilex Variable，终端另用 Lilex Nerd Font Mono，详见 [终端](terminal.md)。
+- 非 macOS 平台禁用原生 `titleBarOverlay`，由顶层单例 `WindowControls` 在右上角渲染统一语义色的最小化／最大化还原／关闭按钮；各舞台顶栏使用 `TITLEBAR_TRAILING_INSET`（`pr-30`）预留空间，在存在右侧操作按钮时显示分组竖分隔线。
 - IPC 错误使用 `lib/ipc-error.ts` 的 failureMessage，不在组件里另写原始错误转换。
 - IME 组字时 Enter 不能发送。
 - 消息滚动复用现有 MessageScroller 和显式锚定，不建立平行滚动状态机；补丁维护见 [SDK](sdk-maintenance.md)。对话从用户消息开始时，首轮顶部留白与视口淡出区共用 `--chat-edge-fade`；实时、已结束未归档和历史投影共用同一位置，后续轮次不单独加留白。

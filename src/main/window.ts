@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import { createAppUrlCheck, installNavigationGuard } from './app-url'
 import { supportsGlass } from './surface-support'
-import { windowSurfaceOptions, windowTitleBarOverlayOptions } from './window-surface'
+import { windowSurfaceOptions } from './window-surface'
 import { GLASS_SURFACE_ARGUMENT } from '../shared/surface-style'
 
 const mainDirectory = dirname(fileURLToPath(import.meta.url))
@@ -47,7 +47,8 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
       ? is.dev ? join(mainDirectory, '../../build/icon.png') : join(process.resourcesPath, 'icon.png')
       : undefined,
     titleBarStyle: 'hidden',
-    titleBarOverlay: windowTitleBarOverlayOptions(),
+    // Windows and Linux render Pig-styled custom window controls instead of Chromium's titleBarOverlay.
+    titleBarOverlay: false,
     trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 14 } : undefined,
     ...windowSurfaceOptions(),
     webPreferences: {
@@ -60,6 +61,12 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
   })
 
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
+  const emitWindowState = (): void => {
+    if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+    mainWindow.webContents.send('window:state-changed', { maximized: mainWindow.isMaximized() })
+  }
+  mainWindow.on('maximize', emitWindowState)
+  mainWindow.on('unmaximize', emitWindowState)
   mainWindow.on('unresponsive', () => {
     console.error('[Pig] Main window renderer became unresponsive')
   })

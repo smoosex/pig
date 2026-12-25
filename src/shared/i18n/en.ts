@@ -239,6 +239,10 @@ export const en: Messages = {
   app: {
     sidebarLeft: 'Left sidebar',
     sidebarRight: 'Right sidebar',
+    windowMinimize: 'Minimize',
+    windowMaximize: 'Maximize',
+    windowRestore: 'Restore',
+    windowClose: 'Close',
     greeting: 'Yesterday is history, tomorrow is a mystery, but today is a gift.',
     greetingMorning: 'Good morning.',
     greetingAfternoon: 'Good afternoon.',

@@ -221,6 +221,11 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.updater.openReleasePage()
   await api.updater.setAutoCheck(false)
   await api.updater.skipVersion('0.0.6')
+  await api.windowControls.getState()
+  await api.windowControls.minimize()
+  await api.windowControls.toggleMaximize()
+  await api.windowControls.close()
+  api.windowControls.onStateChanged(() => {})()
   api.updater.onStateChanged(() => {})()
   api.externalAgents.onEvent(() => {})()
   api.spaces.onChanged(() => {})()
@@ -393,8 +398,13 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'updater:install', args: [] },
     { channel: 'updater:open-release-page', args: [] },
     { channel: 'updater:set-auto-check', args: [false] },
-    { channel: 'updater:skip-version', args: ['0.0.6'] }
+    { channel: 'updater:skip-version', args: ['0.0.6'] },
+    { channel: 'window:get-state', args: [] },
+    { channel: 'window:minimize', args: [] },
+    { channel: 'window:toggle-maximize', args: [] },
+    { channel: 'window:close', args: [] }
   ])
+  assert.ok(listeners.includes('window:state-changed'))
   assert.ok(listeners.includes('updater:state-changed'))
   assert.ok(listeners.includes('external-agent:event'))
   assert.ok(listeners.includes('spaces:changed'))

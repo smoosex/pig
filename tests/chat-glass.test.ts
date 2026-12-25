@@ -642,6 +642,6 @@ else {
     assert.deepEqual(titlebarInsets(true), { leading: 'pl-20', trailing: 'pr-3' })
     const nonMac = titlebarInsets(false)
     assert.equal(nonMac.leading, 'pl-3', 'Windows and Linux drop the macOS traffic-light gutter on the left')
-    assert.match(nonMac.trailing, /env\(titlebar-area-width/, 'Windows and Linux reserve dynamic trailing room for native caption buttons')
+    assert.equal(nonMac.trailing, 'pr-30', 'Windows and Linux reserve compact trailing room for Pig window controls')
   })
 }

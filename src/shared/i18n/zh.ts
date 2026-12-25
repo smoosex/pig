@@ -241,6 +241,10 @@ export const zh = {
   app: {
     sidebarLeft: '左侧边栏',
     sidebarRight: '右侧边栏',
+    windowMinimize: '最小化',
+    windowMaximize: '最大化',
+    windowRestore: '还原窗口',
+    windowClose: '关闭',
     greeting: '昨天是段历史，明天是个谜团，而今天是天赐的礼物',
     greetingMorning: '早上好。',
     greetingAfternoon: '下午好。',
