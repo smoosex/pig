@@ -406,9 +406,9 @@ function AgentTurnView({
               </div>
             ) : null}
             {showActions ? (
-              <div data-slot="assistant-message-footer" className="-mt-2 flex h-7 items-center gap-3 px-1 text-xs text-muted-foreground">
+              <div data-slot="assistant-message-footer" className="-mt-2 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-xs text-muted-foreground">
                 {turn.startedAt > 0 || turn.endedAt > 0 || turn.workedMs != null ? (
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums">
                     <Activity className="size-3.5 shrink-0" />
                     <WorkedLabel sessionId={sessionId} turn={turn} landmarks={landmarks} block={landmarks.length} />
                   </span>

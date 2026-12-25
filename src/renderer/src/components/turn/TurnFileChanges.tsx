@@ -15,7 +15,17 @@ const TurnInlineDiff = lazy(() => import('./TurnInlineDiff'))
 type Counts = Pick<FileChangeSummary, 'added' | 'removed' | 'unknownOperations'>
 
 /** Counts only when every operation had a diff to count: a partial sum would read as the whole change. */
-export function FileChangeCounts({ file, className, indicator = false }: { file: Counts; className?: string; indicator?: boolean }) {
+export function FileChangeCounts({
+  file,
+  className,
+  indicator = false,
+  indicatorClassName
+}: {
+  file: Counts
+  className?: string
+  indicator?: boolean
+  indicatorClassName?: string
+}) {
   if (file.unknownOperations > 0 || (!file.added && !file.removed)) return null
   const ratio = Math.round(5 * file.added / (file.added + file.removed))
   const addedBlocks = file.added && file.removed ? Math.max(1, Math.min(4, ratio)) : ratio
@@ -24,7 +34,7 @@ export function FileChangeCounts({ file, className, indicator = false }: { file:
       {file.added ? <span className="text-success">+{file.added}</span> : null}
       {file.removed ? <span className="text-destructive">−{file.removed}</span> : null}
       {indicator ? (
-        <span data-change-indicator aria-hidden className="ml-0.5 flex items-center gap-0.5">
+        <span data-change-indicator aria-hidden className={cn('ml-0.5 flex items-center gap-0.5', indicatorClassName)}>
           {Array.from({ length: 5 }, (_, index) => (
             <span key={index} className={cn('size-1.5 rounded-xs', index < addedBlocks ? 'bg-success' : 'bg-destructive')} />
           ))}
@@ -76,15 +86,15 @@ export function TurnFileChanges({ sessionId, turnId }: { sessionId: string; turn
   })
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="mb-4 rounded-xl border border-glass-card-border bg-glass-composer-background/60 shadow-glass-card-edge solid:border-border solid:bg-card solid:shadow-none">
-      <div className="group/row relative flex h-12 items-center gap-2.5 px-2.5 text-xs">
+    <Collapsible open={open} onOpenChange={setOpen} className="@container/turn-changes mb-4 overflow-hidden rounded-xl border border-glass-card-border bg-glass-composer-background/60 shadow-glass-card-edge solid:border-border solid:bg-card solid:shadow-none">
+      <div className="group/row relative flex h-12 min-w-0 items-center gap-2 px-2.5 text-xs @min-[20rem]/turn-changes:gap-2.5">
         <CollapsibleTrigger asChild>
           <button type="button" aria-label={singleShown ?? title} title={singleShown ?? undefined} className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
         </CollapsibleTrigger>
         <IconBox>{singleShown ? <FileTypeIcon path={singleShown} className="size-3.5" /> : <Files />}</IconBox>
         <span className="pointer-events-none min-w-0 flex-1 truncate">{title}</span>
-        {single ? <OpenFileButton file={single} cwd={projectCwd} /> : null}
-        <FileChangeCounts file={totalChanges(files)} indicator className="pointer-events-none" />
+        {single ? <OpenFileButton file={single} cwd={projectCwd} className="hidden @min-[20rem]/turn-changes:inline-flex" /> : null}
+        <FileChangeCounts file={totalChanges(files)} indicator indicatorClassName="hidden @min-[22rem]/turn-changes:flex" className="pointer-events-none" />
         {open && !single ? (
           <Button
             type="button"
@@ -102,11 +112,13 @@ export function TurnFileChanges({ sessionId, turnId }: { sessionId: string; turn
           type="button"
           variant="outline"
           size="xs"
-          className="relative rounded-full"
+          aria-label={t('turnChanges.openDiff')}
+          title={t('turnChanges.openDiff')}
+          className="relative rounded-full px-1.5 @min-[19rem]/turn-changes:px-2"
           onClick={() => void useSessionsStore.getState().openTurnDiffTab(sessionId, turnId)}
         >
           <FileDiff data-icon="inline-start" />
-          {t('turnChanges.openDiff')}
+          <span className="hidden @min-[19rem]/turn-changes:inline">{t('turnChanges.openDiff')}</span>
         </Button>
         <ChevronRight className={cn('pointer-events-none size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
       </div>
@@ -158,7 +170,7 @@ function TurnFileRow({ file, cwd, expanded, details, onToggle }: {
 }
 
 /** Shown on row hover; only a project file has a tab to open. */
-function OpenFileButton({ file, cwd }: { file: FileChangeSummary; cwd: string | null }) {
+function OpenFileButton({ file, cwd, className }: { file: FileChangeSummary; cwd: string | null; className?: string }) {
   const t = useT()
   if (cwd === null || file.relativePath === null) return null
   const path = file.relativePath
@@ -167,7 +179,7 @@ function OpenFileButton({ file, cwd }: { file: FileChangeSummary; cwd: string | 
       type="button"
       variant="ghost"
       size="icon-xs"
-      className="relative text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+      className={cn('relative text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100', className)}
       aria-label={t('turnChanges.openFile')}
       title={t('turnChanges.openFile')}
       onClick={() => void useSessionsStore.getState().openFileTab(cwd, path, { preview: true })}

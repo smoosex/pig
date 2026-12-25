@@ -663,7 +663,11 @@ async function runFixture(name: string): Promise<void> {
         })
         assert.deepEqual(shimmerText(), [])
         assert.equal(processTrigger().getAttribute('aria-expanded'), 'false')
-        assert.equal(container.querySelector('[data-slot="assistant-message-footer"] > span')?.textContent, '耗时 4 秒')
+        const footer = container.querySelector<HTMLElement>('[data-slot="assistant-message-footer"]')!
+        const worked = footer.querySelector<HTMLElement>(':scope > span')!
+        assert.equal(worked.textContent, '耗时 4 秒')
+        assert.ok(footer.classList.contains('flex-wrap') && footer.classList.contains('min-h-7') && !footer.classList.contains('h-7'), 'narrow footers wrap instead of overflowing a fixed row height')
+        assert.ok(worked.classList.contains('shrink-0') && worked.classList.contains('whitespace-nowrap'), 'worked duration stays single-line in narrow split panes')
       } finally {
         Date.now = originalNow
         window.setInterval = originalInterval

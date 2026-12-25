@@ -128,7 +128,7 @@ export function AssistantMessageActions({
     <div
       data-slot="assistant-message-actions"
       className={cn(
-        'flex items-center gap-0.5 opacity-0 transition-opacity group-hover/agent-reply:opacity-100 group-focus-within/agent-reply:opacity-100',
+        'flex min-w-0 flex-wrap items-center gap-0.5 opacity-0 transition-opacity group-hover/agent-reply:opacity-100 group-focus-within/agent-reply:opacity-100',
         (menuOpen || usageOpen || bookmarked) && 'opacity-100'
       )}
     >
@@ -219,7 +219,7 @@ export function AssistantMessageActions({
               dateTime={new Date(turn.endedAt).toISOString()}
               tabIndex={0}
               aria-label={fullTimestamp}
-              className="ml-2 rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
+              className="ml-1.5 whitespace-nowrap rounded-sm text-xs tabular-nums outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring"
             >
               {clock.format(turn.endedAt)}
             </time>
