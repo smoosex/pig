@@ -265,6 +265,7 @@ export function SmoothHoverHighlight({
       data-hover-highlight-indicator
       className={cn(
         'pointer-events-none absolute top-0 left-0 rounded-md bg-glass-prompt-foreground/8 solid:bg-accent',
+        !highlightClip && '-z-10',
         highlightClassName
       )}
       style={{ x, y, width, height, opacity }}
@@ -274,7 +275,9 @@ export function SmoothHoverHighlight({
   return (
     <div
       ref={areaRef}
-      className={cn('relative', className)}
+      // Isolate creates a stacking context so the negative-z highlight always paints behind rows,
+      // even static-positioned rows with opaque solid highlight fills.
+      className={cn('relative isolate', className)}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       onFocusCapture={handleFocus}
@@ -282,7 +285,7 @@ export function SmoothHoverHighlight({
       {...props}
     >
       {highlightClip ? (
-        <div ref={clipRef} aria-hidden data-hover-highlight-clip className="pointer-events-none absolute inset-0">
+        <div ref={clipRef} aria-hidden data-hover-highlight-clip className="pointer-events-none absolute inset-0 -z-10">
           {highlight}
         </div>
       ) : highlight}

@@ -55,6 +55,8 @@ async function fixture(): Promise<void> {
     assert.ok(tint.classList.contains('bg-sidebar-foreground/6'))
     assert.ok(!tint.className.includes('backdrop-blur'))
     assert.ok(layer.classList.contains('pointer-events-none'))
+    assert.ok(area.classList.contains('isolate'), 'sidebar hover container isolates its stacking context')
+    assert.ok(layer.classList.contains('-z-10'), 'clipped highlight layer paints behind static-positioned rows')
     assert.ok(second.classList.contains('hover:bg-transparent!'))
 
     await hover(second)

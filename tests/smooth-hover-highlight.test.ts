@@ -78,6 +78,8 @@ async function fixture(): Promise<void> {
     const second = host.querySelector<HTMLElement>('[data-id=second]')!
     const tint = host.querySelector<HTMLElement>('span')!
     const area = tint.parentElement!
+    assert.ok(area.classList.contains('isolate'), 'highlight container isolates its stacking context')
+    assert.ok(tint.classList.contains('-z-10'), 'highlight indicator paints behind static-positioned rows')
     const dialog = host.querySelector<HTMLElement>('[data-dialog]')!
     assert.ok(!first.hasAttribute('data-hover-highlight-target'), 'nothing is hovered before the pointer arrives')
 

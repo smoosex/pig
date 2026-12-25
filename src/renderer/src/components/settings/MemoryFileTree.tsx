@@ -42,7 +42,7 @@ function MemoryBranch({ node, depth, ...actions }: TreeActions & { node: MemoryN
     data-sidebar-hover-row data-sidebar-selected={selected || undefined}
     aria-pressed={directory ? undefined : selected}
     style={{ paddingInlineStart: 4 + depth * 12 }}
-    className={cn('w-full min-w-0 justify-start gap-1.5 text-xs', sidebarRowSurface(selected), directory && sidebarButtonSurface)}
+    className={cn('relative w-full min-w-0 justify-start gap-1.5 text-xs', sidebarRowSurface(selected), directory && sidebarButtonSurface, selected && 'text-sidebar-accent-foreground')}
     onClick={directory ? undefined : () => actions.onSelect(node.path)}>
     {directory ? <ChevronRight aria-hidden="true" className={cn('shrink-0 transition-transform', open && 'rotate-90')} /> : <span className="size-3.5 shrink-0" />}
     {directory ? open ? <FolderOpen aria-hidden="true" /> : <Folder aria-hidden="true" /> : <FileText aria-hidden="true" />}
