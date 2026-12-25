@@ -2,8 +2,9 @@
 import { t } from '../i18n'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clipboard, shell, ipcMain, session, View, WebContentsView, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, clipboard, shell, ipcMain, session, View, WebContentsView, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { BrowserHost } from '../features/browser/host'
+import { BrowserCacheController } from '../features/browser/cache'
 import { BrowserCookieImporter } from '../features/browser/cookies/importer'
 import { BrowserAgentController } from '../features/browser/agent'
 import { registerBrowserAgentHost, registerBrowserSessionCleanup } from '../features/browser/agent-host'
@@ -40,7 +41,13 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
   const pendingPopups = new Map<string, { win: BrowserWindow; sourceId: string; timer: ReturnType<typeof setTimeout> }>()
   const watched = new WeakSet<BrowserWindow>()
   const reloading = new WeakSet<BrowserWindow>()
-  const cookies = new BrowserCookieImporter(session.fromPartition('persist:pig-browser').cookies)
+  const browserSession = session.fromPartition('persist:pig-browser')
+  const cookies = new BrowserCookieImporter(browserSession.cookies)
+  const cache = new BrowserCacheController(
+    () => app.getPath('userData'),
+    () => browserSession,
+    () => session.defaultSession
+  )
   // DevTools front-end gets a default sandboxed view; only the inspected page uses the guest preload.
   const webPreferences: Electron.WebPreferences = {
     preload: join(dirname(fileURLToPath(import.meta.url)), '../preload/browser-guest.cjs'),
@@ -294,6 +301,14 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
   ipcMain.handle('browser:history-clear', (event) => {
     assertBrowserSender(event, windowForEvent(event))
     return history.clear()
+  })
+  ipcMain.handle('browser:cache-stats', (event) => {
+    assertBrowserSender(event, windowForEvent(event))
+    return cache.getStats()
+  })
+  ipcMain.handle('browser:cache-clear', (event) => {
+    assertBrowserSender(event, windowForEvent(event))
+    return cache.clear()
   })
   ipcMain.handle('browser:history-recording', (event) => {
     assertBrowserSender(event, windowForEvent(event))

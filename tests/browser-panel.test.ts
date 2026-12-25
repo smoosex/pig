@@ -72,6 +72,8 @@ async function fixture() {
     focusPage: async (id) => { focusedPages.push(id) },
     blurPage: async (id) => { blurredPages.push(id) },
     clearHistory: async () => {},
+    getCacheStats: async () => ({ bytes: 0 }),
+    clearCache: async () => ({ beforeBytes: 0, afterBytes: 0, freedBytes: 0 }),
     getHistoryRecording: async () => true,
     setHistoryRecording: async () => {},
     onHistoryChanged: () => () => {},

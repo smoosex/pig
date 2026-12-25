@@ -143,6 +143,9 @@ async function fixture(): Promise<void> {
   assert.throws(() => create(event, 'browser:late'), /reloading/)
   ui.emit('dom-ready')
   assert.throws(() => get(event, 'browser:fresh'), /does not belong/)
+  const guest = { sender: ui, senderFrame: {} }
+  assert.throws(() => handlers.get('browser:cache-stats')!(guest), /owning UI main frame/)
+  assert.throws(() => handlers.get('browser:cache-clear')!(guest), /owning UI main frame/)
   create(event, 'browser:recovered')
   win.emit('closed')
   assert.deepEqual(calls.at(-1), ['closeWindow', win])

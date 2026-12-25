@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import { Download, ExternalLink, FolderOpen, RotateCw, X } from 'lucide-react'
 import { localizedReleaseNotes } from '../../../../shared/updater'
 import { useT } from '../../hooks/useT'
+import { formatBytes } from '../../lib/format'
 import { cn } from '../../lib/utils'
 import { useSettingsStore } from '../../stores/settings'
 import { useUpdaterStore } from '../../stores/updater'
@@ -15,15 +16,6 @@ import { Button } from '../ui/button'
 import { Progress } from '../ui/progress'
 import { Switch } from '../ui/switch'
 import { SettingsCard, SettingsRow } from './SettingsFields'
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const kb = bytes / 1024
-  if (kb < 1024) return `${kb.toFixed(0)} KB`
-  const mb = kb / 1024
-  if (mb < 1024) return `${mb.toFixed(1)} MB`
-  return `${(mb / 1024).toFixed(2)} GB`
-}
 
 export function UpdateSettingsCard() {
   const t = useT()

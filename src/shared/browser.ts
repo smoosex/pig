@@ -218,6 +218,16 @@ export interface BrowserCookieClearResult {
   failed: number
 }
 
+export interface BrowserCacheStats {
+  bytes: number
+}
+
+export interface BrowserCacheClearResult {
+  beforeBytes: number
+  afterBytes: number
+  freedBytes: number
+}
+
 /** Only the Pig UI can create/control these panes; page guests never receive this API. */
 export interface BrowserApi {
   /** `cwd` is the owning worktree, or empty for Chat; a saved URL loads on first showing. */
@@ -256,6 +266,8 @@ export interface BrowserApi {
   /** Most frecent sites for a blank tab, one page per site. */
   topSites(limit?: number): Promise<BrowserHistoryEntry[]>
   clearHistory(): Promise<void>
+  getCacheStats(): Promise<BrowserCacheStats>
+  clearCache(): Promise<BrowserCacheClearResult>
   getHistoryRecording(): Promise<boolean>
   setHistoryRecording(enabled: boolean): Promise<void>
   /** Any history change, recording included; carries no data so listeners re-read what they show. */

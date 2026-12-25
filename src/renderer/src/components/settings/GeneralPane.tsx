@@ -32,6 +32,7 @@ import { ModelThinkingPicker } from '../ModelThinkingPicker'
 import { ReviewSettings } from './ReviewSettings'
 import { SubagentSettings } from './SubagentSettings'
 import { WebSearchSettings } from './WebSearchSettings'
+import { BrowserCacheCard } from './BrowserCacheCard'
 import { UpdateSettingsCard } from './UpdateSettingsCard'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 
@@ -339,6 +340,7 @@ export function GeneralPane() {
           ) : null}
         </SettingsCard>
       </div>
+      <BrowserCacheCard />
       <UpdateSettingsCard />
 
       <Dialog open={activeFeature !== null} onOpenChange={(open) => { if (!open) closeFeatureDialog() }}>

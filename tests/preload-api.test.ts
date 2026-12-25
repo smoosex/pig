@@ -107,6 +107,8 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.browser.removeHistory('https://github.com/')
   await api.browser.listHistory('', { lastVisitAt: 1, url: 'https://a.test/' })
   await api.browser.clearHistory()
+  await api.browser.getCacheStats()
+  await api.browser.clearCache()
   await api.browser.topSites()
   await api.browser.focusPage('session-1')
   await api.browser.blurPage?.('session-1')
@@ -291,6 +293,8 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'browser:history-remove', args: ['https://github.com/'] },
     { channel: 'browser:history-list', args: ['', { lastVisitAt: 1, url: 'https://a.test/' }, 50] },
     { channel: 'browser:history-clear', args: [] },
+    { channel: 'browser:cache-stats', args: [] },
+    { channel: 'browser:cache-clear', args: [] },
     { channel: 'browser:history-top', args: [8] },
     { channel: 'browser:focus-page', args: ['session-1'] },
     { channel: 'browser:blur-page', args: ['session-1'] },

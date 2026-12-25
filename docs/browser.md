@@ -198,6 +198,11 @@
 - 空白标签（无 URL 且无证书拦截）显示 `BrowserTopSites`：`browser:history-top`（默认 8，最多 20）按去掉 www. 的 host 每站取 frecency 最高的一页，按站点最高分排序；点击在当前标签打开（不计 typed），收到 `browser:history-changed` 300ms 去抖后重读。
 - 常用网站、历史条目和鼠标点击的地址栏联想导航后经 `browser:focus-page`（校验所属 UI 主 frame）请求网页键盘焦点；`BrowserHost.focusPage` 在原生页面下次有可见 bounds 时消费一次请求，避免起始按钮卸载或地址框 blur 后 Cmd+W 无接收者，Agent 导航不主动聚焦。
 
+## 磁盘缓存清理
+
+- 内置浏览器独立分区 `persist:pig-browser` 与 Electron 默认会话的网页／脚本磁盘缓存（优先取 `session.storagePath`，缺失时回退到 `userData` 下的 `Partitions/pig-browser/{Cache, Code Cache, Service Worker/CacheStorage}` 与顶层 `{Cache, Code Cache}`）由 `src/main/features/browser/cache.ts` 的 `BrowserCacheController` 统计与单飞清理。
+- 入口位于 `设置 → 通用设置 → 存储与缓存`（`BrowserCacheCard`），经 `browser:cache-stats` / `browser:cache-clear`（均校验所属 UI 主 frame，不暴露给网页 guest）实时展示占用并一键清理；清理仅调用 `clearCache`、`clearCodeCaches` 与 `clearStorageData({ storages: ['cachestorage'] })`，保留 Cookies、LocalStorage、IndexedDB 与浏览历史，统计不跟随符号链接并跳过并发占用的 `EBUSY` 及 Windows 待删态 `EPERM`，其余失败如实上报。
+
 ## 相关入口
 
 - `browser:<uuid>` 标签、目标会话和分屏的重启恢复见 [工作区](workspace.md)。
