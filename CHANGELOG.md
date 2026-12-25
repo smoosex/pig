@@ -6,6 +6,18 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-25
+
+### Improved
+- **Unified model & thinking picker**: Merged native session model and thinking controls into the same searchable picker used across Bot, external agents, settings, and onboarding, while keeping the per-model remember-effort pin. Thinking effort labels now use the theme primary color everywhere.
+
+### Fixed
+- **Anchored popovers & menus**: Automatically close open composer menus, popovers, selects, and tooltips when an approval card hides the composer or a view/sidebar switches, preventing portaled menus from jumping to the top-left corner or stealing focus.
+- **Interactive UI sizing**: Properly measure out-of-flow modals and open `<dialog>` overlays inside widget iframes so they expand to fit their content instead of collapsing with tiny scrollbars, and clarified inline HTML layout guidance.
+- **Path picker keyboard navigation**: Keep Up/Down arrow selection working after clicking switches or toolbar buttons in the Add Project / path picker dialog, hand focus to the folder list so Enter opens the highlighted item, allow Left arrow to go up from an empty search box, and ignore stationary pointer moves during scrolling.
+- **Narrow split panes**: Prevent reply duration labels from wrapping vertically or overflowing the message footer, allow footer actions to wrap cleanly, and compact turn file-change cards so file names and chevrons stay inside the card.
+- **Solid-mode list hover**: Keep smooth hover highlights behind list rows in Solid mode so opaque hover backgrounds never cover row text (such as the Long-term Memory file tree).
+
 ## [0.0.10] - 2026-12-23
 
 ### Added
@@ -123,7 +135,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.10...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.11...HEAD
+[0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/smoosex/pig/compare/v0.0.7...v0.0.8
