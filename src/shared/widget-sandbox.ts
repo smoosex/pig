@@ -31,6 +31,90 @@ export function unwrapWidgetHtml(raw: string): { headStyles: string; bodyHtml: s
     : { headStyles, bodyHtml: rest, bodyClass: '', bodyStyle: '' }
 }
 
+/**
+ * Measures `#__pig_root__` height, including out-of-flow overlays (`position: fixed`,
+ * `<dialog open>`, or full-width `position: absolute` backdrops) that would otherwise collapse
+ * the iframe to `minHtmlHeight` and clip modals behind a tiny scrollbar.
+ * Kept self-contained so `.toString()` can be injected directly into the sandbox runtime.
+ */
+export function measureWidgetRootHeight(root: HTMLElement, viewportHeight: number): number {
+  const rootRect = root.getBoundingClientRect()
+  let best = Math.ceil(rootRect.height)
+  const vh = viewportHeight > 0 ? viewportHeight : 0
+  const rootW = rootRect.width > 0 ? rootRect.width : 0
+
+  const isVisible = (el: Element): { cs: CSSStyleDeclaration; rect: DOMRect } | null => {
+    const tag = el.tagName
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE' || tag === 'LINK' || tag === 'META') return null
+    if (el.classList.contains('ui-tooltip')) return null
+    if ((el as HTMLElement).hidden) return null
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') return null
+    return { cs, rect: el.getBoundingClientRect() }
+  }
+
+  // Unwrap viewport-filling overlay shells so intrinsic modal height settles without vh feedback loops.
+  const intrinsicHeight = (el: Element, cs: CSSStyleDeclaration, rect: DOMRect, depth: number): number => {
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
+    const fillsViewport = vh > 0 && rect.height >= vh - 2 && rect.top <= 2
+    const kids: Array<{ el: Element; cs: CSSStyleDeclaration; rect: DOMRect }> = []
+    for (let i = 0; i < el.children.length; i++) {
+      const child = el.children[i]!
+      const info = isVisible(child)
+      if (info && info.cs.position !== 'fixed') kids.push({ el: child, cs: info.cs, rect: info.rect })
+    }
+    if (fillsViewport && kids.length > 0 && depth < 3) {
+      const gap = parseFloat(cs.rowGap) || parseFloat(cs.gap) || 0
+      const horizontal = cs.display.indexOf('flex') >= 0 && cs.flexDirection.indexOf('column') !== 0 && cs.flexWrap === 'nowrap'
+      let inner = 0
+      for (let i = 0; i < kids.length; i++) {
+        const kid = kids[i]!
+        const kh = intrinsicHeight(kid.el, kid.cs, kid.rect, depth + 1)
+        inner = horizontal ? Math.max(inner, kh) : inner + kh + (i > 0 ? gap : 0)
+      }
+      return Math.ceil(inner + Math.max(padY, 24) + borderY)
+    }
+    return Math.ceil(Math.max(rect.height, (el as HTMLElement).scrollHeight + borderY))
+  }
+
+  const stack: Element[] = []
+  for (let i = 0; i < root.children.length; i++) stack.push(root.children[i]!)
+  const body = root.parentElement
+  if (body) {
+    for (let i = 0; i < body.children.length; i++) {
+      const sibling = body.children[i]!
+      if (sibling !== root) stack.push(sibling)
+    }
+  }
+  let visited = 0
+  while (stack.length > 0 && visited < 200) {
+    const el = stack.shift()!
+    visited++
+    if (el.tagName === 'SVG' || el.tagName === 'svg') continue
+    const info = isVisible(el)
+    if (!info) continue
+    const cs = info.cs
+    const rect = info.rect
+    const isDialog = el.tagName === 'DIALOG' && el.hasAttribute('open')
+    const isFixed = cs.position === 'fixed'
+    const isBackdropAbs =
+      cs.position === 'absolute' &&
+      el.children.length > 0 &&
+      rootW > 0 &&
+      rect.width >= rootW * 0.75 &&
+      (rect.height >= best || (vh > 0 && rect.height >= vh - 2))
+
+    if (isDialog || isFixed || isBackdropAbs) {
+      const needed = intrinsicHeight(el, cs, rect, 0) + (isDialog ? 24 : 0)
+      if (needed > best) best = needed
+      continue
+    }
+    for (let i = 0; i < el.children.length; i++) stack.push(el.children[i]!)
+  }
+  return best
+}
+
 /** Builds a self-contained offline sandbox HTML document with Pig theme styles, strict CSP, and `window.pigUI` bridge. */
 export function buildWidgetSandboxSrcDoc(html: string, token: string, initialTheme: WidgetHostThemeSnapshot, options: { scrollable?: boolean } = {}): string {
   const scrollable = options.scrollable === true
@@ -60,9 +144,10 @@ ${unwrapped.headStyles}
   };
   window.addEventListener('error', (e) => reportError((e.message || 'Script error') + (e.lineno ? ' (line ' + e.lineno + ')' : '')));
   window.addEventListener('unhandledrejection', (e) => reportError(e.reason?.message || e.reason));
+  const measureHeight = (${measureWidgetRootHeight.toString()});
   const reportSize = () => {
     raf = 0; const root = !locked && document.getElementById('__pig_root__'); if (!root) return;
-    const h = Math.ceil(root.getBoundingClientRect().height); if (h <= 0 || Math.abs(h - lastH) < 2) return;
+    const h = measureHeight(root, window.innerHeight); if (h <= 0 || Math.abs(h - lastH) < 2) return;
     const now = performance.now();
     if (lastH > 0 && h > lastH && now - lastGrow < 250) { if (++streak >= 4) { locked = true; return; } } else streak = 0;
     if (h > lastH) lastGrow = now; lastH = h; post({ type: 'pig-ui:resize', height: h });
@@ -127,6 +212,18 @@ ${unwrapped.headStyles}
     initTabs(); initTooltips(); scheduleResize();
     const root = document.getElementById('__pig_root__');
     if (typeof ResizeObserver !== 'undefined' && root) new ResizeObserver(scheduleResize).observe(root);
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      const isTooltipNode = (n) => n && n.nodeType === 1 && n.classList && n.classList.contains('ui-tooltip');
+      new MutationObserver((records) => {
+        for (const r of records) {
+          if (isTooltipNode(r.target)) continue;
+          if (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isTooltipNode)) continue;
+          scheduleResize();
+          return;
+        }
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] });
+    }
+    document.addEventListener('click', scheduleResize, true);
   });
   window.addEventListener('load', scheduleResize);
 })();

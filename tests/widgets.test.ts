@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import type { BrowserWindow, WebContents } from 'electron'
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import { WIDGET_CARD_MARKER, extractWidgetPendingFromToolCall, formatWidgetFormMessage, formatWidgetMessage, parseWidgetTurnCard, validateAndNormalizeWidgetSpec, validateFormSubmission, type WidgetTurnCard } from '../src/shared/widgets'
-import { buildWidgetSandboxSrcDoc, unwrapWidgetHtml } from '../src/shared/widget-sandbox'
+import { buildWidgetSandboxSrcDoc, measureWidgetRootHeight, unwrapWidgetHtml } from '../src/shared/widget-sandbox'
 import { createWidgetService } from '../src/main/features/widgets/service'
 import { BotStore } from '../src/main/bot/store'
 import { displayTurnsFromEntries } from '../src/main/pi/session-display-model'
@@ -153,6 +153,107 @@ if (process.argv.includes('--widgets-fixture')) {
     assert.equal(builtFull.match(/<body\b/gi)?.length, 1)
     assert.match(builtFull, /<style>\.x\{color:red\}<\/style>\s*<script>/)
     assert.match(builtFull, /<div id="__pig_root__" class="night" style="padding:8px"><div class="x">Hi<\/div>/)
+    const scriptBody = inlineDoc.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+    assert.ok(scriptBody, 'sandbox embeds runtime script')
+    new Function(scriptBody)
+  })
+
+  test('measureWidgetRootHeight expands out-of-flow fixed/dialog modals without vh feedback loops', () => {
+    const fakeStyle = (overrides: Partial<CSSStyleDeclaration> = {}): CSSStyleDeclaration => ({
+      display: 'block',
+      visibility: 'visible',
+      position: 'static',
+      paddingTop: '0px',
+      paddingBottom: '0px',
+      borderTopWidth: '0px',
+      borderBottomWidth: '0px',
+      rowGap: '0px',
+      gap: '0px',
+      flexDirection: 'column',
+      flexWrap: 'nowrap',
+      ...overrides
+    } as CSSStyleDeclaration)
+
+    type FakeNode = {
+      tagName: string
+      hidden?: boolean
+      classes?: string[]
+      attrs?: Record<string, string>
+      rect: { top: number; left: number; width: number; height: number }
+      scrollHeight?: number
+      style?: Partial<CSSStyleDeclaration>
+      children?: FakeNode[]
+    }
+
+    const styles = new Map<Element, CSSStyleDeclaration>()
+    const build = (spec: FakeNode, parent: Element | null = null): HTMLElement => {
+      const children: Element[] = []
+      const el = {
+        tagName: spec.tagName.toUpperCase(),
+        hidden: Boolean(spec.hidden),
+        classList: { contains: (name: string) => (spec.classes ?? []).includes(name) },
+        hasAttribute: (name: string) => Boolean(spec.attrs && name in spec.attrs),
+        getBoundingClientRect: () => ({ ...spec.rect, right: spec.rect.left + spec.rect.width, bottom: spec.rect.top + spec.rect.height } as DOMRect),
+        scrollHeight: spec.scrollHeight ?? spec.rect.height,
+        parentElement: parent,
+        children
+      } as unknown as HTMLElement
+      styles.set(el, fakeStyle(spec.style))
+      for (const child of spec.children ?? []) children.push(build(child, el))
+      return el
+    }
+
+    const origGetComputedStyle = globalThis.getComputedStyle
+    globalThis.getComputedStyle = ((el: Element) => styles.get(el) ?? fakeStyle()) as typeof getComputedStyle
+    try {
+      // Normal in-flow card keeps exact root height and ignores fixed .ui-tooltip overlays.
+      const normalBody = build({
+        tagName: 'body', rect: { top: 0, left: 0, width: 600, height: 220 },
+        children: [
+          { tagName: 'div', rect: { top: 0, left: 0, width: 600, height: 220 }, children: [{ tagName: 'div', rect: { top: 0, left: 0, width: 600, height: 220 } }] },
+          { tagName: 'div', classes: ['ui-tooltip'], rect: { top: 0, left: 0, width: 200, height: 400 }, style: { position: 'fixed' } }
+        ]
+      })
+      assert.equal(measureWidgetRootHeight(normalBody.children[0] as HTMLElement, 280), 220)
+
+      // Fixed backdrop + max-height: 90vh clipped modal expands to full intrinsic height and settles cleanly.
+      let viewport = 80
+      const makeModalBody = () => build({
+        tagName: 'body', rect: { top: 0, left: 0, width: 600, height: 40 },
+        children: [{
+          tagName: 'div', rect: { top: 0, left: 0, width: 600, height: 40 },
+          children: [{
+            tagName: 'div',
+            rect: { top: 0, left: 0, width: 600, height: viewport },
+            scrollHeight: viewport,
+            style: { position: 'fixed', display: 'flex', paddingTop: '16px', paddingBottom: '16px' },
+            children: [{
+              tagName: 'div',
+              rect: { top: 4, left: 100, width: 400, height: Math.min(262, Math.floor(viewport * 0.9)) },
+              scrollHeight: 260,
+              style: { borderTopWidth: '1px', borderBottomWidth: '1px' }
+            }]
+          }]
+        }]
+      })
+      const first = measureWidgetRootHeight(makeModalBody().children[0] as HTMLElement, viewport)
+      assert.equal(first, 294, 'expands collapsed 80px viewport to show full modal + backdrop padding')
+      viewport = first
+      const second = measureWidgetRootHeight(makeModalBody().children[0] as HTMLElement, viewport)
+      assert.equal(second, 294, 'converges immediately once the modal fits, with no vh growth loop')
+
+      // Open <dialog> attached to body also expands a collapsed root cleanly.
+      const dialogBody = build({
+        tagName: 'body', rect: { top: 0, left: 0, width: 600, height: 0 },
+        children: [
+          { tagName: 'div', rect: { top: 0, left: 0, width: 600, height: 0 } },
+          { tagName: 'dialog', attrs: { open: '' }, rect: { top: 20, left: 120, width: 360, height: 240 }, scrollHeight: 240 }
+        ]
+      })
+      assert.equal(measureWidgetRootHeight(dialogBody.children[0] as HTMLElement, 80), 264)
+    } finally {
+      globalThis.getComputedStyle = origGetComputedStyle
+    }
   })
 
   test('createWidgetService enforces live session instance ownership and routes Bot cards to Bot timeline', async () => {
