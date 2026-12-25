@@ -178,6 +178,10 @@ async function fixture(): Promise<void> {
     await act(async () => { memoryRaise.click() })
     assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /Memory apply failed/)
     assert.equal(picker.textContent, 'M1低', 'an apply failure can still have persisted the update')
+    assert.ok(
+      [...picker.querySelectorAll('span')].find((el) => el.textContent === '低')?.classList.contains('text-primary'),
+      'field picker renders thinking effort in theme primary color'
+    )
     memorySaveFailure = undefined
     normalizeMemoryThinking = false
     await flush()

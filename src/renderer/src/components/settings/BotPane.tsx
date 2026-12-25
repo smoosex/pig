@@ -23,7 +23,7 @@ import { useSettingsStore } from '../../stores/settings'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '../ui/alert'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
-import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
+import { ModelThinkingPicker, supportedThinking } from '../ModelThinkingPicker'
 import { SettingsCard, SettingsCardSkeleton, SettingsRow } from './SettingsFields'
 
 // Compile-time check keeping shared BotAvatarId aligned with the installed `bot-avatars` package.

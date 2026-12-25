@@ -28,7 +28,7 @@ import {
   SelectValue
 } from '../ui/select'
 import { ScopedModelsSetting } from './ScopedModelsSetting'
-import { ModelThinkingPicker } from './ModelThinkingPicker'
+import { ModelThinkingPicker } from '../ModelThinkingPicker'
 import { ReviewSettings } from './ReviewSettings'
 import { SubagentSettings } from './SubagentSettings'
 import { WebSearchSettings } from './WebSearchSettings'

@@ -180,48 +180,84 @@ async function fixture(scenario: string): Promise<void> {
       Object.assign(globalThis, { ResizeObserver: NoopResizeObserver })
       Object.assign(window, { ResizeObserver: NoopResizeObserver })
       HTMLElement.prototype.scrollIntoView = () => {}
-      const { ThinkingPicker } = await import('../src/renderer/src/components/composer/ModelControls')
+      const { ModelThinkingPicker } = await import('../src/renderer/src/components/ModelThinkingPicker')
       const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
       const { api } = await import('../src/renderer/src/ipc/api')
       const calls: Array<[string, boolean]> = []
+      const modelCalls: Array<[string, string]> = []
+      const thinkingCalls: string[] = []
       let reply = deferred<never>()
+      api.getScopedModels = async () => ({
+        patterns: [], selections: [], missingProviderPatterns: [], models: [], warnings: []
+      })
+      api.onScopedModelsChanged = () => () => {}
       api.setModelThinkingPreference = (id, remember) => {
         calls.push([id, remember])
         return reply.promise
       }
-      api.setThinking = async () => { throw new Error('preference toggle must not change session effort') }
+      api.setModel = async (_id, provider, modelId) => {
+        modelCalls.push([provider, modelId])
+        return controls(provider, 'high') as never
+      }
+      api.setThinking = async (_id, level) => {
+        thinkingCalls.push(level)
+        return controls('old', level) as never
+      }
+      const catalog = [model('old'), model('other')]
       function Picker() {
         const current = useSessionsStore((s) => s.runtime.a!)
         const pickerActions = useModelControls('a')
-        return createElement(ThinkingPicker, {
-          sessionId: 'a', thinkingLevel: current.thinkingLevel,
-          thinkingLevels: current.thinkingLevels, actions: pickerActions
+        return createElement(ModelThinkingPicker, {
+          variant: 'toolbar',
+          model: current.model,
+          models: catalog,
+          thinking: current.thinkingLevel,
+          thinkingLevels: current.thinkingLevels,
+          scoped: true,
+          refreshing: false,
+          onModelChange: (item) => pickerActions.run(() => api.setModel('a', item.provider, item.id)),
+          onThinkingChange: (level) => pickerActions.run(() => api.setThinking('a', level)),
+          rememberThinking: {
+            remembered: current.modelThinkingLevel != null,
+            onChange: (remember) => pickerActions.run(() => api.setModelThinkingPreference('a', remember))
+          },
+          pending: pickerActions.pending,
+          error: pickerActions.error
         })
       }
       await act(async () => {
         useSessionsStore.getState().applyControls('a', controls('old', 'high') as never)
         root.render(createElement(TooltipProvider, null, createElement(Picker)))
       })
-      await act(async () => { container.querySelector<HTMLButtonElement>('button')!.click() })
+      const trigger = container.querySelector<HTMLButtonElement>('button')!
+      assert.equal(trigger.getAttribute('aria-label'), 'old · High', 'combined trigger shows active model and thinking effort')
+      const triggerThinking = [...trigger.querySelectorAll('span')].find((el) => el.textContent === 'High')
+      assert.ok(triggerThinking?.classList.contains('text-primary'), 'thinking effort badge uses theme primary color')
+      await act(async () => { trigger.click() })
       const toggle = () => {
         const element = document.querySelector<HTMLButtonElement>('button[aria-pressed]')
-        assert.ok(element, 'the thinking menu contains a preference icon button')
+        assert.ok(element, 'the combined menu contains a preference icon button')
         return element
       }
       assert.equal(toggle().getAttribute('aria-pressed'), 'false', 'undefined preference is not pressed')
       assert.ok(toggle().getAttribute('aria-label'), 'the icon button has an accessible label')
-      const firstOption = document.querySelector<HTMLButtonElement>('[data-hover-highlight-row]')!
+      const otherModelOption = document.querySelector<HTMLButtonElement>('button[data-model="other::other-model"]')!
+      const stepDown = () => document.querySelector<HTMLButtonElement>('button[aria-label="Lower thinking effort"]')!
       const levels = runtime().a!.thinkingLevels
-      await act(async () => { firstOption.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })) })
-      assert.ok(firstOption.hasAttribute('data-hover-highlight-active'))
+      await act(async () => { otherModelOption.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })) })
+      assert.ok(otherModelOption.hasAttribute('data-hover-highlight-active'))
       await act(async () => { toggle().click() })
       assert.deepEqual(calls, [['a', true]])
       assert.equal(toggle().disabled, false, 'saving does not invoke the visually dimmed native disabled state')
       assert.equal(toggle().getAttribute('aria-disabled'), 'true')
-      assert.equal(firstOption.disabled, false, 'the strength options retain their normal visual state')
-      assert.equal(firstOption.getAttribute('aria-disabled'), 'true')
-      await act(async () => { toggle().click(); firstOption.click() })
-      assert.deepEqual(calls, [['a', true]], 'busy controls still reject repeated operations')
+      assert.equal(otherModelOption.disabled, false, 'model options retain their normal visual state while saving')
+      assert.equal(otherModelOption.getAttribute('aria-disabled'), 'true')
+      assert.equal(stepDown().disabled, false, 'thinking controls retain their normal visual state while saving')
+      assert.equal(stepDown().getAttribute('aria-disabled'), 'true')
+      await act(async () => { toggle().click(); otherModelOption.click(); stepDown().click() })
+      assert.deepEqual(calls, [['a', true]], 'busy controls still reject repeated preference clicks')
+      assert.deepEqual(modelCalls, [], 'busy controls reject model switches')
+      assert.deepEqual(thinkingCalls, [], 'busy controls reject thinking changes')
       assert.ok(document.querySelector('[data-slot="popover-content"]'), 'a busy selection must not close the picker')
       await act(async () => {
         reply.resolve({ ...controls('old', 'high'), modelThinkingLevel: 'high' } as never)
@@ -230,16 +266,23 @@ async function fixture(scenario: string): Promise<void> {
       assert.equal(toggle().disabled, false)
       assert.equal(runtime().a?.thinkingLevel, 'high')
       assert.equal(runtime().a!.thinkingLevels, levels, 'identical levels retain their reference across preference saves')
-      assert.ok(firstOption.hasAttribute('data-hover-highlight-active'), 'saving keeps the picker navigation highlight')
+      assert.ok(otherModelOption.hasAttribute('data-hover-highlight-active'), 'saving keeps the picker navigation highlight')
 
-      // Focused preference button keys must not select the hovered thinking option.
+      // Focused preference button keys must not select the hovered model option.
       await act(async () => {
-        firstOption.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+        otherModelOption.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
         toggle().focus()
         toggle().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       })
       assert.ok(document.querySelector('button[aria-pressed]'), 'button keyboard input leaves the menu open')
+      assert.deepEqual(modelCalls, [], 'Enter on the preference button must not select the hovered model')
       assert.deepEqual(calls, [['a', true]])
+
+      // Stepping thinking effort inside the combined popover updates the session without closing the menu.
+      await act(async () => { stepDown().click() })
+      assert.deepEqual(thinkingCalls, ['low'])
+      assert.equal(runtime().a?.thinkingLevel, 'low')
+      assert.ok(document.querySelector('[data-slot="popover-content"]'), 'adjusting effort keeps the combined popover open')
 
       reply = deferred<never>()
       await act(async () => { toggle().click() })
@@ -252,10 +295,10 @@ async function fixture(scenario: string): Promise<void> {
       reply = deferred<never>()
       await act(async () => { toggle().click() })
       await act(async () => {
-        reply.resolve({ ...controls('old', 'high'), modelThinkingLevel: null } as never)
+        reply.resolve({ ...controls('old', 'low'), modelThinkingLevel: null } as never)
       })
       assert.equal(toggle().getAttribute('aria-pressed'), 'false', 'null preference is not pressed')
-      assert.equal(runtime().a?.thinkingLevel, 'high', 'forgetting does not change current effort')
+      assert.equal(runtime().a?.thinkingLevel, 'low', 'forgetting does not change current effort')
       assert.equal(runtime().a?.controlsError, null)
 
       await act(async () => {
@@ -264,6 +307,16 @@ async function fixture(scenario: string): Promise<void> {
         } as never)
       })
       assert.equal(toggle().getAttribute('aria-pressed'), 'true', 'off is a saved preference too')
+
+      // Models without selectable thinking effort omit both the slider and the pin button.
+      await act(async () => {
+        useSessionsStore.getState().applyControls('a', {
+          ...controls('other', 'off'), thinkingLevels: ['off'], modelThinkingLevel: null
+        } as never)
+      })
+      assert.equal(document.querySelector('button[aria-pressed]'), null, 'non-reasoning models hide the preference pin')
+      assert.equal(document.querySelector('button[aria-label="Lower thinking effort"]'), null, 'non-reasoning models hide the thinking slider')
+      assert.equal(trigger.getAttribute('aria-label'), 'other', 'trigger omits effort suffix when model has no selectable effort')
       return
     }
 

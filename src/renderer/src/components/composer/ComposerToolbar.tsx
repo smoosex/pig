@@ -3,7 +3,8 @@ import { memo, useEffect, useState } from 'react'
 import { ArrowUp, SquareTerminal } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '../../ipc/api'
-import type { ThinkingLevel } from '../../ipc/api'
+import type { SessionModelInfo, ThinkingLevel } from '../../ipc/api'
+import { thinkingLevelKeys } from '../../lib/thinking-levels'
 import { useSettingsStore } from '../../stores/settings'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { useSessionsStore } from '../../stores/sessions'
@@ -17,7 +18,7 @@ import { ContextUsageButton } from './ContextUsageButton'
 import { ProcessStatus } from './ProcessStatus'
 import { ReviewStatus } from './ReviewStatus'
 import { SubagentStatus } from './SubagentStatus'
-import { ModelPicker, ThinkingPicker } from './ModelControls'
+import { ModelThinkingPicker } from '../ModelThinkingPicker'
 import { useModelControls } from './useModelControls'
 
 const EMPTY_LEVELS: ThinkingLevel[] = ['off']
@@ -98,6 +99,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   const sessionModel = useSessionsStore((s) => sessionId ? (s.runtime[sessionId]?.model ?? null) : null)
   const sessionThinkingLevel = useSessionsStore((s) => sessionId ? (s.runtime[sessionId]?.thinkingLevel ?? 'off') : 'off')
   const sessionThinkingLevels = useSessionsStore((s) => sessionId ? (s.runtime[sessionId]?.thinkingLevels ?? EMPTY_LEVELS) : EMPTY_LEVELS)
+  const rememberedThinking = useSessionsStore((s) => sessionId ? s.runtime[sessionId]?.modelThinkingLevel != null : false)
   const defaultModel = useSettingsStore((s) => s.defaultModel)
   const defaultThinkingLevel = useSettingsStore((s) => s.defaultThinkingLevel)
   // The catalog is the app's, not the session's: a session with no model chosen still shows every
@@ -109,6 +111,28 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   const thinkingLevels = sessionId ? sessionThinkingLevels : [thinkingLevel]
   const actions = useModelControls(sessionId)
 
+  // The switch applies to the next request, not to the turn already streaming: say so, since the
+  // toolbar alone gives no sign that the running turn keeps its previous model.
+  const selectModel = async (item: SessionModelInfo) => {
+    if (!sessionId) return false
+    const switched = await actions.run(() => api.setModel(sessionId, item.provider, item.id))
+    if (switched) {
+      toast.success(t('model.switched', { name: item.name }), { description: t('model.appliesNextRequest') })
+    }
+    return switched
+  }
+
+  const selectThinking = async (level: ThinkingLevel) => {
+    if (!sessionId) return false
+    const switched = await actions.run(() => api.setThinking(sessionId, level))
+    if (switched) {
+      toast.success(t('model.thinkingSwitched', { level: t(thinkingLevelKeys[level]) }), {
+        description: t('model.appliesNextRequest')
+      })
+    }
+    return switched
+  }
+
   return (
     <ComposerControls
       leading={bashMode ? (
@@ -117,22 +141,24 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           </span>
         ) : (
           <>
-            <ModelPicker
+            <ModelThinkingPicker
               key={`model-${sessionId}`}
-              sessionId={sessionId}
+              variant="toolbar"
               model={model}
               models={models}
-              refreshing={refreshing}
-              actions={actions}
-              disabled={!sessionId || actions.pending}
-            />
-            <ThinkingPicker
-              sessionId={sessionId}
-              key={`thinking-${sessionId}`}
-              thinkingLevel={thinkingLevel}
+              thinking={thinkingLevel}
               thinkingLevels={thinkingLevels}
-              actions={actions}
-              disabled={!sessionId || actions.pending || thinkingLevels.length <= 1}
+              scoped
+              refreshing={refreshing}
+              onModelChange={selectModel}
+              onThinkingChange={selectThinking}
+              rememberThinking={sessionId ? {
+                remembered: rememberedThinking,
+                onChange: (checked) => actions.run(() => api.setModelThinkingPreference(sessionId, checked))
+              } : undefined}
+              pending={actions.pending}
+              error={actions.error}
+              disabled={!sessionId}
             />
             <SessionCapabilitiesButton key={sessionId} sessionId={sessionId} busy={isStreaming || bashRunning} />
             <PermissionModeButton sessionId={sessionId} />

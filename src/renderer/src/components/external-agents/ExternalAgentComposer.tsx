@@ -6,7 +6,7 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EditorContent, type JSONContent } from '@tiptap/react'
-import { ArrowUp, Check, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
+import { ArrowUp, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE } from '../../../../shared/external-agents'
 import { createInlinePastedTextDisplayMetadata, type PastedTextDisplayMetadata } from '../../../../shared/pasted-text'
@@ -14,7 +14,6 @@ import type {
   ExternalAgentCapabilities as Capabilities,
   ExternalAgentCommand,
   ExternalAgentConfigCategory,
-  ExternalAgentConfigChoice,
   ExternalAgentConfigOption,
   ExternalAgentPromptImage,
   ExternalAgentPromptPayload,
@@ -25,12 +24,11 @@ import type {
   PromptStreamingBehavior,
   SlashCommand
 } from '../../ipc/api'
-import { useModelNavigation } from '../../hooks/useModelNavigation'
 import { useT } from '../../hooks/useT'
 import { formatTokens } from '../../lib/format'
 import { failureMessage } from '../../lib/ipc-error'
 import { matchesShortcut } from '../../lib/shortcuts'
-import { cn, popoverTightScroll } from '../../lib/utils'
+import { cn } from '../../lib/utils'
 import { useExternalAgentsStore } from '../../stores/external-agents'
 import { useSettingsStore } from '../../stores/settings'
 import { Badge } from '../ui/badge'
@@ -43,12 +41,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
-import { SearchInput } from '../ui/search-input'
 import { InputGroupButton } from '../ui/input-group'
 import { Popover, PopoverAnchor, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '../ui/popover'
 import { Progress } from '../ui/progress'
 import { Separator } from '../ui/separator'
-import { SmoothHoverHighlight } from '../ui/smooth-hover-highlight'
 import { Textarea } from '../ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { FileMentionContext } from '../FileMentionChip'
@@ -69,7 +65,7 @@ import { useComposerEditor } from '../composer/useComposerEditor'
 import { useComposerImages } from '../composer/useComposerImages'
 import { useFileMentions } from '../composer/useFileMentions'
 import { useSlashCommands } from '../composer/useSlashCommands'
-import { SteppedLevelSlider } from '../settings/ModelThinkingPicker'
+import { ModelThinkingMenu, type ModelMenuOption } from '../ModelThinkingPicker'
 import { ExternalAgentIcon } from './ExternalAgentIcon'
 
 const NOOP_PASTE_IMAGES = async () => {}
@@ -92,7 +88,7 @@ function ConfigOptionIcon({ category, skipPermissions }: { category: ExternalAge
   }
 }
 
-/** Combined model list + bottom stepped thinking bar matching Pig's `ModelThinkingPicker`. */
+/** Maps external CLI config options onto Pig's unified `ModelThinkingMenu`. */
 function ExternalModelThinkingPicker({
   provider,
   modelOption,
@@ -107,8 +103,6 @@ function ExternalModelThinkingPicker({
   onSelect: (configId: string, value: string) => Promise<void>
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
 
   const currentModel = modelOption.options.find((item) => item.value === modelOption.currentValue)
@@ -116,14 +110,6 @@ function ExternalModelThinkingPicker({
   const currentThought = thoughtOption?.options.find((item) => item.value === thoughtOption.currentValue)
   const thoughtLabel = currentThought?.name ?? thoughtOption?.currentValue ?? null
   const brandProvider = inferModelBrandProvider(`${modelLabel} ${modelOption.currentValue}`, provider)
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return modelOption.options
-    return modelOption.options.filter((item) =>
-      `${item.name} ${item.value} ${item.description ?? ''}`.toLowerCase().includes(q)
-    )
-  }, [modelOption.options, query])
 
   const selectValue = (configId: string, currentValue: string, nextValue: string) => {
     if (nextValue === currentValue || busy) return
@@ -133,117 +119,46 @@ function ExternalModelThinkingPicker({
       .finally(() => setBusy(false))
   }
 
-  const pickModel = (choice: ExternalAgentConfigChoice) => {
-    selectValue(modelOption.id, modelOption.currentValue, choice.value)
-  }
-
-  const navigation = useModelNavigation(disabled || busy ? [] : filtered, open, pickModel)
+  const options = useMemo<ModelMenuOption[]>(
+    () =>
+      modelOption.options.map((choice) => ({
+        key: choice.value,
+        name: choice.name,
+        subtitle: choice.description,
+        searchText: `${choice.name} ${choice.value} ${choice.description ?? ''}`,
+        icon: <ModelBrandIcon provider={inferModelBrandProvider(`${choice.name} ${choice.value}`, provider)} />
+      })),
+    [modelOption.options, provider]
+  )
   const thoughtItems = useMemo(
     () => (thoughtOption?.options ?? []).map((item) => ({ value: item.value, label: item.name })),
     [thoughtOption?.options]
   )
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) setQuery('')
+    <ModelThinkingMenu
+      variant="toolbar"
+      trigger={{
+        icon: <ModelBrandIcon provider={brandProvider} />,
+        label: modelLabel,
+        thinkingLabel: thoughtLabel,
+        ariaLabel: thoughtLabel ? `${modelLabel} · ${thoughtLabel}` : modelLabel,
+        title: currentModel?.description || modelOption.name
       }}
-    >
-      <PopoverTrigger asChild>
-        <InputGroupButton
-          size="xs"
-          variant="ghost"
-          disabled={disabled || busy || modelOption.options.length === 0}
-          className={cn(toolbarBtn, 'max-w-60 gap-1.5 text-muted-foreground hover:text-foreground')}
-          title={currentModel?.description || modelOption.name}
-        >
-          <ModelBrandIcon provider={brandProvider} />
-          <span className="truncate">{modelLabel}</span>
-          {thoughtLabel ? (
-            <span className="shrink-0 text-muted-foreground/75">{thoughtLabel}</span>
-          ) : null}
-        </InputGroupButton>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        side="top"
-        collisionPadding={8}
-        className="max-h-[min(28rem,var(--radix-popover-content-available-height))] w-80 gap-1 p-1.5"
-        onCloseAutoFocus={(event) => event.preventDefault()}
-        onKeyDown={navigation.onKeyDown}
-      >
-        {modelOption.options.length > 4 ? (
-          <div className="flex shrink-0 items-center">
-            <SearchInput
-              autoFocus
-              containerClassName="flex-1"
-              aria-label={t('model.search')}
-              value={query}
-              disabled={disabled || busy}
-              placeholder={t('model.search')}
-              className="h-7 md:text-xs"
-              onChange={(event) => setQuery(event.target.value)}
-              onClear={() => setQuery('')}
-            />
-          </div>
-        ) : null}
-        <div className={cn('min-h-0 flex-1 overflow-y-auto', popoverTightScroll)}>
-          <SmoothHoverHighlight activeKey={navigation.index} highlightClassName="bg-glass-prompt-foreground/8 solid:bg-accent">
-            {filtered.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                {modelOption.options.length === 0 ? t('model.empty') : t('model.noMatch')}
-              </p>
-            ) : (
-              filtered.map((choice, index) => {
-                const choiceBrand = inferModelBrandProvider(`${choice.name} ${choice.value}`, provider)
-                const selected = choice.value === modelOption.currentValue
-                return (
-                  <Button
-                    key={choice.value}
-                    type="button"
-                    variant="ghost"
-                    disabled={disabled || busy}
-                    data-hover-highlight-row
-                    data-hover-highlight-active={navigation.index === index ? '' : undefined}
-                    ref={navigation.index === index ? navigation.activeRef : undefined}
-                    className="relative h-auto w-full justify-start gap-2 px-2 py-2 text-left font-normal hover:bg-transparent! hover:text-glass-prompt-foreground! solid:hover:text-accent-foreground!"
-                    onPointerMove={() => navigation.hover(index)}
-                    onClick={() => pickModel(choice)}
-                  >
-                    <span className="shrink-0 text-muted-foreground [&_svg]:size-3.5">
-                      <ModelBrandIcon provider={choiceBrand} />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs">{choice.name}</span>
-                      {choice.description ? (
-                        <span className="truncate text-xs text-muted-foreground">{choice.description}</span>
-                      ) : null}
-                    </span>
-                    {selected ? <Check className="size-3.5 shrink-0" /> : null}
-                  </Button>
-                )
-              })
-            )}
-          </SmoothHoverHighlight>
-        </div>
-        {thoughtOption && thoughtItems.length > 0 ? (
-          <>
-            <Separator className="my-0.5 shrink-0" />
-            <div className="flex shrink-0 items-center justify-between gap-2 px-1 py-0.5">
-              <span className="shrink-0 text-xs text-muted-foreground">{t('model.thinking')}</span>
-              <SteppedLevelSlider
-                items={thoughtItems}
-                value={thoughtOption.currentValue || null}
-                disabled={disabled || busy}
-                onChange={(next) => selectValue(thoughtOption.id, thoughtOption.currentValue, next)}
-              />
-            </div>
-          </>
-        ) : null}
-      </PopoverContent>
-    </Popover>
+      options={options}
+      selectedKey={modelOption.currentValue || null}
+      searchable={modelOption.options.length > 4}
+      emptyMessage={t('model.empty')}
+      noMatchMessage={t('model.noMatch')}
+      disabled={disabled || modelOption.options.length === 0}
+      pending={busy}
+      onSelect={(option) => selectValue(modelOption.id, modelOption.currentValue, option.key)}
+      thinking={thoughtOption && thoughtItems.length > 0 ? {
+        items: thoughtItems,
+        value: thoughtOption.currentValue || null,
+        onChange: (next) => selectValue(thoughtOption.id, thoughtOption.currentValue, next)
+      } : null}
+    />
   )
 }
 

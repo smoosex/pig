@@ -7,7 +7,7 @@ import { useModelCatalogStore } from '../../stores/model-catalog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { DialogFooter } from '../ui/dialog'
-import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
+import { ModelThinkingPicker, supportedThinking } from '../ModelThinkingPicker'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 
 const LIMITS = [

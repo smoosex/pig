@@ -31,7 +31,7 @@ import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLay
 import { trimComposer } from '../composer/document'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../composer/file-drag'
 import { issueMentionLabel, issueMentionMatches, issueMentionText, type IssueMention } from '../composer/issue-mentions'
-import { ComposerModelThinkingPicker } from '../composer/ModelControls'
+import { ModelThinkingPicker } from '../ModelThinkingPicker'
 import { tabMentionText, type TabMention } from '../composer/tab-mentions'
 import { useComposerEditor } from '../composer/useComposerEditor'
 import { useComposerImages } from '../composer/useComposerImages'
@@ -694,14 +694,16 @@ export const BotComposer = memo(function BotComposer({
   const toolbar = (
     <ComposerControls
       leading={
-        <ComposerModelThinkingPicker
+        <ModelThinkingPicker
+          variant="toolbar"
           model={controls?.model ?? null}
           models={models}
-          thinkingLevel={controls?.thinkingLevel ?? 'off'}
+          thinking={controls?.thinkingLevel ?? 'off'}
           thinkingLevels={controls?.thinkingLevels ?? EMPTY_LEVELS}
+          scoped
           refreshing={refreshing}
-          onSelectModel={(item) => runControl(() => setModel(item.provider, item.id))}
-          onSelectThinking={(level) => runControl(() => setThinking(level))}
+          onModelChange={(item) => runControl(() => setModel(item.provider, item.id))}
+          onThinkingChange={(level) => runControl(() => setThinking(level))}
           pending={controlsPending}
           error={controlsError}
         />

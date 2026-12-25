@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
-export function useModelNavigation<T>(items: T[], open: boolean, onSelect: (item: T) => void) {
+export function useModelNavigation<T>(items: readonly T[], open: boolean, onSelect: (item: T) => void) {
   const [index, setIndex] = useState(-1)
   const activeRef = useRef<HTMLButtonElement>(null)
   const keyboard = useRef(false)

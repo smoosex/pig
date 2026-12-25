@@ -7,7 +7,7 @@ import { failureMessage } from '../../lib/ipc-error'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { Button } from '../ui/button'
 import { DialogFooter } from '../ui/dialog'
-import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
+import { ModelThinkingPicker, supportedThinking } from '../ModelThinkingPicker'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 
 const DEFAULT_SENTINEL = '__pig_default__'

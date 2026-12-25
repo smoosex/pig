@@ -107,7 +107,7 @@ function UsageDialog({ onCleared }: { onCleared(): void }) {
         {summary.models.map((model) => <div key={`${model.provider}/${model.modelId}/${model.inherited}/${model.thinking}`} className="flex flex-col gap-2 rounded-lg border p-3">
           <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
             <span className="truncate">{model.provider}/{model.modelId}</span>
-            <Badge variant="outline">{model.thinking}</Badge>
+            <Badge variant="outline" className="text-primary">{model.thinking}</Badge>
             {model.inherited && <Badge variant="outline">{t('persona.usageInherited')}</Badge>}
           </div>
           <Totals totals={model} />

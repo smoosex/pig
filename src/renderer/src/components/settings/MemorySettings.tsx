@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Switch } from '../ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { SettingsCard, SettingsRow } from './SettingsFields'
-import { ModelThinkingPicker, supportedThinking } from './ModelThinkingPicker'
+import { ModelThinkingPicker, supportedThinking } from '../ModelThinkingPicker'
 
 const numericKeys = [
   'observeAfterTokens', 'reflectAfterTokens', 'observerChunkMaxTokens', 'compactAfterTokens',

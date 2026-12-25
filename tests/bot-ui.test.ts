@@ -392,7 +392,7 @@ async function fixture() {
     'stage switches do not animate full-screen radial mask/clip-path layers'
   )
 
-  // 7. BotComposer reuses workspace ModelPicker & ThinkingPicker controls without session-only pin
+  // 7. BotComposer reuses unified ModelThinkingPicker (toolbar variant) without session-only pin
   class NoopResizeObserver {
     observe() {}
     unobserve() {}
@@ -439,6 +439,10 @@ async function fixture() {
   const modelTrigger = composerHost.querySelector<HTMLButtonElement>('button[aria-label="Claude Sonnet 4.5 · Medium"]')
   assert.ok(modelTrigger, 'renders combined model + thinking trigger with active Bot model and thinking level')
   assert.equal(modelTrigger.dataset.variant, 'ghost')
+  assert.ok(
+    [...modelTrigger.querySelectorAll('span')].find((el) => el.textContent === 'Medium')?.classList.contains('text-primary'),
+    'renders Bot thinking effort label in theme primary color'
+  )
   assert.equal(
     composerHost.querySelector('button[aria-label="Medium"]'),
     null,
