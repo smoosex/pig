@@ -1,8 +1,9 @@
 ; Custom NSIS hooks for Pig's Windows assisted installer.
 ; Fresh manual installs keep the full wizard (scope + directory selection).
-; In-app updates launched with `--updated --force-run` skip the setup wizard
-; pages, show NSIS's native installation progress window while replacing files,
-; and automatically relaunch Pig once extraction completes.
+; In-app updates launched with `/S --updated --force-run` run silently in the
+; background and let NSIS's built-in silent `--force-run` hook relaunch Pig.
+; The non-silent `customInstall` fallback below stays for older Pig versions
+; that still invoke `--updated --force-run` without `/S`.
 
 !macro customInstallMode
   !ifndef BUILD_UNINSTALLER

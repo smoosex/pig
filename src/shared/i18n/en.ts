@@ -2159,7 +2159,7 @@ export const en: Messages = {
     releaseNotesTitle: 'What’s new',
     noReleaseNotes: 'No release notes provided. View the GitHub Release page for details.',
     dmgHint: 'Pig will close cleanly and open the DMG. Drag Pig.app into Applications to replace it.',
-    windowsInstallHint: 'Pig will close running sessions cleanly, apply the update, and relaunch automatically (prompting if tasks are active).',
+    windowsInstallHint: 'Pig will close running sessions cleanly and install silently in the background (no setup window) before relaunching automatically. Please wait a few seconds and avoid opening Pig manually during the update; active tasks will prompt first.',
     progressWithTotal: '{loaded} / {total} ({percent}%)',
     progressLoaded: 'Downloaded {loaded}',
     menuAvailable: 'Update available: v{version}',

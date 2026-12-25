@@ -2156,7 +2156,7 @@ export const zh = {
     releaseNotesTitle: '更新内容',
     noReleaseNotes: '该版本暂无文字更新说明，可前往 GitHub Release 页面查看详情。',
     dmgHint: '点击后将安全关闭 Pig 并打开 DMG，随后将 Pig.app 拖入 Applications 覆盖即可完成更新。',
-    windowsInstallHint: '点击后将安全关闭当前会话并自动覆盖更新，完成后自动重启 Pig（若有运行中的任务会先向你确认）。',
+    windowsInstallHint: '点击后将安全关闭当前会话并在后台静默安装（无安装窗口，完成后自动重新打开 Pig）。更新只需几秒，期间请勿手动启动 Pig；若有运行中的任务会先向你确认。',
     progressWithTotal: '{loaded} / {total}（{percent}%）',
     progressLoaded: '已下载 {loaded}',
     menuAvailable: '发现新版本 v{version}',

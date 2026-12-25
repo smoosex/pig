@@ -320,9 +320,9 @@ describe('AppUpdaterService', () => {
       expect(launched).toEqual([downloaded.downloadedPath!])
       // One-shot launch: calling twice never spawns a duplicate installer.
       expect(service.launchPendingInstaller()).toBe(false)
-      // Windows NSIS updates stay non-silent so the compact progress banner shows,
-      // while --updated + --force-run skip wizard pages and auto-relaunch Pig.
-      expect([...WINDOWS_NSIS_UPDATE_ARGS]).toEqual(['--updated', '--force-run'])
+      // Windows NSIS updates run silently in the background (/S) while
+      // --updated + --force-run preserve install scope/dir and auto-relaunch Pig.
+      expect([...WINDOWS_NSIS_UPDATE_ARGS]).toEqual(['/S', '--updated', '--force-run'])
     })
   })
 

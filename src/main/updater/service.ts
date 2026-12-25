@@ -122,12 +122,12 @@ function isPathInside(target: string, parentDir: string): boolean {
   return target === parentDir || target.startsWith(normalizedParent)
 }
 
-export const WINDOWS_NSIS_UPDATE_ARGS = ['--updated', '--force-run'] as const
+export const WINDOWS_NSIS_UPDATE_ARGS = ['/S', '--updated', '--force-run'] as const
 
 function defaultSpawnInstaller(filePath: string, mode: 'windows-nsis' | 'macos-dmg'): void {
   const child = mode === 'macos-dmg'
     ? spawn('/usr/bin/open', [filePath], { detached: true, stdio: 'ignore' })
-    : spawn(filePath, [...WINDOWS_NSIS_UPDATE_ARGS], { detached: true, stdio: 'ignore', windowsHide: false })
+    : spawn(filePath, [...WINDOWS_NSIS_UPDATE_ARGS], { detached: true, stdio: 'ignore', windowsHide: true })
   child.unref()
 }
 
