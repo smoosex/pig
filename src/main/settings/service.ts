@@ -8,7 +8,7 @@ import type {
   AppSettings, CustomPaletteId, CustomThemeRecord, LocaleSetting, OnboardingPatch, OnboardingState,
   PaletteId, SubagentSettings, SubagentSettingsPatch, SurfaceStyle, ThemePrefs, ThinkingLevel
 } from '../../shared/api'
-import { BOT_AVATAR_TYPES, DEFAULT_BOT_AVATAR, type BotPreferencesPatch } from '../../shared/bot'
+import { BOT_AVATAR_TYPES, BOT_EXECUTOR_KINDS, DEFAULT_BOT_AVATAR, type BotPreferencesPatch } from '../../shared/bot'
 import { BUILT_IN_PALETTES, resolvePaletteForMode } from '../../shared/themes'
 import { LOCALES, resolveLocale } from '../../shared/i18n'
 import {
@@ -63,6 +63,7 @@ type PigGroup = 'theme' | 'general' | 'notifications' | 'shortcuts'
 const PALETTES: string[] = [...BUILT_IN_PALETTES]
 const THINKING_VALUES: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const BOT_AVATARS: string[] = [...BOT_AVATAR_TYPES]
+const BOT_EXECUTORS: string[] = [...BOT_EXECUTOR_KINDS]
 const LOCALE_SETTINGS = Object.keys({ system: true, ...Object.fromEntries(LOCALES.map((locale) => [locale, true])) } as Record<LocaleSetting, true>)
 const REVISION_RE = /^[a-f0-9]{64}$/
 const MODEL_GROUPS = new Set<SettingsGroup>(['defaults', 'review', 'subagents', 'bot'])
@@ -107,10 +108,11 @@ const fields: SettingsCatalog['groups'] = [
     { key: 'timeoutMinutes', type: 'integer', min: 0, max: 1440, description: 'Per-subagent timeout in minutes (0 disables timeout, up to 1440).' },
     { key: 'maxTurns', type: 'integer', min: 0, max: 1000, description: 'Maximum turns per subagent (0 disables limit, up to 1000).' }
   ] },
-  { id: 'bot', description: 'Non-sensitive Pig Bot preferences: avatar and default execution model for delegated project tasks.', scope: 'application', applies: 'applied', fields: [
+  { id: 'bot', description: 'Non-sensitive Pig Bot preferences: avatar, default task executor, and default execution model for delegated project tasks.', scope: 'application', applies: 'applied', fields: [
     { key: 'avatar', type: 'enum', values: BOT_AVATARS, description: 'Avatar style displayed for Pig Bot.' },
-    { key: 'delegateModel', type: 'model', nullable: true, description: 'Default model ({ provider, id }) for Bot-delegated tasks, or null to follow global defaults.' },
-    { key: 'delegateThinkingLevel', type: 'enum', nullable: true, values: THINKING_VALUES, description: 'Thinking effort for Bot-delegated tasks (requires delegateModel), or null for default.' }
+    { key: 'delegateExecutor', type: 'enum', values: BOT_EXECUTORS, description: 'Default execution backend for Bot project tasks (pi or an external CLI agent id).' },
+    { key: 'delegateModel', type: 'model', nullable: true, description: 'Default model ({ provider, id }) for Bot-delegated Pi tasks, or null to follow global defaults.' },
+    { key: 'delegateThinkingLevel', type: 'enum', nullable: true, values: THINKING_VALUES, description: 'Thinking effort for Bot-delegated Pi tasks (requires delegateModel), or null for default.' }
   ] },
   { id: 'skills', description: 'Global enablement of installed skills. Installing, updating, removing, and local paths are not available here. Idle sessions reload immediately; running sessions reload once idle.', scope: 'application', applies: 'sessions-reload', fields: [
     { key: 'enabled', type: 'boolean-map', description: 'Patch skill IDs to true or false. Use settings_list with group skills for IDs.' }
@@ -176,9 +178,19 @@ function normalizeSubagents(raw: SubagentSettings): SettingsValuesByGroup['subag
   return { ...normalizeModelPair(raw.model, raw.thinkingLevel), maxConcurrent: raw.maxConcurrent, timeoutMinutes: raw.timeoutMinutes, maxTurns: raw.maxTurns }
 }
 
-function normalizeBot(raw: { avatar?: SettingsValuesByGroup['bot']['avatar']; delegateModel?: SettingsModelRef | null; delegateThinkingLevel?: ThinkingLevel | null }): SettingsValuesByGroup['bot'] {
+function normalizeBot(raw: {
+  avatar?: SettingsValuesByGroup['bot']['avatar']
+  delegateExecutor?: SettingsValuesByGroup['bot']['delegateExecutor']
+  delegateModel?: SettingsModelRef | null
+  delegateThinkingLevel?: ThinkingLevel | null
+}): SettingsValuesByGroup['bot'] {
   const pair = normalizeModelPair(raw.delegateModel, raw.delegateThinkingLevel)
-  return { avatar: raw.avatar ?? DEFAULT_BOT_AVATAR, delegateModel: pair.model, delegateThinkingLevel: pair.thinkingLevel }
+  return {
+    avatar: raw.avatar ?? DEFAULT_BOT_AVATAR,
+    delegateExecutor: raw.delegateExecutor ?? 'pi',
+    delegateModel: pair.model,
+    delegateThinkingLevel: pair.thinkingLevel
+  }
 }
 
 function defaultsSnapshot(state: DefaultSettingsSnapshot): SettingsGroupSnapshot {

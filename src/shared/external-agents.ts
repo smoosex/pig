@@ -41,6 +41,8 @@ export interface ExternalAgentProviderStatus {
   defaultMode: ExternalAgentViewMode
   skipPermissions: boolean
   capabilities: ExternalAgentCapabilities
+  /** Recently observed model / thought-level choices cached by Pig for settings pickers. */
+  cachedConfigOptions?: ExternalAgentConfigOption[]
   error?: string
 }
 
@@ -344,6 +346,8 @@ export interface ExternalAgentOpenResult {
   remoteUpdatedAt?: string
   /** True when a prompt queued during connection was dispatched immediately upon attach. */
   running?: boolean
+  /** Any in-flight ACP permission requests already pending on this live session. */
+  pendingPermissions?: ExternalAgentPermissionRequest[]
   authRequired?: boolean
 }
 
@@ -354,6 +358,7 @@ export interface ExternalAgentTerminalSize {
 
 export interface ExternalAgentsApi {
   listProviders: (refresh?: boolean) => Promise<ExternalAgentProviderStatus[]>
+  probeProviderConfigOptions: (provider: ExternalAgentProviderId) => Promise<ExternalAgentConfigOption[]>
   updateProviderSettings: (
     provider: ExternalAgentProviderId,
     patch: ExternalAgentProviderSettingsPatch

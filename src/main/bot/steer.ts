@@ -27,7 +27,7 @@ export function steerBackendSession(params: BotBackendSteerParams): void {
   const { sessionId, sessionTaskId, callerPermissionMode } = params
   const session = getLive(sessionId)?.agentSession
   const binding = session && bindings.get(session)
-  if (!session || !binding || binding.sessionTaskId !== sessionTaskId || managedOverlays.get(sessionId)?.mode !== params.mode) {
+  if (!session || !binding || !sessionTaskId || binding.sessionTaskId !== sessionTaskId || managedOverlays.get(sessionId)?.mode !== params.mode) {
     throw new Error('Bot session is no longer managed or was replaced')
   }
   const { tracker, controllerId, mode } = binding

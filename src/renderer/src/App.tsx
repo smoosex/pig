@@ -1208,7 +1208,7 @@ export default function App() {
     if (!isStandaloneTab(activeTab)) projectFocusCwd.current = activeTab.cwd
   }, [activeTab, currentProjectCwd])
 
-  const handleBotJumpToWorkspace = useCallback(({ cwd, projectCwd, sessionId, openChanges, openFilePath, openFileLine }: BotWorkspaceJumpOptions) => {
+  const handleBotJumpToWorkspace = useCallback(({ cwd, projectCwd, sessionId, openChanges, openFilePath, openFileLine, externalAgent }: BotWorkspaceJumpOptions) => {
     closeSettings()
     if (sidebarTabRef.current !== 'projects') closeKanban(undefined, { silent: true })
     void (async () => {
@@ -1245,6 +1245,43 @@ export default function App() {
         await store.openChangesTab(cwd)
         useDiffStore.getState().setReviewOpen(true)
         return
+      }
+      if (externalAgent) {
+        if (externalAgent.startLogin) {
+          const authSessionId = externalAgent.externalSessionId || `auth-${crypto.randomUUID()}`
+          const tabId = await store.openExternalAgentSessionTab(
+            {
+              provider: externalAgent.provider,
+              sessionId: authSessionId,
+              cwd,
+              title: externalAgent.title || externalAgent.provider,
+              updatedAt: ''
+            },
+            'terminal'
+          )
+          void useExternalAgentsStore.getState().startLoginTerminal({
+            tabId,
+            provider: externalAgent.provider,
+            cwd,
+            cols: 120,
+            rows: 36
+          })
+          return
+        }
+        if (externalAgent.externalSessionId) {
+          await store.openExternalAgentSessionTab(
+            {
+              provider: externalAgent.provider,
+              sessionId: externalAgent.externalSessionId,
+              cwd,
+              title: externalAgent.title || externalAgent.provider,
+              updatedAt: ''
+            },
+            'gui',
+            externalAgent.skipPermissions ? { skipPermissions: true } : undefined
+          )
+          return
+        }
       }
       if (sessionId) {
         if (store.openTabs.some((tab) => tab.id === sessionId)) {

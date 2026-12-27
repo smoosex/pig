@@ -1,9 +1,35 @@
 /** Shared cross-process contracts for Pig's single-Bot orchestration, task ledger, notices, and UI timeline. */
 import type { SessionControls, ThinkingLevel } from './api'
+import {
+  EXTERNAL_AGENT_PROVIDERS,
+  isExternalAgentProviderId,
+  type ExternalAgentPermissionRequest,
+  type ExternalAgentProviderId
+} from './external-agents'
 import type { FileMention } from './file-mentions'
 import type { PermissionMode } from './permissions'
 import type { PastedTextAttachmentInput } from './pasted-text'
 import type { WidgetPendingCard, WidgetTurnCard } from './widgets'
+
+export const BOT_EXECUTOR_KINDS = ['pi', ...EXTERNAL_AGENT_PROVIDERS] as const
+export type BotExecutorKind = (typeof BOT_EXECUTOR_KINDS)[number]
+
+export function isBotExecutorKind(value: unknown): value is BotExecutorKind {
+  return value === 'pi' || isExternalAgentProviderId(value)
+}
+
+export interface BotExternalExecutorDefaults {
+  model?: string
+  thoughtLevel?: string
+}
+
+export interface BotRunExternalMeta {
+  provider: ExternalAgentProviderId
+  externalSessionId: string
+  model?: string
+  thoughtLevel?: string
+  skipPermissions?: boolean
+}
 
 export interface BotImageAttachment {
   mimeType: string
@@ -140,8 +166,13 @@ export interface BotReplyReference {
 
 export interface BotPreferencesPatch {
   avatar?: BotAvatarId
+  delegateExecutor?: BotExecutorKind
   delegateModel?: BotModelOverride | null
   delegateThinkingLevel?: ThinkingLevel | null
+  delegateExternal?: Partial<Record<ExternalAgentProviderId, {
+    model?: string | null
+    thoughtLevel?: string | null
+  } | null>>
 }
 
 export interface BotRun {
@@ -157,6 +188,7 @@ export interface BotRun {
   durationMs?: number
   modelOverride?: BotModelOverride
   thinkingOverride?: ThinkingLevel
+  externalMeta?: BotRunExternalMeta
 }
 
 export interface BotTaskCapabilities {
@@ -170,6 +202,8 @@ export interface BotTask {
   intent: string
   projectCwd: string
   mode: BotTaskMode
+  /** Execution backend bound when the task was created (immutable across follow-ups; defaults to `'pi'`). */
+  executor?: BotExecutorKind
   workspace: BotWorkspace
   status: BotTaskStatus
   activeRunId?: string
@@ -320,8 +354,10 @@ export interface BotState {
   avatar?: BotAvatarId
   model?: BotModelOverride
   thinkingLevel?: ThinkingLevel
+  delegateExecutor?: BotExecutorKind
   delegateModel?: BotModelOverride
   delegateThinkingLevel?: ThinkingLevel
+  delegateExternal?: Partial<Record<ExternalAgentProviderId, BotExternalExecutorDefaults>>
   archivedSessions: BotArchivedSession[]
   createdAt: number
   updatedAt: number
@@ -330,6 +366,10 @@ export interface BotState {
 export interface BotMirroredApproval {
   requestId: string
   sessionId: string
+  /** Origin runtime of the pending approval; omitted / `'pi'` uses Pi approvalController, `'external'` uses ACP. */
+  source?: 'pi' | 'external'
+  externalRequest?: ExternalAgentPermissionRequest
+  cwd?: string
   taskId?: string
   taskTitle?: string
   projectCwd?: string
@@ -421,6 +461,14 @@ export interface BotDelegateTaskInput {
   title: string
   intent: string
   mode: BotTaskMode
+  /** Optional per-task executor override (`'pi'` or external provider id). Falls back to Bot default executor setting. */
+  executor?: BotExecutorKind
+  /** Optional external agent model value (ACP `configOptions` model choice). */
+  externalModel?: string
+  /** Optional external agent thought-level value (ACP `configOptions` thought_level choice). */
+  externalThoughtLevel?: string
+  /** Optional per-task/run external agent `--dangerously-skip-permissions` override (elevation requires user confirmation). */
+  externalSkipPermissions?: boolean
   /** When true on a write task, run directly in `projectCwd` (e.g. on `main`) instead of creating an isolated Bot worktree. */
   inPlace?: boolean
   slug?: string
@@ -487,6 +535,7 @@ export interface BotApi {
   checkWorktreeCleanup: (taskId: string) => Promise<BotWorktreeCleanupSafety>
   cleanupWorktree: (taskId: string, confirmation?: string) => Promise<{ cleaned: boolean; branch?: string }>
   getManagedSessionInfo: (sessionId: string) => Promise<BotManagedSessionInfo | null>
+  replyExternalApproval: (tabId: string, requestId: string, optionId: string | null) => Promise<void>
   onEvent: (listener: (event: BotEvent) => void) => () => void
 }
 

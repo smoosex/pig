@@ -28,6 +28,7 @@ import { botColumn } from '../../chat/layout'
 import { failureMessage } from '../../lib/ipc-error'
 import { cn } from '../../lib/utils'
 import { sortLiveBotTasks, useBotStore } from '../../stores/bot'
+import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
 import { SessionRunningOrb } from '../RunningSpinners'
 
 function StageIcon({ stage }: { stage: BotTaskLiveStage }) {
@@ -208,6 +209,9 @@ export function BotLiveTaskBar({
                 <SessionRunningOrb className="size-3.5 shrink-0" />
               )}
               <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                {task.executor && task.executor !== 'pi' ? (
+                  <ExternalAgentIcon provider={task.executor} className="size-3 text-muted-foreground" />
+                ) : null}
                 <span className="shrink-0 font-medium text-muted-foreground">
                   {projectName}
                 </span>

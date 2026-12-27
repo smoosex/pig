@@ -45,7 +45,7 @@ $PIG_DIR/bot/
 - **Bot 主会话**（`$PIG_DIR/bot/workspace`，`isolatedWorkspace: true` 屏蔽祖先仓库 `AGENTS.md` 与项目 Skills）：
   - **`send_message` 为唯一用户可见出口**（支持 `type: 'text' | 'delivery' | 'attachment'` 与可选 `reactToUser`），普通 assistant 文本视为内部思考不渲染气泡；另提供 `react_message` 允许寒暄收尾时仅贴表情结轮（任务汇报轮仍强制要求 `send_message`）。
   - **三层防漏**：① `promptSnippet/promptGuidelines` + `context_with_system` 收口为唯一动态 `[Style reminder: ...]`（不写 JSONL）；② 整轮零 `send_message` 时宿主注入内部纠偏提醒最多补调 1 次；③ 仍零输出或模型报错时，用户对话落明确系统兜底提示卡，后台终结 Notice 落轻量系统交付卡并置 `delivery.state = 'fallback'`，绝不把内部草稿伪装成气泡或重跑后台任务。
-  - **专属编排工具**：`bot_list_projects`、`bot_open_project`（仅注册已有目录）、`bot_request_move_project`（非阻塞唤起 `MoveProjectDialog`）、`bot_start_task`（`<50ms` Fast Ack 异步秒返，建 worktree 与启动 Session 全部移出同步工具调用）、`bot_list_tasks` / `bot_get_task`、`bot_inspect_task`（仅实时读取受托管活跃 Run，终结/接管只读账本回执）、`bot_stop_task`、`bot_followup_task`、`bot_cleanup_worktree`。
+  - **专属编排工具**：`bot_list_executors`（查询默认执行器、已安装外部 CLI Agent 及缓存模型/思考强度）、`bot_list_projects`、`bot_open_project`（仅注册已有目录）、`bot_request_move_project`（非阻塞唤起 `MoveProjectDialog`）、`bot_start_task`（`<50ms` Fast Ack 异步秒返，建 worktree 与启动 Session 全部移出同步工具调用，支持可选 `executor` / `externalModel` / `externalThoughtLevel`）、`bot_list_tasks` / `bot_get_task`、`bot_inspect_task`（仅实时读取受托管活跃 Run，终结/接管只读账本回执）、`bot_stop_task`、`bot_followup_task`、`bot_cleanup_worktree`。
   - **工具裁剪**：保留单文件 `read`、`pig-persona`（含 `persona_soul`/`persona_user`）、`memory_*`、OM `recall`、`web`、`settings`、`kanban`、`widgets`、`tool_search`/`codemode`；双重拦截禁用 `edit`/`write`/`bash`/`powershell`/`grep`/`find`/`ls` 及 `subagents`/`terminal`/`processes`/`browser`/`review`。
 - **后台托管执行（Managed Overlay）**：
   - 经 `botManagedFeatureIds(overlay)` 按固定内置清单加载，一律排除 `send_message`/`bot_*`/`settings`/`widgets`/`pig-persona`/OM/文件记忆写工具/`review`/`terminal`。
@@ -57,7 +57,11 @@ $PIG_DIR/bot/
   - `full-access`：已打开 Git 项目默认 worktree、`inPlace`、`bot_open_project`、`newProject`、干净已合并 worktree 清理均免弹审批；**非 Git 写任务确认共用目录**；**脏或未合并 worktree 的 `bot_cleanup_worktree` 即使 `full-access` 仍强制弹确认卡**。
   - `default`：已打开 Git 项目默认 worktree 免弹派活审批（后台受沙箱与越界审批约束）；`inPlace`、`newProject`、非 Git 写、`bot_open_project`、worktree 清理均弹审批确认。
   - `read-only`：拒绝一切写派活、注册与清理；`bot_request_move_project` 仅唤起前端确认弹窗，三态均允许。
-- **模型优先级**：Bot 主会话模型独立在 `BotComposer` 底部切换；后台执行优先级固定为 **单次 `modelOverride`/`thinkingOverride` > Bot 设置页「默认执行模型」（`state.json` 的 `delegateModel`/`delegateThinkingLevel`）> Pig 全局默认**（单次仅覆写模型时不沿用旧默认模型的思考强度）。
+- **模型与执行器优先级**：Bot 主会话模型独立在 `BotComposer` 底部切换；后台执行器优先级为 **单次 `executor` > Bot 设置页「默认任务执行器」（`state.json` 的 `delegateExecutor`，缺省 `'pi'`）**。Pi 后端模型优先级为 **单次 `modelOverride`/`thinkingOverride` > Bot 设置页「默认执行模型」（`delegateModel`/`delegateThinkingLevel`）> Pig 全局默认**（单次仅覆写模型时不沿用旧默认模型的思考强度）；外部 Agent 后端模型优先级为 **单次 `externalModel`/`externalThoughtLevel` > `state.json` 的 `delegateExternal[provider]` > 该 CLI 自身默认**。
+- **外部 CLI Agent 托管执行（`src/main/bot/external-backend.ts`）**：
+  - 复用同一 `BotTask / BotRun` 账本、worktree 隔离、回执与 Notice/进度链路；仅允许支持结构化 GUI（ACP）协议的外部 provider（不支持 PTY 终端模式），任务创建后绑定 `task.executor`，续派禁止跨引擎切换。
+  - **权限与安全边界**：外部 Agent 的认证、配额、MCP 与沙箱归外部 CLI 自身管理，不受 Pig 内置沙箱约束。Bot 为 `full-access` 时，读写任务统一遵循用户在 `Settings → External Agents` 为该 provider 显式开启的 `skipPermissions`（空闲续派也自动跟随最新设置，复用或无损跨守护进程迁移同一 `externalSessionId`），对 `mode: 'read'` 前置只读约束并在结算时对照启动前 `git status` 快照巡检意外文件改动如实汇报；用户明确要求为单任务切换免审批时，`bot_start_task` / `bot_followup_task` 支持 `externalSkipPermissions`（降权 `false` 直接生效，提权 `true` 始终强制弹确认卡，运行中或卡审批须走 `delivery="interrupt"` 先停稳再迁移）；Bot 为 `default` 时外部写任务需先弹确认卡且强制 `skipPermissions: false`；`read-only` 禁止写任务且强制 `skipPermissions: false`。
+  - **审批、进度与接管**：ACP 权限请求以 `source: 'external'` 镜像到 Bot 页（复用 `ExternalAgentPermissionCard`）与 `BotPeekBubble`，双端共用同一 `requestId` 单次消费；ACP `tool-call`/`thought-chunk`/`text-chunk` 归类进 `BotProgressMonitor`；托管运行中抑制外部标签自身桌面通知并锁定用户直接输入/切终端，空闲时用户在外部标签发消息或切终端自动标记 `taken_over`；认证失败（`EXTERNAL_AUTH_REQUIRED`）在任务卡提供一键终端登录入口。Bot 对话仍维持第一人称单一主体口吻，UI 任务卡/胶囊以 `ExternalAgentIcon` 透明标示执行器。
 
 ### 无吊起调度、Notice 择机与进度陪伴
 
@@ -80,5 +84,5 @@ $PIG_DIR/bot/
   - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `show_widget` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
   - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持输入 `@` 提及项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、合并式模型与底部思考强度阶梯条，不展示权限与 `@` 工具栏按钮，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。
   - 左侧按需浮动抽屉 `BotTaskDrawer`（与看板筛选抽屉共用 `SlideOverDrawer`，Glass 复用 `--glass-overlay-*` + `[data-overlay-clip]`，不用 `backdrop-filter`）分「需要处理 / 进行中 / 最近记录（最近 20 条）」，`Esc` 关闭。
-- **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Session 顶部显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。
+- **工作区回连**：`WorktreeRow` 标示 `bot/` 分支与 `Bot` 微标；托管 Pi 会话与外部 Agent 托管标签（`ExternalAgentPane`）顶部均显示 `BotManagedBanner`（「返回 Bot / 停止 / 停止并接管」）。
 - **快捷键**：`bot.toggle`（`⌘⇧B` / `Ctrl+Shift+B`）、`bot.toggleTasks`（`⌘⇧T` / `Ctrl+Shift+T`），均接入 [工作区快捷键](workspace.md)；Bot 页内无弹窗/抽屉且未编辑时 `Esc` 返回工作区。

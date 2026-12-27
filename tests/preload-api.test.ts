@@ -147,6 +147,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.bot.checkWorktreeCleanup('task-1')
   await api.bot.cleanupWorktree('task-1')
   await api.bot.getManagedSessionInfo('session-1')
+  await api.bot.replyExternalApproval('ext:agy:sess-1', 'req-1', 'allow_once')
   api.bot.onEvent(() => {})()
   await api.persona.get()
   await api.persona.saveFile({ name: 'SOUL.md', content: 'persona', revision: null })
@@ -197,6 +198,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
   await api.removeCustomModel('ollama', 'qwen3:32b')
   await api.discoverCustomModels({ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' })
   await api.externalAgents.warmProvider('agy')
+  await api.externalAgents.probeProviderConfigOptions('agy')
   await api.externalAgents.getAccountQuota('agy', true)
   await api.externalAgents.getTurnWindow('ext:agy:sess-1', 0, 20)
   await api.externalAgents.readArtifact('ext:agy:sess-1', '/outside/plan.md')
@@ -330,6 +332,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'bot:check-worktree-cleanup', args: ['task-1'] },
     { channel: 'bot:cleanup-worktree', args: ['task-1'] },
     { channel: 'bot:managed-session', args: ['session-1'] },
+    { channel: 'bot:reply-external-approval', args: ['ext:agy:sess-1', 'req-1', 'allow_once'] },
     { channel: 'persona:get', args: [] },
     { channel: 'persona:save-file', args: [{ name: 'SOUL.md', content: 'persona', revision: null }] },
     { channel: 'persona:set-mood', args: [{ pleasantness: 0.6, activation: 0.4, energy: 0.8 }] },
@@ -375,6 +378,7 @@ async function runFixture(supportsGlass: boolean): Promise<void> {
     { channel: 'models:custom-remove-model', args: ['ollama', 'qwen3:32b'] },
     { channel: 'models:custom-discover', args: [{ api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', authMode: 'none' }] },
     { channel: 'external-agent:warm-provider', args: ['agy', undefined] },
+    { channel: 'external-agent:probe-provider-options', args: ['agy'] },
     { channel: 'external-agent:get-account-quota', args: ['agy', true] },
     { channel: 'external-agent:get-turn-window', args: ['ext:agy:sess-1', 0, 20] },
     { channel: 'external-agent:read-artifact', args: ['ext:agy:sess-1', '/outside/plan.md'] },

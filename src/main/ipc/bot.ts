@@ -6,8 +6,10 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } 
 import { isThinkingLevel } from '../../shared/api'
 import { isFileMentionShape, type FileMention } from '../../shared/file-mentions'
 import type { PermissionMode } from '../../shared/permissions'
+import { parseExternalAgentTabId } from '../../shared/tab-ids'
 import {
   isBotAvatarId,
+  isBotExecutorKind,
   isBotReactionEmoji,
   type BotEvent,
   type BotImageAttachment,
@@ -21,6 +23,7 @@ import { t } from '../i18n'
 import { sendToAllWindows } from './send'
 import { windowForEvent } from './window'
 import { botService } from '../bot/service'
+import { parseDelegateExternalPatch } from '../bot/store'
 
 const VALID_SURFACES = new Set<BotSurface>(['workspace', 'bot'])
 const VALID_MODES = new Set<PermissionMode>(['read-only', 'default', 'full-access'])
@@ -131,6 +134,14 @@ export function registerBotIpc(): void {
       if (key === 'avatar') {
         if (!isBotAvatarId(record.avatar)) throw new Error('Invalid bot avatar')
         patch.avatar = record.avatar
+      } else if (key === 'delegateExecutor') {
+        if (!isBotExecutorKind(record.delegateExecutor)) throw new Error('Invalid bot delegate executor')
+        patch.delegateExecutor = record.delegateExecutor
+      } else if (key === 'delegateExternal') {
+        patch.delegateExternal = parseDelegateExternalPatch(record.delegateExternal, {
+          allowNull: true,
+          errorPrefix: 'Invalid bot external executor settings'
+        })
       } else if (key === 'delegateModel') {
         const value = record.delegateModel
         if (value === null) {
@@ -329,5 +340,20 @@ export function registerBotIpc(): void {
     ensureSubscribed()
     if (typeof sessionId !== 'string' || !sessionId) return null
     return botService().getManagedSessionInfo(sessionId)
+  })
+
+  ipcMain.handle('bot:reply-external-approval', async (event, tabId: unknown, requestId: unknown, optionId: unknown) => {
+    assertUiMainFrame(event)
+    ensureSubscribed()
+    if (typeof tabId !== 'string' || !parseExternalAgentTabId(tabId)) {
+      throw new Error('Invalid external agent tab id')
+    }
+    if (typeof requestId !== 'string' || !requestId) {
+      throw new Error('Invalid permission request id')
+    }
+    if (optionId !== null && typeof optionId !== 'string') {
+      throw new Error('Invalid permission option')
+    }
+    await botService().replyExternalApproval(tabId, requestId, optionId)
   })
 }

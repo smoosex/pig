@@ -248,7 +248,7 @@ export function SettingsPage({ onClose, navigationTarget, active = true }: {
                   {id === 'persona-memory'
                     ? <PersonaMemoryPane onDirtyChange={setFeatureDirty} onBusyChange={setFeatureBusy} />
                     : id === 'bot'
-                      ? <BotPane active={active && section === 'bot'} />
+                      ? <BotPane active={active && section === 'bot'} onOpenExternalAgents={() => selectSection('external-agents')} />
                       : <Pane />}
                 </div>
               ) : null

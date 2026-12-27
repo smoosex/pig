@@ -344,6 +344,7 @@ interface ExternalAgentsStore {
   quotaByProvider: Partial<Record<ExternalAgentProviderId, ExternalAgentAccountQuota>>
   quotaLoading: Partial<Record<ExternalAgentProviderId, boolean>>
   loadProviders: (refresh?: boolean) => Promise<ExternalAgentProviderStatus[]>
+  probeProviderConfigOptions: (provider: ExternalAgentProviderId) => Promise<ExternalAgentConfigOption[]>
   warmInstalledProviders: () => Promise<void>
   updateProviderSettings: (
     provider: ExternalAgentProviderId,
@@ -525,6 +526,16 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
       }
     },
 
+    probeProviderConfigOptions: async (provider) => {
+      const options = await api.externalAgents.probeProviderConfigOptions(provider)
+      set((state) => ({
+        providers: state.providers.map((item) =>
+          item.id === provider ? { ...item, cachedConfigOptions: options } : item
+        )
+      }))
+      return options
+    },
+
     warmInstalledProviders: async () => {
       if (!api.externalAgents?.warmProvider) return
       const list = get().providersLoaded ? get().providers : await get().loadProviders()
@@ -674,6 +685,16 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           usage: mergeUsage(base.usage, result.usage),
           artifacts: result.artifacts?.length ? result.artifacts : base.artifacts,
           artifactRevision: base.artifactRevision + (result.artifacts?.length ? 1 : 0),
+          ...(result.pendingPermissions?.length
+            ? {
+                pendingPermissions: [
+                  ...base.pendingPermissions,
+                  ...result.pendingPermissions.filter(
+                    (req) => !base.pendingPermissions.some((existing) => existing.requestId === req.requestId)
+                  )
+                ]
+              }
+            : {}),
           initialized: true
         }
         if (!result.turnPage) return next

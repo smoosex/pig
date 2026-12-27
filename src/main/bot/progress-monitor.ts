@@ -15,6 +15,7 @@ import type {
   BotTaskLiveStage,
   BotTaskMode
 } from '../../shared/bot'
+import type { ExternalAgentEvent, ExternalAgentToolCall } from '../../shared/external-agents'
 import { isBotTaskActive } from '../../shared/bot'
 import { DEFAULT_TYPING_GRACE_MS } from './speaking-timing'
 import type { BotProgressCheckinItem } from './prompt'
@@ -112,6 +113,8 @@ interface TrackedRunState {
   editedFiles: string[]
   recentSteps: string[]
   latestAssistantNote?: string
+  externalTextBuffer?: string
+  seenExternalTools?: Set<string>
   lastReportedFingerprint?: string
   reportedLongStepToolCallId?: string
   checkinCount: number
@@ -206,6 +209,45 @@ export function classifyBackendTool(toolName: string, args?: unknown): Classifie
     return { stage: 'subagent', stepLabel: 'ran subtask' }
   }
   return { stage: 'running_command', stepLabel: `used ${toolName}` }
+}
+
+/**
+ * Classifies an external-agent ACP tool call into the same safe `BotTaskLiveStage` vocabulary.
+ * Never exposes raw shell commands, URLs, or full paths outside basename.
+ */
+export function classifyExternalAgentTool(toolCall: ExternalAgentToolCall): ClassifiedBackendTool {
+  const fileName = sanitizeBasename(toolCall.locations?.[0]?.path)
+  switch (toolCall.kind) {
+    case 'read':
+      return {
+        stage: 'reading',
+        detail: fileName,
+        stepLabel: fileName ? `read ${fileName}` : 'read file'
+      }
+    case 'edit':
+    case 'delete':
+    case 'move':
+      return {
+        stage: 'editing',
+        detail: fileName,
+        stepLabel: fileName ? `edited ${fileName}` : 'edited file',
+        editedFile: fileName
+      }
+    case 'search':
+      return { stage: 'searching', stepLabel: 'searched codebase' }
+    case 'fetch':
+      return { stage: 'browsing', stepLabel: 'checked web' }
+    case 'think':
+      return { stage: 'thinking', stepLabel: 'planned steps' }
+    case 'execute': {
+      const hint = `${toolCall.title || ''} ${toolCall.inputText || ''}`
+      if (TEST_COMMAND_RE.test(hint)) return { stage: 'testing', stepLabel: 'ran tests' }
+      if (BUILD_COMMAND_RE.test(hint)) return { stage: 'building', stepLabel: 'ran build/typecheck' }
+      return { stage: 'running_command', stepLabel: 'ran command' }
+    }
+    default:
+      return classifyBackendTool(toolCall.name || toolCall.title || 'tool')
+  }
 }
 
 function extractAssistantNote(content: unknown): string | undefined {
@@ -369,6 +411,14 @@ export class BotProgressMonitor {
     this.schedule()
   }
 
+  private recordToolStep(run: TrackedRunState, classified: ClassifiedBackendTool, failed = false): void {
+    run.toolStepCount += 1
+    if (classified.editedFile && !run.editedFiles.includes(classified.editedFile) && run.editedFiles.length < MAX_EDITED_FILES) {
+      run.editedFiles.push(classified.editedFile)
+    }
+    this.pushRecentStep(run, failed ? `${classified.stepLabel} (failed)` : classified.stepLabel)
+  }
+
   recordSessionEvent(taskId: string, runId: string, event: BackendSessionProgressEvent): void {
     if (this.disposed) return
     const run = this.runs.get(taskId)
@@ -405,19 +455,11 @@ export class BotProgressMonitor {
 
       if (event.parentToolCallId) {
         // Nested tool calls (e.g. `read`/`edit`/`bash` inside `codemode`) carry the concrete progress.
-        run.toolStepCount += 1
-        if (classified.editedFile && !run.editedFiles.includes(classified.editedFile)) {
-          if (run.editedFiles.length < MAX_EDITED_FILES) {
-            run.editedFiles.push(classified.editedFile)
-          }
-        }
         if (run.activeTool?.isCodemode && !run.activeTool.sawNestedTool) {
           run.activeTool.sawNestedTool = true
-          if (run.recentSteps.at(-1) === 'used codemode') {
-            run.recentSteps.pop()
-          }
+          if (run.recentSteps.at(-1) === 'used codemode') run.recentSteps.pop()
         }
-        this.pushRecentStep(run, classified.stepLabel)
+        this.recordToolStep(run, classified)
         if (typeof event.toolCallId === 'string' && event.toolCallId) {
           run.nestedToolSteps.set(event.toolCallId, classified.stepLabel)
         }
@@ -427,13 +469,7 @@ export class BotProgressMonitor {
       }
 
       const isCodemode = toolName.toLowerCase() === 'codemode'
-      run.toolStepCount += 1
-      if (classified.editedFile && !run.editedFiles.includes(classified.editedFile)) {
-        if (run.editedFiles.length < MAX_EDITED_FILES) {
-          run.editedFiles.push(classified.editedFile)
-        }
-      }
-      this.pushRecentStep(run, classified.stepLabel)
+      this.recordToolStep(run, classified)
       run.nestedToolSteps.clear()
       run.activeTool = {
         toolCallId: typeof event.toolCallId === 'string' && event.toolCallId ? event.toolCallId : `step-${run.toolStepCount}`,
@@ -476,6 +512,79 @@ export class BotProgressMonitor {
         this.armThinkingResetTimer(run)
         this.schedule()
       }
+    }
+  }
+
+  recordExternalAgentEvent(taskId: string, runId: string, event: ExternalAgentEvent): void {
+    if (this.disposed) return
+    const run = this.runs.get(taskId)
+    if (!run || run.runId !== runId) return
+    const now = this.now()
+
+    if (event.kind === 'thought-chunk') {
+      if (!run.activeTool && !run.thinkingResetTimer) {
+        this.updateRunStage(run, 'thinking', undefined, now)
+      }
+      return
+    }
+
+    if (event.kind === 'text-chunk' && event.text) {
+      const combined = `${run.externalTextBuffer ?? ''}${event.text}`.slice(-600)
+      run.externalTextBuffer = combined
+      const note = extractAssistantNote(combined)
+      if (note) {
+        run.latestAssistantNote = note
+        this.schedule()
+      }
+      return
+    }
+
+    if (event.kind === 'tool-call') {
+      const tc = event.toolCall
+      const classified = classifyExternalAgentTool(tc)
+      run.seenExternalTools ??= new Set()
+      const isNew = !run.seenExternalTools.has(tc.id)
+
+      if (tc.status === 'pending' || tc.status === 'in_progress') {
+        this.clearThinkingResetTimer(run)
+        if (isNew) {
+          run.seenExternalTools.add(tc.id)
+          this.recordToolStep(run, classified)
+        }
+        run.activeTool = {
+          toolCallId: tc.id,
+          toolName: tc.name || tc.kind,
+          stage: classified.stage,
+          detail: classified.detail,
+          stepIndex: Math.max(0, run.recentSteps.length - 1),
+          startedAt: isNew ? now : (run.activeTool?.toolCallId === tc.id ? run.activeTool.startedAt : now)
+        }
+        this.updateRunStage(run, classified.stage, classified.detail, now)
+        this.schedule()
+        return
+      }
+
+      if (tc.status === 'completed' || tc.status === 'failed') {
+        if (isNew) {
+          run.seenExternalTools.add(tc.id)
+          this.recordToolStep(run, classified, tc.status === 'failed')
+        } else if (tc.status === 'failed') {
+          this.markRecentStepFailed(run, classified.stepLabel)
+        }
+        if (run.activeTool?.toolCallId === tc.id) {
+          run.activeTool = undefined
+          this.armThinkingResetTimer(run)
+        }
+        this.schedule()
+      }
+      return
+    }
+
+    if (event.kind === 'turn-complete') {
+      run.activeTool = undefined
+      run.externalTextBuffer = undefined
+      this.clearThinkingResetTimer(run)
+      this.schedule()
     }
   }
 

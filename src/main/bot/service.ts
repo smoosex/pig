@@ -21,6 +21,7 @@ import type { SessionAgentTask } from '../../shared/session-agent'
 import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
+  isBotExecutorKind,
   isBotReactionEmoji,
   isBotTaskActive,
   type BotComposerActivity,
@@ -91,11 +92,13 @@ import { onModelCatalogChanged } from '../pi/model-catalog'
 import { indexSessionFile, UnsupportedSessionFile } from '../pi/session-jsonl'
 import { fileSettings } from '../pi/session-controls'
 import { registerBotRunningCheck, registerBotShutdown, setCurrentBotSessionId } from './lifecycle'
-import { BotStore } from './store'
+import { applyDelegateExternalPatch, BotStore, parseDelegateExternalPatch } from './store'
 import { BotNoticeQueue } from './notice-queue'
 import { BotSpeakingTiming } from './speaking-timing'
 import { BotProgressMonitor } from './progress-monitor'
+import { BotExternalBackend } from './external-backend'
 import { BotTaskManager, type BotBackendLaunchParams, type BotBackendLaunchResult } from './task-manager'
+import { getRegisteredExternalAgentHost } from '../external-agents/lifecycle'
 import { BotDispatcher, BotSteerExpiredError, type BotPromptRequest } from './dispatcher'
 import { BOT_MAIN_DISABLED_TOOLS, createBotExtension } from './tools'
 import {
@@ -113,6 +116,7 @@ export class BotService {
   readonly noticeQueue: BotNoticeQueue
   readonly speakingTiming: BotSpeakingTiming
   readonly progressMonitor: BotProgressMonitor
+  readonly externalBackend: BotExternalBackend
   readonly taskManager: BotTaskManager
   readonly dispatcher: BotDispatcher
 
@@ -122,6 +126,7 @@ export class BotService {
   private initialization: Promise<void> | null = null
   private sessionWindow: BrowserWindow | null = null
   private currentSurface: BotSurface = 'workspace'
+  private currentDefaultExecutor: NonNullable<BotState['delegateExecutor']> = 'pi'
   private activeTaskIds = new Set<string>()
   private unreadCount = 0
   private listeners = new Set<(event: BotEvent) => void>()
@@ -190,6 +195,57 @@ export class BotService {
       },
       deliverCheckin: (items) => this.dispatcher.deliverProgressCheckin(items)
     })
+    this.externalBackend = new BotExternalBackend({
+      getHost: () => getRegisteredExternalAgentHost(),
+      getWindow: () => this.notificationWindow(),
+      isTaskActiveForSession: async (tabId) => {
+        const info = await this.taskManager.getManagedSessionInfo(tabId)
+        return Boolean(info && isBotTaskActive(info.status))
+      },
+      onProgressEvent: (taskId, runId, event) => {
+        this.progressMonitor.recordExternalAgentEvent(taskId, runId, event)
+      },
+      onPermissionCreated: async (taskId, tabId, request) => {
+        const summary = request.title || request.description || 'Permission required'
+        await this.taskManager.markApprovalBlocked(tabId, request.requestId, summary)
+        const approvals = await this.listMirroredApprovals()
+        this.emit({ type: 'approvals_changed', approvals })
+        const task = await this.taskManager.getTask(taskId)
+        const peek: BotPeekMessage = {
+          id: `approval-${request.requestId}`,
+          kind: 'approval',
+          text: summary,
+          statusBadge: 'blocked_approval',
+          projectName: task ? basename(task.projectCwd) : undefined,
+          taskId,
+          requestId: request.requestId,
+          createdAt: Date.now()
+        }
+        this.emit({ type: 'peek', message: peek })
+      },
+      onPermissionCleared: async (_taskId, tabId) => {
+        const remaining = getRegisteredExternalAgentHost()?.getPendingPermissions(tabId) ?? []
+        if (remaining.length === 0) {
+          await this.taskManager.markApprovalResolved(tabId)
+        }
+        const approvals = await this.listMirroredApprovals()
+        this.emit({ type: 'approvals_changed', approvals })
+      },
+      onRunSettled: async (outcome) => {
+        this.progressMonitor.stopTrackingRun(outcome.taskId, outcome.runId)
+        await this.taskManager.handleExternalRunOutcome(outcome)
+        const approvals = await this.listMirroredApprovals()
+        this.emit({ type: 'approvals_changed', approvals })
+      },
+      onExternalSessionClosed: async (tabId, origin, error) => {
+        await this.taskManager.handleExternalSessionClosed(tabId, origin, error)
+        const approvals = await this.listMirroredApprovals()
+        this.emit({ type: 'approvals_changed', approvals })
+      },
+      onUserTakeoverInIdleSession: async (tabId) => {
+        await this.taskManager.markSessionTakenOverOnUserPrompt(tabId)
+      }
+    })
     this.taskManager = new BotTaskManager({
       store: this.store,
       noticeQueue: this.noticeQueue,
@@ -221,7 +277,10 @@ export class BotService {
         await projectWorktrees.remove(
           projectCwd,
           cwd,
-          () => closeSessionsForCwd(cwd, 'worktree_deleted'),
+          async () => {
+            await closeSessionsForCwd(cwd, 'worktree_deleted')
+            await getRegisteredExternalAgentHost()?.closeSessionsForCwd(cwd, 'cwd_removed')
+          },
           () => removeProjectSessions(cwd),
           { bot, check }
         )
@@ -229,10 +288,23 @@ export class BotService {
       },
       worktreeDeletionInfo: (projectCwd, cwd) => projectWorktrees.deletionInfo(projectCwd, cwd),
       launchBackendSession: (params) => this.launchBackendSession(params),
-      steerBackendSession,
-      stopSession: (sessionId, origin) => stopSessionExecution(sessionId, origin),
-      cleanupSessionProcesses: (sessionId) => closeSessionProcesses(sessionId),
-      restoreSessionCapabilities: (sessionId) => this.restoreManagedSession(sessionId),
+      steerBackendSession: (params) => {
+        if (params.executor && params.executor !== 'pi') {
+          this.externalBackend.steer(params.sessionId, params.instruction, params.behavior ?? 'followUp')
+          return
+        }
+        steerBackendSession(params)
+      },
+      stopSession: (sessionId, origin, executor) =>
+        executor && executor !== 'pi'
+          ? this.externalBackend.stop(sessionId)
+          : stopSessionExecution(sessionId, origin),
+      cleanupSessionProcesses: (sessionId, executor) =>
+        executor && executor !== 'pi' ? undefined : closeSessionProcesses(sessionId),
+      restoreSessionCapabilities: (sessionId, executor) =>
+        executor && executor !== 'pi'
+          ? this.externalBackend.releaseOwnership(sessionId)
+          : this.restoreManagedSession(sessionId),
       onTaskUpdated: (task) => {
         const activeRun = task.runs.find((run) => run.runId === task.activeRunId)
         if (isBotTaskActive(task.status)) this.activeTaskIds.add(task.taskId)
@@ -371,6 +443,7 @@ export class BotService {
     const state = await this.store.ensureState()
     setCurrentBotSessionId(state.sessionId)
     this.currentSurface = state.lastSurface
+    this.currentDefaultExecutor = state.delegateExecutor ?? 'pi'
     this.speakingTiming.setSurface(state.lastSurface)
     this.progressMonitor.setSurface(state.lastSurface)
     this.progressMonitor.setWindowFocused(Boolean(BrowserWindow.getFocusedWindow()))
@@ -452,6 +525,8 @@ export class BotService {
         taskManager: this.taskManager,
         getPermissionMode: () => sessionPermission(state.sessionId).mode,
         onPermissionsChanged,
+        getDefaultExecutor: () => this.currentDefaultExecutor,
+        listExecutors: (refresh) => this.externalBackend.listExecutors(refresh),
         listOpenedProjects: async () => {
           const { listManagedPigProjects } = await import('../project-relocate')
           const [cwds, managed] = await Promise.all([listOpenedCwds(), listManagedPigProjects()])
@@ -959,6 +1034,35 @@ export class BotService {
   }
 
   private async launchBackendSession(params: BotBackendLaunchParams): Promise<BotBackendLaunchResult> {
+    if (params.executor !== 'pi') {
+      const launched = await this.externalBackend.launch({
+        task: params.task,
+        runId: params.run.runId,
+        provider: params.executor,
+        cwd: params.cwd,
+        prompt: params.prompt,
+        callerPermissionMode: params.callerPermissionMode,
+        model: params.externalModel,
+        thoughtLevel: params.externalThoughtLevel,
+        skipPermissionsOverride: params.externalSkipPermissions
+      })
+      this.progressMonitor.trackRun({
+        taskId: params.task.taskId,
+        runId: params.run.runId,
+        sessionId: launched.tabId,
+        projectCwd: params.task.projectCwd,
+        title: params.task.title,
+        mode: params.task.mode,
+        startedAt: params.run.startedAt
+      })
+      return {
+        sessionId: launched.tabId,
+        externalMeta: launched.externalMeta,
+        afterRegistered: () => {
+          launched.startPrompt()
+        }
+      }
+    }
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     if (!win || win.isDestroyed()) {
       throw new Error('An open Pig window is required to run background project sessions')
@@ -1137,7 +1241,9 @@ export class BotService {
       ? current.runs.find(run => run.runId === current.activeRunId)
       : undefined
     const recentMessages: Array<{ role: string; text: string }> = []
-    if (activeRun?.sessionId && managedOverlays.has(activeRun.sessionId)) {
+    if (activeRun?.sessionId && current?.executor && current.executor !== 'pi') {
+      recentMessages.push(...this.externalBackend.inspectMessages(activeRun.sessionId))
+    } else if (activeRun?.sessionId && managedOverlays.has(activeRun.sessionId)) {
       const live = getLive(activeRun.sessionId)
       if (live) {
         const entries = live.agentSession.sessionManager.getEntries()
@@ -1226,7 +1332,13 @@ export class BotService {
         })
       }
     }
+    mirrored.push(...this.externalBackend.listPendingApprovals(tasks))
     return mirrored
+  }
+
+  async replyExternalApproval(tabId: string, requestId: string, optionId: string | null): Promise<void> {
+    await this.initialize()
+    this.externalBackend.replyApproval(tabId, requestId, optionId)
   }
 
   private controlsKey(controls: SessionControls | null): string {
@@ -1475,26 +1587,60 @@ export class BotService {
     this.noticeQueue.notifyStateChanged()
   }
 
-  async getPreferences(): Promise<{ avatar: BotState['avatar']; delegateModel: BotState['delegateModel']; delegateThinkingLevel: BotState['delegateThinkingLevel'] }> {
+  async getPreferences(): Promise<{
+    avatar: BotState['avatar']
+    delegateExecutor: BotState['delegateExecutor']
+    delegateModel: BotState['delegateModel']
+    delegateThinkingLevel: BotState['delegateThinkingLevel']
+    delegateExternal: BotState['delegateExternal']
+  }> {
     await this.initialize()
     const state = await this.store.readState()
-    return { avatar: state?.avatar, delegateModel: state?.delegateModel, delegateThinkingLevel: state?.delegateThinkingLevel }
+    return {
+      avatar: state?.avatar,
+      delegateExecutor: state?.delegateExecutor,
+      delegateModel: state?.delegateModel,
+      delegateThinkingLevel: state?.delegateThinkingLevel,
+      delegateExternal: state?.delegateExternal
+    }
   }
 
   async updatePreferences(
     patch: BotPreferencesPatch,
-    check?: (current: { avatar: BotState['avatar']; delegateModel: BotState['delegateModel']; delegateThinkingLevel: BotState['delegateThinkingLevel'] }) => void
+    check?: (current: {
+      avatar: BotState['avatar']
+      delegateExecutor: BotState['delegateExecutor']
+      delegateModel: BotState['delegateModel']
+      delegateThinkingLevel: BotState['delegateThinkingLevel']
+      delegateExternal: BotState['delegateExternal']
+    }) => void
   ): Promise<BotState> {
     await this.initialize()
-    if (patch.avatar === undefined && patch.delegateModel === undefined && patch.delegateThinkingLevel === undefined) {
+    if (
+      patch.avatar === undefined &&
+      patch.delegateExecutor === undefined &&
+      patch.delegateModel === undefined &&
+      patch.delegateThinkingLevel === undefined &&
+      patch.delegateExternal === undefined
+    ) {
       throw new Error('Bot preferences update is empty')
     }
     if (patch.avatar !== undefined && !isBotAvatarId(patch.avatar)) {
       throw new Error(`Invalid bot avatar: ${String(patch.avatar)}`)
     }
+    if (patch.delegateExecutor !== undefined && !isBotExecutorKind(patch.delegateExecutor)) {
+      throw new Error(`Invalid bot executor: ${String(patch.delegateExecutor)}`)
+    }
     if (patch.delegateThinkingLevel !== undefined && patch.delegateThinkingLevel !== null && !isThinkingLevel(patch.delegateThinkingLevel)) {
       throw new Error(`Invalid thinking level: ${String(patch.delegateThinkingLevel)}`)
     }
+    const validatedDelegateExternal =
+      patch.delegateExternal !== undefined
+        ? parseDelegateExternalPatch(patch.delegateExternal, {
+            allowNull: true,
+            errorPrefix: 'Invalid external executor settings'
+          })
+        : undefined
 
     const runtime = (patch.delegateModel !== undefined && patch.delegateModel !== null) ||
       (patch.delegateThinkingLevel !== undefined && patch.delegateThinkingLevel !== null)
@@ -1529,10 +1675,20 @@ export class BotService {
     }
 
     const next = await this.store.updateState((current) => {
-      check?.({ avatar: current.avatar, delegateModel: current.delegateModel, delegateThinkingLevel: current.delegateThinkingLevel })
+      check?.({
+        avatar: current.avatar,
+        delegateExecutor: current.delegateExecutor,
+        delegateModel: current.delegateModel,
+        delegateThinkingLevel: current.delegateThinkingLevel,
+        delegateExternal: current.delegateExternal
+      })
       const updated: BotState = { ...current }
       if (patch.avatar !== undefined) {
         updated.avatar = patch.avatar
+      }
+      if (patch.delegateExecutor !== undefined) {
+        if (patch.delegateExecutor === 'pi') delete updated.delegateExecutor
+        else updated.delegateExecutor = patch.delegateExecutor
       }
       if (validatedDelegateModel === null) {
         delete updated.delegateModel
@@ -1563,8 +1719,14 @@ export class BotService {
         }
         updated.delegateThinkingLevel = patch.delegateThinkingLevel
       }
+      if (validatedDelegateExternal !== undefined) {
+        const mergedExternal = applyDelegateExternalPatch(updated.delegateExternal, validatedDelegateExternal)
+        if (mergedExternal) updated.delegateExternal = mergedExternal
+        else delete updated.delegateExternal
+      }
       return updated
     })
+    this.currentDefaultExecutor = next.delegateExecutor ?? 'pi'
     this.emit({ type: 'state_changed', state: next })
     return next
   }
@@ -1817,6 +1979,7 @@ export class BotService {
     this.lastEmittedControlsKey = undefined
     this.noticeQueue.dispose()
     this.progressMonitor.dispose()
+    this.externalBackend.dispose()
     this.fallbackTasks.dispose()
     for (const cleanup of this.cleanups.splice(0)) cleanup()
     for (const unsub of this.progressUnsubs.values()) unsub()

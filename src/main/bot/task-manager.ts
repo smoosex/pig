@@ -4,21 +4,24 @@
  */
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
-import type { ThinkingLevel } from '../../shared/api'
+import type { PromptStreamingBehavior, ThinkingLevel } from '../../shared/api'
 import type { PermissionMode } from '../../shared/permissions'
 import type {
   BotDelegateTaskAck,
   BotDelegateTaskInput,
+  BotExecutorKind,
   BotManagedSessionInfo,
   BotModelOverride,
   BotNewProjectInput,
   BotRun,
+  BotRunExternalMeta,
   BotStopOrigin,
   BotTask,
   BotTaskCapabilities,
   BotTaskReceipt
 } from '../../shared/bot'
 import type { SessionAgentTask, SessionStopOrigin } from '../../shared/session-agent'
+import type { BotExternalRunOutcome } from './external-backend'
 import {
   isGitProject,
   normalizeWorktreePath as resolve,
@@ -34,28 +37,36 @@ import { collectWorkspaceReceipt, inspectWorktreeSafety, NonGitWriteMutex, prepa
 export interface BotBackendLaunchParams {
   task: BotTask
   run: BotRun
+  executor: BotExecutorKind
   cwd: string
   prompt: string
   permissionMode: PermissionMode
+  callerPermissionMode: PermissionMode
   capabilities?: BotTaskCapabilities
   modelOverride?: BotModelOverride
   thinkingOverride?: ThinkingLevel
+  externalModel?: string
+  externalThoughtLevel?: string
+  externalSkipPermissions?: boolean
 }
 
 export interface BotBackendLaunchResult {
   sessionId: string
   sessionTaskId?: string
+  externalMeta?: BotRunExternalMeta
   afterRegistered?: () => void
 }
 
 export interface BotBackendSteerParams {
   taskId: string
   runId: string
+  executor?: BotExecutorKind
   sessionId: string
-  sessionTaskId: string
+  sessionTaskId?: string
   mode: BotTask['mode']
   callerPermissionMode: PermissionMode
   instruction: string
+  behavior?: PromptStreamingBehavior
 }
 
 export interface BotTaskManagerDeps {
@@ -73,10 +84,10 @@ export interface BotTaskManagerDeps {
   worktreeDeletionInfo: (projectCwd: string, cwd: string) => Promise<{ worktree: GitWorktree; dirty: boolean; unmerged: boolean; snapshot?: string }>
   launchBackendSession: (params: BotBackendLaunchParams) => Promise<BotBackendLaunchResult>
   steerBackendSession?: (params: BotBackendSteerParams) => Promise<void> | void
-  stopSession: (sessionId: string, origin: SessionStopOrigin) => Promise<void>
-  cleanupSessionProcesses?: (sessionId: string) => Promise<void> | void
-  restoreSessionCapabilities?: (sessionId: string) => Promise<void> | void
-  collectReceipt?: (cwd: string, summary: string, options?: { errorCode?: string; errorMessage?: string; collectChanges?: boolean }) => Promise<BotTaskReceipt>
+  stopSession: (sessionId: string, origin: SessionStopOrigin, executor?: BotExecutorKind) => Promise<void>
+  cleanupSessionProcesses?: (sessionId: string, executor?: BotExecutorKind) => Promise<void> | void
+  restoreSessionCapabilities?: (sessionId: string, executor?: BotExecutorKind) => Promise<void> | void
+  collectReceipt?: (cwd: string, summary: string, options?: { errorCode?: string; errorMessage?: string; artifactPaths?: string[]; collectChanges?: boolean }) => Promise<BotTaskReceipt>
   onTaskUpdated?: (task: BotTask) => void
   onTasksReplaced?: (tasks: BotTask[]) => void
 }
@@ -97,9 +108,30 @@ function mapStopOrigin(origin?: SessionStopOrigin): BotStopOrigin {
   }
 }
 
+interface RunSettlement {
+  sessionTaskId?: string
+  status: 'completed' | 'aborted' | 'failed'
+  reply?: string
+  error?: string
+  errorCode?: string
+  stopOrigin?: BotStopOrigin
+  artifactPaths?: string[]
+  unexpectedReadChanges?: string[]
+}
+
+function toRunSettlement(sessionTask: SessionAgentTask): RunSettlement {
+  return {
+    sessionTaskId: sessionTask.taskId,
+    status: sessionTask.status === 'completed' ? 'completed' : sessionTask.status === 'aborted' ? 'aborted' : 'failed',
+    reply: sessionTask.reply,
+    error: sessionTask.error,
+    ...(sessionTask.stopOrigin ? { stopOrigin: mapStopOrigin(sessionTask.stopOrigin) } : {})
+  }
+}
+
 interface BotSessionStop {
   origin: BotStopOrigin
-  finished?: SessionAgentTask
+  settlement?: RunSettlement
   coordinator?: { remaining: number; promise: Promise<void>; resolve: () => void }
 }
 
@@ -111,7 +143,7 @@ interface BotStopResult {
 
 interface BotStopRequest {
   promise: Promise<BotStopResult>
-  finished?: SessionAgentTask
+  settlement?: RunSettlement
 }
 
 export class BotTaskManager {
@@ -235,6 +267,7 @@ export class BotTaskManager {
       }
     }
 
+    const explicitExecutor = input.executor
     const directInProject = Boolean(newProjectInit || input.inPlace)
     const taskId = randomUUID()
     const runId = randomUUID()
@@ -256,6 +289,7 @@ export class BotTaskManager {
       intent,
       projectCwd: normalizedProject,
       mode: input.mode,
+      ...(explicitExecutor && explicitExecutor !== 'pi' ? { executor: explicitExecutor } : {}),
       workspace: {
         kind: 'project',
         cwd: normalizedProject,
@@ -287,10 +321,15 @@ export class BotTaskManager {
     const launch = this.launchRunAsync(taskId, runId, {
       prompt: intent,
       slug: input.slug ?? title,
+      executor: explicitExecutor,
       permissionMode: effectivePermission,
+      callerPermissionMode,
       capabilities: input.capabilities,
       modelOverride: input.modelOverride,
       thinkingOverride: input.thinkingOverride,
+      externalModel: input.externalModel,
+      externalThoughtLevel: input.externalThoughtLevel,
+      externalSkipPermissions: input.externalSkipPermissions,
       confirmSharedNonGitWrite: input.confirmSharedNonGitWrite,
       newProjectInit,
       directInProject
@@ -319,7 +358,15 @@ export class BotTaskManager {
     taskId: string,
     instruction: string,
     callerPermissionMode: PermissionMode,
-    options?: { modelOverride?: BotModelOverride; thinkingOverride?: ThinkingLevel; check?: () => void; expectedLastRunId?: string }
+    options?: {
+      modelOverride?: BotModelOverride
+      thinkingOverride?: ThinkingLevel
+      externalModel?: string
+      externalThoughtLevel?: string
+      externalSkipPermissions?: boolean
+      check?: () => void
+      expectedLastRunId?: string
+    }
   ): Promise<BotDelegateTaskAck> {
     const cleanInstruction = instruction.trim()
     if (!cleanInstruction) throw new Error('Follow-up instruction is required')
@@ -365,13 +412,19 @@ export class BotTaskManager {
     })
     this.deps.onTaskUpdated?.(updated)
 
+    const executor: BotExecutorKind = existing.executor ?? 'pi'
     const launch = this.launchRunAsync(taskId, runId, {
       prompt: cleanInstruction,
       slug: existing.title,
+      executor,
       permissionMode: effectivePermission,
+      callerPermissionMode,
       capabilities: existing.capabilities,
       modelOverride: options?.modelOverride,
       thinkingOverride: options?.thinkingOverride,
+      externalModel: options?.externalModel,
+      externalThoughtLevel: options?.externalThoughtLevel,
+      externalSkipPermissions: options?.externalSkipPermissions,
       reuseExistingWorkspace: true,
       confirmSharedNonGitWrite: true
     }).finally(() => {
@@ -394,10 +447,15 @@ export class BotTaskManager {
     options: {
       prompt: string
       slug: string
+      executor?: BotExecutorKind
       permissionMode: PermissionMode
+      callerPermissionMode: PermissionMode
       capabilities?: BotTaskCapabilities
       modelOverride?: BotModelOverride
       thinkingOverride?: ThinkingLevel
+      externalModel?: string
+      externalThoughtLevel?: string
+      externalSkipPermissions?: boolean
       reuseExistingWorkspace?: boolean
       confirmSharedNonGitWrite?: boolean
       newProjectInit?: BotNewProjectInput & { createdTarget: boolean }
@@ -481,23 +539,54 @@ export class BotTaskManager {
         return
       }
       // Precedence for every newly launched run:
-      // 1) Explicit per-run modelOverride / thinkingOverride
-      // 2) Bot settings default execution model & thinking (only apply Bot's thinking when Bot's model is used)
-      // 3) Pig global default model & thinking
+      // Executor: per-task explicit override -> existing task executor -> Bot settings default -> 'pi'
+      // Pi: per-run override -> Bot settings default execution model & thinking -> Pig global default
+      // External: per-run override -> Bot settings delegateExternal[provider] -> provider's own default
+      const effectiveExecutor: BotExecutorKind =
+        options.executor ?? preparedTask.executor ?? botState?.delegateExecutor ?? 'pi'
+      let taskForLaunch = preparedTask
+      if (effectiveExecutor !== 'pi' && preparedTask.executor !== effectiveExecutor) {
+        const persistedExec = await this.deps.store.updateTasks((tasks) => {
+          const target = tasks.find((t) => t.taskId === taskId)
+          if (!target || target.activeRunId !== runId) return { tasks, result: null }
+          target.executor = effectiveExecutor
+          target.updatedAt = Date.now()
+          return { tasks, result: structuredClone(target) }
+        })
+        if (!persistedExec) {
+          if (heldNonGitCwd) this.nonGitMutex.release(heldNonGitCwd, taskId)
+          return
+        }
+        taskForLaunch = persistedExec
+        this.deps.onTaskUpdated?.(persistedExec)
+        if (this.stopRequests.has(runId)) {
+          if (heldNonGitCwd) this.nonGitMutex.release(heldNonGitCwd, taskId)
+          return
+        }
+      }
       const effectiveModelOverride = options.modelOverride ?? botState?.delegateModel
       const effectiveThinkingOverride = options.thinkingOverride ??
         (!options.modelOverride && botState?.delegateModel ? botState.delegateThinkingLevel : undefined)
+      const externalDefaults = effectiveExecutor !== 'pi' ? botState?.delegateExternal?.[effectiveExecutor] : undefined
+      const effectiveExternalModel = options.externalModel ?? externalDefaults?.model
+      const effectiveExternalThoughtLevel = options.externalThoughtLevel ??
+        (!options.externalModel ? externalDefaults?.thoughtLevel : undefined)
 
-      const runSnapshot = preparedTask.runs.find((r) => r.runId === runId)!
+      const runSnapshot = taskForLaunch.runs.find((r) => r.runId === runId)!
       const launched = await this.deps.launchBackendSession({
-        task: preparedTask,
+        task: taskForLaunch,
         run: runSnapshot,
+        executor: effectiveExecutor,
         cwd: workspace.cwd,
         prompt: options.prompt,
         permissionMode: options.permissionMode,
+        callerPermissionMode: options.callerPermissionMode,
         capabilities: options.capabilities,
         modelOverride: effectiveModelOverride,
-        thinkingOverride: effectiveThinkingOverride
+        thinkingOverride: effectiveThinkingOverride,
+        ...(effectiveExternalModel ? { externalModel: effectiveExternalModel } : {}),
+        ...(effectiveExternalThoughtLevel ? { externalThoughtLevel: effectiveExternalThoughtLevel } : {}),
+        ...(options.externalSkipPermissions !== undefined ? { externalSkipPermissions: options.externalSkipPermissions } : {})
       })
 
       const runningTask = await this.deps.store.updateTasks((tasks) => {
@@ -507,6 +596,7 @@ export class BotTaskManager {
         if (!run) return { tasks, result: null }
         run.sessionId = launched.sessionId
         run.sessionTaskId = launched.sessionTaskId
+        if (launched.externalMeta) run.externalMeta = launched.externalMeta
         if (!this.stopRequests.has(runId) && run.status === 'starting') {
           run.status = 'running'
           target.status = 'running'
@@ -516,18 +606,23 @@ export class BotTaskManager {
       })
       if (runningTask) {
         this.deps.onTaskUpdated?.(runningTask)
-        launched.afterRegistered?.()
+        if (!this.stopRequests.has(runId)) {
+          launched.afterRegistered?.()
+        }
       }
     } catch (error) {
       if (this.stopRequests.has(runId)) return
       const message = error instanceof Error ? error.message : String(error)
+      const coded = error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : 'START_FAILED'
       const now = Date.now()
       const receipt: BotTaskReceipt = {
         summary: `Failed to start task: ${message}`,
         changedFiles: [],
         totalAdded: 0,
         totalRemoved: 0,
-        errorCode: 'START_FAILED',
+        errorCode: coded,
         errorMessage: message,
         collectedAt: now
       }
@@ -584,7 +679,7 @@ export class BotTaskManager {
     // A Bot stop request owns the barrier until stopSession itself returns.
     if (!stop?.coordinator || --stop.coordinator.remaining > 0) return
     try {
-      if (stop.finished) await this.finishSessionTask(stop.finished, stop)
+      if (stop.settlement) await this.finishSettledSession(sessionId, stop.settlement, stop)
     } finally {
       if (stop.coordinator.remaining === 0) {
         this.sessionStops.delete(sessionId)
@@ -609,33 +704,76 @@ export class BotTaskManager {
   }
 
   async handleSessionTaskFinished(sessionTask: SessionAgentTask): Promise<void> {
+    const settlement = toRunSettlement(sessionTask)
     const stop = this.sessionStops.get(sessionTask.sessionId)
     if (stop) {
-      stop.finished ??= sessionTask
+      stop.settlement ??= settlement
     } else {
-      await this.finishSessionTask(sessionTask)
+      await this.finishSettledSession(sessionTask.sessionId, settlement)
     }
   }
 
-  private async finishSessionTask(sessionTask: SessionAgentTask, settledStop?: BotSessionStop): Promise<void> {
+  async handleExternalRunOutcome(outcome: BotExternalRunOutcome): Promise<void> {
+    const settlement: RunSettlement = {
+      status: outcome.status,
+      reply: outcome.reply,
+      error: outcome.error,
+      errorCode: outcome.errorCode,
+      stopOrigin: outcome.stopOrigin,
+      artifactPaths: outcome.artifactPaths,
+      unexpectedReadChanges: outcome.unexpectedReadChanges
+    }
+    const deferIfStopping = () => {
+      const stop = this.sessionStops.get(outcome.tabId)
+      if (stop) { stop.settlement ??= settlement; return true }
+      const request = this.stopRequests.get(outcome.runId)
+      if (request) { request.settlement ??= settlement; return true }
+      return false
+    }
+    if (deferIfStopping()) return
+    const task = await this.getTask(outcome.taskId)
+    const run = task?.runs.find((candidate) => candidate.runId === task.activeRunId)
+    if (!task || run?.runId !== outcome.runId || deferIfStopping()) return
+    await this.finalizeRun(task, run, { settlement, origin: outcome.stopOrigin })
+  }
+
+  async handleExternalSessionClosed(tabId: string, origin: BotStopOrigin, error?: Error): Promise<void> {
+    const tasks = await this.deps.store.readTasks()
+    for (const task of tasks) {
+      const run = task.runs.find((candidate) => candidate.runId === task.activeRunId)
+      if (!run || run.sessionId !== tabId) continue
+      if (this.sessionStops.has(tabId) || this.stopRequests.has(run.runId) || this.finalizations.has(run.runId)) return
+      await this.finalizeRun(task, run, {
+        origin,
+        settlement: { status: 'aborted', reply: error?.message || `Stopped (${origin}).`, stopOrigin: origin }
+      })
+      return
+    }
+  }
+
+  private async finishSettledSession(
+    sessionId: string,
+    settlement: RunSettlement,
+    settledStop?: BotSessionStop
+  ): Promise<void> {
     const tasks = await this.deps.store.readTasks()
     for (const task of tasks) {
       const run = task.runs.find((r) => r.runId === task.activeRunId)
-      if (!run || run.sessionId !== sessionTask.sessionId ||
-          (run.sessionTaskId && run.sessionTaskId !== sessionTask.taskId)) continue
+      if (!run || run.sessionId !== sessionId ||
+          (run.sessionTaskId && settlement.sessionTaskId && run.sessionTaskId !== settlement.sessionTaskId)) continue
 
       // A stop may have started while the ledger read was pending.
-      const stop = this.sessionStops.get(sessionTask.sessionId)
+      const stop = this.sessionStops.get(sessionId)
       if (stop && (stop !== settledStop || (stop.coordinator?.remaining ?? 0) > 0)) {
-        stop.finished ??= sessionTask
+        stop.settlement ??= settlement
         return
       }
       const request = this.stopRequests.get(run.runId)
       if (request && !settledStop) {
-        request.finished ??= sessionTask
+        request.settlement ??= settlement
         return
       }
-      await this.finalizeRun(task, run, { sessionTask, origin: settledStop?.origin })
+      await this.finalizeRun(task, run, { settlement, origin: settledStop?.origin })
       return
     }
   }
@@ -643,7 +781,7 @@ export class BotTaskManager {
   private finalizeRun(
     task: BotTask,
     run: BotRun,
-    outcome: { sessionTask?: SessionAgentTask; origin?: BotStopOrigin; inline?: boolean }
+    outcome: { settlement?: RunSettlement; origin?: BotStopOrigin; inline?: boolean }
   ): Promise<BotTask | null> {
     const existing = this.finalizations.get(run.runId)
     if (existing) return existing
@@ -661,29 +799,44 @@ export class BotTaskManager {
   private async settleRun(
     task: BotTask,
     run: BotRun,
-    { sessionTask, origin, inline }: { sessionTask?: SessionAgentTask; origin?: BotStopOrigin; inline?: boolean }
+    { settlement, origin, inline }: { settlement?: RunSettlement; origin?: BotStopOrigin; inline?: boolean }
   ): Promise<BotTask | null> {
-    if (sessionTask && run.sessionTaskId && sessionTask.taskId !== run.sessionTaskId) sessionTask = undefined
-    const stopOrigin = run.stopOrigin ?? origin ??
-      (sessionTask?.stopOrigin ? mapStopOrigin(sessionTask.stopOrigin) : undefined)
-    const isStopped = Boolean(stopOrigin) || run.status === 'stopping' || sessionTask?.status === 'aborted'
-    const nextRunStatus = isStopped ? 'stopped' : sessionTask?.status === 'completed' ? 'completed' : 'failed'
+    if (settlement?.sessionTaskId && run.sessionTaskId && settlement.sessionTaskId !== run.sessionTaskId) {
+      settlement = undefined
+    }
+    const executor: BotExecutorKind = task.executor ?? 'pi'
+    const stopOrigin = run.stopOrigin ?? origin ?? settlement?.stopOrigin
+    const isStopped = Boolean(stopOrigin) || run.status === 'stopping' || settlement?.status === 'aborted'
+    const nextRunStatus = isStopped ? 'stopped' : settlement?.status === 'completed' ? 'completed' : 'failed'
     const nextTaskStatus = stopOrigin === 'takeover' ? 'taken_over' : nextRunStatus
-    const summary = sessionTask?.reply?.trim() || sessionTask?.error?.trim() ||
+    const rawReply = settlement?.reply?.trim()
+    const rawError = settlement?.error?.trim()
+    const unexpectedReadFiles = settlement?.unexpectedReadChanges ?? []
+    const readDriftWarning = unexpectedReadFiles.length > 0
+      ? `\n\n[Warning: Unexpected file modifications detected during read-only external run: ${unexpectedReadFiles.slice(0, 10).join(', ')}${unexpectedReadFiles.length > 10 ? ` (+${unexpectedReadFiles.length - 10} more)` : ''}]`
+      : ''
+    const baseSummary = rawReply || rawError ||
       (isStopped
         ? `Stopped (${stopOrigin ?? 'user'})${run.sessionId ? '' : ' before background session started'}.`
         : nextTaskStatus === 'completed' ? 'Completed.' : 'Failed.')
+    const summary = `${baseSummary}${readDriftWarning}`
 
     if (run.sessionId) {
-      await this.deps.cleanupSessionProcesses?.(run.sessionId)
+      await this.deps.cleanupSessionProcesses?.(run.sessionId, executor)
     }
     const receipt = await this.collectReceipt(run.cwd, summary, {
       // Before the backend starts, no changes can belong to this run.
       collectChanges: Boolean(run.sessionId) && task.mode === 'write',
-      ...(nextTaskStatus === 'failed' ? { errorCode: 'RUN_FAILED', errorMessage: sessionTask?.error || summary } : {})
+      ...(settlement?.artifactPaths?.length ? { artifactPaths: settlement.artifactPaths } : {}),
+      ...(nextTaskStatus === 'failed'
+        ? { errorCode: settlement?.errorCode ?? 'RUN_FAILED', errorMessage: rawError || summary }
+        : {})
     })
+    if (unexpectedReadFiles.length > 0 && receipt.changedFiles.length === 0) {
+      receipt.changedFiles = unexpectedReadFiles.map((path) => ({ path, status: 'modified' as const }))
+    }
     if (nextTaskStatus === 'taken_over' && run.sessionId) {
-      await this.deps.restoreSessionCapabilities?.(run.sessionId)
+      await this.deps.restoreSessionCapabilities?.(run.sessionId, executor)
     }
 
     const handledInline = inline && stopOrigin === 'bot'
@@ -779,7 +932,14 @@ export class BotTaskManager {
     if (updated) this.deps.onTaskUpdated?.(updated)
   }
 
-  async steerTask(taskId: string, instruction: string, callerPermissionMode: PermissionMode, check?: () => void, expectedRunId?: string) {
+  async steerTask(
+    taskId: string,
+    instruction: string,
+    callerPermissionMode: PermissionMode,
+    check?: () => void,
+    expectedRunId?: string,
+    behavior?: PromptStreamingBehavior
+  ) {
     const text = instruction.trim()
     if (!text) throw new Error('Steering instruction is required')
     const task = await this.getTask(taskId)
@@ -787,20 +947,24 @@ export class BotTaskManager {
     if (task.mode === 'write' && callerPermissionMode === 'read-only') {
       throw new Error('Read-only mode cannot steer write tasks')
     }
+    const executor: BotExecutorKind = task.executor ?? 'pi'
     const run = task.runs.find((candidate) => candidate.runId === task.activeRunId)
     if (expectedRunId && run?.runId !== expectedRunId) throw new Error('Task changed before steering')
-    if (task.status !== 'running' || run?.status !== 'running' || !run.sessionId || !run.sessionTaskId) {
+    const hasRunRef = executor === 'pi' ? Boolean(run?.sessionId && run?.sessionTaskId) : Boolean(run?.sessionId)
+    if (task.status !== 'running' || run?.status !== 'running' || !hasRunRef) {
       throw new Error(`Only a running Bot task can be steered (current: ${task.status}, run: ${run?.status ?? 'none'})`)
     }
-    if (run.stopOrigin || this.stopRequests.has(run.runId) || this.sessionStops.has(run.sessionId) || this.finalizations.has(run.runId)) {
+    if (run.stopOrigin || this.stopRequests.has(run.runId) || this.sessionStops.has(run.sessionId!) || this.finalizations.has(run.runId)) {
       throw new Error('Bot task is stopping or finishing')
     }
     if (!this.deps.steerBackendSession) throw new Error('Bot task steering is unavailable')
     // Keep caller validation and the backend's live instance check synchronous with enqueue.
     check?.()
     await this.deps.steerBackendSession({
-      taskId, runId: run.runId, sessionId: run.sessionId, sessionTaskId: run.sessionTaskId,
-      mode: task.mode, callerPermissionMode, instruction: text
+      taskId, runId: run.runId, sessionId: run.sessionId!, sessionTaskId: run.sessionTaskId,
+      mode: task.mode, callerPermissionMode, instruction: text,
+      ...(executor !== 'pi' ? { executor } : {}),
+      ...(behavior ? { behavior } : {})
     })
     return { taskId, runId: run.runId, status: 'running' as const }
   }
@@ -848,11 +1012,11 @@ export class BotTaskManager {
     request: BotStopRequest
   ): Promise<BotStopResult> {
     if (run.stopOrigin) inline = false
-    const settle = async (firstCause: BotStopOrigin, sessionTask?: SessionAgentTask): Promise<BotStopResult> => {
+    const settle = async (firstCause: BotStopOrigin, settlement?: RunSettlement): Promise<BotStopResult> => {
       const existing = this.finalizations.get(run.runId)
       if (existing) return { task: await existing ?? task }
       const handledInline = inline && firstCause === 'bot'
-      const settled = await this.finalizeRun(task, run, { sessionTask, origin: firstCause, inline: handledInline })
+      const settled = await this.finalizeRun(task, run, { settlement, origin: firstCause, inline: handledInline })
       return {
         task: settled ?? task,
         receipt: handledInline && settled?.runs.find((r) => r.runId === run.runId)?.stopOrigin === 'bot'
@@ -890,16 +1054,17 @@ export class BotTaskManager {
       task = await this.getTask(task.taskId) ?? task
       if (task.activeRunId !== run.runId) return { task }
 
+      const executor: BotExecutorKind = task.executor ?? 'pi'
       try {
-        await this.deps.stopSession(sessionId, stop.origin)
+        await this.deps.stopSession(sessionId, stop.origin, executor)
       } catch (error) {
         // If the tracker settled despite an error, retain the Notice path.
         inline = false
-        const finished = stop.finished ?? request.finished
-        if (finished) await settle(stop.origin, finished)
+        const settlement = stop.settlement ?? request.settlement
+        if (settlement) await settle(stop.origin, settlement)
         throw error
       }
-      return await settle(stop.origin, stop.finished ?? request.finished)
+      return await settle(stop.origin, stop.settlement ?? request.settlement)
     } finally {
       this.sessionStops.delete(sessionId)
     }
@@ -913,8 +1078,9 @@ export class BotTaskManager {
     // first stop cause, and Notice, and a newer generation is never detached.
     const lastRun = task.runs.at(-1)
     if (runId && lastRun?.runId !== runId) return task
+    const executor: BotExecutorKind = task.executor ?? 'pi'
     const sessionIds = [...new Set(task.runs.map((r) => r.sessionId).filter((id): id is string => Boolean(id)))]
-    for (const sessionId of sessionIds) await this.deps.restoreSessionCapabilities?.(sessionId)
+    for (const sessionId of sessionIds) await this.deps.restoreSessionCapabilities?.(sessionId, executor)
     const updated = await this.deps.store.updateTasks((tasks) => {
       const target = tasks.find((t) => t.taskId === taskId)!
       if (target.activeRunId || target.runs.at(-1)?.runId !== lastRun?.runId || target.status === 'taken_over') {
@@ -945,7 +1111,7 @@ export class BotTaskManager {
       return { tasks, result: structuredClone(target) }
     })
     if (!updated) return false
-    await Promise.resolve(this.deps.restoreSessionCapabilities?.(sessionId)).catch(() => {})
+    await Promise.resolve(this.deps.restoreSessionCapabilities?.(sessionId, updated.executor ?? 'pi')).catch(() => {})
     this.deps.onTaskUpdated?.(updated)
     return true
   }

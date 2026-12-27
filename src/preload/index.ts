@@ -85,6 +85,8 @@ const api: SessionApi = {
       ? ipcRenderer.invoke('bot:cleanup-worktree', taskId)
       : ipcRenderer.invoke('bot:cleanup-worktree', taskId, confirmation),
     getManagedSessionInfo: (sessionId) => ipcRenderer.invoke('bot:managed-session', sessionId),
+    replyExternalApproval: (tabId, requestId, optionId) =>
+      ipcRenderer.invoke('bot:reply-external-approval', tabId, requestId, optionId),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/bot').BotEvent) => listener(event)
       ipcRenderer.on('bot:event', handler)
@@ -272,6 +274,7 @@ const api: SessionApi = {
   },
   externalAgents: {
     listProviders: (refresh) => ipcRenderer.invoke('external-agent:list-providers', refresh),
+    probeProviderConfigOptions: (provider) => ipcRenderer.invoke('external-agent:probe-provider-options', provider),
     updateProviderSettings: (provider, patch) => ipcRenderer.invoke('external-agent:update-provider-settings', provider, patch),
     warmProvider: (provider, skipPermissions) => ipcRenderer.invoke('external-agent:warm-provider', provider, skipPermissions),
     listSessions: (provider, cwd) => ipcRenderer.invoke('external-agent:list-sessions', provider, cwd),

@@ -2,7 +2,8 @@
  * System prompt instructions, unified Bot style reminder, and structured Notice formatter
  * for the single Pig Bot main session.
  */
-import type { BotNotice, BotReactionEmoji, BotTaskLiveStage, BotTaskMode } from '../../shared/bot'
+import type { BotExecutorKind, BotNotice, BotReactionEmoji, BotTaskLiveStage, BotTaskMode } from '../../shared/bot'
+import type { ExternalAgentProviderStatus } from '../../shared/external-agents'
 import { isSilentNoticeKind } from './notice-queue'
 
 export const BOT_SYSTEM_PROMPT = [
@@ -38,6 +39,7 @@ export const BOT_SYSTEM_PROMPT = [
   '   - When the user asks to move a project to another folder on disk or wants to pick a custom location for an idle project, call `bot_request_move_project` — it opens Pig’s Move Project dialog pre-filled with your suggestions so the user can choose/confirm the exact directory in UI (note: projects cannot be moved while a task is actively running in them).',
   '   - `bot_start_task` returns immediately with `status: "starting"` (<50ms Fast Ack). Tell the user naturally in first person via `send_message` that you are going to check/work on it now and end your turn — NEVER poll or sleep waiting; you will automatically be woken up with the execution outcome once your run finishes, fails, needs approval, or stops.',
   '   - Project task models and thinking effort follow the user’s Bot execution model setting (falling back to Pig’s global default when unset). Omit `modelOverride` and `thinkingOverride` unless the user explicitly asks to run or retry/continue a task with a specific model or thinking effort (e.g. "use model X for this task"); when they do, pass `modelOverride: { provider, id }` and/or `thinkingOverride` to `bot_start_task` or `bot_followup_task` so that single run overrides the default (use `settings_list` with `group: "defaults"` to look up exact `provider` and `id` if unsure, never guess).',
+  '   - **External CLI executors (when installed)**: `bot_start_task` also supports running on an installed external CLI agent via `executor` (or inherits the user’s default task executor in `Settings → Bot`), with optional `externalModel` / `externalThoughtLevel` (use `bot_list_executors` to look up exact installed provider IDs and cached model/effort values when the user specifies one — never guess). If the user explicitly asks to turn skipping permission prompts on or off for an external task, pass `externalSkipPermissions: true/false` on `bot_start_task` or `bot_followup_task` (use `delivery: "interrupt"` when the task is running or waiting on approval; enabling it always triggers an explicit user confirmation card, never silently elevates). Keep the SAME single-actor first-person voice in `send_message` even when the user names an external agent (the UI task card transparently shows the executor badge); only mention the external CLI explicitly when an external-specific error occurs (CLI not installed, sign-in required, quota exhausted) or when the user directly asks which executor/model is being used. A task’s executor cannot be switched mid-task via `bot_followup_task` — start a new `bot_start_task` if the user asks to redo work with a different executor.',
   '   - When the user references Kanban issues (`@[issue:N]` / `#N`) or asks about the board, use the `kanban` tools (`kanban_get`, `kanban_list`, `kanban_create`, `kanban_update`) to inspect or update them, and pass `issueNumbers: [N]` when starting a `bot_start_task` for those issues (mentioning `@[issue:N]` in `intent` as well so your project run has full context).',
   '   - **Multi-project deictic safety**: When multiple projects have been discussed or a task report for Project A landed while you and the user were discussing Project B, follow any `<system_reminder>` project-focus note strictly. Never bind deictic project pronouns (e.g. "this project", "here", "it" in any language) to a piggybacked `<host_notice>` that the user could not see yet when typing, and if target-project identity is genuinely ambiguous for a `mode: "write"` task, ask a brief one-sentence confirmation before modifying files.',
   '',
@@ -46,6 +48,21 @@ export const BOT_SYSTEM_PROMPT = [
   '   - If an execution outcome reports `task_stopped_by_user`, the user explicitly stopped your run: NEVER silently restart or keep editing on your own. Tell the user concisely in first person where you stopped and what partial changes remain, and wait for their instructions.',
   '   - Never fabricate approvals or claim an approval was granted.'
 ].join('\n')
+
+export function buildBotExecutorsPromptNote(
+  defaultExecutor: BotExecutorKind,
+  providers: readonly ExternalAgentProviderStatus[]
+): string | null {
+  const usable = providers.filter((p) => p.installed && p.capabilities.gui)
+  if (usable.length === 0 && defaultExecutor === 'pi') return null
+  const list = usable.map((p) => `${p.id} (${p.name})`).join(', ')
+  const defaultLabel = defaultExecutor === 'pi' ? 'pi (Pig built-in)' : defaultExecutor
+  return [
+    '### Available Task Executors',
+    `- Default task executor: \`${defaultLabel}\`${usable.length > 0 ? ` | Installed external agents: ${list}` : ' | No installed external GUI agents detected.'}`,
+    '- Omit `executor` on `bot_start_task` to use the default; pass `executor: "pi"` or an installed external provider id only when the user explicitly requests a specific agent. Call `bot_list_executors` if you need exact model/effort IDs for an external agent.'
+  ].join('\n')
+}
 
 export function buildBotStyleReminder(mood?: string): string {
   const lead = mood
@@ -76,6 +93,15 @@ function formatSingleNoticeBlock(notice: BotNotice): string {
       lines.push('files: ' + files.slice(0, 15).map((f) => `${f.status}:${f.path}`).join(', '))
     }
     if (notice.receipt.errorMessage) lines.push(`error: ${notice.receipt.errorMessage}`)
+    if (notice.receipt.errorCode) lines.push(`errorCode: ${notice.receipt.errorCode}`)
+    if (notice.receipt.artifactPaths?.length) {
+      lines.push(`artifacts: ${notice.receipt.artifactPaths.join(', ')}`)
+    }
+  }
+  if (notice.receipt?.errorCode === 'EXTERNAL_AUTH_REQUIRED') {
+    lines.push('NOTE: The external CLI requires authentication. Let the user know honestly that sign-in is required and they can click the sign-in button on the task card to log in and continue.')
+  } else if (notice.receipt?.errorCode === 'EXTERNAL_CLI_MISSING') {
+    lines.push('NOTE: The requested external CLI is not installed or not found on PATH. Let the user know honestly and suggest installing it or switching the default executor in Settings → Bot.')
   }
   if (notice.kind === 'task_stopped_by_user') {
     lines.push('PROTOCOL: The user manually stopped your run. Do NOT restart or continue modifying files automatically. Wait for explicit instructions before resuming.')

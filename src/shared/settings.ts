@@ -2,7 +2,7 @@
 import type {
   AppSettings, CustomPaletteId, LocaleSetting, SendShortcut, SessionModelInfo, SurfaceStyle, ThemePrefs, ThinkingLevel
 } from './api'
-import type { BotAvatarId } from './bot'
+import type { BotAvatarId, BotExecutorKind } from './bot'
 import type { PersonaMoodValues } from './persona'
 import type { ShortcutActionId, ShortcutBindings, ShortcutOverrides, ShortcutPatch } from './shortcuts'
 
@@ -39,7 +39,12 @@ export interface SettingsValuesByGroup {
     maxTurns: number
   }
   /** Non-sensitive Bot preferences; delegate model `null` falls back to global defaults. */
-  bot: { avatar: BotAvatarId; delegateModel: SettingsModelRef | null; delegateThinkingLevel: ThinkingLevel | null }
+  bot: {
+    avatar: BotAvatarId
+    delegateExecutor: BotExecutorKind
+    delegateModel: SettingsModelRef | null
+    delegateThinkingLevel: ThinkingLevel | null
+  }
   /** Global enablement by skill id; installing, updating, removing, and paths are not exposed. */
   skills: { enabled: Record<string, boolean> }
   /** File-memory toggle only; memory contents and observer models are not exposed. */

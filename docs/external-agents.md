@@ -13,10 +13,11 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 | `src/main/external-agents/binary.ts` | 跳过第三方包装脚本（如 `.super.engineering/bin`）解析真实 CLI 路径、`mtime+size` 版本缓存、干净子进程环境与 Windows `.cmd`/`.bat` 的 BatBadBut 安全命令封装 |
 | `src/main/external-agents/settings.ts` | `$PIG_DIR/settings.json` 下 `externalAgents` 命名空间的并发安全读写 |
 | `src/main/external-agents/snapshots.ts` | `$PIG_DIR/external-agents/snapshots/` 下 Pig 自有轻量 UI 快照（分层截断超大工具输出/Diff、保留最近 30 轮与 `remoteUpdatedAt`） |
+| `src/main/external-agents/provider-cache.ts` | `$PIG_DIR/external-agents/provider-cache.json` 缓存各 provider 最近观测到的 `model` / `thought_level` 选项，供设置页与 Bot 按需读取 |
 | `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
 | `src/main/external-agents/providers/<id>/` | 具体 CLI 适配器（首期 `providers/agy/`） |
 | `src/main/external-agents/registry.ts` | Provider 统一注册表 |
-| `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端与关闭回收 |
+| `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端、Bot 托管钩子（事件/结算订阅、通知抑制、托管锁、`closeSessionsForCwd`）与关闭回收 |
 | `src/main/ipc/external-agents.ts` | 校验 UI 主 frame 的 IPC 处理器与退出钩子 |
 | `src/renderer/src/stores/external-agents.ts` | 独立于 Pi `runtime` 的外部会话状态、纯事件 reducer 与旁路 React 的 PTY 输出订阅 |
 | `src/renderer/src/components/external-agents/` | 能力驱动的面板、Composer、xterm 视图，以及将外部事件投影给 Pig 唯一共享对话视口（`ConversationViewport` + `TurnView` + `TurnMinimap`）的纯函数适配器 `turn-adapter.ts` |
@@ -62,6 +63,9 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
      - 选中最后一条回复时直接调用 `session/fork`（无 `_meta`），覆盖所有支持尾部 Fork 的 ACP 服务端；
      - 新分叉会话直接复用常驻守护进程打开为独立标签并继承模型/思考强度与跳过权限设置，同时按 `turnIndex` 裁剪历史轮次与工作区外文档白名单。
    - 注：`agy` 的 `/rewind`（含文件快照回滚）仅在交互式 TUI 终端模式可用，当前 `agy acp` 协议未开放 rewind RPC。
+9. **Bot 托管执行对接**：
+   - `ExternalAgentHost` 通过 `src/main/external-agents/lifecycle.ts` 暴露零 Electron 依赖的单例查找，并提供 `createManagedSession` / `resumeManagedSession` / `sendManagedPrompt` / `cancelManagedTurn` / `replyManagedPermission` / `subscribeSession` / `subscribeRunSettled` / `setSessionGate` 与 `closeSessionsForCwd`，供 Bot（见 [Bot](bot.md)）在后台仅以 GUI（ACP）模式指派任务。
+   - `dispatchPrompt` 仅在队列全部 drain 完或真实取消/失败后发出 `run-settled`，内部 steer 切换不误触发任务结算；`openSession` 命中活跃托管会话时附带 `pendingPermissions` 同步水合审批卡；worktree 清理与项目移出同步回收对应目录的外部会话。
 
 ## 扩展新 Provider
 

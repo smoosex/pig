@@ -7,7 +7,7 @@ import type {
   SettingsGroupSnapshot, SettingsMutationResult, SettingsUpdateRequest
 } from '../../shared/settings'
 import type { BuiltInPaletteId, CustomPaletteId, LocaleSetting, ThinkingLevel } from '../../shared/api'
-import type { BotAvatarId } from '../../shared/bot'
+import type { BotAvatarId, BotExecutorKind } from '../../shared/bot'
 import type { ShortcutActionId } from '../../shared/shortcuts'
 import { settingsAgentHost } from './host'
 import { listPigServer } from '../features/servers'
@@ -31,6 +31,7 @@ const botAvatar = oneOf(exhaustiveKeys<BotAvatarId>({
   circle: true, drop: true, star: true, droid: true, mech: true, alien: true,
   hexagon: true, cat: true, cloud: true, pill: true, pebble: true, puddle: true
 }))
+const botExecutor = oneOf(exhaustiveKeys<BotExecutorKind>({ pi: true, agy: true }))
 const modelRef = obj({ provider: str({ minLength: 1 }), id: str({ minLength: 1 }) })
 const nullableModelRef = union([modelRef, nul()])
 const nullableThinking = union([thinking, nul()])
@@ -66,7 +67,7 @@ const singleUpdateBranches = [
     model: opt(nullableModelRef), thinkingLevel: opt(nullableThinking),
     maxConcurrent: opt(int({ minimum: 1, maximum: 16 })), timeoutMinutes: opt(int({ minimum: 0, maximum: 1440 })), maxTurns: opt(int({ minimum: 0, maximum: 1000 }))
   })),
-  branch('bot', obj({ avatar: opt(botAvatar), delegateModel: opt(nullableModelRef), delegateThinkingLevel: opt(nullableThinking) })),
+  branch('bot', obj({ avatar: opt(botAvatar), delegateExecutor: opt(botExecutor), delegateModel: opt(nullableModelRef), delegateThinkingLevel: opt(nullableThinking) })),
   branch('skills', obj({ enabled: opt(map(bool())) })),
   branch('memory', obj({ fileMemoryEnabled: opt(bool()) }))
 ] as const

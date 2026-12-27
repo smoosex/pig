@@ -110,7 +110,12 @@ async function fixture(name: string) {
     let applyFails = false
     let reloadFails = false
     let prepareFails = false
-    let botState = { avatar: 'clover' as const, delegateModel: null as { provider: string; id: string } | null, delegateThinkingLevel: null as 'high' | null }
+    let botState = {
+      avatar: 'clover' as const,
+      delegateExecutor: 'pi' as 'pi' | 'agy',
+      delegateModel: null as { provider: string; id: string } | null,
+      delegateThinkingLevel: null as 'high' | null
+    }
     let skillReloadFails = false
     let dreamDisabledCount = 0
     const service = new SettingsService({
@@ -145,6 +150,7 @@ async function fixture(name: string) {
           check?.(structuredClone(botState))
           botState = {
             avatar: (patch.avatar ?? botState.avatar) as typeof botState.avatar,
+            delegateExecutor: (patch.delegateExecutor ?? botState.delegateExecutor) as typeof botState.delegateExecutor,
             delegateModel: patch.delegateModel === undefined ? botState.delegateModel : patch.delegateModel,
             delegateThinkingLevel: patch.delegateModel === null
               ? null

@@ -7,11 +7,15 @@ import { mkdir, readFile, appendFile, chmod } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isThinkingLevel } from '../../shared/api'
 import { parseWidgetTurnCard } from '../../shared/widgets'
+import { isExternalAgentProviderId, type ExternalAgentProviderId } from '../../shared/external-agents'
 import {
   BOT_TIMELINE_PAGE_SIZE,
   isBotAvatarId,
+  isBotExecutorKind,
   isBotReactionEmoji,
+  type BotExternalExecutorDefaults,
   type BotMessageReaction,
+  type BotPreferencesPatch,
   type BotState,
   type BotSurface,
   type BotTask,
@@ -19,6 +23,61 @@ import {
   type BotTimelinePage
 } from '../../shared/bot'
 import { writeFileAtomic } from '../atomic-write'
+
+export type DelegateExternalPatch = NonNullable<BotPreferencesPatch['delegateExternal']>
+
+/** Validates a `delegateExternal` map from disk (`allowNull: false`) or IPC/service patch (`allowNull: true`). */
+export function parseDelegateExternalPatch(raw: unknown, options: { allowNull: boolean; errorPrefix: string }): DelegateExternalPatch {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(options.errorPrefix)
+  const result: DelegateExternalPatch = {}
+  for (const [provider, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isExternalAgentProviderId(provider)) throw new Error(options.errorPrefix)
+    if (entry === null) {
+      if (!options.allowNull) throw new Error(options.errorPrefix)
+      result[provider] = null
+      continue
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(options.errorPrefix)
+    const rec = entry as Record<string, unknown>
+    const clean: { model?: string | null; thoughtLevel?: string | null } = {}
+    for (const [key, val] of Object.entries(rec)) {
+      if (key !== 'model' && key !== 'thoughtLevel') throw new Error(options.errorPrefix)
+      if (val === null) {
+        if (!options.allowNull) throw new Error(options.errorPrefix)
+        clean[key] = null
+      } else if (typeof val === 'string' && val.trim()) {
+        clean[key] = val.trim()
+      } else {
+        throw new Error(options.errorPrefix)
+      }
+    }
+    result[provider] = clean
+  }
+  return result
+}
+
+export function applyDelegateExternalPatch(
+  current: BotState['delegateExternal'],
+  patch: DelegateExternalPatch
+): BotState['delegateExternal'] {
+  const next: Partial<Record<ExternalAgentProviderId, BotExternalExecutorDefaults>> = { ...(current ?? {}) }
+  for (const [key, entry] of Object.entries(patch)) {
+    const provider = key as ExternalAgentProviderId
+    if (entry === null) {
+      delete next[provider]
+      continue
+    }
+    if (!entry) continue
+    const merged: BotExternalExecutorDefaults = { ...(next[provider] ?? {}) }
+    if (entry.model === null) delete merged.model
+    else if (entry.model !== undefined) merged.model = entry.model
+    if (entry.thoughtLevel === null) delete merged.thoughtLevel
+    else if (entry.thoughtLevel !== undefined) merged.thoughtLevel = entry.thoughtLevel
+    if (merged.model || merged.thoughtLevel) next[provider] = merged
+    else delete next[provider]
+  }
+  return Object.keys(next).length > 0 ? next : undefined
+}
 
 interface TasksFile {
   version: 1
@@ -86,6 +145,16 @@ export class BotStore {
       if (raw.delegateThinkingLevel !== undefined && !isThinkingLevel(raw.delegateThinkingLevel)) {
         throw new Error('Invalid bot state.json')
       }
+      if (raw.delegateExecutor !== undefined && !isBotExecutorKind(raw.delegateExecutor)) {
+        throw new Error('Invalid bot state.json')
+      }
+      const delegateExternal =
+        raw.delegateExternal !== undefined
+          ? applyDelegateExternalPatch(
+              undefined,
+              parseDelegateExternalPatch(raw.delegateExternal, { allowNull: false, errorPrefix: 'Invalid bot state.json' })
+            )
+          : undefined
       return {
         version: 1,
         sessionId: raw.sessionId,
@@ -96,10 +165,12 @@ export class BotStore {
           ? { model: { provider: raw.model.provider, id: raw.model.id } }
           : {}),
         ...(typeof raw.thinkingLevel === 'string' ? { thinkingLevel: raw.thinkingLevel } : {}),
+        ...(raw.delegateExecutor !== undefined ? { delegateExecutor: raw.delegateExecutor } : {}),
         ...(raw.delegateModel
           ? { delegateModel: { provider: raw.delegateModel.provider, id: raw.delegateModel.id } }
           : {}),
         ...(raw.delegateThinkingLevel !== undefined ? { delegateThinkingLevel: raw.delegateThinkingLevel } : {}),
+        ...(delegateExternal ? { delegateExternal } : {}),
         archivedSessions,
         createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
         updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now()

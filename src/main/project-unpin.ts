@@ -1,5 +1,6 @@
 /** Unregister a project without deleting source files, worktrees, or session history. */
 import { closeSessionsForCwd } from './pi/session-registry'
+import { getRegisteredExternalAgentHost } from './external-agents/lifecycle'
 import { removeOpenProjectWorkspaces } from './open-project-sessions'
 import { removeOpenedProject } from './opened-projects'
 import { forgetProjectBranches, requireOpenedProject, worktrees } from './project-worktrees'
@@ -22,6 +23,7 @@ export async function unpinProjectDirectory(cwd: string, options: {
           options.check?.()
           changed = true
           await closeSessionsForCwd(path, 'project_removed')
+          await getRegisteredExternalAgentHost()?.closeSessionsForCwd(path, 'cwd_removed')
         }
         options.check?.()
         await removeOpenProjectWorkspaces(cwds)

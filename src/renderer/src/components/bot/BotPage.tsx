@@ -59,6 +59,10 @@ import { usePersonaMoodStore } from '../../stores/persona-mood'
 import { moodToAvatarVisual } from '../../lib/persona-mood'
 import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
+import type { ExternalAgentProviderId } from '../../../../shared/external-agents'
+import { parseExternalAgentTabId } from '../../../../shared/tab-ids'
+import { ExternalAgentPermissionCard } from '../external-agents/ExternalAgentPrompts'
+import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
 import { ApprovalPrompt, useApprovalPrompt } from '../composer/ApprovalPrompt'
 import { WidgetCardView, WidgetPendingCardView } from '../widgets/WidgetCardView'
 import { botColumn } from '../../chat/layout'
@@ -152,6 +156,13 @@ export interface BotWorkspaceJumpOptions {
   openChanges?: boolean
   openFilePath?: string
   openFileLine?: number
+  externalAgent?: {
+    provider: ExternalAgentProviderId
+    externalSessionId?: string
+    title?: string
+    skipPermissions?: boolean
+    startLogin?: boolean
+  }
 }
 
 /**
@@ -407,10 +418,17 @@ export const BotPage = memo(function BotPage({
   const botSessionId = state?.sessionId ?? null
   const avatar = state?.avatar ?? DEFAULT_BOT_AVATAR
   const directApprovalPrompt = useApprovalPrompt(botSessionId)
-  const fallbackApprovalSessionId = directApprovalPrompt ? null : (approvals[0]?.sessionId ?? null)
+  const firstMirroredApproval = directApprovalPrompt ? null : (approvals[0] ?? null)
+  const externalApproval =
+    firstMirroredApproval?.source === 'external' && firstMirroredApproval.externalRequest
+      ? firstMirroredApproval
+      : null
+  const fallbackApprovalSessionId =
+    directApprovalPrompt || externalApproval ? null : (firstMirroredApproval?.sessionId ?? null)
   const fallbackApprovalPrompt = useApprovalPrompt(fallbackApprovalSessionId)
   const activeApprovalPrompt = directApprovalPrompt ?? fallbackApprovalPrompt
   const approvalSessionId = directApprovalPrompt ? botSessionId : fallbackApprovalSessionId
+  const hasAnyActiveApproval = Boolean(activeApprovalPrompt || externalApproval)
 
   const activeTaskCount = useMemo(() => tasks.filter((item) => isBotTaskActive(item.status)).length, [tasks])
   const tasksById = useMemo(() => new Map(tasks.map((item) => [item.taskId, item])), [tasks])
@@ -449,14 +467,14 @@ export const BotPage = memo(function BotPage({
     if (!resumedApproval) return
     const task = tasksById.get(resumedApproval.taskId)
     if (
-      activeApprovalPrompt ||
+      hasAnyActiveApproval ||
       timeline.length > resumedApproval.timelineLen ||
       !task ||
       !isBotTaskActive(task.status)
     ) {
       setResumedApproval(null)
     }
-  }, [resumedApproval, activeApprovalPrompt, timeline.length, tasksById])
+  }, [resumedApproval, hasAnyActiveApproval, timeline.length, tasksById])
 
   const resumedApprovalTask = resumedApproval ? tasksById.get(resumedApproval.taskId) ?? null : null
 
@@ -465,12 +483,27 @@ export const BotPage = memo(function BotPage({
       onOpenSession: (task: BotTask) => {
         const latestRun = [...task.runs].reverse().find((r) => r.sessionId)
         const targetCwd = task.workspace.cleanedUpAt ? task.projectCwd : task.workspace.cwd
+        const parsedExt = latestRun?.sessionId ? parseExternalAgentTabId(latestRun.sessionId) : null
+        const externalProvider =
+          task.executor && task.executor !== 'pi'
+            ? task.executor
+            : (latestRun?.externalMeta?.provider ?? parsedExt?.provider)
         closeBot()
         onJumpToWorkspace({
           cwd: targetCwd,
           projectCwd: task.projectCwd,
           sessionId: latestRun?.sessionId,
-          openChanges: false
+          openChanges: false,
+          ...(externalProvider
+            ? {
+                externalAgent: {
+                  provider: externalProvider,
+                  externalSessionId: latestRun?.externalMeta?.externalSessionId ?? parsedExt?.externalSessionId,
+                  title: task.title,
+                  ...(latestRun?.externalMeta?.skipPermissions ? { skipPermissions: true } : {})
+                }
+              }
+            : {})
         })
       },
       onViewChanges: (task: BotTask) => {
@@ -482,6 +515,24 @@ export const BotPage = memo(function BotPage({
           projectCwd: task.projectCwd,
           sessionId: latestRun?.sessionId,
           openChanges: true
+        })
+      },
+      onLoginExternal: (task: BotTask) => {
+        if (!task.executor || task.executor === 'pi') return
+        const latestRun = [...task.runs].reverse().find((r) => r.sessionId)
+        const parsedExt = latestRun?.sessionId ? parseExternalAgentTabId(latestRun.sessionId) : null
+        const targetCwd = task.workspace.cleanedUpAt ? task.projectCwd : task.workspace.cwd
+        closeBot()
+        onJumpToWorkspace({
+          cwd: targetCwd,
+          projectCwd: task.projectCwd,
+          sessionId: latestRun?.sessionId,
+          externalAgent: {
+            provider: task.executor,
+            externalSessionId: latestRun?.externalMeta?.externalSessionId ?? parsedExt?.externalSessionId,
+            title: task.title,
+            startLogin: true
+          }
         })
       }
     }),
@@ -572,7 +623,7 @@ export const BotPage = memo(function BotPage({
     return [t('bot.empty.suggestionChat')]
   }, [projects, t])
 
-  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReplyId && !streamingUiCard && !activeApprovalPrompt
+  const isEmpty = timeline.length === 0 && !streaming && !visibleStreamingReplyId && !streamingUiCard && !hasAnyActiveApproval
   const tasksButtonLabel = activeTaskCount > 0
     ? `${t('bot.tasksButtonAll')} · ${t('bot.tasksButton', { count: activeTaskCount })}`
     : t('bot.tasksButtonAll')
@@ -754,7 +805,7 @@ export const BotPage = memo(function BotPage({
                   streaming={streaming}
                   activityPhase={activityPhase}
                   reportingTaskIds={reportingTaskIds}
-                  resumedApprovalTask={!activeApprovalPrompt ? resumedApprovalTask : null}
+                  resumedApprovalTask={!hasAnyActiveApproval ? resumedApprovalTask : null}
                   onOpenAttachmentFile={handleOpenAttachmentFile}
                   onRetry={handleRetryLastMessage}
                 />
@@ -762,7 +813,44 @@ export const BotPage = memo(function BotPage({
             </div>
 
             <div className={cn(botColumn, 'shrink-0 pb-3.5')}>
-              {activeApprovalPrompt && approvalSessionId ? (
+              {externalApproval && externalApproval.externalRequest ? (
+                <div className="mb-2" data-bot-external-approval={externalApproval.requestId}>
+                  {externalApproval.taskTitle ? (
+                    <div className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-warning">
+                      <span className="size-1.5 rounded-full bg-warning" />
+                      {(() => {
+                        const task = externalApproval.taskId ? tasksById.get(externalApproval.taskId) : undefined
+                        return task?.executor && task.executor !== 'pi' ? (
+                          <ExternalAgentIcon provider={task.executor} className="size-3" />
+                        ) : null
+                      })()}
+                      <span>
+                        {t('bot.approvalSource', {
+                          project: externalApproval.projectName ?? '',
+                          title: externalApproval.taskTitle
+                        })}
+                      </span>
+                    </div>
+                  ) : null}
+                  <ExternalAgentPermissionCard
+                    request={externalApproval.externalRequest}
+                    cwd={externalApproval.cwd ?? externalApproval.projectCwd ?? ''}
+                    autoFocus={visible}
+                    queuedCount={approvals.length}
+                    onReply={async (optionId) => {
+                      try {
+                        await api.bot.replyExternalApproval(
+                          externalApproval.sessionId,
+                          externalApproval.requestId,
+                          optionId
+                        )
+                      } catch (error) {
+                        toast.error(failureMessage(error))
+                      }
+                    }}
+                  />
+                </div>
+              ) : activeApprovalPrompt && approvalSessionId ? (
                 <div className="mb-2">
                   {mirroredApprovalMeta?.taskTitle ? (
                     <div className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-warning">

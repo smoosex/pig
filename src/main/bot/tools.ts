@@ -7,18 +7,21 @@ import { randomUUID } from 'node:crypto'
 import { arr, bool, compile, int, obj, oneOf, opt, str, type Schema } from '@earendil-works/pi-schema'
 import { defineTool, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { THINKING_LEVELS } from '../../shared/api'
+import type { ExternalAgentProviderStatus } from '../../shared/external-agents'
 import { WIDGET_TOOL_NAME } from '../../shared/widgets'
 import type { PermissionMode } from '../../shared/permissions'
 import { restrictPermissionMode } from '../permissions/mode'
 import {
+  BOT_EXECUTOR_KINDS,
   BOT_REACTION_EMOJIS,
   type BotDelegateTaskInput,
+  type BotExecutorKind,
   type BotReactionEmoji,
   type BotTask,
   type BotTaskLiveStage,
   type BotTimelineItem
 } from '../../shared/bot'
-import { BOT_SYSTEM_PROMPT, buildBotStyleReminder } from './prompt'
+import { BOT_SYSTEM_PROMPT, buildBotExecutorsPromptNote, buildBotStyleReminder } from './prompt'
 import { resolveBotAttachments, stripHiddenBotTags } from './projection'
 import type { BotTaskManager } from './task-manager'
 
@@ -57,6 +60,8 @@ export interface BotToolsHost {
   taskManager: BotTaskManager
   getPermissionMode: () => PermissionMode
   onPermissionsChanged?: (listener: () => void) => () => void
+  getDefaultExecutor?: () => BotExecutorKind
+  listExecutors?: (refresh?: boolean) => Promise<ExternalAgentProviderStatus[]>
   listOpenedProjects: () => Promise<Array<{ cwd: string; name: string; hasGit?: boolean; branch?: string; inSidebar?: boolean }>>
   openProject: (path: string, check?: () => void) => Promise<{ cwd: string; name: string }>
   requestMoveProject?: (input: {
@@ -122,6 +127,20 @@ const startTaskSchema = obj({
   title: str({ minLength: 1 }),
   intent: str({ minLength: 1, description: 'Clear, self-contained specification of what to investigate, run, or change in the project workspace.' }),
   mode: oneOf(['read', 'write'] as const),
+  executor: opt(oneOf(BOT_EXECUTOR_KINDS, {
+    description: 'Optional execution backend override ("pi" or an installed external agent id such as "agy"). Omit to use Bot’s configured default task executor.'
+  })),
+  externalModel: opt(str({
+    minLength: 1,
+    description: 'Optional model option value for an external agent executor (look up via bot_list_executors; never guess).'
+  })),
+  externalThoughtLevel: opt(str({
+    minLength: 1,
+    description: 'Optional thought_level option value for an external agent executor (look up via bot_list_executors; never guess).'
+  })),
+  externalSkipPermissions: opt(bool({
+    description: 'Optional per-task external CLI permission override. Set true ONLY on explicit user request to skip permission prompts (--dangerously-skip-permissions; always prompts user confirmation first); set false to require prompts.'
+  })),
   inPlace: opt(bool({
     description: 'Optional (default false). Leave unset/false so existing Git repos use an isolated bot/<slug>-<id> worktree; set true ONLY when the user explicitly asks to modify main / the primary project checkout directly without a worktree.'
   })),
@@ -140,6 +159,11 @@ const followupSchema = obj({
   instruction: str({ minLength: 1, description: 'Clear specification of what to continue, fix, or verify next in this task’s workspace.' }),
   modelOverride: opt(obj({ provider: str({ minLength: 1 }), id: str({ minLength: 1 }) })),
   thinkingOverride: opt(oneOf(THINKING_LEVELS)),
+  externalModel: opt(str({ minLength: 1 })),
+  externalThoughtLevel: opt(str({ minLength: 1 })),
+  externalSkipPermissions: opt(bool({
+    description: 'Optional external CLI permission override for this follow-up run (true requires user confirmation; changing permission mode on a running or approval-blocked task requires delivery="interrupt").'
+  })),
   issueNumbers: opt(arr(int({ minimum: 1 }), { description: 'Optional Kanban issue numbers (#N / @[issue:N]) this task addresses, linking the task on the board.' }))
 })
 
@@ -195,6 +219,32 @@ function guardPermission(host: BotToolsHost, signal?: AbortSignal) {
   return { mode, signal: guardedSignal, check, dispose: () => dispose?.() }
 }
 
+async function authorizeExternalSkipPermissions(
+  host: BotToolsHost,
+  guard: ReturnType<typeof guardPermission>,
+  executor: BotExecutorKind,
+  externalSkipPermissions: boolean | undefined,
+  ctx?: ExtensionContext
+): Promise<void> {
+  if (externalSkipPermissions === undefined) return
+  if (executor === 'pi') {
+    throw new Error('externalSkipPermissions is only supported for external CLI agent tasks')
+  }
+  if (externalSkipPermissions === true) {
+    if (guard.mode !== 'full-access') {
+      throw new Error('Skipping external agent permissions requires Bot full-access mode')
+    }
+    const ok = await host.confirmAction(
+      'Skip external agent permission prompts?',
+      `Allow "${executor}" to run this task with --dangerously-skip-permissions (auto-approving tool permissions for this task)?`,
+      ctx,
+      guard.signal
+    )
+    guard.check()
+    if (!ok) throw new Error('User declined skipping external agent permissions')
+  }
+}
+
 export function createBotExtension(host: BotToolsHost) {
   return function botExtension(pi: ExtensionAPI): void {
     let turnTimestamp = 0
@@ -203,9 +253,20 @@ export function createBotExtension(host: BotToolsHost) {
       pi.setActiveTools(pi.getActiveTools().filter((name) => !BOT_DISABLED_MAIN_TOOL_NAMES.has(name)))
     })
 
-    pi.on('before_agent_start', (event) => {
+    pi.on('before_agent_start', async (event) => {
       turnTimestamp = Date.now()
-      event.systemPromptOptions.sections.bot = BOT_SYSTEM_PROMPT
+      let section = BOT_SYSTEM_PROMPT
+      if (host.listExecutors) {
+        try {
+          const defaultExecutor = host.getDefaultExecutor?.() ?? 'pi'
+          const providers = await host.listExecutors(false)
+          const note = buildBotExecutorsPromptNote(defaultExecutor, providers)
+          if (note) section = `${section}\n\n${note}`
+        } catch {
+          // Non-fatal: fall back to base prompt if executor probing fails.
+        }
+      }
+      event.systemPromptOptions.sections.bot = section
     })
 
     // Consolidate into a single dynamic style reminder pinned right after the latest user/summary input:
@@ -319,6 +380,37 @@ export function createBotExtension(host: BotToolsHost) {
     }))
 
     pi.registerTool(defineTool({
+      name: 'bot_list_executors',
+      label: 'List Bot task executors',
+      description: 'List Pig’s default task executor and installed external CLI agents, including cached model and thought_level options for external agents.',
+      parameters: emptySchema,
+      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: false },
+      async execute() {
+        const defaultExecutor = host.getDefaultExecutor?.() ?? 'pi'
+        const providers = (await host.listExecutors?.(false)) ?? []
+        return jsonResult({
+          defaultExecutor,
+          executors: [
+            { id: 'pi', name: 'Pig built-in', installed: true, supportsGui: true },
+            ...providers.map((p) => {
+              const modelOpt = p.cachedConfigOptions?.find((opt) => opt.category === 'model')
+              const thoughtOpt = p.cachedConfigOptions?.find((opt) => opt.category === 'thought_level')
+              return {
+                id: p.id,
+                name: p.name,
+                installed: p.installed,
+                supportsGui: p.capabilities.gui,
+                skipPermissions: p.skipPermissions,
+                ...(modelOpt ? { models: modelOpt.options.map((c) => ({ value: c.value, name: c.name })) } : {}),
+                ...(thoughtOpt ? { thoughtLevels: thoughtOpt.options.map((c) => ({ value: c.value, name: c.name })) } : {})
+              }
+            })
+          ]
+        })
+      }
+    }))
+
+    pi.registerTool(defineTool({
       name: 'bot_list_projects',
       label: 'List open projects',
       description: 'Find opened and managed projects, including those hidden from the sidebar, with recent task topics. Check before creating a project; reuse the matching taskId or project cwd.',
@@ -411,6 +503,21 @@ export function createBotExtension(host: BotToolsHost) {
           if ((params.mode === 'write' || hasNewProject) && guard.mode === 'read-only') {
             throw new Error('Read-only mode cannot start write tasks or create projects')
           }
+          const resolvedExecutor: BotExecutorKind =
+            params.executor ?? host.getDefaultExecutor?.() ?? 'pi'
+          if (params.externalSkipPermissions !== undefined) {
+            await authorizeExternalSkipPermissions(host, guard, resolvedExecutor, params.externalSkipPermissions, ctx)
+          }
+          if (resolvedExecutor !== 'pi' && params.mode === 'write' && guard.mode === 'default') {
+            const ok = await host.confirmAction(
+              'Run write task with external agent?',
+              `Allow Bot to run a write task via external agent "${resolvedExecutor}"? External agents manage their own permissions outside Pig’s sandbox.`,
+              ctx,
+              guard.signal
+            )
+            guard.check()
+            if (!ok) throw new Error('User declined running write task with external agent')
+          }
           let confirmSharedNonGitWrite = false
           if (params.newProject) {
             if (guard.mode === 'default') {
@@ -456,6 +563,10 @@ export function createBotExtension(host: BotToolsHost) {
             title: params.title,
             intent: params.intent,
             mode: params.mode,
+            ...(params.executor ? { executor: params.executor } : {}),
+            ...(params.externalModel ? { externalModel: params.externalModel } : {}),
+            ...(params.externalThoughtLevel ? { externalThoughtLevel: params.externalThoughtLevel } : {}),
+            ...(params.externalSkipPermissions !== undefined ? { externalSkipPermissions: params.externalSkipPermissions } : {}),
             ...(params.inPlace ? { inPlace: true } : {}),
             slug: params.slug,
             capabilities: params.capabilities,
@@ -542,7 +653,7 @@ export function createBotExtension(host: BotToolsHost) {
       label: 'Follow up on project task',
       description: 'Use the SAME task and session for confirmations, corrections, follow-ups and retries. By default steer a running task or start a new run in its existing session if idle. Use delivery="interrupt" to stop and redirect obsolete work; stop does not undo prior effects. Model changes require a new run. Tell the user in first person that YOU are continuing/retrying it now without mentioning "background" or "delegating". Omit modelOverride/thinkingOverride to use the Bot default execution model & thinking setting (or Pig global default if unset); pass them when the user explicitly requests a specific model or thinking level for this run.',
       parameters: followupSchema,
-      async execute(_id, rawParams, signal) {
+      async execute(_id, rawParams, signal, _update, ctx) {
         const params = assertValid(followupSchema, rawParams, 'bot_followup_task')
         const { taskId, instruction, delivery = 'auto' } = params
         if (!instruction.trim()) throw new Error('Follow-up instruction is required')
@@ -554,16 +665,30 @@ export function createBotExtension(host: BotToolsHost) {
           if (!task) throw new Error(`Bot task not found: ${taskId}`)
           if (task.mode === 'write' && guard.mode === 'read-only') throw new Error('Read-only mode cannot redirect write tasks')
           if (task.status === 'blocked_approval' && delivery !== 'interrupt') throw new Error('Approval is pending. Ask the user to resolve it or explicitly change direction.')
-          host.onSideEffect('bot_followup_task')
           const runId = task.activeRunId
           if (delivery === 'steer' || (runId && delivery === 'auto')) {
             if (!runId) throw new Error('No active run to steer')
-            if (params.modelOverride || params.thinkingOverride) throw new Error('Cannot switch models while steering; interrupt or wait for completion')
+            if (
+              params.modelOverride ||
+              params.thinkingOverride ||
+              params.externalModel ||
+              params.externalThoughtLevel ||
+              params.externalSkipPermissions !== undefined
+            ) {
+              throw new Error('Cannot switch models or permission mode while steering; use delivery="interrupt" or wait for completion')
+            }
+            host.onSideEffect('bot_followup_task')
             if (task.status === 'starting') await manager.waitForLaunch(runId)
-            const ack = await manager.steerTask(taskId, instruction, guard.mode, guard.check, runId)
+            const behavior = delivery === 'steer' ? 'steer' : 'followUp'
+            const ack = await manager.steerTask(taskId, instruction, guard.mode, guard.check, runId, behavior)
             host.onProjectTouched?.(task.projectCwd)
-            return jsonResult({ ...ack, delivery: 'steer' })
+            return jsonResult({ ...ack, delivery: task.executor && task.executor !== 'pi' && delivery === 'auto' ? 'follow_up' : 'steer' })
           }
+          // Confirm permission elevation BEFORE interrupting any active run so a denial leaves the running task untouched.
+          if (params.externalSkipPermissions !== undefined) {
+            await authorizeExternalSkipPermissions(host, guard, task.executor ?? 'pi', params.externalSkipPermissions, ctx)
+          }
+          host.onSideEffect('bot_followup_task')
           if (runId) {
             const stopped = await manager.stopTaskFromTool(taskId, runId, guard.check)
             if (stopped.task.status !== 'stopped' || stopped.task.runs.at(-1)?.stopOrigin !== 'bot') {
@@ -573,8 +698,13 @@ export function createBotExtension(host: BotToolsHost) {
           try {
             guard.check()
             const ack = await manager.followupTask(taskId, instruction, guard.mode, {
-              modelOverride: params.modelOverride, thinkingOverride: params.thinkingOverride,
-              expectedLastRunId: task.runs.at(-1)?.runId, check: guard.check
+              modelOverride: params.modelOverride,
+              thinkingOverride: params.thinkingOverride,
+              externalModel: params.externalModel,
+              externalThoughtLevel: params.externalThoughtLevel,
+              externalSkipPermissions: params.externalSkipPermissions,
+              expectedLastRunId: task.runs.at(-1)?.runId,
+              check: guard.check
             })
             host.onProjectTouched?.(ack.projectCwd)
             host.onTaskDelegated?.(taskId, params.issueNumbers)

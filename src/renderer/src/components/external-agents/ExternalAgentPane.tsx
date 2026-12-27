@@ -10,6 +10,7 @@ import type { ExternalAgentCapabilities, ExternalAgentViewMode } from '../../ipc
 import { useT } from '../../hooks/useT'
 import { Button } from '../ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/empty'
+import { BotManagedBanner } from '../bot/BotManagedBanner'
 import { ExternalAgentGuiView } from './ExternalAgentGuiView'
 
 const ExternalAgentTerminalView = lazy(() => import('./ExternalAgentTerminalView'))
@@ -103,6 +104,7 @@ export function ExternalAgentPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <BotManagedBanner sessionId={tab.id} />
       {state === 'error' && authRequired ? (
         <Empty>
           <EmptyHeader>

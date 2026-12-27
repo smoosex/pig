@@ -13,6 +13,7 @@ import {
   GitBranch,
   Hand,
   LoaderCircle,
+  LogIn,
   PauseCircle,
   Play,
   Square,
@@ -27,7 +28,9 @@ import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
 import { cn } from '../../lib/utils'
 import { useBotStore } from '../../stores/bot'
+import { useExternalAgentsStore } from '../../stores/external-agents'
 import { useSessionsStore } from '../../stores/sessions'
+import { ExternalAgentIcon } from '../external-agents/ExternalAgentIcon'
 import { FileChangeCounts } from '../turn/TurnFileChanges'
 import { SessionRunningOrb } from '../RunningSpinners'
 import { BotLiveStagePill } from './BotLiveTaskBar'
@@ -47,6 +50,7 @@ import {
 export interface BotTaskNavigation {
   onOpenSession: (task: BotTask) => void
   onViewChanges: (task: BotTask) => void
+  onLoginExternal?: (task: BotTask) => void
 }
 
 function StatusIcon({ status }: { status: BotTask['status'] }) {
@@ -96,9 +100,14 @@ export function BotTaskCard({
   const [addingProject, setAddingProject] = useState(false)
 
   const isProjectOpened = useSessionsStore((s) => s.projects.some((p) => p.cwd === task.projectCwd))
+  const externalProviderId = task.executor && task.executor !== 'pi' ? task.executor : null
+  const externalProviderName = useExternalAgentsStore((s) =>
+    externalProviderId ? (s.providers.find((p) => p.id === externalProviderId)?.name ?? externalProviderId) : null
+  )
   const active = isBotTaskActive(task.status)
   const latestRun = task.runs.at(-1)
   const hasSession = Boolean(latestRun?.sessionId)
+  const needsExternalAuth = Boolean(externalProviderId && task.latestReceipt?.errorCode === 'EXTERNAL_AUTH_REQUIRED')
   const worktreeActive = task.workspace.kind === 'worktree' && !task.workspace.cleanedUpAt
   const canFollowup =
     (task.status === 'failed' || task.status === 'stopped' || task.status === 'interrupted') &&
@@ -211,6 +220,15 @@ export function BotTaskCard({
           </span>
           <span className="text-muted-foreground">·</span>
           <span className="truncate font-medium text-foreground/90">{projectName}</span>
+          {externalProviderId ? (
+            <span
+              data-bot-task-executor={externalProviderId}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-glass-prompt-foreground/6 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground ring-1 ring-glass-card-border solid:rounded-md solid:bg-foreground/6 solid:ring-0"
+            >
+              <ExternalAgentIcon provider={externalProviderId} className="size-3" />
+              <span>{externalProviderName}</span>
+            </span>
+          ) : null}
           {task.workspace.branch ? (
             <span className="ml-auto inline-flex max-w-44 shrink-0 items-center gap-1 truncate rounded-full bg-glass-prompt-foreground/6 px-2 py-0.5 font-mono text-[11px] text-muted-foreground ring-1 ring-glass-card-border solid:rounded-md solid:bg-foreground/6 solid:px-1.5 solid:ring-0">
               <GitBranch className="size-3 shrink-0" />
@@ -255,6 +273,18 @@ export function BotTaskCard({
         ) : null}
 
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {needsExternalAuth && navigation.onLoginExternal ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              data-bot-external-login
+              onClick={() => navigation.onLoginExternal?.(task)}
+            >
+              <LogIn className="size-3" />
+              {t('bot.actions.loginExternal', { name: externalProviderName ?? '' })}
+            </Button>
+          ) : null}
           {isProjectOpened ? (
             <>
               {hasSession ? (

@@ -21,7 +21,7 @@ import { TERMINAL_COLS, TERMINAL_MAX_WRITE, TERMINAL_ROWS } from '../../shared/t
 import { assertBrowserSender } from '../features/browser/validation'
 import type { PtyHostProcess } from '../features/terminal/host'
 import { ExternalAgentHost } from '../external-agents/host'
-import { registerExternalAgentRunningCheck } from '../external-agents/lifecycle'
+import { registerExternalAgentHost, registerExternalAgentRunningCheck } from '../external-agents/lifecycle'
 import { readExternalAgentSnapshot } from '../external-agents/snapshots'
 import { getExternalAgentProvider } from '../external-agents/registry'
 import { loadExternalAgentsSettings } from '../external-agents/settings'
@@ -150,6 +150,7 @@ export function registerExternalAgentsIpc(): void {
     new ExternalTerminalBridge(forkExternalPtyHost),
     app.getVersion()
   ))
+  registerExternalAgentHost(host)
   registerExternalAgentRunningCheck(() => host.runningSessionCount())
   const watched = new WeakSet<BrowserWindow>()
 
@@ -174,6 +175,9 @@ export function registerExternalAgentsIpc(): void {
   }
 
   handle('external-agent:list-providers', (_win, refresh?: boolean) => host.listProviders(Boolean(refresh)))
+  handle('external-agent:probe-provider-options', (_win, provider: ExternalAgentProviderId) =>
+    host.probeProviderConfigOptions(assertProvider(provider))
+  )
   handle('external-agent:update-provider-settings', (_win, provider: ExternalAgentProviderId, patch: ExternalAgentProviderSettingsPatch) =>
     host.updateProviderSettings(assertProvider(provider), assertObject(patch, 'settings patch'))
   )

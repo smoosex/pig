@@ -38,6 +38,34 @@ function parsePorcelainStatus(code: string): BotFileChangeSummary['status'] {
   return 'modified'
 }
 
+function parsePorcelainPath(line: string): string {
+  const raw = line.length >= 4 ? line.slice(3).trim() : line.trim()
+  return raw.includes(' -> ') ? raw.split(' -> ').pop()!.trim() : raw
+}
+
+export async function snapshotGitStatusLines(cwd: string): Promise<Set<string> | null> {
+  try {
+    if (!(await isGitProject(cwd))) return null
+    const out = await git(cwd, ['status', '--porcelain=v1', '--untracked-files=all'])
+    return new Set(out.split('\n').map((line) => line.trimEnd()).filter(Boolean))
+  } catch {
+    return null
+  }
+}
+
+export async function diffUnexpectedGitChanges(cwd: string, before: Set<string> | null): Promise<string[]> {
+  if (!before) return []
+  const after = await snapshotGitStatusLines(cwd)
+  if (!after) return []
+  const changed: string[] = []
+  for (const line of after) {
+    if (before.has(line)) continue
+    const path = parsePorcelainPath(line)
+    if (path && !changed.includes(path)) changed.push(path)
+  }
+  return changed.slice(0, 40)
+}
+
 export async function prepareGitWriteWorkspace(
   service: Pick<WorktreeService, 'create' | 'verifyBotWorktree'>,
   task: Pick<BotTask, 'taskId' | 'projectCwd' | 'workspace'>,
@@ -96,8 +124,7 @@ export async function collectWorkspaceReceipt(
       for (const line of statusOut.split('\n')) {
         if (line.length < 4) continue
         const code = line.slice(0, 2)
-        const rawPath = line.slice(3).trim()
-        const filePath = rawPath.includes(' -> ') ? rawPath.split(' -> ').pop()!.trim() : rawPath
+        const filePath = parsePorcelainPath(line)
         if (!filePath || seen.has(filePath)) continue
         seen.add(filePath)
         const stat = statsByPath.get(filePath)

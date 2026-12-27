@@ -71,6 +71,7 @@ const FIELD_LABEL_KEYS: Record<string, MessageKey> = {
   timeoutMinutes: 'plugins.timeoutMinutes',
   maxTurns: 'plugins.maxTurns',
   avatar: 'bot.settings.avatar',
+  delegateExecutor: 'bot.settings.delegateExecutor',
   delegateModel: 'bot.settings.delegateModel',
   delegateThinkingLevel: 'settings.agent.thinkingLevel',
   fileMemoryEnabled: 'longTerm.enabled'
