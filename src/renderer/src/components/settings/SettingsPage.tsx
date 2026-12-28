@@ -71,6 +71,28 @@ const sections = [
     component: GeneralPane
   },
   {
+    id: 'theme',
+    title: 'settings.sectionTheme',
+    description: 'settings.sectionThemeDescription',
+    icon: Rainbow,
+    component: ThemePane
+  },
+  {
+    id: 'providers',
+    title: 'settings.sectionProviders',
+    description: 'settings.sectionProvidersDescription',
+    icon: GamepadDirectional,
+    component: ProvidersPane
+  },
+  {
+    id: 'external-agents',
+    title: 'settings.sectionExternalAgents',
+    description: 'settings.sectionExternalAgentsDescription',
+    icon: Orbit,
+    component: ExternalAgentsPane,
+    action: ExternalAgentsRefreshButton
+  },
+  {
     id: 'bot',
     title: 'settings.sectionBot',
     description: 'settings.sectionBotDescription',
@@ -92,28 +114,6 @@ const sections = [
     icon: Keyboard,
     component: ShortcutsPane,
     action: ShortcutsResetAll
-  },
-  {
-    id: 'theme',
-    title: 'settings.sectionTheme',
-    description: 'settings.sectionThemeDescription',
-    icon: Rainbow,
-    component: ThemePane
-  },
-  {
-    id: 'providers',
-    title: 'settings.sectionProviders',
-    description: 'settings.sectionProvidersDescription',
-    icon: GamepadDirectional,
-    component: ProvidersPane
-  },
-  {
-    id: 'external-agents',
-    title: 'settings.sectionExternalAgents',
-    description: 'settings.sectionExternalAgentsDescription',
-    icon: Orbit,
-    component: ExternalAgentsPane,
-    action: ExternalAgentsRefreshButton
   },
   {
     id: 'mcp',

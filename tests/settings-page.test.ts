@@ -20,12 +20,12 @@ async function fixture(): Promise<void> {
   let latestExternalExpandToken = 0
   const panes = [
     ['GeneralPane', 'settings.sectionGeneral', 'settings.sectionGeneralDescription'],
-    ['BotPane', 'settings.sectionBot', 'settings.sectionBotDescription'],
-    ['PersonaMemoryPane', 'features.title', 'features.description'],
-    ['ShortcutsPane', 'shortcuts.title', 'shortcuts.description'],
     ['ThemePane', 'settings.sectionTheme', 'settings.sectionThemeDescription'],
     ['ProvidersPane', 'settings.sectionProviders', 'settings.sectionProvidersDescription'],
     ['ExternalAgentsPane', 'settings.sectionExternalAgents', 'settings.sectionExternalAgentsDescription'],
+    ['BotPane', 'settings.sectionBot', 'settings.sectionBotDescription'],
+    ['PersonaMemoryPane', 'features.title', 'features.description'],
+    ['ShortcutsPane', 'shortcuts.title', 'shortcuts.description'],
     ['McpPane', 'mcp.title', 'mcp.description'],
     ['SkillsPane', 'skills.title', 'skills.description'],
     ['PermissionsPane', 'permissions.title', 'permissions.description']
