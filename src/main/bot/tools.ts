@@ -97,7 +97,9 @@ const sendMessageSchema = obj({
     description: 'Visible reply written strictly in your SOUL’s character, mood, catchphrases, and form of address for the user — even right after technical tool calls like bot_start_task, never slip into a dry engineer/assistant status-report voice.'
   }),
   taskIds: opt(arr(str({ minLength: 1 }))),
-  attachments: opt(arr(str({ minLength: 1 }))),
+  attachments: opt(arr(str({ minLength: 1 }), {
+    description: 'Verified absolute local file paths to attach. Image/GIF paths render directly as inline previews (no need to repeat the same image with Markdown `![...]` unless placing it mid-text); non-image files render as clickable chips.'
+  })),
   reactToUser: opt(oneOf(BOT_REACTION_EMOJIS, {
     description: 'Optional Tapback emoji reaction placed on the user’s latest message alongside this reply. Keep sparse (~10-20% of turns) for warm, celebratory, or playful moments.'
   }))

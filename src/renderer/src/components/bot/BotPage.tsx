@@ -5,7 +5,7 @@
  * - Centered max-w-3xl MessageScroller projecting ONLY user messages, send_message bubbles (+ delivery cards),
  *   mirrored approval prompts, and system fallback cards — never internal thinking or QueuedMessageRow.
  */
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -48,9 +48,10 @@ import {
 import { useCopyFeedback } from '../../hooks/useCopyFeedback'
 import { useT } from '../../hooks/useT'
 import { useWindowActive } from '../../hooks/useWindowActive'
-import { localImageFileUrl, worktreeImageMimeType } from '../../../../shared/worktree-files'
+import { resolveChatMarkdownImageSrc, resolveLocalImagePathSrc } from '../../../../shared/file-links'
 import { api } from '../../ipc/api'
 import { failureMessage } from '../../lib/ipc-error'
+import { extractMarkdownImageUrls } from '../../lib/markdown-images'
 import { markdownToPlainText } from '../../lib/markdown-plain-text'
 import { cn } from '../../lib/utils'
 import { TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from '../../lib/platform'
@@ -69,6 +70,7 @@ import { botColumn } from '../../chat/layout'
 import { SCROLL_END } from '../../chat/scroll-state'
 import { FileTypeIcon } from '../files/FileTypeIcon'
 import { FileMentionChip, FileMentionContext, FileMentionProvider } from '../FileMentionChip'
+import { ImageCopyContextMenu } from '../ImageCopyContextMenu'
 import { ImageGalleryContext, ImageGalleryScope, ImagePreview } from '../ImagePreview'
 import { pairedUserBubbleWidthClass, UserMessageImages, UserMessageMediaStack } from '../UserMessageImages'
 import { IssueMentionChip, renderTextWithIssueChips } from '../IssueMentionNode'
@@ -1321,6 +1323,37 @@ const BotTimelineRow = memo(function BotTimelineRow({
     }
   }, [item, latestCardItemByTaskId, onOpenAttachmentFile, tasksById])
 
+  const attachmentDisplay = useMemo(() => {
+    if (item.kind !== 'assistant' || !item.attachments?.length) {
+      return { images: [] as Array<{ attachment: BotAttachmentItem; src: string }>, files: [] as BotAttachmentItem[] }
+    }
+    const ctx = mentionScope!.context
+    const resolveOpts = { cwd: ctx.cwd, preferredCwds: mentionScope!.preferredCwds, projects }
+    const images: Array<{ attachment: BotAttachmentItem; src: string }> = []
+    const files: BotAttachmentItem[] = []
+    let inlineImageSrcs: Set<string> | null = null
+    const seenImageSrcs = new Set<string>()
+
+    for (const att of item.attachments) {
+      const imageSrc = att.exists ? resolveLocalImagePathSrc(att.path, resolveOpts) : undefined
+      if (!imageSrc) {
+        files.push(att)
+        continue
+      }
+      if (inlineImageSrcs === null) {
+        inlineImageSrcs = new Set<string>()
+        for (const rawUrl of extractMarkdownImageUrls(item.content)) {
+          const resolved = resolveChatMarkdownImageSrc(rawUrl, resolveOpts)
+          if (resolved) inlineImageSrcs.add(resolved)
+        }
+      }
+      if (inlineImageSrcs.has(imageSrc) || seenImageSrcs.has(imageSrc)) continue
+      seenImageSrcs.add(imageSrc)
+      images.push({ attachment: att, src: imageSrc })
+    }
+    return { images, files }
+  }, [item, mentionScope, projects])
+
   if (item.kind === 'user') {
     return (
       <BotUserRow
@@ -1473,9 +1506,23 @@ const BotTimelineRow = memo(function BotTimelineRow({
               </div>
             </Bubble>
 
-            {item.attachments?.length ? (
+            {attachmentDisplay.images.length > 0 ? (
+              <div data-bot-attachment-images className="flex flex-wrap items-start gap-2">
+                {attachmentDisplay.images.map(({ attachment, src }) => (
+                  <BotAttachmentImage
+                    key={attachment.path}
+                    attachment={attachment}
+                    src={src}
+                    multiple={attachmentDisplay.images.length > 1}
+                    onOpenFile={onOpenAttachmentFile}
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            {attachmentDisplay.files.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {item.attachments.map((att) => (
+                {attachmentDisplay.files.map((att) => (
                   <BotAttachmentChip
                     key={att.path}
                     attachment={att}
@@ -1589,6 +1636,72 @@ function BotMergedTaskGroup({
   )
 }
 
+function BotAttachmentImage({
+  attachment,
+  src,
+  multiple,
+  onOpenFile
+}: {
+  attachment: BotAttachmentItem
+  src: string
+  multiple: boolean
+  onOpenFile: (cwd: string, relativePath: string) => void
+}) {
+  const t = useT()
+  const gallery = useContext(ImageGalleryContext)
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+
+  if (failedSrc === src) {
+    return (
+      <BotAttachmentChip
+        attachment={{ ...attachment, exists: false }}
+        target={null}
+        onOpenFile={onOpenFile}
+      />
+    )
+  }
+
+  const openPreview = (triggerEl: HTMLElement | null) => {
+    if (gallery) gallery.open(src, triggerEl)
+    else setPreviewSrc(src)
+  }
+
+  return (
+    <>
+      <ImageCopyContextMenu src={src}>
+        <img
+          src={src}
+          data-bot-attachment-image={attachment.path}
+          data-gallery-image-src={src}
+          alt={attachment.name}
+          title={attachment.name}
+          loading="lazy"
+          decoding="async"
+          role="button"
+          tabIndex={0}
+          aria-label={attachment.name || t('composer.previewImage')}
+          onClick={(event) => openPreview(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              openPreview(event.currentTarget)
+            }
+          }}
+          onError={() => setFailedSrc(src)}
+          className={cn(
+            'block max-w-full cursor-zoom-in rounded-xl object-contain ring-1 ring-glass-card-border shadow-glass-bubble',
+            'focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring focus-visible:outline-none',
+            'solid:ring-border/60 solid:shadow-none',
+            multiple ? 'max-h-72 sm:max-w-sm' : 'max-h-96 sm:max-w-lg'
+          )}
+        />
+      </ImageCopyContextMenu>
+      {!gallery && previewSrc ? <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} /> : null}
+    </>
+  )
+}
+
 function BotAttachmentChip({
   attachment,
   target,
@@ -1599,28 +1712,17 @@ function BotAttachmentChip({
   onOpenFile: (cwd: string, relativePath: string) => void
 }) {
   const t = useT()
-  const gallery = useContext(ImageGalleryContext)
-  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
   const missing = !attachment.exists
-  const isLocalImage = !target && worktreeImageMimeType(attachment.path) !== null
-  const localImageSrc = !missing && isLocalImage ? localImageFileUrl(attachment.path) : null
   const tooltipText = missing
     ? `${t('fileMention.missing')} · ${attachment.path}`
     : target
       ? `${t('turnChanges.openFile')} · ${attachment.path}`
-      : isLocalImage
-        ? `${t('composer.previewImage')} · ${attachment.path}`
-        : `${t('file.openDefault')} · ${attachment.path}`
+      : `${t('file.openDefault')} · ${attachment.path}`
 
-  const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
+  const handleClick = async () => {
     if (missing) return
     if (target) {
       onOpenFile(target.cwd, target.relativePath)
-      return
-    }
-    if (localImageSrc) {
-      if (gallery) gallery.open(localImageSrc, event.currentTarget)
-      else setPreviewSrc(localImageSrc)
       return
     }
     try {
@@ -1631,40 +1733,36 @@ function BotAttachmentChip({
   }
 
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="secondary"
-            size="xs"
-            data-bot-attachment={attachment.path}
-            data-gallery-image-src={localImageSrc ?? undefined}
-            aria-disabled={missing || undefined}
-            aria-label={attachment.name}
-            onClick={(event) => void handleClick(event)}
-            className="h-6 max-w-72 gap-1.5 rounded-lg px-2 text-xs font-normal aria-disabled:cursor-default aria-disabled:opacity-60"
-          >
-            <FileTypeIcon path={attachment.name} className="size-3.5 shrink-0" />
-            <span className={cn('min-w-0 truncate font-medium', missing && 'text-muted-foreground line-through')}>
-              {attachment.name}
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          data-bot-attachment={attachment.path}
+          aria-disabled={missing || undefined}
+          aria-label={attachment.name}
+          onClick={() => void handleClick()}
+          className="h-6 max-w-72 gap-1.5 rounded-lg px-2 text-xs font-normal aria-disabled:cursor-default aria-disabled:opacity-60"
+        >
+          <FileTypeIcon path={attachment.name} className="size-3.5 shrink-0" />
+          <span className={cn('min-w-0 truncate font-medium', missing && 'text-muted-foreground line-through')}>
+            {attachment.name}
+          </span>
+          {attachment.size !== undefined ? (
+            <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
+              {formatPastedTextSize(attachment.size)}
             </span>
-            {attachment.size !== undefined ? (
-              <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                {formatPastedTextSize(attachment.size)}
-              </span>
-            ) : null}
-            {!missing ? (
-              <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-            ) : null}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={4} className="max-w-md break-all">
-          {tooltipText}
-        </TooltipContent>
-      </Tooltip>
-      {!gallery && previewSrc ? <ImagePreview src={previewSrc} onClose={() => setPreviewSrc(null)} /> : null}
-    </>
+          ) : null}
+          {!missing ? (
+            <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4} className="max-w-md break-all">
+        {tooltipText}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

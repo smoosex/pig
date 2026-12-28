@@ -4,7 +4,7 @@
  * cards, open workspace tabs, and render local images through `pig-file:`, while external URLs stay
  * external and unsafe schemes stay inert.
  */
-import { localImageFileUrl, worktreeFileUrl } from './worktree-files'
+import { localImageFileUrl, worktreeFileUrl, worktreeImageMimeType } from './worktree-files'
 
 export type ParsedFileTarget = {
   /** Normalized `/`-separated path: worktree-relative when `relativeToCwd` is true, else absolute or `~/...`. */
@@ -83,7 +83,6 @@ const EXACT_FILENAMES = new Set([
 const BARE_FRAMEWORK_JS =
   /^(?:node|next|nuxt|vue|react|angular|solid|svelte|ember|backbone|three|chart|d3|day|moment|highlight|prism|mermaid|katex|electron|nw|bun|deno|express|nest|koa|hapi|fastify|vite|rollup|webpack|gulp|grunt|jest|mocha|ava|sinon|cypress|playwright|alpine|htmx|pixi|babylon|p5|paper|fabric|tone|howler|video|pdf|fuse|zone|core)\.js$/i
 
-const KNOWN_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg'])
 const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)(?:;|,)/i
 
 /**
@@ -142,12 +141,26 @@ export function resolveChatMarkdownImageSrc(
   return localImageFileUrl(parsed.path)
 }
 
+/**
+ * Resolves a literal local filesystem image path (such as a verified Bot attachment path) to a
+ * `pig-file:` URL without URL-decoding or splitting `#` / `?` characters that may appear in filenames.
+ */
+export function resolveLocalImagePathSrc(
+  filePath: string,
+  options: {
+    cwd?: string | null
+    preferredCwds?: readonly string[]
+    projects?: readonly WorkspaceCandidate[]
+  } = {}
+): string | undefined {
+  if (!filePath || !hasImageFileExtension(filePath)) return undefined
+  const { cwd = null, preferredCwds = [], projects = [] } = options
+  const matched = matchOpenedWorkspaceFile(filePath, cwd ? [cwd, ...preferredCwds] : preferredCwds, projects)
+  return matched ? worktreeFileUrl(matched.cwd, matched.relativePath) : localImageFileUrl(filePath)
+}
+
 function hasImageFileExtension(filePath: string): boolean {
-  const normalized = filePath.replace(/\\/g, '/')
-  const base = normalized.slice(normalized.lastIndexOf('/') + 1)
-  const dot = base.lastIndexOf('.')
-  if (dot <= 0 || dot === base.length - 1) return false
-  return KNOWN_IMAGE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())
+  return worktreeImageMimeType(filePath) !== null
 }
 
 export function parseMarkdownFileLink(

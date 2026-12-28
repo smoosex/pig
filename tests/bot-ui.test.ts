@@ -839,13 +839,17 @@ async function fixture() {
           id: 'm-2',
           kind: 'assistant',
           messageType: 'delivery',
-          content: '审批说明 **重点**',
+          content: '审批说明 **重点**\n\n![内嵌原图](/Users/smoose/pig_projects/unadded/embedded.png)\n\n[下载动图](/Users/smoose/pig_projects/unadded/demo.gif)',
           taskIds: ['perm-1'],
           attachments: [
             { path: '/wt/perm-1/src/export.ts', name: 'export.ts', exists: true, size: 2048 },
             { path: '/tmp/external.md', name: 'external.md', exists: true, size: 512 },
+            { path: '/Users/smoose/pig_projects/unadded/embedded.png', name: 'embedded.png', exists: true, size: 1024 },
             { path: '/Users/smoose/pig_projects/unadded/phone.png', name: 'phone.png', exists: true, size: 1024 },
-            { path: '/repo/pig/deleted.ts', name: 'deleted.ts', exists: false }
+            { path: '/Users/smoose/pig_projects/unadded/demo.gif', name: 'demo.gif', exists: true, size: 1792333 },
+            { path: '/repo/pig/preview.png', name: 'preview.png', exists: true, size: 512 },
+            { path: '/repo/pig/deleted.ts', name: 'deleted.ts', exists: false },
+            { path: '/repo/pig/gone.gif', name: 'gone.gif', exists: false }
           ],
           createdAt: 2000
         }
@@ -968,7 +972,11 @@ async function fixture() {
   assert.ok(userActions.querySelector('time'), 'renders formatted timestamp on user message')
   const secondReplyCopyBtn = assistantActions[1].querySelector<HTMLButtonElement>('[data-bot-copy-button]')!
   await act(async () => { secondReplyCopyBtn.click() })
-  assert.equal(copiedClipboard, '审批说明 **重点**', 'copies assistant reply Markdown on click')
+  assert.equal(
+    copiedClipboard,
+    '审批说明 **重点**\n\n![内嵌原图](/Users/smoose/pig_projects/unadded/embedded.png)\n\n[下载动图](/Users/smoose/pig_projects/unadded/demo.gif)',
+    'copies assistant reply Markdown on click'
+  )
 
   // Interactive attachment chips: longest-prefix workspace file jump, external path copy fallback, and missing file state.
   assert.deepEqual(
@@ -994,26 +1002,68 @@ async function fixture() {
 
   const worktreeAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/wt/perm-1/src/export.ts"]')!
   const externalAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/tmp/external.md"]')!
-  const externalImgAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/Users/smoose/pig_projects/unadded/phone.png"]')!
   const missingAttBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/repo/pig/deleted.ts"]')!
-  assert.ok(worktreeAttBtn && externalAttBtn && externalImgAttBtn && missingAttBtn, 'renders interactive attachment chips')
+  const missingGifBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/repo/pig/gone.gif"]')!
+  assert.ok(worktreeAttBtn && externalAttBtn && missingAttBtn && missingGifBtn, 'renders chips for non-image and missing attachments')
   assert.ok(worktreeAttBtn.textContent?.includes('2 KB'), 'formats attachment byte size')
   assert.equal(missingAttBtn.getAttribute('aria-disabled'), 'true', 'marks missing attachment aria-disabled')
   assert.ok(missingAttBtn.innerHTML.includes('line-through'), 'strikes through missing attachment filename')
 
+  // Existing image/GIF attachments render directly as inline previews without redundant chips,
+  // deduplicating any image already embedded via Markdown `![...]` while still rendering images only mentioned as links.
+  assert.equal(
+    pageHost.querySelector('[data-bot-attachment="/Users/smoose/pig_projects/unadded/phone.png"]'),
+    null,
+    'omits file chip for rendered image attachments'
+  )
+  assert.equal(
+    pageHost.querySelector('[data-bot-attachment="/Users/smoose/pig_projects/unadded/demo.gif"]'),
+    null,
+    'omits file chip for rendered GIF attachments'
+  )
+  assert.equal(
+    pageHost.querySelector('[data-bot-attachment="/Users/smoose/pig_projects/unadded/embedded.png"]'),
+    null,
+    'omits file chip for Markdown-embedded image attachments'
+  )
+  assert.equal(
+    pageHost.querySelector('[data-bot-attachment-image="/Users/smoose/pig_projects/unadded/embedded.png"]'),
+    null,
+    'does not duplicate an image attachment already rendered inline via Markdown ![...]'
+  )
+  const externalImgEl = pageHost.querySelector<HTMLImageElement>('[data-bot-attachment-image="/Users/smoose/pig_projects/unadded/phone.png"]')!
+  const externalGifEl = pageHost.querySelector<HTMLImageElement>('[data-bot-attachment-image="/Users/smoose/pig_projects/unadded/demo.gif"]')!
+  const workspaceImgEl = pageHost.querySelector<HTMLImageElement>('[data-bot-attachment-image="/repo/pig/preview.png"]')!
+  assert.ok(externalImgEl && externalGifEl && workspaceImgEl, 'renders inline previews for local PNG, GIF, and workspace image attachments')
+  assert.ok(externalImgEl.getAttribute('src')?.startsWith('pig-file://local/'), 'loads outside-workspace image via pig-file://local/')
+  assert.ok(externalGifEl.getAttribute('src')?.startsWith('pig-file://local/'), 'loads GIF attachment via pig-file://local/ even when only linked in text')
+  assert.ok(workspaceImgEl.getAttribute('src')?.startsWith('pig-file://worktree/'), 'loads opened-workspace image attachment via pig-file://worktree/')
+
   await act(async () => { missingAttBtn.click() })
   assert.equal(jumpCalls.length, 0, 'clicking missing attachment does not navigate')
 
-  await act(async () => { externalImgAttBtn.click() })
-  assert.equal(useBotStore.getState().open, true, 'clicking unopened-project image attachment stays in Bot')
-  assert.equal(jumpCalls.length, 0, 'clicking unopened-project image attachment does not jump to workspace')
+  await act(async () => { externalImgEl.click() })
+  assert.equal(useBotStore.getState().open, true, 'clicking inline image attachment stays in Bot')
+  assert.equal(jumpCalls.length, 0, 'clicking inline image attachment does not jump to workspace')
   assert.ok(
-    document.body.querySelector('img[src^="pig-file://local/"]'),
-    'opens inline ImagePreview for image attachments outside opened workspaces'
+    document.body.querySelector('[data-image-preview-overlay] img[src^="pig-file://local/"]'),
+    'opens inline ImagePreview lightbox for inline image attachments'
   )
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
+
+  // Runtime load failure on a stale-exists image attachment falls back to a struck-through missing chip.
+  await act(async () => {
+    workspaceImgEl.dispatchEvent(new Event('error'))
+  })
+  assert.equal(
+    pageHost.querySelector('[data-bot-attachment-image="/repo/pig/preview.png"]'),
+    null,
+    'removes broken inline image after load error'
+  )
+  const brokenFallbackChip = pageHost.querySelector<HTMLButtonElement>('[data-bot-attachment="/repo/pig/preview.png"]')
+  assert.equal(brokenFallbackChip?.getAttribute('aria-disabled'), 'true', 'falls back to disabled missing chip on image load error')
 
   await act(async () => { externalAttBtn.click() })
   assert.deepEqual(openedExternalFiles, ['/tmp/external.md'], 'clicking non-image attachment outside workspace opens it externally')

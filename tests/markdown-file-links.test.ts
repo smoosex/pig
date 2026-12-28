@@ -11,8 +11,10 @@ import {
   matchOpenedWorkspaceFile,
   parseInlineCodeFileLink,
   parseMarkdownFileLink,
-  resolveChatMarkdownImageSrc
+  resolveChatMarkdownImageSrc,
+  resolveLocalImagePathSrc
 } from '../src/shared/file-links'
+import { extractMarkdownImageUrls } from '../src/renderer/src/lib/markdown-images'
 import { localImageFileUrl, worktreeFileUrl } from '../src/shared/worktree-files'
 import { runSelf } from './helpers/subprocess.ts'
 
@@ -164,6 +166,25 @@ describe('parseMarkdownFileLink', () => {
       cwd: '/repo/.worktrees/feat',
       relativePath: 'src/index.ts'
     })
+
+    expect(
+      resolveLocalImagePathSrc('/tmp/my#shot?v=1%20final.gif', { cwd, projects: [{ cwd }] })
+    ).toBe(localImageFileUrl('/tmp/my#shot?v=1%20final.gif'))
+    expect(
+      resolveLocalImagePathSrc(`${cwd}/assets/demo.gif`, { cwd, projects: [{ cwd }] })
+    ).toBe(worktreeFileUrl(cwd, 'assets/demo.gif'))
+    expect(resolveLocalImagePathSrc('/tmp/video.mp4', { cwd })).toBeUndefined()
+
+    expect(
+      extractMarkdownImageUrls([
+        '![inline](</Users/a/pic.png>)',
+        '[not-an-image](/Users/a/link.gif)',
+        '```md\n![fenced](/Users/a/code.png)\n```',
+        '![ref][hero]',
+        '',
+        '[hero]: /Users/a/hero.gif'
+      ].join('\n'))
+    ).toEqual(['/Users/a/pic.png', '/Users/a/hero.gif'])
   })
 })
 
