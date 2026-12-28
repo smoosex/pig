@@ -773,6 +773,8 @@ export const en: Messages = {
   },
   settings: {
     back: 'Back',
+    searchPlaceholder: 'Search settings',
+    searchNoMatches: 'No matching settings',
     sectionGeneral: 'General',
     sectionGeneralDescription: 'Core behaviour',
     sectionBot: 'Bot',

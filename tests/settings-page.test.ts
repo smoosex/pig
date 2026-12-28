@@ -10,7 +10,12 @@ async function fixture(): Promise<void> {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.assign(window, { api: { supportsGlass: false } })
   const { act, createElement: h } = await import('react')
-  let featureCallbacks: { onDirtyChange?(value: boolean): void; onBusyChange?(value: boolean): void } = {}
+  let featureCallbacks: {
+    onDirtyChange?(value: boolean): void
+    onBusyChange?(value: boolean): void
+    requestedTab?: { tab: string; token: number } | null
+  } = {}
+  let latestPersonaTab: string | null = null
   const panes = [
     ['GeneralPane', 'settings.sectionGeneral', 'settings.sectionGeneralDescription'],
     ['BotPane', 'settings.sectionBot', 'settings.sectionBotDescription'],
@@ -26,10 +31,29 @@ async function fixture(): Promise<void> {
   for (const [name] of panes) {
     mock.module(`../src/renderer/src/components/settings/${name}`, () => ({
       [name]: (props: typeof featureCallbacks) => {
-        if (name === 'PersonaMemoryPane') featureCallbacks = props
+        if (name === 'PersonaMemoryPane') {
+          featureCallbacks = props
+          if (props.requestedTab) latestPersonaTab = props.requestedTab.tab
+          return h(
+            'div',
+            { 'data-settings-pane': name },
+            h('div', { 'data-settings-row': translate('en', 'dream.title') }, translate('en', 'dream.title'))
+          )
+        }
+        if (name === 'ExternalAgentsPane') {
+          return h(
+            'div',
+            { 'data-settings-pane': name },
+            h(
+              'div',
+              { 'data-settings-row': translate('en', 'externalAgents.builtinBrowser') },
+              translate('en', 'externalAgents.builtinBrowser')
+            )
+          )
+        }
         return h('span', { 'data-settings-pane': name }, name)
       },
-      ...(name === 'ShortcutsPane' ? { ShortcutsResetAll: () => null } : {})
+      ...(name === 'ShortcutsPane' ? { ShortcutsResetAll: () => h('button', { type: 'button', 'data-shortcuts-reset': '' }, 'Reset') } : {})
     }))
   }
   mock.module('../src/renderer/src/stores/sessions', () => ({
@@ -44,6 +68,7 @@ async function fixture(): Promise<void> {
     error: null,
     load: async () => {}
   })
+  const { searchSettings } = await import('../src/renderer/src/components/settings/settings-search')
   const { SettingsPage } = await import('../src/renderer/src/components/settings/SettingsPage')
   const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip')
   const { createRoot } = await import('react-dom/client')
@@ -52,6 +77,24 @@ async function fixture(): Promise<void> {
   const root = createRoot(host)
   let closes = 0
   try {
+    // Pure bilingual search index matches Chinese/English queries and dynamic shortcuts.
+    assert.ok(
+      searchSettings('做梦', 'zh-CN').some((hit) => hit.entry.id === 'long-term:dream' && hit.entry.personaTab === 'long-term'),
+      'finds Dream under Persona & Memory in Chinese'
+    )
+    assert.ok(
+      searchSettings('builtin browser', 'en').some((hit) => hit.entry.id === 'external:builtin-browser'),
+      'finds built-in browser setting in English'
+    )
+    assert.ok(
+      searchSettings('sandbox', 'zh-CN').some((hit) => hit.entry.section === 'permissions'),
+      'matches English keywords even when UI locale is Chinese'
+    )
+    assert.ok(
+      searchSettings('bot', 'en').some((hit) => hit.entry.section === 'shortcuts' && hit.entry.id.startsWith('shortcut:bot.')),
+      'dynamically indexes keyboard shortcuts'
+    )
+
     await act(async () => {
       root.render(h(TooltipProvider, null, h(SettingsPage, { onClose: () => { closes++ } })))
     })
@@ -61,15 +104,23 @@ async function fixture(): Promise<void> {
       assert.ok(surface.classList.contains(token), token)
     }
     assert.ok(!surface.classList.contains('bg-card') && !surface.className.includes('backdrop-'))
+
+    // Header owns back orb, breadcrumb, and search input; left nav only renders section rows.
+    const back = host.querySelector<HTMLButtonElement>('[data-settings-back]')!
+    const breadcrumb = host.querySelector<HTMLElement>('[data-settings-breadcrumb]')!
+    const searchInput = host.querySelector<HTMLInputElement>('[data-settings-search-input]')!
+    assert.ok(back && breadcrumb && searchInput, 'renders back button, breadcrumb, and search input in settings header')
+    assert.equal(back.getAttribute('aria-label'), translate('en', 'settings.back'))
+    assert.equal(
+      breadcrumb.textContent,
+      `${translate('en', 'sidebar.settings')}/${translate('en', 'settings.sectionGeneral')}`
+    )
+
     const navigation = host.querySelector('nav')!
-    assert.equal(navigation.firstElementChild?.textContent?.trim(), translate('en', 'sidebar.settings'))
     const buttons = [...navigation.querySelectorAll<HTMLButtonElement>('button')]
     assert.deepEqual(
       buttons.map((button) => button.textContent),
-      [
-        ...panes.map(([, key, desc]) => `${translate('en', key)}${translate('en', desc)}`),
-        translate('en', 'settings.back')
-      ]
+      panes.map(([, key, desc]) => `${translate('en', key)}${translate('en', desc)}`)
     )
     assert.equal(navigation.querySelector('[data-slot="collapsible"]'), null)
     const paneNodes = new Map<string, Element>()
@@ -103,6 +154,15 @@ async function fixture(): Promise<void> {
         navButton(key, desc).click()
       })
       assert.equal(host.querySelector('h1')!.textContent, translate('en', key))
+      assert.equal(
+        host.querySelector('[data-settings-breadcrumb]')!.textContent,
+        `${translate('en', 'sidebar.settings')}/${translate('en', key)}`
+      )
+      assert.equal(
+        Boolean(host.querySelector('[data-header-trailing] [data-shortcuts-reset]')),
+        name === 'ShortcutsPane',
+        'renders section action beside search in the settings header when active'
+      )
       assert.equal(host.querySelector('[data-settings-surface]'), surface, 'navigation retains the shared glass backplate')
       for (const button of navigation.querySelectorAll('[data-sidebar-hover-row]')) {
         const selected = button.textContent === `${translate('en', key)}${translate('en', desc)}`
@@ -121,7 +181,56 @@ async function fixture(): Promise<void> {
         }
       }
     }
-    const back = buttons.at(-1)!
+
+    // Settings search: typing shows popover results, first Esc clears search without closing Settings,
+    // and selecting a result switches section + sub-tab and highlights the matching row.
+    const setInputValue = async (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      await act(async () => {
+        searchInput.focus()
+        setter.call(searchInput, value)
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+
+    await setInputValue('zzzz-nonexistent')
+    assert.ok(host.querySelector('[data-settings-search-empty]'), 'shows empty state when no setting matches')
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    assert.equal(searchInput.value, '', 'first Escape clears active search query')
+    assert.equal(host.querySelector('[data-settings-search-results]'), null, 'closes search dropdown on Escape')
+    assert.equal(closes, 0, 'clearing search with Escape must not close Settings')
+
+    await setInputValue('Dream')
+    const dreamOption = host.querySelector<HTMLButtonElement>('[data-settings-search-item="long-term:dream"]')!
+    assert.ok(dreamOption, 'lists Dream search result')
+    await act(async () => {
+      dreamOption.click()
+    })
+    assert.equal(host.querySelector('h1')!.textContent, translate('en', 'features.title'))
+    assert.equal(latestPersonaTab, 'long-term', 'activates the matching PersonaMemory sub-tab on jump')
+    assert.equal(
+      host.querySelector('[data-settings-row="Dream"]')?.getAttribute('data-settings-search-hit'),
+      'true',
+      'highlights the matched setting row after jumping'
+    )
+    assert.equal(searchInput.value, '', 'clears query after selecting a search result')
+
+    // Keyboard Enter submits the highlighted search result.
+    await setInputValue('Use Pig built-in browser')
+    assert.ok(host.querySelector('[data-settings-search-item="external:builtin-browser"]'))
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    assert.equal(host.querySelector('h1')!.textContent, translate('en', 'settings.sectionExternalAgents'))
+    assert.equal(
+      host.querySelector(`[data-settings-row="${translate('en', 'externalAgents.builtinBrowser')}"]`)?.getAttribute('data-settings-search-hit'),
+      'true',
+      'highlights matched row after keyboard Enter selection'
+    )
+
+    // Dirty/busy guards still apply to the top-bar back button.
     await act(async () => { featureCallbacks.onBusyChange?.(true) })
     assert.equal(back.disabled, true, 'in-flight saves cannot be interrupted by closing settings')
     await act(async () => { back.click() })
@@ -136,12 +245,17 @@ async function fixture(): Promise<void> {
     await act(async () => { back.click() })
     await act(async () => { action(translate('en', 'persona.discard')).click() })
     assert.equal(closes, 1)
+
+    // Both navigationTarget and headerTarget portal cleanly out of the settings surface.
     const navigationTarget = document.createElement('div')
-    host.append(navigationTarget)
+    const headerTarget = document.createElement('div')
+    host.append(navigationTarget, headerTarget)
     await act(async () => root.render(h(TooltipProvider, null, h(SettingsPage, {
-      onClose: () => { closes++ }, navigationTarget, active: false
+      onClose: () => { closes++ }, navigationTarget, headerTarget, active: false
     }))))
     assert.ok(navigationTarget.querySelector('nav'), 'navigation can share the workspace rail through a portal')
+    assert.ok(headerTarget.querySelector('[data-settings-back]'), 'back button portals into the shared app titlebar')
+    assert.ok(headerTarget.querySelector('[data-settings-search-input]'), 'search input portals into the shared app titlebar')
     assert.equal(host.querySelector('[data-settings-surface] nav'), null)
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     assert.equal(closes, 1, 'an exiting settings page must no longer handle Escape')
@@ -156,7 +270,7 @@ async function fixture(): Promise<void> {
 
 if (process.argv.includes('--fixture')) await fixture()
 else
-  test('settings navigation only exposes global sections, without a project catalog dependency', async () => {
+  test('settings navigation, top bar, and search stay global-only without a project catalog dependency', async () => {
     const { exitCode: code, stdout: output, stderr: errors } = await runSelf(import.meta.path, ['--fixture'], { timeoutMs: 6000 })
     assert.equal(code, 0, errors || output)
   }, 8000)

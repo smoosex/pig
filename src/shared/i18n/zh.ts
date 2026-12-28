@@ -770,6 +770,8 @@ export const zh = {
   },
   settings: {
     back: '返回',
+    searchPlaceholder: '搜索设置',
+    searchNoMatches: '未找到匹配的设置项',
     sectionGeneral: '通用设置',
     sectionGeneralDescription: '核心行为',
     sectionBot: 'Bot',

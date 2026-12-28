@@ -206,7 +206,13 @@ export function ShortcutsResetAll() {
 
   return (
     <>
-      <Button variant="ghost" size="sm" disabled={Object.keys(overrides).length === 0} onClick={() => setConfirmReset(true)}>
+      <Button
+        variant="ghost"
+        size="xs"
+        className="text-glass-prompt-foreground/80 solid:text-muted-foreground"
+        disabled={Object.keys(overrides).length === 0}
+        onClick={() => setConfirmReset(true)}
+      >
         <RotateCcw data-icon="inline-start" />
         {t('shortcuts.resetAll')}
       </Button>

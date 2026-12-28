@@ -646,6 +646,7 @@ export default function App() {
   }, [syncAutoCollapsed])
   const { tab: sidebarTab, setTab: setSidebarTab, ready: sidebarReady, error: sidebarPrefsError } = useSidebarPreferences()
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsHeaderTarget, setSettingsHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [settingsPage, setSettingsPage] = useState<SettingsPageComponent | null>(() => settingsPageLoader.current())
   const appMountedRef = useRef(true)
   const settingsTransitionSeqRef = useRef(0)
@@ -1403,8 +1404,10 @@ export default function App() {
 
   const renderSettings = useCallback(
     (navigationTarget: HTMLElement | null, active: boolean) =>
-      settingsPage ? createElement(settingsPage, { navigationTarget, active, onClose: closeSettings }) : null,
-    [settingsPage, closeSettings]
+      settingsPage
+        ? createElement(settingsPage, { navigationTarget, headerTarget: settingsHeaderTarget, active, onClose: closeSettings })
+        : null,
+    [settingsPage, settingsHeaderTarget, closeSettings]
   )
 
   const renderPane = useCallback(
@@ -1478,47 +1481,50 @@ export default function App() {
           )}
         >
         <header data-app-header className="drag relative flex h-10 min-w-0 shrink-0 items-center justify-between">
-          <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3', TITLEBAR_LEADING_INSET, !leftCollapsed || settingsOpen ? 'w-62' : 'w-52')}>
-            {settingsOpen ? null : (
-              <>
+          <div
+            ref={setSettingsHeaderTarget}
+            data-settings-header
+            className={cn('h-full min-w-0 flex-1 items-center', settingsOpen ? 'flex' : 'hidden')}
+          />
+          {!settingsOpen ? (
+            <>
+              <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3', TITLEBAR_LEADING_INSET, !leftCollapsed ? 'w-62' : 'w-52')}>
                 <SidebarToggle active={workspaceActive && !onboardingOpen} onClick={toggleLeftSidebar} />
                 <KanbanToggleButton registerAnchor={workspaceActive} onClick={openKanban} />
                 <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
                 <BotOrbButton registerAnchor={workspaceActive} />
-              </>
-            )}
-          </div>
-          {/* Keep both 248px rails and the card's 8px gutters reserved when either sidebar is hidden. */}
-          <div data-header-tabs className="absolute inset-x-64 inset-y-1 flex min-w-0 items-center justify-center">
-            {!settingsOpen && (currentProjectCwd || activeTabId) ? (
-              <TabBar sidebarTab="projects" />
-            ) : null}
-          </div>
-          {!settingsOpen ? (
-            <div data-header-trailing className={cn('flex h-full shrink-0 items-center gap-1 pl-2', TITLEBAR_TRAILING_INSET)}>
-              <NewTabButton sidebarTab="projects" sidebarLayout={`${leftCollapsed}:${rightCollapsed}:${hoverSidebar}:${settingsOpen}`} />
-              <ReplyBookmarks onNavigate={() => {}} />
-              {activeWorkspaceCwd ? (
-                <div className={glassOrbSlot}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className={cn('no-drag', glassOrbIconButton)}
-                        aria-label={t('app.sidebarRight')}
-                        aria-pressed={reviewOpen}
-                        {...instantPress(toggleRightSidebar)}
-                      >
-                        <PanelRight />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t('app.sidebarRight')} <ShortcutKbd action="sidebar.toggleRight" />
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-              ) : null}
-            </div>
+              </div>
+              {/* Keep both 248px rails and the card's 8px gutters reserved when either sidebar is hidden. */}
+              <div data-header-tabs className="absolute inset-x-64 inset-y-1 flex min-w-0 items-center justify-center">
+                {currentProjectCwd || activeTabId ? (
+                  <TabBar sidebarTab="projects" />
+                ) : null}
+              </div>
+              <div data-header-trailing className={cn('flex h-full shrink-0 items-center gap-1 pl-2', TITLEBAR_TRAILING_INSET)}>
+                <NewTabButton sidebarTab="projects" sidebarLayout={`${leftCollapsed}:${rightCollapsed}:${hoverSidebar}:${settingsOpen}`} />
+                <ReplyBookmarks onNavigate={() => {}} />
+                {activeWorkspaceCwd ? (
+                  <div className={glassOrbSlot}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className={cn('no-drag', glassOrbIconButton)}
+                          aria-label={t('app.sidebarRight')}
+                          aria-pressed={reviewOpen}
+                          {...instantPress(toggleRightSidebar)}
+                        >
+                          <PanelRight />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {t('app.sidebarRight')} <ShortcutKbd action="sidebar.toggleRight" />
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                ) : null}
+              </div>
+            </>
           ) : null}
         </header>
         {modelCatalogError ? (
@@ -1689,7 +1695,7 @@ export default function App() {
             />
           </Activity>
         ) : null}
-        <WindowControls showDivider={onboardingOpen || !workspaceActive || !settingsOpen} />
+        <WindowControls showDivider />
       </div>
       <DreamDialogGate />
     </TooltipProvider>

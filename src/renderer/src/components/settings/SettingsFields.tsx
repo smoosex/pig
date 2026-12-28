@@ -10,7 +10,7 @@ export function SettingsRow({
   children: ReactNode
 }) {
   return (
-    <div className="flex items-center gap-6 px-4 py-3">
+    <div data-settings-row={title} className="flex scroll-mt-4 items-center gap-6 px-4 py-3">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium">{title}</div>
         <p className="text-xs text-muted-foreground">{description}</p>
