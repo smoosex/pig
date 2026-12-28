@@ -7,15 +7,15 @@ import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
   BookOpen,
-  Bot,
   Brain,
   GamepadDirectional,
+  Ghost,
   Keyboard,
+  Orbit,
   Rainbow,
   Search,
   ShieldCheck,
   Snowflake,
-  Terminal,
   Webhook
 } from 'lucide-react'
 import { useWidgetStore } from '../../stores/widgets'
@@ -74,7 +74,7 @@ const sections = [
     id: 'bot',
     title: 'settings.sectionBot',
     description: 'settings.sectionBotDescription',
-    icon: Bot,
+    icon: Ghost,
     component: BotPane
   },
   {
@@ -111,7 +111,7 @@ const sections = [
     id: 'external-agents',
     title: 'settings.sectionExternalAgents',
     description: 'settings.sectionExternalAgentsDescription',
-    icon: Terminal,
+    icon: Orbit,
     component: ExternalAgentsPane,
     action: ExternalAgentsRefreshButton
   },
