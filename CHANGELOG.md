@@ -6,6 +6,21 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-28
+
+### Added
+- **Codex & Claude Code external CLI agents**: Added OpenAI Codex (`codex app-server --stdio`) and Anthropic Claude Code (`stream-json`) alongside Antigravity across GUI/terminal tabs and Bot delegation, with native permission modes (`Default`, `Auto review`, `Skip permissions` for Codex; `Default`, `Accept edits`, `Auto`, `Skip permissions` for Claude Code), live mid-run mode switching, session history browsing, quota display, and built-in browser/terminal `pig-ctl` skills.
+- **Settings titlebar & bilingual search**: Added a unified Settings header bar with breadcrumb navigation, cross-platform window control alignment, and instant Chinese/English keyword search across all settings pages.
+- **Tab-bar & split-pane drag-to-mention**: Drag browser and terminal tabs directly from the top tab bar or split pane headers into both native and external-agent composers to insert `@[browser:]` / `@[terminal:]` references.
+
+### Improved
+- **Readable browser & terminal mentions with visual location**: `@` suggestions and composer chips now show live webpage titles and compact URLs (numbering duplicates `#1 / #2` instead of short UUIDs), sanitized terminal OSC titles and `project / worktree` locations, and `In split` / `Current project` priority badges. Navigating `@` results or hovering a chip highlights the target split pane and top tab, and clicking a chip focuses it.
+- **Settings navigation & External Agents layout**: Redesigned `Settings → External Agents` with compact collapsible provider cards, updated the Bot and External Agents navigation icons (and skip-permissions icon), and reordered settings sections for faster access.
+
+### Fixed
+- **Bot inline images & GIFs**: Render image and animated GIF attachments directly inline in Bot messages instead of showing placeholder pills.
+- **Split external-agent startup & narrow composer toolbar**: Automatically connect visible split external-agent panes on launch instead of stalling in a loading state until clicked, and fixed overlapping controls and hover highlights in narrow composer toolbars.
+
 ## [0.0.12] - 2026-12-28
 
 ### Added
@@ -149,7 +164,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.12...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.13...HEAD
+[0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10

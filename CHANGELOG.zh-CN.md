@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-28
+
+### 新增
+- **接入 Codex 与 Claude Code 外部 CLI Agent**：在外部 Agent 与 Bot 委派中新增 OpenAI Codex（`codex app-server --stdio`）和 Anthropic Claude Code（`stream-json`），支持原生权限模式（Codex 的默认、`Auto review`、跳过权限确认；Claude Code 的默认、`Accept edits`、`Auto`、跳过权限确认）、运行中无损切换权限、历史会话加载、额度查询以及内置浏览器／终端 `pig-ctl` 技能。
+- **设置页统一顶栏与双语搜索**：新增带面包屑导航的设置顶栏（兼容各平台窗口控制按钮布局），并在右上角提供即时中英文关键词搜索，可快速定位各设置分区。
+- **标签栏与分屏拖拽引用**：支持直接从顶部标签栏或分屏窗格顶栏拖拽浏览器和终端标签到原生或外部 Agent 输入框中插入 `@[browser:]` / `@[terminal:]` 引用。
+
+### 优化
+- **浏览器与终端引用可读性及可视化定位**：`@` 菜单和输入框引用芯片现直接显示实时网页标题与精简 URL（仅同名时追加 `#1 / #2`，去掉短 UUID），终端自动清洗 PUA/框线乱码并展示 OSC 标题与 `项目名 / worktree`，按「当前分屏 > 当前项目 > 其他项目」置顶并带徽标；在 `@` 菜单移动或悬停引用芯片时联动高亮对应分屏与标签，点击芯片即可快速定位。
+- **设置导航与外部 Agent 折叠卡片**：`设置 → 外部 Agent` 改为可展开／收起的紧凑卡片布局，更新 Bot、外部 Agent 与跳过权限确认图标，并调整设置菜单排序以提升常用入口可达性。
+
+### 修复
+- **Bot 图片与 GIF 内联渲染**：修复 Bot 消息中图片与动图 GIF 附件未直接内联渲染、仅显示占位胶囊的问题。
+- **分屏外部 Agent 冷启动与窄窗底栏排版**：修复重启后可见分屏中的外部 Agent 窗格一直停在加载态直到点击才连接的问题，并修复窄窗口下外部 Agent 与原生输入框底部工具栏按钮重叠及悬停高亮异常。
+
 ## [0.0.12] - 2026-12-28
 
 ### 新增
@@ -149,7 +164,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.12...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.13...HEAD
+[0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10
