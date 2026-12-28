@@ -20,6 +20,8 @@ import type {
   ExternalAgentUsage
 } from '../../shared/external-agents'
 
+import type { ExternalToolEnv, ExternalToolSlot } from './tool-bridge'
+
 export interface ExternalAgentBinaryResolution {
   binaryPath: string | null
   version: string | null
@@ -88,7 +90,12 @@ export interface ExternalAgentProvider {
   /** Fast synchronous executable lookup without spawning `--version`. */
   locateBinary?(customPath?: string | null): { binaryPath: string | null; error?: string }
   resolveBinary(customPath?: string | null, forceRefresh?: boolean): Promise<ExternalAgentBinaryResolution>
-  warm?(binaryPath: string, appVersion: string, skipPermissions?: boolean): Promise<void>
+  warm?(
+    binaryPath: string,
+    appVersion: string,
+    skipPermissions?: boolean,
+    toolSlotFactory?: () => Promise<ExternalToolSlot | null>
+  ): Promise<void>
   /** Retires resident daemons whose underlying binary changed or matches a replaced path. */
   drainStaleDaemons?(retiredBinaryPath?: string): void
   shutdown?(): Promise<void>
@@ -112,6 +119,10 @@ export interface ExternalAgentProvider {
     allowResume?: boolean
     /** Optional barrier awaited after protocol initialize and before `session/load` (e.g. PTY teardown). */
     beforeSessionLoad?: () => Promise<void>
+    /** Allocates a per-session `pig-ctl` env slot (runs this session in an isolated warm-standby daemon). */
+    toolSlotFactory?: () => Promise<ExternalToolSlot | null>
+    /** Configures a claimed/created tool slot before the ACP session opens and optionally returns system-prompt guidance. */
+    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string }
     callbacks: ExternalAgentGuiCallbacks
   }): Promise<ExternalAgentGuiHandle>
   terminalLaunchSpec(params: {
@@ -122,6 +133,7 @@ export interface ExternalAgentProvider {
     skipPermissions?: boolean
     model?: string
     thoughtLevel?: string
+    toolEnv?: ExternalToolEnv
   }): ExternalAgentTerminalLaunchSpec
   loginLaunchSpec(params: {
     binaryPath: string

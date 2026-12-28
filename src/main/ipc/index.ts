@@ -18,6 +18,9 @@ import { registerTerminalIpc } from './terminal'
 import { registerExternalAgentsIpc } from './external-agents'
 import { registerUpdaterIpc } from './updater'
 import { getLive } from '../pi/session-registry'
+import { getRegisteredExternalAgentHost } from '../external-agents/lifecycle'
+import { sessionPermission } from '../permissions/store'
+import { parseExternalAgentTabId } from '../../shared/tab-ids'
 import { registerProcessIpc } from './processes'
 import { registerPermissionsIpc } from './permissions'
 import { registerSessionAgentIpc } from './session-agent'
@@ -49,16 +52,24 @@ export function registerIpc(): void {
     isSessionLive: (id: string) => getLive(id) !== undefined,
     sessionInstance: (id: string) => getLive(id)?.agentSession.sessionManager
   }
+  const workspaceSessions = {
+    sessionWindow: (id: string) =>
+      getLive(id)?.win ?? getRegisteredExternalAgentHost()?.getWorkspaceSession(id)?.win,
+    isSessionLive: (id: string) =>
+      getLive(id) !== undefined || getRegisteredExternalAgentHost()?.getWorkspaceSession(id) !== undefined,
+    sessionScope: (id: string) =>
+      getLive(id)?.cwd ?? getRegisteredExternalAgentHost()?.getWorkspaceSession(id)?.cwd,
+    // External sessions always run Pig's explicit upload approval card (never Pi's full-access bypass).
+    permissionMode: (id: string) =>
+      parseExternalAgentTabId(id) ? ('default' as const) : sessionPermission(id).mode
+  }
   registerSubagentIpc(getLive)
   registerSettingsIpc(sessions)
   registerWidgetHost(sessions)
-  registerTerminalIpc(sessions)
+  registerTerminalIpc(workspaceSessions)
   registerExternalAgentsIpc()
   registerUpdaterIpc()
-  registerBrowserIpc({
-    ...sessions,
-    sessionScope: (id) => getLive(id)?.cwd
-  })
+  registerBrowserIpc(workspaceSessions)
   registerProcessIpc()
   registerPermissionsIpc()
 }

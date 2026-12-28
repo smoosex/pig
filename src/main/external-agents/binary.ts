@@ -21,6 +21,9 @@ const WRAPPER_DIR_SEGMENTS = ['.super.engineering/bin', '.superconductor/bin']
 
 const BLOCKED_ENV_KEYS = new Set([
   'PIG_DIR',
+  'PIG_TOOL_URL',
+  'PIG_TOOL_TOKEN',
+  'PIG_ELECTRON_EXEC',
   'PI_CODING_AGENT_DIR',
   'ELECTRON_RUN_AS_NODE',
   'SC_AGENT_WRAPPER_HOP',
@@ -232,6 +235,27 @@ export function sanitizedExternalEnv(
 /** Terminal-ready clean env for running an external agent TUI inside Pig's PTY host. */
 export function externalAgentTerminalEnv(appVersion: string, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return sanitizedExternalEnv(terminalEnvironment(baseEnv, appVersion))
+}
+
+/**
+ * Prepends Pig's internal `pig-ctl` bin directory onto a child process's private `PATH` and
+ * attaches per-session loopback tool credentials without touching global PATH or shell profiles.
+ */
+export function withExternalToolEnv(
+  baseEnv: Record<string, string>,
+  toolEnv?: { binDir: string; vars: Record<string, string> },
+  platform: NodeJS.Platform = process.platform
+): Record<string, string> {
+  if (!toolEnv) return baseEnv
+  const next: Record<string, string> = { ...baseEnv, ...toolEnv.vars }
+  const sep = platform === 'win32' ? ';' : ':'
+  const pathKey =
+    platform === 'win32'
+      ? (Object.keys(next).find((k) => k.toUpperCase() === 'PATH') ?? 'Path')
+      : 'PATH'
+  const current = next[pathKey]
+  next[pathKey] = current ? `${toolEnv.binDir}${sep}${current}` : toolEnv.binDir
+  return next
 }
 
 export function locateCliBinary(

@@ -35,7 +35,7 @@ function ProviderSettingsCard({
 }) {
   const t = useT()
   const [pathDraft, setPathDraft] = useState(provider.customPath ?? '')
-  const [saving, setSaving] = useState<'path' | 'mode' | 'skip' | null>(null)
+  const [saving, setSaving] = useState<'path' | 'mode' | 'skip' | 'browser' | 'terminal' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -46,7 +46,10 @@ function ProviderSettingsCard({
   const savedValue = provider.customPath ?? ''
   const pathDirty = trimmedDraft !== savedValue
 
-  const save = async (field: 'path' | 'mode' | 'skip', patch: ExternalAgentProviderSettingsPatch) => {
+  const save = async (
+    field: 'path' | 'mode' | 'skip' | 'browser' | 'terminal',
+    patch: ExternalAgentProviderSettingsPatch
+  ) => {
     setSaving(field)
     setError(null)
     try {
@@ -125,6 +128,38 @@ function ProviderSettingsCard({
               }}
             />
           </SettingsRow>
+        ) : null}
+
+        {provider.capabilities.gui || provider.capabilities.terminal ? (
+          <>
+            <SettingsRow
+              title={t('externalAgents.builtinBrowser')}
+              description={t('externalAgents.builtinBrowserDesc')}
+            >
+              <Switch
+                aria-label={t('externalAgents.builtinBrowser')}
+                checked={provider.builtinBrowser}
+                disabled={saving === 'browser'}
+                onCheckedChange={(checked) => {
+                  if (checked !== provider.builtinBrowser) void save('browser', { builtinBrowser: checked })
+                }}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              title={t('externalAgents.builtinTerminal')}
+              description={t('externalAgents.builtinTerminalDesc')}
+            >
+              <Switch
+                aria-label={t('externalAgents.builtinTerminal')}
+                checked={provider.builtinTerminal}
+                disabled={saving === 'terminal'}
+                onCheckedChange={(checked) => {
+                  if (checked !== provider.builtinTerminal) void save('terminal', { builtinTerminal: checked })
+                }}
+              />
+            </SettingsRow>
+          </>
         ) : null}
 
         <div className="flex flex-col gap-2 px-4 py-3">

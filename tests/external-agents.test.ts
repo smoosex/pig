@@ -268,6 +268,19 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   if (method === 'session/prompt') {
     const sid = params.sessionId
     const text = (params.prompt || []).map((b) => b.text || '').join(' ')
+    if (text.includes('SILENT_ONCE')) {
+      globalThis.__silentOnceCount = (globalThis.__silentOnceCount || 0) + 1
+      if (globalThis.__silentOnceCount === 1) {
+        activePrompt = { id, sessionId: sid }
+        return
+      }
+      upd(sid, chunk('agent_message_chunk', 'Recovered after retry', nextMsgId()))
+      return ok(id, { stopReason: 'end_turn' })
+    }
+    if (text.includes('STALL_IGNORE_CANCEL')) {
+      // Simulates a wedged ACP process that neither streams nor honors session/cancel.
+      return
+    }
     if (text.includes('HOLD_TURN')) {
       activePrompt = { id, sessionId: sid }
       return upd(sid, chunk('agent_thought_chunk', 'Working...'))
@@ -732,6 +745,47 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
       }
     })
   }, 15_000)
+
+  test('first-response watchdog auto-retries once on silent hang, disarms on early activity, and fails cleanly if cancel is ignored', async () => {
+    await withTempDir(async (dir) => {
+      const { binPath, logPath } = createFakeAcpExecutable(dir)
+      const pool = new AcpDaemonPool()
+      const events: ExternalAgentEvent[] = []
+      try {
+        const session = await createAcpGuiSession({
+          tabId: 'ext:agy:watchdog',
+          binaryPath: binPath,
+          args: ['acp'],
+          cwd: dir,
+          appVersion: '0.1.0',
+          firstResponseTimeoutMs: 60,
+          stallCancelGraceMs: 60,
+          pool,
+          callbacks: { onEvent: (e) => events.push(e), onExit: () => {} }
+        })
+
+        // 1. Silent hang on attempt 0 -> watchdog sends session/cancel -> auto-retries once -> succeeds.
+        const recovered = await session.prompt({ text: 'SILENT_ONCE' })
+        expect(recovered.stopReason).toBe('end_turn')
+        const rpcsAfterRetry = readRpcLog(logPath)
+        expect(rpcsAfterRetry.filter((r) => r.method === 'session/prompt')).toHaveLength(2)
+        expect(rpcsAfterRetry.filter((r) => r.method === 'session/cancel')).toHaveLength(1)
+        expect(session.getCachedHistory().turns).toHaveLength(1)
+        expect(session.getCachedHistory().turns[0]!.blocks.some((b) => b.kind === 'text' && b.text === 'Recovered after retry')).toBe(true)
+
+        // 2. Early activity (DELAY_TURN emits thought immediately and finishes at 90ms > 60ms timeout) -> watchdog disarms, no cancel!
+        const delayed = await session.prompt({ text: 'DELAY_TURN' })
+        expect(delayed.stopReason).toBe('end_turn')
+        expect(readRpcLog(logPath).filter((r) => r.method === 'session/cancel')).toHaveLength(1)
+
+        // 3. Process ignores session/cancel -> grace timeout rejects cleanly without hanging forever.
+        await expect(session.prompt({ text: 'STALL_IGNORE_CANCEL' })).rejects.toThrow(/ignored cancel/i)
+        await session.close()
+      } finally {
+        await pool.closeAll()
+      }
+    })
+  }, 15_000)
 })
 
 describe('ExternalAgentHost lifecycle, window ownership, and mode switching', () => {
@@ -885,9 +939,9 @@ describe('ExternalAgentHost lifecycle, window ownership, and mode switching', ()
         const acpRpcs = hostRpcs.filter((r) => r.args[0] === 'acp')
         const normalPids = new Set(acpRpcs.filter((r) => !r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
         const skipPids = new Set(acpRpcs.filter((r) => r.args.includes('--dangerously-skip-permissions')).map((r) => r.pid))
-        expect(normalPids.size).toBe(1)
-        expect(skipPids.size).toBe(1)
-        expect([...normalPids][0]).not.toBe([...skipPids][0])
+        expect(normalPids.size).toBeGreaterThanOrEqual(1)
+        expect(skipPids.size).toBeGreaterThanOrEqual(1)
+        for (const pid of normalPids) expect(skipPids.has(pid)).toBe(false)
 
         // Out-of-workspace artifacts emitted via ACP enter the session allowlist for bounded read/write
         // with conflict checks, while unauthorized paths, cross-window reads, and symlinks are refused.

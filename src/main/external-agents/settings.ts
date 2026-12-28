@@ -20,6 +20,9 @@ function normalizeProviderSettings(value: unknown): ExternalAgentProviderSetting
   if (typeof raw.binaryPath === 'string' && raw.binaryPath.trim()) out.binaryPath = raw.binaryPath.trim()
   if (raw.defaultMode === 'gui' || raw.defaultMode === 'terminal') out.defaultMode = raw.defaultMode
   if (raw.skipPermissions === true) out.skipPermissions = true
+  // Built-in browser/terminal tools default to enabled; only store explicit `false` overrides.
+  if (raw.builtinBrowser === false) out.builtinBrowser = false
+  if (raw.builtinTerminal === false) out.builtinTerminal = false
   return Object.keys(out).length > 0 ? out : null
 }
 

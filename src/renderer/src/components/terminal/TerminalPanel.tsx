@@ -3,6 +3,7 @@ import { Activity, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bot, GripVertical, LoaderCircle } from 'lucide-react'
 import './terminal-agent.css'
 import type { TerminalAgentState } from '../../../../shared/terminal-agent'
+import { parseExternalAgentTabId } from '../../../../shared/tab-ids'
 import { attachTerminal, ensureTerminal, setTerminalActive } from '../../terminal/runtime'
 import { useWorkspaceVisible } from '../WorkspaceLayout'
 import { api } from '../../ipc/api'
@@ -10,6 +11,7 @@ import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
 import { sendWidgetReply } from '../../stores/widgets'
 import { useSessionsStore } from '../../stores/sessions'
+import { useExternalAgentsStore } from '../../stores/external-agents'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { Alert, AlertDescription } from '../ui/alert'
@@ -96,10 +98,16 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
   const lock = useRef(false)
   const alive = useRef(true)
   const [error, setError] = useState<string | null>(null)
-  const running = useSessionsStore((store) => {
-    const id = target ?? state?.agentSessionId
-    return id ? store.runtime[id]?.isStreaming ?? false : false
-  })
+  const watchedSessionId = target ?? state?.agentSessionId ?? null
+  const piRunning = useSessionsStore((store) =>
+    watchedSessionId && !parseExternalAgentTabId(watchedSessionId) ? store.runtime[watchedSessionId]?.isStreaming ?? false : false
+  )
+  const externalRunning = useExternalAgentsStore((store) =>
+    watchedSessionId && parseExternalAgentTabId(watchedSessionId)
+      ? store.sessions[watchedSessionId]?.state === 'running'
+      : false
+  )
+  const running = piRunning || externalRunning
   useEffect(() => {
     alive.current = true
     let disposed = false
@@ -135,7 +143,20 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
         if (user && latest.current?.agentSessionId === expected) {
           // The prompt can span the entire next turn. Keep takeover and stop available meanwhile.
           const returned = latest.current
-          void sendWidgetReply('session', expected, t('terminal.agentReturnedPrompt')).then(sent => {
+          const prompt = t('terminal.agentReturnedPrompt')
+          const sendReturn = parseExternalAgentTabId(expected)
+            ? (() => {
+                const extStore = useExternalAgentsStore.getState()
+                const ext = extStore.sessions[expected]
+                if (ext) {
+                  return ext.mode === 'gui'
+                    ? extStore.sendPrompt(expected, { text: prompt }).then(() => true)
+                    : Promise.resolve(true)
+                }
+                return api.externalAgents.sendPrompt(expected, { text: prompt }).then(() => true)
+              })()
+            : sendWidgetReply('session', expected, prompt)
+          void sendReturn.then(sent => {
             if (!sent) throw new Error(t('terminal.resumeFailed'))
           }).catch(reason => {
             if (alive.current && latest.current === returned) setError(failureMessage(reason))
@@ -143,7 +164,15 @@ function TerminalAgentControl({ terminalId, cwd }: { terminalId: string; cwd: st
         }
         return
       }
-      if (action === 'stop' && running) await api.abort(expected)
+      if (action === 'stop') {
+        if (parseExternalAgentTabId(expected)) {
+          if (running || !useExternalAgentsStore.getState().sessions[expected]) {
+            await api.externalAgents.cancelTurn(expected)
+          }
+        } else if (running) {
+          await api.abort(expected)
+        }
+      }
       if (latest.current?.agentSessionId !== expected) throw new Error(t('terminal.agentControlChanged'))
       await api.terminal.releaseAgent(terminalId, expected)
       if (alive.current) setTarget(null)

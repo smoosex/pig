@@ -17,13 +17,15 @@ import { windowForEvent } from './window'
 import { requestReply, type PendingReply } from './pending-reply'
 import { BROWSER_CLOSE_TAB_CHANNEL } from '../../shared/browser'
 import type { BrowserBounds, BrowserPickerOptions, BrowserCookieScope, BrowserAgentOpenRequest, BrowserPopupRequest } from '../../shared/browser'
+import type { PermissionMode } from '../../shared/permissions'
 
-/** Live Pi sessions, for agent browser control. Without it the browser tools report the browser unavailable. */
+/** Live Pi and GUI external-agent sessions, for agent browser control. Without it the browser tools report the browser unavailable. */
 export interface BrowserSessions {
   sessionWindow(sessionId: string): BrowserWindow | undefined
   isSessionLive(sessionId: string): boolean
   /** Exact worktree path, empty for Chat, undefined if no longer live. */
   sessionScope(sessionId: string): string | undefined
+  permissionMode?(sessionId: string): PermissionMode
 }
 
 interface PendingOpen extends PendingReply<{ browserId: string } | { error: string }> {
@@ -103,7 +105,10 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
   function requestTab(win: BrowserWindow, sessionId: string, signal?: AbortSignal, change?: { action: 'activate' | 'close'; browserId: string }): Promise<string> {
     if (reloading.has(win) || win.isDestroyed() || win.webContents.isDestroyed()) throw new Error('Browser UI is reloading')
     return requestReply(pendingOpens, { win, sessionId, ...change }, requestId => {
-      const request: BrowserAgentOpenRequest = change ? { requestId, sessionId, ...change } : { requestId, sessionId }
+      const cwd = change ? undefined : sessions?.sessionScope(sessionId)
+      const request: BrowserAgentOpenRequest = change
+        ? { requestId, sessionId, ...change }
+        : { requestId, sessionId, ...(cwd !== undefined ? { cwd } : {}) }
       win.webContents.send('browser:agent-open-request', request)
     }, { signal, timeoutMs: 15_000, timeoutMessage: 'The window did not open a browser tab in time' }).then(result => {
       if ('error' in result) throw new Error(result.error)
@@ -123,6 +128,7 @@ export function registerBrowserIpc(sessions?: BrowserSessions): void {
       },
       sessionWindow: sessions.sessionWindow,
       isSessionLive: sessions.isSessionLive,
+      ...(sessions.permissionMode ? { permissionMode: sessions.permissionMode } : {}),
       browsers: (win, sessionId) => {
         const scope = sessions.sessionScope(sessionId)
         return scope === undefined ? [] : [...owners]

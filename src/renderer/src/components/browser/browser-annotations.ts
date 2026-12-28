@@ -9,7 +9,13 @@ import { appendBrowserAnnotationsDraft } from './browser-draft'
 
 export async function addBrowserAnnotationsToDraft(browserId: string, target: string, annotations: BrowserAnnotation[]): Promise<void> {
   if (!annotations.length) return
-  if (!useSessionsStore.getState().openTabs.some((tab) => tab.id === target && tab.kind === 'project')) {
+  if (
+    !useSessionsStore
+      .getState()
+      .openTabs.some(
+        (tab) => tab.id === target && (tab.kind === 'project' || (tab.kind === 'external-agent' && tab.externalAgent?.mode !== 'terminal'))
+      )
+  ) {
     throw new Error('Session is closed')
   }
   const drafts = useComposerDraftsStore.getState()

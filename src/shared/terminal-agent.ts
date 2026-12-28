@@ -9,7 +9,7 @@ export interface TerminalAgentState {
 
 /** Main asks the owning window to create, activate or remove a tab; the answer echoes the exact id. */
 export type TerminalAgentOpenRequest = { requestId: string; sessionId: string } & (
-  | { action?: 'open' }
+  | { action?: 'open'; cwd?: string }
   | { action: 'activate' | 'close'; terminalId: string }
 )
 

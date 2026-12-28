@@ -45,18 +45,21 @@ import {
   reduceTurnEvent,
   summarizeExternalTurns
 } from '../../../shared/external-agents-reducer'
-import { externalAgentTerminalEnv, locateCliBinary, resolveCliBinary } from '../binary'
+import { externalAgentTerminalEnv, locateCliBinary, resolveCliBinary, withExternalToolEnv } from '../binary'
+import type { ExternalToolSlot } from '../tool-bridge'
 import type {
   ExternalAgentCarryOverHistory,
   ExternalAgentGuiCallbacks,
   ExternalAgentGuiHandle,
   ExternalAgentProvider
 } from '../types'
-import { asRecord, asString, sharedAcpDaemonPool, type AcpDaemonPool, type AcpSessionReceiver } from './acp-daemon'
+import { asRecord, asString, sharedAcpDaemonPool, type AcpDaemon, type AcpDaemonPool, type AcpSessionReceiver } from './acp-daemon'
 import { JsonRpcRemoteError } from './jsonrpc-stdio'
 
 const INIT_TIMEOUT_MS = 15_000
 const SESSION_TIMEOUT_MS = 25_000
+const DEFAULT_FIRST_RESPONSE_TIMEOUT_MS = 90_000
+const DEFAULT_STALL_CANCEL_GRACE_MS = 5_000
 const MAX_INPUT_PREVIEW_CHARS = 2_000
 export const MAX_TOOL_TEXT_CHARS = 64 * 1024
 export const MAX_TOOL_DIFF_CHARS = 128 * 1024
@@ -420,6 +423,10 @@ export interface CreateAcpGuiSessionParams {
   carryOverHistory?: ExternalAgentCarryOverHistory
   allowResume?: boolean
   beforeSessionLoad?: () => Promise<void>
+  toolSlotFactory?: () => Promise<ExternalToolSlot | null>
+  prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string }
+  firstResponseTimeoutMs?: number
+  stallCancelGraceMs?: number
   classifyCommands?: AcpCommandClassifier
   transformConfigOptions?: (options: ExternalAgentConfigOption[]) => ExternalAgentConfigOption[]
   callbacks: ExternalAgentGuiCallbacks
@@ -429,7 +436,25 @@ export interface CreateAcpGuiSessionParams {
 export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Promise<ExternalAgentGuiHandle> {
   const { tabId, binaryPath, args, cwd, appVersion, callbacks } = params
   const provider: ExternalAgentProviderId = params.provider ?? 'agy'
-  const daemon = (params.pool ?? sharedAcpDaemonPool).acquire(binaryPath, args, appVersion)
+  const pool = params.pool ?? sharedAcpDaemonPool
+  let daemon: AcpDaemon
+  let dedicatedSlot: ExternalToolSlot | null = null
+  let isDedicated = false
+  let preparedPromptAppend: string | undefined
+
+  if (params.toolSlotFactory) {
+    const claimed = await pool.claimDedicated(binaryPath, args, appVersion, params.toolSlotFactory)
+    if (claimed) {
+      daemon = claimed.daemon
+      dedicatedSlot = claimed.slot
+      isDedicated = true
+      preparedPromptAppend = params.prepareToolSlot?.(dedicatedSlot)?.systemPromptAppend
+    } else {
+      daemon = pool.acquire(binaryPath, args, appVersion)
+    }
+  } else {
+    daemon = pool.acquire(binaryPath, args, appVersion)
+  }
 
   const toolCalls = new Map<string, ExternalAgentToolCall>()
   const pendingPermissions = new Map<string, (optionId: string | null) => void>()
@@ -444,7 +469,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let supportsConfigOptions = false
   let closing = false
   let promptInFlight = false
+  let userCancelRequested = false
+  let onPromptActivity: (() => void) | null = null
+  let cancelPromptWatchdog: (() => void) | null = null
   let remoteUpdatedAt: string | undefined
+  const firstResponseTimeoutMs = params.firstResponseTimeoutMs ?? DEFAULT_FIRST_RESPONSE_TIMEOUT_MS
+  const stallCancelGraceMs = params.stallCancelGraceMs ?? DEFAULT_STALL_CANCEL_GRACE_MS
 
   let historyTurns: ExternalAgentTurn[] = []
   let baseStartIndex = 0
@@ -552,6 +582,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   const emitUpdate = (rawParams: unknown) => {
     const update = asRecord(asRecord(rawParams)?.update)
     if (!update) return
+    onPromptActivity?.()
     switch (asString(update.sessionUpdate)) {
       case 'user_message_chunk': {
         const chunk = extractPromptChunk(update.content)
@@ -662,6 +693,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   }
 
   const handlePermissionRequest = async (rawParams: unknown): Promise<unknown> => {
+    onPromptActivity?.()
     const rec = asRecord(rawParams) ?? {}
     const toolCall = asRecord(rec.toolCall)
     const options: ExternalAgentPermissionOption[] = (Array.isArray(rec.options) ? rec.options : []).flatMap((item) => {
@@ -716,11 +748,19 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     }
   }
 
+  let systemPromptMeta: Record<string, unknown> | null = null
+
   const runSessionLoad = async (sid: string): Promise<unknown> => {
     toolCalls.clear()
     replayQueue = []
     try {
-      const result = await daemon.request('session/load', { sessionId: sid, cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      const loadParams: Record<string, unknown> = {
+        sessionId: sid,
+        cwd,
+        mcpServers: [],
+        ...(systemPromptMeta ? { _meta: systemPromptMeta } : {})
+      }
+      const result = await daemon.request('session/load', loadParams, SESSION_TIMEOUT_MS)
       const priorTurns =
         historyTurns.length > 0
           ? historyTurns
@@ -740,7 +780,13 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
 
   const tryResumeWithSeed = async (seed: ExternalAgentCarryOverHistory): Promise<unknown | null> => {
     try {
-      const result = await daemon.request('session/resume', { sessionId, cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      const resumeParams: Record<string, unknown> = {
+        sessionId,
+        cwd,
+        mcpServers: [],
+        ...(systemPromptMeta ? { _meta: systemPromptMeta } : {})
+      }
+      const result = await daemon.request('session/resume', resumeParams, SESSION_TIMEOUT_MS)
       historyTurns = seed.turns.map((turn) => ({ ...turn, streaming: false, optimistic: false }))
       const total = Math.max(seed.totalTurns, historyTurns.length)
       baseStartIndex = total - historyTurns.length
@@ -764,18 +810,26 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
   let registered = false
   try {
     const caps = await daemon.ensureInitialized()
+    systemPromptMeta =
+      caps.supportsSystemPromptAppend && preparedPromptAppend
+        ? { antigravity: { systemPrompt: { append: preparedPromptAppend } } }
+        : null
     if (params.beforeSessionLoad) await params.beforeSessionLoad()
 
     let sessionResult: unknown = null
     if (params.forkFrom) {
       if (!caps.supportsFork) throw new Error('External agent does not support forking sessions')
+      const forkMeta: Record<string, unknown> = {
+        ...(systemPromptMeta ?? {}),
+        ...(params.forkFrom.messageId
+          ? { jetbrains: { air: { fork: { messageId: params.forkFrom.messageId } } } }
+          : {})
+      }
       const forkParams: Record<string, unknown> = {
         sessionId: params.forkFrom.sessionId,
         cwd,
         mcpServers: [],
-        ...(params.forkFrom.messageId
-          ? { _meta: { jetbrains: { air: { fork: { messageId: params.forkFrom.messageId } } } } }
-          : {})
+        ...(Object.keys(forkMeta).length > 0 ? { _meta: forkMeta } : {})
       }
       sessionResult = await daemon.request('session/fork', forkParams, SESSION_TIMEOUT_MS)
       const createdId = asString(asRecord(sessionResult)?.sessionId)
@@ -832,7 +886,12 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
         remoteUpdatedAt ??= daemon.getCachedRemoteUpdatedAt(sessionId, 60_000)
       }
     } else {
-      sessionResult = await daemon.request('session/new', { cwd, mcpServers: [] }, SESSION_TIMEOUT_MS)
+      const newParams: Record<string, unknown> = {
+        cwd,
+        mcpServers: [],
+        ...(systemPromptMeta ? { _meta: systemPromptMeta } : {})
+      }
+      sessionResult = await daemon.request('session/new', newParams, SESSION_TIMEOUT_MS)
       const createdId = asString(asRecord(sessionResult)?.sessionId)
       if (!createdId) throw new Error('ACP server did not return a sessionId')
       sessionId = createdId
@@ -858,6 +917,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     closing = true
     cancelAllPermissions()
     if (registered && sessionId) daemon.unregisterSession(sessionId, receiver)
+    if (dedicatedSlot) dedicatedSlot.revoke()
+    if (isDedicated) void pool.closeDedicated(daemon).catch(() => {})
     throw error
   }
 
@@ -883,6 +944,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       if (blocks.length === 0) return {}
 
       promptInFlight = true
+      userCancelRequested = false
       historyTurns = [
         ...historyTurns,
         {
@@ -895,8 +957,93 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
           startedAt: Date.now()
         }
       ]
+      const runPromptAttempt = (): Promise<{ kind: 'response'; response: unknown } | { kind: 'watchdog_cancelled' }> => {
+        let sawActivity = false
+        let watchdogFired = false
+        let firstTimer: NodeJS.Timeout | null = null
+        let graceTimer: NodeJS.Timeout | null = null
+
+        const clearTimers = () => {
+          if (firstTimer) { clearTimeout(firstTimer); firstTimer = null }
+          if (graceTimer) { clearTimeout(graceTimer); graceTimer = null }
+          onPromptActivity = null
+          cancelPromptWatchdog = null
+        }
+
+        return new Promise((resolve, reject) => {
+          let settled = false
+          const finish = (fn: () => void) => {
+            if (settled) return
+            settled = true
+            clearTimers()
+            fn()
+          }
+          onPromptActivity = () => {
+            sawActivity = true
+            clearTimers()
+          }
+          cancelPromptWatchdog = () => {
+            if (firstTimer) { clearTimeout(firstTimer); firstTimer = null }
+          }
+
+          const reqPromise = daemon.request('session/prompt', { sessionId, prompt: blocks })
+
+          if (firstResponseTimeoutMs > 0) {
+            firstTimer = setTimeout(() => {
+              firstTimer = null
+              if (settled || sawActivity || closing || userCancelRequested) return
+              watchdogFired = true
+              daemon.notify('session/cancel', { sessionId })
+              graceTimer = setTimeout(() => {
+                graceTimer = null
+                if (settled || sawActivity) return
+                if (isDedicated) void pool.closeDedicated(daemon).catch(() => {})
+                const secs = Math.max(1, Math.round(firstResponseTimeoutMs / 1000))
+                finish(() =>
+                  reject(new Error(`External agent did not start responding within ${secs}s and ignored cancel`))
+                )
+              }, stallCancelGraceMs)
+              graceTimer.unref?.()
+            }, firstResponseTimeoutMs)
+            firstTimer.unref?.()
+          }
+
+          reqPromise.then(
+            (response) => {
+              if (watchdogFired && !sawActivity) {
+                finish(() => resolve({ kind: 'watchdog_cancelled' }))
+                return
+              }
+              finish(() => resolve({ kind: 'response', response }))
+            },
+            (error) => {
+              if (watchdogFired && !sawActivity && daemon.isAlive && !closing && !userCancelRequested) {
+                finish(() => resolve({ kind: 'watchdog_cancelled' }))
+                return
+              }
+              finish(() => reject(error))
+            }
+          )
+        })
+      }
+
       try {
-        const response = await daemon.request('session/prompt', { sessionId, prompt: blocks })
+        let response: unknown
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const outcome = await runPromptAttempt()
+          if (outcome.kind === 'response') {
+            response = outcome.response
+            break
+          }
+          if (userCancelRequested) {
+            response = { stopReason: 'cancelled' }
+            break
+          }
+          if (attempt === 1 || closing || !daemon.isAlive) {
+            const secs = Math.max(1, Math.round(firstResponseTimeoutMs / 1000))
+            throw new Error(`External agent did not start responding within ${secs}s after automatic retry`)
+          }
+        }
         flushStreamQueue()
         const stopReason = asString(asRecord(response)?.stopReason) || undefined
         const turnUsage = extractAcpTurnUsage(response)
@@ -939,6 +1086,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       }
     },
     async cancel() {
+      userCancelRequested = true
+      cancelPromptWatchdog?.()
       cancelAllPermissions()
       daemon.notify('session/cancel', { sessionId })
     },
@@ -1015,6 +1164,7 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
     async close() {
       if (closing) return
       closing = true
+      cancelPromptWatchdog?.()
       clearStreamCooldown()
       streamQueue = []
       cancelAllPermissions()
@@ -1022,6 +1172,8 @@ export async function createAcpGuiSession(params: CreateAcpGuiSessionParams): Pr
       if (daemon.isAlive && sessionId) {
         try { await daemon.request('session/close', { sessionId }, 3_000) } catch { /* ignore */ }
       }
+      if (dedicatedSlot) dedicatedSlot.revoke()
+      if (isDedicated) await pool.closeDedicated(daemon).catch(() => {})
     }
   }
 }
@@ -1071,8 +1223,12 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
     resolveBinary(customPath, forceRefresh) {
       return resolveCliBinary(spec.defaultBinaryName, customPath, forceRefresh)
     },
-    warm(binaryPath, appVersion, skipPermissions = false) {
-      return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(skipPermissions), appVersion).warm(spec.id)
+    warm(binaryPath, appVersion, skipPermissions = false, toolSlotFactory) {
+      const acpArgs = spec.acpArgs(skipPermissions)
+      if (toolSlotFactory) {
+        return sharedAcpDaemonPool.warmStandby(spec.id, binaryPath, acpArgs, appVersion, toolSlotFactory)
+      }
+      return sharedAcpDaemonPool.acquire(binaryPath, acpArgs, appVersion).warm(spec.id)
     },
     drainStaleDaemons(retiredBinaryPath) {
       sharedAcpDaemonPool.drainStale(retiredBinaryPath)
@@ -1093,7 +1249,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
         transformConfigOptions: spec.transformConfigOptions
       })
     },
-    terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions, model, thoughtLevel }) {
+    terminalLaunchSpec({ binaryPath, externalSessionId, appVersion, skipPermissions, model, thoughtLevel, toolEnv }) {
       return {
         file: binaryPath,
         args: spec.terminalArgs(externalSessionId, {
@@ -1101,7 +1257,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
           ...(model ? { model } : {}),
           ...(thoughtLevel ? { thoughtLevel } : {})
         }),
-        env: externalAgentTerminalEnv(appVersion)
+        env: withExternalToolEnv(externalAgentTerminalEnv(appVersion), toolEnv)
       }
     },
     loginLaunchSpec({ binaryPath, appVersion }) {

@@ -442,7 +442,7 @@ describe('Bot external agent execution', () => {
     const providers: ExternalAgentProviderStatus[] = [{
       id: 'agy', name: 'Antigravity', description: 'Google Antigravity CLI',
       installed: true, binaryPath: '/usr/local/bin/agy', version: '1.0.0', customPath: null,
-      defaultMode: 'gui', skipPermissions: false,
+      defaultMode: 'gui', skipPermissions: false, builtinBrowser: true, builtinTerminal: true,
       capabilities: { gui: true, terminal: true, images: true, fileContext: true, slashCommands: true, usage: true, listHistory: true, skipPermissions: true },
       cachedConfigOptions: [{ id: 'model', name: 'Model', category: 'model', currentValue: 'gemini-3-pro', options: [{ value: 'gemini-3-pro', name: 'Gemini 3 Pro' }] }]
     }]

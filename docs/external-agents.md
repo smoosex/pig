@@ -17,7 +17,8 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 | `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
 | `src/main/external-agents/providers/<id>/` | 具体 CLI 适配器（首期 `providers/agy/`） |
 | `src/main/external-agents/registry.ts` | Provider 统一注册表 |
-| `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端、Bot 托管钩子（事件/结算订阅、通知抑制、托管锁、`closeSessionsForCwd`）与关闭回收 |
+| `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端、内置浏览器/终端工具槽绑定与本地确认卡、Bot 托管钩子（事件/结算订阅、通知抑制、托管锁、`closeSessionsForCwd`）与关闭回收 |
+| `src/main/external-agents/tool-bridge.ts` | 仅监听 `127.0.0.1` 随机端口的回环工具桥，物化 `$PIG_DIR/external-agents/runtime/` 下的 `pig-ctl` 专有命令与静态内置 `SKILL.md`，按会话签发独立 Bearer 令牌 |
 | `src/main/ipc/external-agents.ts` | 校验 UI 主 frame 的 IPC 处理器与退出钩子 |
 | `src/renderer/src/stores/external-agents.ts` | 独立于 Pi `runtime` 的外部会话状态、纯事件 reducer 与旁路 React 的 PTY 输出订阅 |
 | `src/renderer/src/components/external-agents/` | 能力驱动的面板、Composer、xterm 视图，以及将外部事件投影给 Pig 唯一共享对话视口（`ConversationViewport` + `TurnView` + `TurnMinimap`）的纯函数适配器 `turn-adapter.ts` |
@@ -31,7 +32,7 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
   - 子进程统一通过 `sanitizedExternalEnv` 大小写不敏感地剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`），并在 Windows 上去重仅大小写不同的环境键（如 `Path`/`PATH`）。
   - Windows 上若外部 CLI 解析为 `.cmd`/`.bat` shim（如 npm 全局安装），stdio 子进程（`--version`、`usage --json`、`agy acp`）统一经 `prepareExternalCommand` 以 `cmd.exe /d /e:on /v:off /s /c` + `windowsVerbatimArguments: true` 与 BatBadBut 安全转义启动并隐藏控制台窗口（`windowsHide: true`）；PTY 视图经 `prepareExternalPtyCommand` 传递预转义命令行字符串并在 `pty-host-worker.ts` 退出时调用无参 `pty.kill()` 避免 `node-pty` 在 Windows 抛异常；ACP 守护进程关闭时通过 `taskkill /T /F` 整树回收子进程。点击设置页「重新检测」时会先刷新系统 `PATH`（Windows 读取注册表 Machine+User `Path` 并展开 `%VAR%`，macOS/Linux 重探登录 Shell），无需重启 Pig 即可识别运行期间新安装的 CLI。工作区与工作区外文档路径比对对 Windows 盘符路径做大小写不敏感归一化。
 - **与 Pi 运行时隔离**：
-  - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化）以及原生审批卡（`ApprovalCardView`，审批期间以 `hidden` 原位替换输入框保留草稿、支持数字键/方向键/`Esc` 与 600ms 防误触、按队列逐条展示且不提供 ACP 不支持的拒绝理由输入），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]`/`@[browser:]`/`@[terminal:]` 工具提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。
+  - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、开启内置工具时的 `@[browser:]`/`@[terminal:]` 标签提及、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化）以及原生审批卡（`ApprovalCardView`，审批期间以 `hidden` 原位替换输入框保留草稿、支持数字键/方向键/`Esc` 与 600ms 防误触、按队列逐条展示且不提供 ACP 不支持的拒绝理由输入），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]` 提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。
   - 外部 Agent 的 PTY 通过独立 `ExternalTerminalBridge` 启动并传入 `history: null`，不写入普通终端历史，也不向 Pi 的 `terminal_*` 工具暴露。
   - 外部 Agent 的登录态、模型配额、MCP/技能与权限沙箱均由该 CLI 自身管理，不继承也不承诺 Pig 的权限沙箱边界。
 
@@ -44,6 +45,7 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 2. **互斥切换、快速恢复、运行中队列/插话与尾部分页**：
    - 同一 `tabId` 任一时刻只允许 GUI（ACP）或终端（PTY）之一持有会话；执行中（`state === 'running'`）禁止切换模式。关闭单个 GUI 会话仅发送 `session/close`，保持常驻 ACP 守护进程热态。
    - 冷打开或重启恢复有本地快照的会话时，`prepareRestoredTabs` 预水合快照并立即在后台对首屏可见 GUI 标签触发 `ensureConnected`；连接未完成期间输入框保持可编辑与可发送（配置/模型切换待连上后解锁），期间提交的消息进入主进程队列并在附着成功后立刻发出（支持随时取消）。若远端 `session/list` 的 `updatedAt` 与快照 `remoteUpdatedAt` 一致且服务端支持标准 ACP `session/resume`，直接跳过历史回放秒连可用，仅在用户上滚超出快照尾部时由 `getTurnWindow` 惰性触发一次 `session/load`。
+   - **首响应看门狗与僵死自愈**：`session/prompt` 不设固定总超时（避免误杀长工具执行或等待人工审批），但启用 **90 秒首响应看门狗**——收到任意首条 `session/update` 或权限请求后立即解除；若 90 秒零响应零工具调用，先发 `session/cancel`，正常退出后自动静默重试最多 1 次，若 5 秒内连 `session/cancel` 都不响应则直接回收僵死专属进程并报错。
    - **Follow-up 与打断式 Steer**：由于 `agy` 公开 ACP 仅提供 `session/prompt` 与 `session/cancel`（无原生 mid-turn steering RPC），主进程 `ExternalAgentHost` 为每个 GUI 会话维护权威的 `steeringQueue` / `followUpQueue` 并复用原生 `QueuedMessagesBar` + `SteerHint`。运行中按 Enter 入队 Follow-up（支持删除、编辑还原原草稿与芯片、以及当前轮正常结束后自动连续接力）；按 Tab 或点击队列行插话会发送 `session/cancel` 中止当前轮并在结算后优先派发该插话；用户主动点击「停止」时暂停自动出队，保留队列供编辑/删除或后续手动发送。
    - 必须执行 `session/load`（首次打开历史会话或终端切回对话视图）时，主进程直接将回放流归约成 turns 缓存在内存，首包仅通过 IPC 推送尾部 20 轮与轻量 minimap 摘要（与 Pig 原生 `turnStart` / `loadOlderTurns` 一致），上滚再按页取更早轮次；终端退场使用 `SIGTERM` 并与 ACP 握手并行，渲染层以 Stale-While-Revalidate + `reconcileReplayedTurns` 尾部对账避免闪烁。
 3. **持久化与清理**：打开的外部 Agent 标签以 `kind: 'external-agent'` 随 `open-project-sessions.json` 持久化（仅记录 `provider`、`externalSessionId`、`cwd`、`title`、`mode` 及显式开启的 `skipPermissions`；乐观创建中的临时标签不落盘），重启后按需惰性连接；关闭标签、重载窗口或退出应用时由 main 主动回收会话、常驻 ACP 守护进程与 PTY。
@@ -67,6 +69,12 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 9. **Bot 托管执行对接**：
    - `ExternalAgentHost` 通过 `src/main/external-agents/lifecycle.ts` 暴露零 Electron 依赖的单例查找，并提供 `createManagedSession` / `resumeManagedSession` / `sendManagedPrompt` / `cancelManagedTurn` / `replyManagedPermission` / `subscribeSession` / `subscribeRunSettled` / `setSessionGate` 与 `closeSessionsForCwd`，供 Bot（见 [Bot](bot.md)）在后台仅以 GUI（ACP）模式指派任务。
    - `dispatchPrompt` 仅在队列全部 drain 完或真实取消/失败后发出 `run-settled`，内部 steer 切换不误触发任务结算；`openSession` 命中活跃托管会话时附带 `pendingPermissions` 同步水合审批卡；worktree 清理与项目移出同步回收对应目录的外部会话。
+10. **内置浏览器与终端接入（`pig-ctl` 专用命令 + 内置技能）**：
+    - `ExternalAgentToolBridge` 懒启动于 `127.0.0.1:0`（校验 `Host` 头防 DNS rebinding），与 Pi 扩展共享 `browser/tools-spec.ts` 与 `terminal/tools-spec.ts` 单一工具定义源，仅在 `$PIG_DIR/external-agents/runtime/` 下物化专有 `pig-ctl` CLI 与静态 `skills/pig-{browser,terminal}/SKILL.md`（绝不写全局 `PATH`、绝不装第三方包装脚本、也绝不往 `~/.gemini/` 或 `~/.agents/skills/` 写任何文件）。
+    - 为隔离每个外部会话的环境变量凭证（`PIG_TOOL_URL` / `PIG_TOOL_TOKEN` + 子进程私有 `PATH` 前缀）且保持冷启动速度，`AcpDaemonPool` 对开启内置工具的 GUI 会话维护 1 个预热空闲进程（`warmStandby` / `claimDedicated`），认领后延迟绑定 `tabId` 并在后台补热；终端模式（PTY）本身一会话一进程，直接注入同一套 `pig-ctl` 环境。GUI 模式下通过 `systemPrompt.append` 指向静态 `SKILL.md` 路径，避免外部 Agent 另启独立浏览器。
+    - `browser_screenshot` 将 PNG 临时落盘在 `$PIG_DIR/external-agents/runtime/screenshots/`（权限 `0600`）并返回路径供外部 Agent 用自带读图工具查看；会话关闭、退出或撤销令牌时自动中止在途调用、清理临时截图并释放浏览器/终端控制租约；GUI 回合结束触发 `onAgentEnd`。
+    - 浏览器/终端控制条的「接管」「交还给 Agent」「停止」均原生适配 `ext:<provider>:<id>` 会话；主窗口外部标签与 Bot 托管外部任务均可操作其所属工作区的内置浏览器和当前窗口可见终端。
+    - **安全边界**：普通命令执行遵循外部 CLI 自身审批（或用户显式开启的 `--dangerously-skip-permissions`），主进程不弹重复的 Pi 终端确认弹窗，但始终强制 worktree 隔离、用户接管硬停以及 `terminal_close` 仅允许关闭本会话创建的终端；**`browser_upload` 仅在 GUI 模式可用，且始终强制走 Pig 本地确认卡**（通过 `ExternalAgentHost.requestLocalApproval` 展示真实解析路径、文件体积与敏感路径 `⚠` 标记），即使开启 `skip-permissions` 也绝不静默放行。
 
 ## 扩展新 Provider
 

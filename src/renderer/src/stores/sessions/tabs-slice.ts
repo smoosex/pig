@@ -926,10 +926,12 @@ export const createTabsSlice: SessionSlice<
       const scopeCwd = cwd ?? ''
       const state = get()
       const active = state.openTabs.find((tab) => tab.id === state.activeTabId)
-      const target = options?.targetSessionId ?? (active && active.kind === 'project' &&
+      const isTargetable = (tab: OpenTab) =>
+        tab.kind === 'project' || (tab.kind === 'external-agent' && tab.externalAgent?.mode !== 'terminal')
+      const target = options?.targetSessionId ?? (active && isTargetable(active) &&
         (!scopeCwd || active.cwd === scopeCwd)
         ? active.id
-        : state.openTabs.find((tab) => tab.kind === 'project' && tab.cwd === scopeCwd &&
+        : state.openTabs.find((tab) => isTargetable(tab) && tab.cwd === scopeCwd &&
           tab.id === state.activeSessionByCwd[scopeCwd])?.id)
       const id = `browser:${crypto.randomUUID()}`
       await api.browser.create(id, scopeCwd)

@@ -15,6 +15,7 @@ import { terminalHistoryPath } from '../features/terminal/history'
 import { TerminalAgentController, type TerminalAgentDeps } from '../features/terminal/agent'
 import { registerTerminalAgentHost } from '../features/terminal/agent-host'
 import type { TerminalAgentOpenAnswer, TerminalAgentOpenRequest } from '../../shared/terminal-agent'
+import { parseExternalAgentTabId } from '../../shared/tab-ids'
 import { assertBrowserSender } from '../features/browser/validation'
 import { windowForEvent } from './window'
 import { requestReply, type PendingReply } from './pending-reply'
@@ -52,7 +53,11 @@ export function shutdownTerminals(): Promise<void> {
   return terminalHost ? terminalHost.shutdown() : Promise.resolve()
 }
 
-export function registerTerminalIpc(sessions?: Pick<TerminalAgentDeps, 'sessionWindow' | 'isSessionLive'>): void {
+export interface TerminalSessions extends Pick<TerminalAgentDeps, 'sessionWindow' | 'isSessionLive'> {
+  sessionScope?(sessionId: string): string | undefined
+}
+
+export function registerTerminalIpc(sessions?: TerminalSessions): void {
   let controller: TerminalAgentController | undefined
   const host = terminalHost = new TerminalHost(forkPtyHost, app.getVersion(), (id) => ({
     path: terminalHistoryPath(id), failed: t('terminal.historyRestoreFailed')
@@ -67,7 +72,10 @@ export function registerTerminalIpc(sessions?: Pick<TerminalAgentDeps, 'sessionW
     if (reloading.has(win) || win.isDestroyed() || win.webContents.isDestroyed()) throw new Error('Terminal UI is reloading')
     watch(win)
     return requestReply(pendingOpens, { win, sessionId, change }, requestId => {
-      const request: TerminalAgentOpenRequest = change ? { requestId, sessionId, ...change } : { requestId, sessionId }
+      const cwd = change ? undefined : sessions?.sessionScope?.(sessionId)
+      const request: TerminalAgentOpenRequest = change
+        ? { requestId, sessionId, ...change }
+        : { requestId, sessionId, ...(cwd !== undefined ? { cwd } : {}) }
       win.webContents.send('terminal:agent-open-request', request)
     }, { signal, timeoutMs: 15_000, timeoutMessage: 'The window did not apply the terminal tab request in time' }).then(result => {
       if ('error' in result) throw new Error(result.error)
@@ -79,6 +87,18 @@ export function registerTerminalIpc(sessions?: Pick<TerminalAgentDeps, 'sessionW
     activateTab: async (win, sessionId, terminalId, signal) => { await requestTab(win, sessionId, signal, { action: 'activate', terminalId }) },
     authorizeInput: async (win, sessionId, terminalId, input, signal) => {
       signal.throwIfAborted()
+      // External CLI agents handle tool-call confirmation through their own ACP permission flow
+      // (or explicit `--dangerously-skip-permissions`). Keep window/liveness checks in main without
+      // opening a second Pi ExtensionUI prompt.
+      if (parseExternalAgentTabId(sessionId)) {
+        const assertLive = () => {
+          if (!sessions.isSessionLive(sessionId) || sessions.sessionWindow(sessionId) !== win) {
+            throw new Error('The requesting external agent session is no longer active')
+          }
+        }
+        assertLive()
+        return { signal, check: assertLive, dispose: () => {} }
+      }
       const { mode } = sessionPermission(sessionId)
       const delegated = approvalDelegation(sessionId)
       const assertPolicy = () => {

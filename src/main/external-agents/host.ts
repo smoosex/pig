@@ -9,6 +9,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import type { ExtensionUIContext } from '@earendil-works/pi-coding-agent'
 import type { BrowserWindow } from 'electron'
 import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior } from '../../shared/api'
 import type { ApprovalNotice } from '../approval-notification'
@@ -21,6 +22,7 @@ import {
   type ExternalAgentConnectionState,
   type ExternalAgentEvent,
   type ExternalAgentOpenResult,
+  type ExternalAgentPermissionOption,
   type ExternalAgentPermissionRequest,
   type ExternalAgentPromptPayload,
   type ExternalAgentProviderId,
@@ -31,6 +33,7 @@ import {
   type ExternalAgentSendResult,
   type ExternalAgentSessionSnapshot,
   type ExternalAgentSessionSummary,
+  type ExternalAgentToolKind,
   type ExternalAgentTurn,
   type ExternalAgentTurnPage,
   type ExternalAgentViewMode
@@ -42,8 +45,16 @@ import {
   isSafeExternalArtifactPath
 } from '../../shared/external-agents-reducer'
 import { externalAgentTabId } from '../../shared/tab-ids'
+import { browserAgentHost, closeSessionBrowserControl, type BrowserUploadContext } from '../features/browser/agent-host'
+import { terminalAgentHost } from '../features/terminal/agent-host'
 import { openableLocalPath, readBoundedAbsoluteFile, writeBoundedAbsoluteFile } from '../files/file'
 import { refreshSystemPath } from '../shell-env'
+import {
+  buildBuiltinToolsSystemPrompt,
+  ExternalAgentToolBridge,
+  type ExternalToolFlags,
+  type ExternalToolSlot
+} from './tool-bridge'
 import {
   extractModelAndThoughtOptions,
   readExternalAgentOptionsCache,
@@ -186,8 +197,12 @@ interface ManagedSession {
   allowedArtifacts: Set<string>
   /** Active single-file disk watchers for open `external-doc` tabs belonging to this session. */
   artifactWatches: Map<string, ArtifactWatchEntry>
-  /** Pending ACP permission requests awaiting user decision on this live session. */
+  /** Pending ACP and local synthetic permission requests awaiting user decision on this live session. */
   pendingPermissions: Map<string, ExternalAgentPermissionRequest>
+  /** Resolvers for Pig-local confirmation cards (e.g. `browser_upload`) rendered in the same approval UI. */
+  localPermissions: Map<string, (optionId: string | null) => void>
+  /** Per-session `pig-ctl` loopback tool slot bound to this session's GUI or terminal process. */
+  toolSlot: ExternalToolSlot | null
   /** Resolves once the currently in-flight `handle.prompt()` call finishes settling. */
   promptSettledPromise: Promise<void> | null
   /** Aborts any in-flight async completion notification check on next turn, mode switch, exit, or close. */
@@ -269,6 +284,7 @@ function createSessionRecord(init: {
   skipPermissions: boolean
   state: ExternalAgentConnectionState
   guiHandle?: ExternalAgentGuiHandle | null
+  toolSlot?: ExternalToolSlot | null
   loginOnly?: boolean
   busyOp?: boolean
   connectingGui?: boolean
@@ -298,6 +314,8 @@ function createSessionRecord(init: {
     allowedArtifacts: new Set(),
     artifactWatches: new Map(),
     pendingPermissions: new Map(),
+    localPermissions: new Map(),
+    toolSlot: init.toolSlot ?? null,
     promptSettledPromise: null
   }
 }
@@ -322,6 +340,8 @@ function toProviderStatus(
     customPath: pref?.binaryPath ?? null,
     defaultMode: pref?.defaultMode ?? 'gui',
     skipPermissions: Boolean(pref?.skipPermissions),
+    builtinBrowser: pref?.builtinBrowser !== false,
+    builtinTerminal: pref?.builtinTerminal !== false,
     capabilities: provider.capabilities,
     ...(cachedConfigOptions?.length ? { cachedConfigOptions } : {}),
     ...(resolved.error ? { error: resolved.error } : {})
@@ -345,6 +365,7 @@ export class ExternalAgentHost {
   private readonly sessionEventListeners = new Map<string, Set<(event: ExternalAgentEvent) => void>>()
   private readonly runSettledListeners = new Map<string, Set<(info: ExternalAgentRunSettledInfo) => void>>()
   private readonly sessionGates = new Map<string, ExternalAgentSessionGate>()
+  private readonly toolBridge: ExternalAgentToolBridge
   private shuttingDown = false
 
   constructor(
@@ -352,7 +373,64 @@ export class ExternalAgentHost {
     private readonly appVersion: string,
     private readonly notifications: ExternalAgentNotificationHooks = defaultNotificationHooks,
     private readonly providers: ExternalAgentProviderRegistry = defaultProviderRegistry
-  ) {}
+  ) {
+    this.toolBridge = new ExternalAgentToolBridge({
+      getUploadContext: (tabId) => this.createUploadApprovalContext(tabId)
+    })
+  }
+
+  /** Resolves live GUI or terminal external agent sessions for built-in browser and terminal controllers. */
+  getWorkspaceSession(tabId: string): { win: BrowserWindow; cwd: string; skipPermissions: boolean } | undefined {
+    const session = this.sessions.get(tabId)
+    if (!session || session.loginOnly) return undefined
+    const active =
+      (session.mode === 'gui' && session.guiHandle !== null) ||
+      (session.mode === 'terminal' && this.terminalBridge.has(session.tabId))
+    if (!active) return undefined
+    if (!isBrowserWindowLike(session.win) || session.win.isDestroyed()) return undefined
+    return { win: session.win, cwd: session.cwd, skipPermissions: session.skipPermissions }
+  }
+
+  requestLocalApproval(
+    tabId: string,
+    params: {
+      title: string
+      description?: string
+      kind?: ExternalAgentToolKind
+      options: ExternalAgentPermissionOption[]
+      signal?: AbortSignal
+    }
+  ): Promise<string | null> {
+    const session = this.sessions.get(tabId)
+    if (!session || session.mode !== 'gui' || !session.guiHandle) {
+      return Promise.reject(new Error('External agent session is not active'))
+    }
+    if (params.signal?.aborted) return Promise.resolve(null)
+    const requestId = `pig-local:${randomUUID()}`
+    const request: ExternalAgentPermissionRequest = {
+      requestId,
+      tabId,
+      title: params.title,
+      ...(params.kind ? { kind: params.kind } : {}),
+      ...(params.description ? { description: params.description } : {}),
+      options: params.options
+    }
+    return new Promise<string | null>((resolveApproval) => {
+      let settled = false
+      const finish = (optionId: string | null) => {
+        if (settled) return
+        settled = true
+        params.signal?.removeEventListener('abort', onAbort)
+        session.localPermissions.delete(requestId)
+        this.forwardGuiEvent(session, { tabId, kind: 'permission-cleared', requestId })
+        resolveApproval(optionId)
+      }
+      const onAbort = () => finish(null)
+      params.signal?.addEventListener('abort', onAbort, { once: true })
+      session.localPermissions.set(requestId, finish)
+      this.forwardGuiEvent(session, { tabId, kind: 'permission-request', request })
+    })
+  }
 
   private liveProviderConfigOptions(providerId: ExternalAgentProviderId): ExternalAgentConfigOption[] | undefined {
     for (const session of this.sessions.values()) {
@@ -469,13 +547,16 @@ export class ExternalAgentHost {
   private async spawnNewGuiHandle(params: {
     win: ExternalAgentWindow
     provider: ExternalAgentProvider
+    pref: ExternalAgentProviderSettings | undefined
     binaryPath: string
     cwd: string
     skipPermissions: boolean
+    withBuiltinTools?: boolean
     forkFrom?: { sessionId: string; messageId?: string }
     carryOverHistory?: ExternalAgentCarryOverHistory
-  }): Promise<ExternalAgentGuiHandle> {
+  }): Promise<{ handle: ExternalAgentGuiHandle; toolSlot: ExternalToolSlot | null }> {
     const provisionalTabId = externalAgentTabId(params.provider.id, `pending-${randomUUID()}`)
+    const tools = params.withBuiltinTools === false ? null : this.createToolOptions(params.pref)
     let handle: ExternalAgentGuiHandle
     handle = await params.provider.createGuiSession({
       tabId: provisionalTabId,
@@ -483,6 +564,7 @@ export class ExternalAgentHost {
       cwd: params.cwd,
       appVersion: this.appVersion,
       skipPermissions: params.skipPermissions,
+      ...(tools?.toolSlotFactory ? { toolSlotFactory: tools.toolSlotFactory, prepareToolSlot: tools.prepareToolSlot } : {}),
       ...(params.forkFrom ? { forkFrom: params.forkFrom } : {}),
       ...(params.carryOverHistory ? { carryOverHistory: params.carryOverHistory } : {}),
       callbacks: {
@@ -499,7 +581,10 @@ export class ExternalAgentHost {
         }
       }
     })
-    return handle
+    const toolSlot = tools?.getClaimedSlot() ?? null
+    toolSlot?.bind(externalAgentTabId(params.provider.id, handle.externalSessionId))
+    if (tools?.toolSlotFactory) this.refillStandby(params.provider, params.binaryPath, params.skipPermissions)
+    return { handle, toolSlot }
   }
 
   async createManagedSession(params: {
@@ -528,7 +613,14 @@ export class ExternalAgentHost {
       provider.capabilities.skipPermissions && (params.skipPermissions ?? pref?.skipPermissions ?? false)
     )
     const cwd = resolve(params.cwd)
-    const handle = await this.spawnNewGuiHandle({ win: params.win, provider, binaryPath, cwd, skipPermissions })
+    const { handle, toolSlot } = await this.spawnNewGuiHandle({
+      win: params.win,
+      provider,
+      pref,
+      binaryPath,
+      cwd,
+      skipPermissions
+    })
     const tabId = externalAgentTabId(provider.id, handle.externalSessionId)
     const snap = handle.snapshot
     this.cacheProviderConfigOptions(provider.id, snap.configOptions)
@@ -544,6 +636,7 @@ export class ExternalAgentHost {
       skipPermissions,
       state: 'ready',
       guiHandle: handle,
+      toolSlot,
       savedConfig
     })
     this.registerArtifacts(session, snap.artifacts)
@@ -665,6 +758,7 @@ export class ExternalAgentHost {
     if (!session.pendingPermissions.has(requestId)) {
       throw new Error('Permission request is no longer pending')
     }
+    if (this.resolveLocalPermission(session, requestId, optionId)) return
     session.guiHandle.replyPermission(requestId, optionId)
   }
 
@@ -687,7 +781,9 @@ export class ExternalAgentHost {
     const skip = Boolean(
       provider.capabilities.skipPermissions && (skipPermissions ?? pref?.skipPermissions ?? false)
     )
-    await provider.warm(located.binaryPath, this.appVersion, skip)
+    const flags = this.builtinToolFlags(pref)
+    const slotFactory = flags.browser || flags.terminal ? () => this.toolBridge.createSlot() : undefined
+    await provider.warm(located.binaryPath, this.appVersion, skip, slotFactory)
   }
 
   async listSessions(providerId: ExternalAgentProviderId, cwd?: string): Promise<ExternalAgentSessionSummary[]> {
@@ -742,8 +838,19 @@ export class ExternalAgentHost {
     // Always allocate the canonical externalSessionId via GUI protocol first so GUI and terminal
     // views share the exact same session ID from the very first turn.
     let handle: ExternalAgentGuiHandle
+    let toolSlot: ExternalToolSlot | null = null
     try {
-      handle = await this.spawnNewGuiHandle({ win, provider, binaryPath, cwd, skipPermissions })
+      const spawned = await this.spawnNewGuiHandle({
+        win,
+        provider,
+        pref,
+        binaryPath,
+        cwd,
+        skipPermissions,
+        withBuiltinTools: targetMode === 'gui'
+      })
+      handle = spawned.handle
+      toolSlot = spawned.toolSlot
     } catch (error) {
       if (isAcpAuthError(error)) {
         const authSessionId = `auth-${randomUUID()}`
@@ -764,15 +871,17 @@ export class ExternalAgentHost {
     this.cacheProviderConfigOptions(provider.id, snap.configOptions)
     const session = createSessionRecord({
       tabId, win, provider, externalSessionId: handle.externalSessionId, cwd,
-      title: snap.title || provider.name, mode: targetMode, skipPermissions, state: 'ready', guiHandle: handle
+      title: snap.title || provider.name, mode: targetMode, skipPermissions, state: 'ready', guiHandle: handle,
+      toolSlot: targetMode === 'gui' ? toolSlot : null
     })
     this.registerArtifacts(session, snap.artifacts)
     this.sessions.set(tabId, session)
 
     if (targetMode === 'terminal') {
+      toolSlot?.revoke()
       await handle.close()
       session.guiHandle = null
-      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref)
     }
 
     this.emit(session, { tabId, kind: 'state', state: 'ready', mode: targetMode })
@@ -834,14 +943,16 @@ export class ExternalAgentHost {
 
       if (params.mode === 'gui') {
         this.registerArtifacts(session, cachedSnapshot?.artifacts)
-        const handle = await this.attachGui(session, binaryPath, { cachedSnapshot, allowResume: true })
+        const handle = await this.attachGui(session, binaryPath, { pref, cachedSnapshot, allowResume: true })
         if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+          this.revokeSessionToolSlot(session)
           session.guiHandle = null
           await handle.close().catch(() => {})
           throw new Error('External agent session closed while connecting')
         }
         await this.reapplySavedConfig(session, handle)
         if (this.sessions.get(params.tabId) !== session || this.shuttingDown) {
+          this.revokeSessionToolSlot(session)
           session.guiHandle = null
           await handle.close().catch(() => {})
           throw new Error('External agent session closed while connecting')
@@ -861,7 +972,7 @@ export class ExternalAgentHost {
         return this.toOpenResult(session, snap)
       }
 
-      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref)
       session.state = 'ready'
       this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
       return this.toOpenResult(session)
@@ -898,8 +1009,9 @@ export class ExternalAgentHost {
     }
     if (session.loginOnly) throw new Error('Complete authentication before switching modes')
 
-    const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+    const { pref, binaryPath } = await this.resolveProviderBinary(session.provider.id)
     session.notificationAbort?.abort()
+    this.cancelLocalPermissions(session)
     this.notifications.clearApprovals(session.tabId)
     session.busyOp = true
     session.state = 'switching'
@@ -909,6 +1021,7 @@ export class ExternalAgentHost {
       if (session.guiHandle) {
         const handle = session.guiHandle
         session.guiHandle = null
+        this.revokeSessionToolSlot(session)
         await handle.close()
       }
       const closeTerminalPromise = this.terminalBridge.has(session.tabId)
@@ -917,8 +1030,10 @@ export class ExternalAgentHost {
 
       session.mode = params.mode
       if (params.mode === 'gui') {
+        this.revokeSessionToolSlot(session)
         // Overlap ACP initialization with PTY shutdown; wait for PTY exit right before `session/load`.
         const handle = await this.attachGui(session, binaryPath, {
+          pref,
           allowResume: false,
           ...(closeTerminalPromise ? { beforeSessionLoad: () => closeTerminalPromise } : {})
         })
@@ -933,8 +1048,9 @@ export class ExternalAgentHost {
       }
 
       if (closeTerminalPromise) await closeTerminalPromise
+      this.releaseWorkspaceTools(session.tabId)
       this.clearPromptQueues(session, true)
-      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS)
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref)
       session.state = 'ready'
       this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
       void Promise.resolve(this.sessionGates.get(session.tabId)?.onUserAction?.('switch_mode')).catch(() => {})
@@ -988,7 +1104,7 @@ export class ExternalAgentHost {
     const sourceHandle = session.guiHandle
     session.busyOp = true
     try {
-      const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+      const { pref, binaryPath } = await this.resolveProviderBinary(session.provider.id)
       if (this.sessions.get(tabId) !== session || session.guiHandle !== sourceHandle || this.shuttingDown) {
         throw new Error('Source session changed while preparing fork')
       }
@@ -1044,9 +1160,10 @@ export class ExternalAgentHost {
         ...(filteredArtifacts?.length ? { artifacts: filteredArtifacts } : {})
       }
 
-      const forkedHandle = await this.spawnNewGuiHandle({
+      const { handle: forkedHandle, toolSlot: forkedSlot } = await this.spawnNewGuiHandle({
         win,
         provider: session.provider,
+        pref,
         binaryPath,
         cwd: session.cwd,
         skipPermissions: session.skipPermissions,
@@ -1058,6 +1175,7 @@ export class ExternalAgentHost {
       })
 
       if (this.shuttingDown || win.isDestroyed()) {
+        forkedSlot?.revoke()
         await forkedHandle.close().catch(() => {})
         throw new Error('Window closed while creating fork')
       }
@@ -1074,6 +1192,7 @@ export class ExternalAgentHost {
         skipPermissions: session.skipPermissions,
         state: 'ready',
         guiHandle: forkedHandle,
+        toolSlot: forkedSlot,
         savedConfig: session.savedConfig
       })
       this.registerArtifacts(forkedSession, forkedHandle.snapshot.artifacts)
@@ -1258,6 +1377,7 @@ export class ExternalAgentHost {
     }
     session.userCancelled = true
     session.steerInterrupting = false
+    this.cancelLocalPermissions(session)
     const settled = options.awaitSettled ? session.promptSettledPromise : null
     if (options.awaitSettled) {
       await session.guiHandle?.cancel().catch(() => {})
@@ -1309,22 +1429,25 @@ export class ExternalAgentHost {
     session.switchingPermissions = true
     let closeOldPromise: Promise<void> | null = null
     try {
-      const { binaryPath } = await this.resolveProviderBinary(session.provider.id)
+      const { pref, binaryPath } = await this.resolveProviderBinary(session.provider.id)
       if (this.sessions.get(tabId) !== session || this.shuttingDown) return []
 
       // Close the old daemon's session in parallel with warming/initializing the target daemon;
       // `beforeSessionLoad` waits for the old `session/close` right before `session/resume`.
       session.notificationAbort?.abort()
+      this.cancelLocalPermissions(session)
       this.notifications.clearApprovals(session.tabId)
       session.guiHandle = null
       closeOldPromise = oldHandle.close().catch(() => {})
       session.skipPermissions = wantsSkip
       const newHandle = await this.attachGui(session, binaryPath, {
+        pref,
         allowResume: true,
         carryOverHistory,
         beforeSessionLoad: () => closeOldPromise ?? Promise.resolve()
       })
       if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+        this.revokeSessionToolSlot(session)
         session.guiHandle = null
         await newHandle.close().catch(() => {})
         return []
@@ -1332,6 +1455,7 @@ export class ExternalAgentHost {
 
       await this.reapplySavedConfig(session, newHandle)
       if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+        this.revokeSessionToolSlot(session)
         session.guiHandle = null
         await newHandle.close().catch(() => {})
         return []
@@ -1341,6 +1465,7 @@ export class ExternalAgentHost {
         ? await newHandle.setConfigOption('mode', targetModeValue)
         : newHandle.snapshot.configOptions
       if (this.sessions.get(tabId) !== session || this.shuttingDown) {
+        this.revokeSessionToolSlot(session)
         session.guiHandle = null
         await newHandle.close().catch(() => {})
         return []
@@ -1370,6 +1495,8 @@ export class ExternalAgentHost {
           this.emit(session, { tabId: session.tabId, kind: 'turn-complete', error: message })
         }
         if (!session.guiHandle) {
+          this.revokeSessionToolSlot(session)
+          this.releaseWorkspaceTools(tabId)
           session.state = 'error'
           this.emitErrorState(session, 'gui', error, isAcpAuthError(error))
         }
@@ -1430,7 +1557,9 @@ export class ExternalAgentHost {
   }
 
   replyPermission(win: ExternalAgentWindow, tabId: string, requestId: string, optionId: string | null): void {
-    this.owned(win, tabId).guiHandle?.replyPermission(requestId, optionId)
+    const session = this.owned(win, tabId)
+    if (this.resolveLocalPermission(session, requestId, optionId)) return
+    session.guiHandle?.replyPermission(requestId, optionId)
   }
 
   async resolveArtifactPath(win: ExternalAgentWindow, tabId: string, rawPath: string): Promise<string> {
@@ -1556,6 +1685,9 @@ export class ExternalAgentHost {
     let session = this.sessions.get(params.tabId)
     if (session) {
       if (session.win !== win) throw new Error('External agent session belongs to another window')
+      this.cancelLocalPermissions(session)
+      this.revokeSessionToolSlot(session)
+      this.releaseWorkspaceTools(session.tabId)
       if (session.guiHandle) {
         const handle = session.guiHandle
         session.guiHandle = null
@@ -1615,11 +1747,15 @@ export class ExternalAgentHost {
     for (const session of all) {
       this.clearArtifactWatches(session)
       this.clearPromptQueues(session, false)
+      this.cancelLocalPermissions(session)
+      this.revokeSessionToolSlot(session)
+      this.releaseWorkspaceTools(session.tabId)
       session.pendingPermissions.clear()
       try { this.sessionGates.get(session.tabId)?.onClosed?.('app_shutdown') } catch {}
     }
     await Promise.allSettled([
       ...all.map((session) => session.guiHandle?.close() ?? Promise.resolve()),
+      this.toolBridge.shutdown(),
       this.terminalBridge.shutdown(),
       ...this.providers.list().map((provider) => provider.shutdown?.() ?? Promise.resolve())
     ])
@@ -1720,6 +1856,7 @@ export class ExternalAgentHost {
         }
         session.state = 'ready'
         this.emit(session, { tabId, kind: 'state', state: 'ready', mode: 'gui' })
+        this.notifyWorkspaceTurnEnd(tabId)
         const lastTurn = handle.getCachedHistory().turns.at(-1)
         const reply = lastTurn ? extractExternalTurnReplyText(lastTurn) : ''
         const cancelled = wasUserCancel || stopReason === 'cancelled'
@@ -1752,6 +1889,7 @@ export class ExternalAgentHost {
           mode: 'gui',
           ...(authRequired ? { error: message, authRequired: true } : {})
         })
+        this.notifyWorkspaceTurnEnd(tabId)
         this.emitRunSettled({
           tabId,
           status: 'error',
@@ -1772,6 +1910,9 @@ export class ExternalAgentHost {
 
   private async disposeSession(session: ManagedSession, reason: ExternalAgentCloseReason = 'session_closed'): Promise<void> {
     session.notificationAbort?.abort()
+    this.cancelLocalPermissions(session)
+    this.revokeSessionToolSlot(session)
+    this.releaseWorkspaceTools(session.tabId)
     this.notifications.clearApprovals(session.tabId)
     this.clearArtifactWatches(session)
     this.clearPromptQueues(session, false)
@@ -1840,16 +1981,114 @@ export class ExternalAgentHost {
     })().catch(() => {})
   }
 
+  private builtinToolFlags(pref: ExternalAgentProviderSettings | undefined): ExternalToolFlags {
+    return {
+      browser: pref?.builtinBrowser !== false,
+      terminal: pref?.builtinTerminal !== false
+    }
+  }
+
+  private createToolOptions(pref: ExternalAgentProviderSettings | undefined, tabId?: string): {
+    toolSlotFactory?: () => Promise<ExternalToolSlot | null>
+    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string }
+    getClaimedSlot: () => ExternalToolSlot | null
+  } {
+    const flags = this.builtinToolFlags(pref)
+    let claimed: ExternalToolSlot | null = null
+    if (!flags.browser && !flags.terminal) return { getClaimedSlot: () => null }
+    return {
+      toolSlotFactory: () => this.toolBridge.createSlot(),
+      prepareToolSlot: (slot) => {
+        claimed = slot
+        if (tabId) slot.bind(tabId, flags)
+        else slot.setFlags(flags)
+        return {
+          systemPromptAppend: buildBuiltinToolsSystemPrompt({
+            ...flags,
+            browserSkillPath: slot.browserSkillPath,
+            terminalSkillPath: slot.terminalSkillPath
+          })
+        }
+      },
+      getClaimedSlot: () => claimed
+    }
+  }
+
+  private refillStandby(provider: ExternalAgentProvider, binaryPath: string, skipPermissions: boolean): void {
+    if (this.shuttingDown || !provider.warm) return
+    void provider
+      .warm(binaryPath, this.appVersion, skipPermissions, () => this.toolBridge.createSlot())
+      .catch(() => {})
+  }
+
+  private revokeSessionToolSlot(session: ManagedSession): void {
+    const slot = session.toolSlot
+    session.toolSlot = null
+    slot?.revoke()
+  }
+
+  private resolveLocalPermission(session: ManagedSession, requestId: string, optionId: string | null): boolean {
+    const resolver = session.localPermissions.get(requestId)
+    if (!resolver) return false
+    resolver(optionId)
+    return true
+  }
+
+  private cancelLocalPermissions(session: ManagedSession): void {
+    for (const resolver of [...session.localPermissions.values()]) resolver(null)
+    session.localPermissions.clear()
+  }
+
+  private createUploadApprovalContext(tabId: string): BrowserUploadContext {
+    const session = this.sessions.get(tabId)
+    if (!session || session.mode !== 'gui' || !session.guiHandle) {
+      throw new Error('Browser file upload requires GUI mode for explicit confirmation')
+    }
+    const ui: Pick<ExtensionUIContext, 'select'> = {
+      select: async (title, choices, opts) => {
+        const approval = (opts as { approval?: { message?: string } } | undefined)?.approval
+        const options: ExternalAgentPermissionOption[] = choices.map((label, idx) => ({
+          optionId: `choice-${idx}`,
+          name: label,
+          kind: idx === choices.length - 1 ? 'reject_once' : 'allow_once'
+        }))
+        const chosen = await this.requestLocalApproval(tabId, {
+          title,
+          description: approval?.message,
+          kind: 'execute',
+          options,
+          signal: opts?.signal
+        })
+        if (!chosen) return undefined
+        return options.find((opt) => opt.optionId === chosen)?.name
+      }
+    }
+    return { cwd: session.cwd, ui }
+  }
+
+  private releaseWorkspaceTools(tabId: string): void {
+    try { closeSessionBrowserControl(tabId) } catch { /* ignore */ }
+    try { terminalAgentHost()?.sessionClosed(tabId) } catch { /* ignore */ }
+  }
+
+  private notifyWorkspaceTurnEnd(tabId: string): void {
+    try { browserAgentHost()?.onAgentEnd?.(tabId) } catch { /* ignore */ }
+    try { terminalAgentHost()?.onAgentEnd(tabId) } catch { /* ignore */ }
+  }
+
   private async attachGui(
     session: ManagedSession,
     binaryPath: string,
     options?: {
+      pref?: ExternalAgentProviderSettings
       cachedSnapshot?: ExternalAgentSessionSnapshot | null
       carryOverHistory?: ExternalAgentCarryOverHistory
       allowResume?: boolean
       beforeSessionLoad?: () => Promise<void>
     }
   ): Promise<ExternalAgentGuiHandle> {
+    const pref = options?.pref ?? (await loadExternalAgentsSettings()).providers[session.provider.id]
+    const tools = this.createToolOptions(pref, session.tabId)
     const handle = await session.provider.createGuiSession({
       tabId: session.tabId,
       binaryPath,
@@ -1857,6 +2096,7 @@ export class ExternalAgentHost {
       externalSessionId: session.externalSessionId,
       appVersion: this.appVersion,
       skipPermissions: session.skipPermissions,
+      ...(tools.toolSlotFactory ? { toolSlotFactory: tools.toolSlotFactory, prepareToolSlot: tools.prepareToolSlot } : {}),
       cachedSnapshot: options?.cachedSnapshot,
       carryOverHistory: options?.carryOverHistory,
       allowResume: options?.allowResume,
@@ -1866,8 +2106,11 @@ export class ExternalAgentHost {
         onExit: (reason) => this.handleGuiExit(session.tabId, reason)
       }
     })
+    this.revokeSessionToolSlot(session)
+    session.toolSlot = tools.getClaimedSlot()
     session.guiHandle = handle
     this.registerArtifacts(session, handle.snapshot.artifacts)
+    if (tools.toolSlotFactory) this.refillStandby(session.provider, binaryPath, session.skipPermissions)
     return handle
   }
 
@@ -1908,8 +2151,22 @@ export class ExternalAgentHost {
     }
   }
 
-  private spawnSessionTerminal(session: ManagedSession, binaryPath: string, cols: number, rows: number): Promise<void> {
+  private async spawnSessionTerminal(
+    session: ManagedSession,
+    binaryPath: string,
+    cols: number,
+    rows: number,
+    pref?: ExternalAgentProviderSettings
+  ): Promise<void> {
     const saved = normalizeSavedConfig(session.savedConfig)
+    const resolvedPref = pref ?? (await loadExternalAgentsSettings()).providers[session.provider.id]
+    const flags = this.builtinToolFlags(resolvedPref)
+    this.revokeSessionToolSlot(session)
+    const slot =
+      flags.browser || flags.terminal
+        ? await this.toolBridge.createSlot({ tabId: session.tabId, ...flags })
+        : null
+    session.toolSlot = slot
     const spec = session.provider.terminalLaunchSpec({
       binaryPath,
       cwd: session.cwd,
@@ -1917,9 +2174,15 @@ export class ExternalAgentHost {
       appVersion: this.appVersion,
       skipPermissions: session.skipPermissions,
       ...(saved?.model ? { model: saved.model } : {}),
-      ...(saved?.thoughtLevel ? { thoughtLevel: saved.thoughtLevel } : {})
+      ...(saved?.thoughtLevel ? { thoughtLevel: saved.thoughtLevel } : {}),
+      ...(slot ? { toolEnv: slot.env } : {})
     })
-    return this.spawnPty(session, spec, cols, rows)
+    try {
+      await this.spawnPty(session, spec, cols, rows)
+    } catch (error) {
+      if (session.toolSlot === slot) this.revokeSessionToolSlot(session)
+      throw error
+    }
   }
 
   private spawnPty(
@@ -1932,12 +2195,16 @@ export class ExternalAgentHost {
       onOutput: (data) => this.emit(session, { tabId: session.tabId, kind: 'terminal-output', data }),
       onExit: (exitCode, signal) => {
         if (this.sessions.get(session.tabId) !== session || session.mode !== 'terminal') return
+        this.revokeSessionToolSlot(session)
+        this.releaseWorkspaceTools(session.tabId)
         session.state = 'exited'
         this.emit(session, { tabId: session.tabId, kind: 'terminal-exit', exitCode, signal })
         this.emit(session, { tabId: session.tabId, kind: 'state', state: 'exited', mode: 'terminal' })
       },
       onFailed: (message) => {
         if (this.sessions.get(session.tabId) !== session) return
+        this.revokeSessionToolSlot(session)
+        this.releaseWorkspaceTools(session.tabId)
         session.state = 'error'
         this.emit(session, { tabId: session.tabId, kind: 'terminal-failed', message })
         this.emit(session, { tabId: session.tabId, kind: 'state', state: 'error', mode: 'terminal', error: message })
@@ -1971,7 +2238,9 @@ export class ExternalAgentHost {
           options: rejectOption ? [rejectOption.name] : [],
           reply: () => {
             if (rejectOption && this.sessions.get(session.tabId) === session) {
-              session.guiHandle?.replyPermission(request.requestId, rejectOption.optionId)
+              if (!this.resolveLocalPermission(session, request.requestId, rejectOption.optionId)) {
+                session.guiHandle?.replyPermission(request.requestId, rejectOption.optionId)
+              }
             }
           }
         })
@@ -1997,6 +2266,9 @@ export class ExternalAgentHost {
     const session = this.sessions.get(tabId)
     if (!session || session.mode !== 'gui') return
     session.notificationAbort?.abort()
+    this.cancelLocalPermissions(session)
+    this.revokeSessionToolSlot(session)
+    this.releaseWorkspaceTools(tabId)
     this.notifications.clearApprovals(tabId)
     session.pendingPermissions.clear()
     session.guiHandle = null

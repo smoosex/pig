@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { BrowserAgentOpenRequest } from '../../../shared/browser'
+import { parseExternalAgentTabId } from '../../../shared/tab-ids'
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import { useSessionsStore } from '../stores/sessions'
@@ -8,10 +9,18 @@ import { useSessionsStore } from '../stores/sessions'
 export async function answerBrowserAgentOpen(request: BrowserAgentOpenRequest): Promise<void> {
   const { requestId, sessionId } = request
   const store = useSessionsStore.getState()
-  const session = store.openTabs.find((tab) => tab.id === sessionId && tab.kind === 'project')
+  const session = store.openTabs.find(
+    (tab) => tab.id === sessionId && (tab.kind === 'project' || tab.kind === 'external-agent')
+  )
+  const fallbackCwd =
+    !session && 'cwd' in request && typeof request.cwd === 'string' && parseExternalAgentTabId(sessionId)
+      ? request.cwd
+      : undefined
   let result: { browserId: string } | { error: string }
   try {
-    if (!session && request.action !== 'close') throw new Error('The session is not open in this window')
+    if (!session && fallbackCwd === undefined && request.action !== 'close') {
+      throw new Error('The session is not open in this window')
+    }
     if (request.action === 'activate' || request.action === 'close') {
       const browser = store.openTabs.find((tab) => tab.id === request.browserId && tab.kind === 'browser')
       if (request.action === 'activate') {
@@ -22,7 +31,13 @@ export async function answerBrowserAgentOpen(request: BrowserAgentOpenRequest): 
       }
       result = { browserId: request.browserId }
     } else {
-      result = { browserId: await store.openBrowserTab(session!.cwd, { background: true, targetSessionId: sessionId }) }
+      const cwd = session ? session.cwd : fallbackCwd!
+      result = {
+        browserId: await store.openBrowserTab(cwd, {
+          background: true,
+          ...(session ? { targetSessionId: sessionId } : {})
+        })
+      }
     }
   } catch (error) {
     // The agent's tool call is the one waiting: the failure goes back to it as the answer.

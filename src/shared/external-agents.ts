@@ -40,6 +40,8 @@ export interface ExternalAgentProviderStatus {
   customPath: string | null
   defaultMode: ExternalAgentViewMode
   skipPermissions: boolean
+  builtinBrowser: boolean
+  builtinTerminal: boolean
   capabilities: ExternalAgentCapabilities
   /** Recently observed model / thought-level choices cached by Pig for settings pickers. */
   cachedConfigOptions?: ExternalAgentConfigOption[]
@@ -50,6 +52,8 @@ export interface ExternalAgentProviderSettings {
   binaryPath?: string | null
   defaultMode?: ExternalAgentViewMode
   skipPermissions?: boolean
+  builtinBrowser?: boolean
+  builtinTerminal?: boolean
 }
 
 export interface ExternalAgentsSettings {
@@ -60,6 +64,8 @@ export interface ExternalAgentProviderSettingsPatch {
   binaryPath?: string | null
   defaultMode?: ExternalAgentViewMode | null
   skipPermissions?: boolean | null
+  builtinBrowser?: boolean | null
+  builtinTerminal?: boolean | null
 }
 
 export interface ExternalAgentSessionSummary {

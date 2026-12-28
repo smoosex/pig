@@ -3,6 +3,7 @@ import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStor
 import { flushSync } from 'react-dom'
 import { ArrowLeft, ArrowRight, Camera, Check, ChevronDown, Cookie, Copy, Crosshair, ExternalLink, History, LoaderCircle, MessageSquareShare, MousePointer2, RotateCw, Send, ShieldAlert, Trash2 } from 'lucide-react'
 import type { BrowserFrame, BrowserScreenshot, BrowserState } from '../../../../shared/browser'
+import { parseExternalAgentTabId } from '../../../../shared/tab-ids'
 import { api } from '../../ipc/api'
 import { useT } from '../../hooks/useT'
 import { failureMessage } from '../../lib/ipc-error'
@@ -13,6 +14,7 @@ import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { useSessionsStore } from '../../stores/sessions'
+import { useExternalAgentsStore } from '../../stores/external-agents'
 import { sendWidgetReply } from '../../stores/widgets'
 import { addBrowserAnnotationsToDraft, browserPickerOptions } from './browser-annotations'
 import { Alert, AlertDescription } from '../ui/alert'
@@ -83,8 +85,10 @@ function IndependentBrowserPanel({
   }, [browserId])
   const tabs = useSessionsStore((store) => store.openTabs)
   const browserCwd = tabs.find((tab) => tab.id === browserId)?.cwd || null
-  // Inside a project only the browser's own worktree is a sensible target; standalone browsers list any open project session.
-  const destinations = tabs.filter((tab) => browserCwd ? tab.kind === 'project' && tab.cwd === browserCwd : tab.kind === 'project')
+  // Inside a project only the browser's own worktree is a sensible target; standalone browsers list any open project/GUI external session.
+  const isTargetableSession = (tab: (typeof tabs)[number]) =>
+    tab.kind === 'project' || (tab.kind === 'external-agent' && tab.externalAgent?.mode !== 'terminal')
+  const destinations = tabs.filter((tab) => (browserCwd ? isTargetableSession(tab) && tab.cwd === browserCwd : isTargetableSession(tab)))
   const [frozen, setFrozen] = useState<BrowserFrame | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -120,13 +124,35 @@ function IndependentBrowserPanel({
   const invalidateCapture = useCallback(() => {
     generation.current++
   }, [])
+  const sendReturnPrompt = useCallback(async (sessionId: string, prompt: string) => {
+    if (parseExternalAgentTabId(sessionId)) {
+      const extStore = useExternalAgentsStore.getState()
+      const ext = extStore.sessions[sessionId]
+      if (ext) {
+        if (ext.mode === 'gui') await extStore.sendPrompt(sessionId, { text: prompt })
+      } else {
+        await api.externalAgents.sendPrompt(sessionId, { text: prompt })
+      }
+      return
+    }
+    if (typeof api.prompt === 'function' && typeof api.prepareSession === 'function') {
+      await sendWidgetReply('session', sessionId, prompt)
+    }
+  }, [])
   const stopAgentControl = useCallback(async (sessionId: string) => {
     if (releaseLock.current) return
     releaseLock.current = true
     if (alive.current) setControlPending(true)
     try {
-      const running = useSessionsStore.getState().runtime[sessionId]?.isStreaming ?? false
-      if (running) await api.abort(sessionId)
+      if (parseExternalAgentTabId(sessionId)) {
+        const running = useExternalAgentsStore.getState().sessions[sessionId]?.state === 'running'
+        if (running || !useExternalAgentsStore.getState().sessions[sessionId]) {
+          await api.externalAgents.cancelTurn(sessionId)
+        }
+      } else {
+        const running = useSessionsStore.getState().runtime[sessionId]?.isStreaming ?? false
+        if (running) await api.abort(sessionId)
+      }
       if (latest.current?.agentSessionId !== sessionId) return
       await api.browser.releaseAgent(browserId, sessionId)
     } catch (reason) {
@@ -143,9 +169,7 @@ function IndependentBrowserPanel({
     try {
       if (userControlled) {
         await api.browser.returnAgent?.(browserId, sessionId)
-        if (typeof api.prompt === 'function' && typeof api.prepareSession === 'function') {
-          void sendWidgetReply('session', sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
-        }
+        void sendReturnPrompt(sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
       } else {
         await api.browser.takeOverAgent?.(browserId, sessionId)
       }
@@ -155,7 +179,7 @@ function IndependentBrowserPanel({
       releaseLock.current = false
       if (alive.current) setControlPending(false)
     }
-  }, [browserId, report])
+  }, [browserId, report, sendReturnPrompt])
 
   useEffect(() => {
     alive.current = true
@@ -189,9 +213,7 @@ function IndependentBrowserPanel({
       const holder = latest.current?.agentSessionId
       if (!holder || holder !== event.sessionId) return
       if (event.action === 'return') {
-        if (typeof api.prompt === 'function' && typeof api.prepareSession === 'function') {
-          void sendWidgetReply('session', event.sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
-        }
+        void sendReturnPrompt(event.sessionId, tRef.current('browser.agentReturnedPrompt')).catch(report)
         return
       }
       if (event.action === 'stop') {
@@ -209,7 +231,7 @@ function IndependentBrowserPanel({
       offClose()
       offTakeover?.()
     }
-  }, [browserId, invalidateCapture, report, stopAgentControl])
+  }, [browserId, invalidateCapture, report, sendReturnPrompt, stopAgentControl])
 
   useEffect(() => {
     if (!active) invalidateCapture()

@@ -551,6 +551,8 @@ export function ExternalAgentComposer({
   const canMentionFiles = capabilities.fileContext
   const canAttachImages = capabilities.images
   const mentionCwd = canMentionFiles ? cwd : null
+  const providerStatus = useExternalAgentsStore((s) => s.providers.find((item) => item.id === provider))
+  const canMentionTabs = providerStatus ? providerStatus.builtinBrowser || providerStatus.builtinTerminal : true
   const placeholderText = t('externalAgents.composerPlaceholder', { name: providerName })
 
   const attachments = useComposerImages(tabId)
@@ -616,7 +618,7 @@ export function ExternalAgentComposer({
     cwd: mentionCwd,
     editor,
     disabled: slashCommands.open || disabled || !canMentionFiles,
-    includeTabs: false,
+    includeTabs: canMentionTabs,
     includeIssues: false
   })
   const mentionContext = useMemo(() => ({ cwd: mentions.cwd, sessionId: tabId }), [mentions.cwd, tabId])

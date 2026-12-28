@@ -7,7 +7,8 @@
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { ExternalAgentProviderId, ExternalAgentSessionSummary } from '../../../shared/external-agents'
-import { sanitizedExternalEnv } from '../binary'
+import { sanitizedExternalEnv, withExternalToolEnv } from '../binary'
+import type { ExternalToolEnv, ExternalToolSlot } from '../tool-bridge'
 import { JsonRpcStdioClient } from './jsonrpc-stdio'
 
 export function readBinaryStamp(binaryPath: string): string {
@@ -30,6 +31,7 @@ export interface AcpCapabilities {
   supportsResume: boolean
   supportsList: boolean
   supportsFork: boolean
+  supportsSystemPromptAppend: boolean
 }
 
 export interface AcpSessionReceiver {
@@ -72,13 +74,14 @@ export class AcpDaemon {
     readonly args: readonly string[],
     private readonly appVersion: string,
     private readonly onDispose: () => void,
-    readonly binaryStamp = readBinaryStamp(binaryPath)
+    readonly binaryStamp = readBinaryStamp(binaryPath),
+    extraEnv?: ExternalToolEnv
   ) {
     this.client = new JsonRpcStdioClient({
       file: binaryPath,
       args: [...args],
       cwd: homedir() || process.cwd(),
-      env: sanitizedExternalEnv(),
+      env: withExternalToolEnv(sanitizedExternalEnv(), extraEnv),
       onNotification: (method, params) => {
         if (method === 'session/update') this.routeUpdate(params)
       },
@@ -121,10 +124,13 @@ export class AcpDaemon {
           const agentCaps = asRecord(asRecord(res)?.agentCapabilities)
           const sessionCaps =
             asRecord(agentCaps?.sessionCapabilities) ?? asRecord(agentCaps?.session_capabilities)
+          const antigravityMeta = asRecord(asRecord(agentCaps?._meta)?.antigravity)
+          const systemPromptMeta = asRecord(antigravityMeta?.systemPrompt)
           const caps: AcpCapabilities = {
             supportsResume: Boolean(sessionCaps && 'resume' in sessionCaps && sessionCaps.resume !== false),
             supportsList: Boolean(sessionCaps && 'list' in sessionCaps && sessionCaps.list !== false),
-            supportsFork: Boolean(sessionCaps && 'fork' in sessionCaps && sessionCaps.fork !== false)
+            supportsFork: Boolean(sessionCaps && 'fork' in sessionCaps && sessionCaps.fork !== false),
+            supportsSystemPromptAppend: systemPromptMeta?.append === true
           }
           this.capabilities = caps
           return caps
@@ -345,9 +351,28 @@ export class AcpDaemon {
   }
 }
 
+interface StandbyEntry {
+  daemon: AcpDaemon
+  slot: ExternalToolSlot
+}
+
 export class AcpDaemonPool {
   private readonly daemons = new Map<string, AcpDaemon>()
   private readonly drainingDaemons = new Set<AcpDaemon>()
+  /** Single pre-warmed isolated daemon per `(binary, args)` carrying its own `pig-ctl` env slot. */
+  private readonly standbys = new Map<string, StandbyEntry>()
+  private readonly standbyInFlight = new Map<string, Promise<void>>()
+  private readonly dedicated = new Set<AcpDaemon>()
+  private generation = 0
+
+  private keyOf(binaryPath: string, args: readonly string[]): string {
+    return `${binaryPath}\0${args.join('\0')}`
+  }
+
+  private isStampCurrent(daemon: AcpDaemon): boolean {
+    const currentStamp = readBinaryStamp(daemon.binaryPath)
+    return !currentStamp || !daemon.binaryStamp || daemon.binaryStamp === currentStamp
+  }
 
   private retireDaemon(key: string, daemon: AcpDaemon): void {
     if (this.daemons.get(key) === daemon) this.daemons.delete(key)
@@ -356,16 +381,20 @@ export class AcpDaemonPool {
     daemon.markDraining()
   }
 
+  private discardStandby(key: string, entry: StandbyEntry): void {
+    if (this.standbys.get(key) === entry) this.standbys.delete(key)
+    entry.slot.revoke()
+    void entry.daemon.close().catch(() => {})
+  }
+
   acquire(binaryPath: string, args: readonly string[], appVersion: string): AcpDaemon {
-    const key = `${binaryPath}\0${args.join('\0')}`
-    const currentStamp = readBinaryStamp(binaryPath)
+    const key = this.keyOf(binaryPath, args)
     const existing = this.daemons.get(key)
     if (existing && existing.isAlive) {
-      if (!currentStamp || !existing.binaryStamp || existing.binaryStamp === currentStamp) {
-        return existing
-      }
+      if (this.isStampCurrent(existing)) return existing
       this.retireDaemon(key, existing)
     }
+    const currentStamp = readBinaryStamp(binaryPath)
     const daemon = new AcpDaemon(
       binaryPath,
       args,
@@ -380,9 +409,110 @@ export class AcpDaemonPool {
     return daemon
   }
 
+  /** Pre-warms at most one idle isolated daemon with a standby tool slot so the next GUI session opens at ~0ms. */
+  async warmStandby(
+    provider: ExternalAgentProviderId,
+    binaryPath: string,
+    args: readonly string[],
+    appVersion: string,
+    createSlot: () => Promise<ExternalToolSlot | null>
+  ): Promise<void> {
+    const key = this.keyOf(binaryPath, args)
+    const existing = this.standbys.get(key)
+    if (existing && existing.daemon.isAlive && this.isStampCurrent(existing.daemon)) return
+    if (existing) this.discardStandby(key, existing)
+    const inFlight = this.standbyInFlight.get(key)
+    if (inFlight) return inFlight
+
+    const gen = this.generation
+    const run = (async () => {
+      const slot = await createSlot()
+      if (!slot) return
+      if (this.generation !== gen) {
+        slot.revoke()
+        return
+      }
+      const currentStamp = readBinaryStamp(binaryPath)
+      const entry: StandbyEntry = {
+        slot,
+        daemon: new AcpDaemon(
+          binaryPath,
+          args,
+          appVersion,
+          () => {
+            this.dedicated.delete(entry.daemon)
+            if (this.standbys.get(key) === entry) {
+              this.standbys.delete(key)
+              slot.revoke()
+            }
+          },
+          currentStamp,
+          slot.env
+        )
+      }
+      try {
+        await entry.daemon.warm(provider)
+      } catch {
+        // Best-effort pre-warm; publish below only if the daemon stayed alive.
+      }
+      if (this.generation !== gen || !entry.daemon.isAlive) {
+        slot.revoke()
+        void entry.daemon.close().catch(() => {})
+        return
+      }
+      const prev = this.standbys.get(key)
+      if (prev) this.discardStandby(key, prev)
+      this.standbys.set(key, entry)
+    })().finally(() => {
+      if (this.standbyInFlight.get(key) === run) this.standbyInFlight.delete(key)
+    })
+    this.standbyInFlight.set(key, run)
+    return run
+  }
+
+  /** Claims the warm standby daemon for exclusive single-session use, or spawns a fresh isolated daemon. */
+  async claimDedicated(
+    binaryPath: string,
+    args: readonly string[],
+    appVersion: string,
+    createSlot: () => Promise<ExternalToolSlot | null>
+  ): Promise<{ daemon: AcpDaemon; slot: ExternalToolSlot } | null> {
+    const key = this.keyOf(binaryPath, args)
+    const standby = this.standbys.get(key)
+    if (standby) {
+      this.standbys.delete(key)
+      if (standby.daemon.isAlive && this.isStampCurrent(standby.daemon)) {
+        this.dedicated.add(standby.daemon)
+        return standby
+      }
+      standby.slot.revoke()
+      void standby.daemon.close().catch(() => {})
+    }
+    const slot = await createSlot()
+    if (!slot) return null
+    const currentStamp = readBinaryStamp(binaryPath)
+    const daemon = new AcpDaemon(
+      binaryPath,
+      args,
+      appVersion,
+      () => {
+        this.dedicated.delete(daemon)
+      },
+      currentStamp,
+      slot.env
+    )
+    this.dedicated.add(daemon)
+    return { daemon, slot }
+  }
+
+  async closeDedicated(daemon: AcpDaemon): Promise<void> {
+    this.dedicated.delete(daemon)
+    await daemon.close()
+  }
+
   /**
    * Retires daemons whose on-disk binary has changed (or disappeared), plus any daemons bound to a
-   * retired custom binary path. Active sessions finish undisturbed; idle daemons close immediately.
+   * retired custom binary path. Active sessions finish undisturbed; idle/standby daemons close immediately.
    */
   drainStale(retiredBinaryPath?: string): void {
     for (const [key, daemon] of [...this.daemons.entries()]) {
@@ -391,18 +521,32 @@ export class AcpDaemonPool {
         continue
       }
       const pathRetired = Boolean(retiredBinaryPath && daemon.binaryPath === retiredBinaryPath)
-      const currentStamp = readBinaryStamp(daemon.binaryPath)
-      const binaryChanged = Boolean(daemon.binaryStamp) && (!currentStamp || currentStamp !== daemon.binaryStamp)
-      if (pathRetired || binaryChanged) {
+      if (pathRetired || !this.isStampCurrent(daemon)) {
         this.retireDaemon(key, daemon)
+      }
+    }
+    for (const [key, entry] of [...this.standbys.entries()]) {
+      const pathRetired = Boolean(retiredBinaryPath && entry.daemon.binaryPath === retiredBinaryPath)
+      if (!entry.daemon.isAlive || pathRetired || !this.isStampCurrent(entry.daemon)) {
+        this.discardStandby(key, entry)
       }
     }
   }
 
   async closeAll(): Promise<void> {
-    const all = new Set<AcpDaemon>([...this.daemons.values(), ...this.drainingDaemons])
+    this.generation += 1
+    const standbyEntries = [...this.standbys.values()]
+    this.standbys.clear()
+    for (const entry of standbyEntries) entry.slot.revoke()
+    const all = new Set<AcpDaemon>([
+      ...this.daemons.values(),
+      ...this.drainingDaemons,
+      ...this.dedicated,
+      ...standbyEntries.map((entry) => entry.daemon)
+    ])
     this.daemons.clear()
     this.drainingDaemons.clear()
+    this.dedicated.clear()
     await Promise.allSettled([...all].map((daemon) => daemon.close()))
   }
 }

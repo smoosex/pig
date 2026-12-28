@@ -62,7 +62,7 @@ export interface BrowserAgentControlEvent {
 
 /** Agent tab changes round-trip through the owning UI, which holds tab-strip state. */
 export type BrowserAgentOpenRequest = { requestId: string; sessionId: string } & (
-  | { action?: 'open' }
+  | { action?: 'open'; cwd?: string }
   | { action: 'activate' | 'close'; browserId: string }
 )
 
