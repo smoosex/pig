@@ -110,10 +110,10 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
   { id: 'providers:custom', section: 'providers', titleKey: 'providers.custom.sectionTitle', descriptionKey: 'providers.custom.sectionDescription', targetKey: 'providers.custom.sectionTitle', keywords: ['custom', 'gateway', 'base url', 'openai', 'compatible', 'proxy'] },
 
   // External Agents
-  { id: 'external:default-mode', section: 'external-agents', titleKey: 'externalAgents.defaultMode', descriptionKey: 'externalAgents.defaultModeDesc', targetKey: 'externalAgents.defaultMode', keywords: ['gui', 'terminal', 'pty', 'acp', 'agy'] },
-  { id: 'external:skip-permissions', section: 'external-agents', titleKey: 'externalAgents.skipPermissionsDefault', targetKey: 'externalAgents.skipPermissionsDefault', keywords: ['skip', 'permission', 'auto', 'approve', 'dangerously'] },
-  { id: 'external:builtin-browser', section: 'external-agents', titleKey: 'externalAgents.builtinBrowser', targetKey: 'externalAgents.builtinBrowser', keywords: ['browser', 'pig-ctl', 'web', 'agy'] },
-  { id: 'external:builtin-terminal', section: 'external-agents', titleKey: 'externalAgents.builtinTerminal', targetKey: 'externalAgents.builtinTerminal', keywords: ['terminal', 'pig-ctl', 'pty', 'agy'] },
+  { id: 'external:default-mode', section: 'external-agents', titleKey: 'externalAgents.defaultMode', descriptionKey: 'externalAgents.defaultModeDesc', targetKey: 'externalAgents.defaultMode', keywords: ['gui', 'terminal', 'pty', 'acp', 'agy', 'codex', 'claude'] },
+  { id: 'external:skip-permissions', section: 'external-agents', titleKey: 'externalAgents.skipPermissionsDefault', targetKey: 'externalAgents.skipPermissionsDefault', keywords: ['skip', 'permission', 'auto', 'approve', 'dangerously', 'agy', 'codex', 'claude'] },
+  { id: 'external:builtin-browser', section: 'external-agents', titleKey: 'externalAgents.builtinBrowser', targetKey: 'externalAgents.builtinBrowser', keywords: ['browser', 'pig-ctl', 'web', 'agy', 'codex', 'claude'] },
+  { id: 'external:builtin-terminal', section: 'external-agents', titleKey: 'externalAgents.builtinTerminal', targetKey: 'externalAgents.builtinTerminal', keywords: ['terminal', 'pig-ctl', 'pty', 'agy', 'codex', 'claude'] },
 
   // Permissions
   { id: 'permissions:default-mode', section: 'permissions', titleKey: 'permissions.defaultMode', descriptionKey: 'permissions.defaultModeDescription', targetKey: 'permissions.defaultMode', keywords: ['read-only', 'default', 'full-access', 'sandbox'] }

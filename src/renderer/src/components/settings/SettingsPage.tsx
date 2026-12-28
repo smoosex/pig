@@ -48,7 +48,7 @@ import { BotPane } from './BotPane'
 import { ThemePane } from './ThemePane'
 import { ShortcutsPane, ShortcutsResetAll } from './ShortcutsPane'
 import { ProvidersPane } from './ProvidersPane'
-import { ExternalAgentsPane } from './ExternalAgentsPane'
+import { ExternalAgentsPane, ExternalAgentsRefreshButton } from './ExternalAgentsPane'
 import { PersonaMemoryPane } from './PersonaMemoryPane'
 import { PersonaMemoryGuideButton } from './PersonaMemoryGuideDialog'
 import { McpPane } from './McpPane'
@@ -112,7 +112,8 @@ const sections = [
     title: 'settings.sectionExternalAgents',
     description: 'settings.sectionExternalAgentsDescription',
     icon: Terminal,
-    component: ExternalAgentsPane
+    component: ExternalAgentsPane,
+    action: ExternalAgentsRefreshButton
   },
   {
     id: 'mcp',
@@ -651,7 +652,13 @@ export function SettingsPage({
                     )
                     : id === 'bot'
                       ? <BotPane active={active && section === 'bot'} onOpenExternalAgents={() => selectSection('external-agents')} />
-                      : <Pane />}
+                      : id === 'external-agents'
+                        ? (
+                          <ExternalAgentsPane
+                            expandRequestedToken={searchJump?.section === 'external-agents' && searchJump.targetText ? searchJump.token : 0}
+                          />
+                        )
+                        : <Pane />}
                 </div>
               ) : null
             )}

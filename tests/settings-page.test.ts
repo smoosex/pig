@@ -14,8 +14,10 @@ async function fixture(): Promise<void> {
     onDirtyChange?(value: boolean): void
     onBusyChange?(value: boolean): void
     requestedTab?: { tab: string; token: number } | null
+    expandRequestedToken?: number
   } = {}
   let latestPersonaTab: string | null = null
+  let latestExternalExpandToken = 0
   const panes = [
     ['GeneralPane', 'settings.sectionGeneral', 'settings.sectionGeneralDescription'],
     ['BotPane', 'settings.sectionBot', 'settings.sectionBotDescription'],
@@ -41,6 +43,7 @@ async function fixture(): Promise<void> {
           )
         }
         if (name === 'ExternalAgentsPane') {
+          if (typeof props.expandRequestedToken === 'number') latestExternalExpandToken = props.expandRequestedToken
           return h(
             'div',
             { 'data-settings-pane': name },
@@ -53,7 +56,8 @@ async function fixture(): Promise<void> {
         }
         return h('span', { 'data-settings-pane': name }, name)
       },
-      ...(name === 'ShortcutsPane' ? { ShortcutsResetAll: () => h('button', { type: 'button', 'data-shortcuts-reset': '' }, 'Reset') } : {})
+      ...(name === 'ShortcutsPane' ? { ShortcutsResetAll: () => h('button', { type: 'button', 'data-shortcuts-reset': '' }, 'Reset') } : {}),
+      ...(name === 'ExternalAgentsPane' ? { ExternalAgentsRefreshButton: () => h('button', { type: 'button', 'data-external-refresh': '' }, 'Refresh') } : {})
     }))
   }
   mock.module('../src/renderer/src/stores/sessions', () => ({
@@ -163,6 +167,11 @@ async function fixture(): Promise<void> {
         name === 'ShortcutsPane',
         'renders section action beside search in the settings header when active'
       )
+      assert.equal(
+        Boolean(host.querySelector('[data-header-trailing] [data-external-refresh]')),
+        name === 'ExternalAgentsPane',
+        'renders external agents refresh action beside search in the settings header when active'
+      )
       assert.equal(host.querySelector('[data-settings-surface]'), surface, 'navigation retains the shared glass backplate')
       for (const button of navigation.querySelectorAll('[data-sidebar-hover-row]')) {
         const selected = button.textContent === `${translate('en', key)}${translate('en', desc)}`
@@ -224,6 +233,7 @@ async function fixture(): Promise<void> {
       searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     })
     assert.equal(host.querySelector('h1')!.textContent, translate('en', 'settings.sectionExternalAgents'))
+    assert.ok(latestExternalExpandToken > 0, 'requests ExternalAgentsPane to auto-expand on row search jump')
     assert.equal(
       host.querySelector(`[data-settings-row="${translate('en', 'externalAgents.builtinBrowser')}"]`)?.getAttribute('data-settings-search-hit'),
       'true',
@@ -268,9 +278,144 @@ async function fixture(): Promise<void> {
   }
 }
 
+async function externalPaneFixture(): Promise<void> {
+  const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
+  GlobalRegistrator.register({ url: 'http://localhost' })
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  Object.assign(window, { api: { supportsGlass: false } })
+  const { act, createElement: h } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { useSettingsStore } = await import('../src/renderer/src/stores/settings')
+  const { useExternalAgentsStore } = await import('../src/renderer/src/stores/external-agents')
+  const { ExternalAgentsPane, formatProviderVersion } = await import(
+    '../src/renderer/src/components/settings/ExternalAgentsPane'
+  )
+
+  assert.equal(formatProviderVersion('1.6.4'), 'v1.6.4')
+  assert.equal(formatProviderVersion('codex-cli 0.180.0'), 'v0.180.0')
+  assert.equal(formatProviderVersion('2.1.335 (Claude Code)'), 'v2.1.335')
+  assert.equal(formatProviderVersion(null), null)
+  assert.equal(formatProviderVersion('   '), null)
+
+  useSettingsStore.setState({ localeSetting: 'en', locale: 'en', error: null, load: async () => {} })
+  const baseCaps = {
+    gui: true,
+    terminal: true,
+    images: true,
+    fileContext: true,
+    slashCommands: true,
+    usage: true,
+    listHistory: true,
+    fork: true,
+    skipPermissions: true
+  }
+  const providers: import('../src/shared/external-agents').ExternalAgentProviderStatus[] = [
+    {
+      id: 'agy',
+      name: 'Antigravity',
+      description: 'Antigravity CLI',
+      installed: false,
+      binaryPath: null,
+      customPath: null,
+      version: null,
+      defaultMode: 'gui',
+      skipPermissions: false,
+      builtinBrowser: true,
+      builtinTerminal: true,
+      capabilities: baseCaps,
+      error: 'agy not found'
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      description: 'OpenAI Codex CLI',
+      installed: true,
+      binaryPath: '/opt/homebrew/bin/codex',
+      customPath: null,
+      version: 'codex-cli 0.180.0',
+      defaultMode: 'gui',
+      skipPermissions: true,
+      builtinBrowser: true,
+      builtinTerminal: true,
+      capabilities: baseCaps
+    }
+  ]
+  useExternalAgentsStore.setState({
+    providers,
+    providersLoaded: true,
+    providersLoading: false,
+    providersError: null,
+    loadProviders: async () => providers,
+    updateProviderSettings: async (id) => providers.find((p) => p.id === id) ?? providers[0]!
+  })
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(h(ExternalAgentsPane, { expandRequestedToken: 0 }))
+    })
+    const agyCard = host.querySelector<HTMLElement>('[data-external-agent-card="agy"]')!
+    const codexCard = host.querySelector<HTMLElement>('[data-external-agent-card="codex"]')!
+    assert.equal(agyCard.getAttribute('data-state'), 'closed', 'cards start collapsed')
+    assert.equal(codexCard.getAttribute('data-state'), 'closed', 'cards start collapsed')
+    assert.ok(codexCard.textContent?.includes('v0.180.0'), 'normalizes CLI version badge')
+    assert.ok(!codexCard.textContent?.includes('vcodex-cli'), 'does not double-prefix CLI name in version badge')
+
+    // Manual expand / collapse
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-external-agent-toggle="agy"]')!.click()
+    })
+    assert.equal(agyCard.getAttribute('data-state'), 'open')
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-external-agent-toggle="agy"]')!.click()
+    })
+    assert.equal(agyCard.getAttribute('data-state'), 'closed')
+
+    // Search jump expands first installed provider (codex) once; later refresh must not re-open a collapsed card.
+    await act(async () => {
+      root.render(h(ExternalAgentsPane, { expandRequestedToken: 1 }))
+    })
+    assert.equal(codexCard.getAttribute('data-state'), 'open', 'auto-expands first installed provider on search jump')
+    assert.equal(agyCard.getAttribute('data-state'), 'closed')
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-external-agent-toggle="codex"]')!.click()
+    })
+    assert.equal(codexCard.getAttribute('data-state'), 'closed')
+
+    await act(async () => {
+      useExternalAgentsStore.setState({ providers: [...providers] })
+    })
+    assert.equal(
+      codexCard.getAttribute('data-state'),
+      'closed',
+      'refreshing providers does not re-open a card collapsed after an earlier search jump'
+    )
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    await GlobalRegistrator.unregister()
+  }
+}
+
 if (process.argv.includes('--fixture')) await fixture()
-else
+else if (process.argv.includes('--external-pane-fixture')) await externalPaneFixture()
+else {
   test('settings navigation, top bar, and search stay global-only without a project catalog dependency', async () => {
     const { exitCode: code, stdout: output, stderr: errors } = await runSelf(import.meta.path, ['--fixture'], { timeoutMs: 6000 })
     assert.equal(code, 0, errors || output)
   }, 8000)
+
+  test('ExternalAgentsPane defaults collapsed, normalizes version badges, and auto-expands once per search jump', async () => {
+    const { exitCode: code, stdout: output, stderr: errors } = await runSelf(
+      import.meta.path,
+      ['--external-pane-fixture'],
+      { timeoutMs: 6000 }
+    )
+    assert.equal(code, 0, errors || output)
+  }, 8000)
+}
