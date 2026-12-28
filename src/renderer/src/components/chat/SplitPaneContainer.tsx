@@ -26,6 +26,8 @@ import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { computeSplitPosition } from '../use-tab-strip-dnd'
+import { composerAtPoint, dropTabReference, hoverTabReference } from '../composer/tab-reference'
+import { isReferenceableTab } from '../composer/tab-mentions'
 import { useWorkspaceVisible, WorkspaceVisibility } from '../WorkspaceLayout'
 import { AnchoredOverlayBoundary } from '../ui/anchored-overlay'
 import { SplitPaneOverlay } from './SplitPaneOverlay'
@@ -189,6 +191,7 @@ export function SplitPaneContainer({
   const handleHeaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>, pane: PaneNode) => {
     if (event.button !== 0) return
     cancelDrag.current?.()
+    const headerEl = event.currentTarget
     const { clientX: startX, clientY: startY, pointerId } = event
     let dragging = false
 
@@ -196,6 +199,12 @@ export function SplitPaneContainer({
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', drop)
       window.removeEventListener('pointercancel', cancel)
+      try {
+        if (headerEl.hasPointerCapture?.(pointerId)) headerEl.releasePointerCapture(pointerId)
+      } catch {
+        // Synthetic pointer events in tests do not register active pointer captures.
+      }
+      hoverTabReference(null, null)
       useSplitLayoutStore.getState().setReintegratingTab(null)
       useSplitLayoutStore.getState().setDragOver(null)
       cancelDrag.current = null
@@ -205,18 +214,35 @@ export function SplitPaneContainer({
     }
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return
-      if (!dragging && Math.hypot(event.clientX - startX, event.clientY - startY) > 5)
+      if (!dragging && Math.hypot(event.clientX - startX, event.clientY - startY) > 5) {
         dragging = true
+        try {
+          headerEl.setPointerCapture?.(pointerId)
+        } catch {
+          // Ignore if pointer capture is unavailable (e.g. synthetic events).
+        }
+      }
       if (!dragging) return
       const layout = useSplitLayoutStore.getState()
       const elements = document.elementsFromPoint(event.clientX, event.clientY)
       // The whole header row takes the pane back: the strip itself shrinks to one merged tab while split.
       if (elements.some((element) => element.closest('[data-app-header]'))) {
+        hoverTabReference(null, null)
         layout.setReintegratingTab({ paneId: pane.id, tabId: pane.tabId })
         layout.setDragOver(null)
         return
       }
       layout.setReintegratingTab(null)
+      const composer = composerAtPoint(event.clientX, event.clientY)
+      if (composer) {
+        const { openTabs } = useSessionsStore.getState()
+        const draggedTab = openTabs.find((tab) => tab.id === pane.tabId) ?? null
+        if (isReferenceableTab(draggedTab) && hoverTabReference(composer, draggedTab, openTabs)) {
+          layout.setDragOver(null)
+          return
+        }
+      }
+      hoverTabReference(null, null)
       // Only actual leaf panes are targets. The content wrapper and the source are not panes to dock into.
       const target = elements
         .map((element) => element.closest('[data-split-pane]'))
@@ -238,6 +264,23 @@ export function SplitPaneContainer({
       if (!dragging) {
         cleanup()
         return
+      }
+      const composer = composerAtPoint(event.clientX, event.clientY)
+      if (composer) {
+        const { openTabs } = useSessionsStore.getState()
+        const draggedTab = openTabs.find((tab) => tab.id === pane.tabId) ?? null
+        if (isReferenceableTab(draggedTab) && dropTabReference(composer, draggedTab, event.clientX, event.clientY, openTabs)) {
+          const layout = useSplitLayoutStore.getState()
+          const targetPaneId = composer.closest('[data-pane-id]')?.getAttribute('data-pane-id')
+          const current = groupOfPane(layout.groups, pane.id)
+          const targetNode = targetPaneId && current ? findPaneNode(current.root, targetPaneId) : null
+          cleanup()
+          if (targetNode) {
+            layout.setActivePane(targetNode.id)
+            useSessionsStore.getState().setActive(targetNode.tabId)
+          }
+          return
+        }
       }
       move(event)
       const layout = useSplitLayoutStore.getState()

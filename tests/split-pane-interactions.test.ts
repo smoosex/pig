@@ -685,6 +685,51 @@ async function fixture(scenario: string): Promise<void> {
       assert.ok(isSplitNode(layoutRoot()!))
       assert.equal((layoutRoot()! as { direction: string }).direction, 'vertical')
       assert.equal(sessions.getState().activeTabId, 'A')
+
+      // Dragging a split browser/terminal pane header into another pane's composer inserts a tab reference
+      // without reshaping the split and focuses the target pane.
+      const { TAB_REFERENCE_DRAG, TAB_REFERENCE_DROP } = await import('../src/renderer/src/components/composer/tab-reference')
+      const termSplitTab = { id: 'terminal:split-1', kind: 'terminal' as const, title: 'Terminal', cwd: '/p', loadState: 'ready' as const }
+      sessions.setState({ openTabs: [...sessions.getState().openTabs, termSplitTab] })
+      const paneB = collectPaneNodes(layoutRoot()).find((pane) => pane.tabId === 'B')!
+      const termPaneId = split.getState().splitPane(paneB.id, termSplitTab.id, 'right')
+      sessions.setState({ activeTabId: termSplitTab.id })
+      await act(async () => { renderContainer() })
+      const termFrame = host.querySelector<HTMLElement>(`[data-split-pane][data-pane-id="${termPaneId}"]`)!
+      const targetFrame = host.querySelector<HTMLElement>(`[data-split-pane][data-pane-id="${paneB.id}"]`)!
+      const fakeComposer = document.createElement('div')
+      fakeComposer.setAttribute('data-tab-reference-target', '')
+      const droppedRefs: string[] = []
+      fakeComposer.addEventListener(TAB_REFERENCE_DRAG, (ev) => {
+        const detail = (ev as CustomEvent<{ reference: { id: string } | null; accepted?: boolean }>).detail
+        if (detail.reference?.id === termSplitTab.id) detail.accepted = true
+      })
+      fakeComposer.addEventListener(TAB_REFERENCE_DROP, (ev) => {
+        const detail = (ev as CustomEvent<{ reference: { id: string }; accepted?: boolean }>).detail
+        if (detail.reference?.id === termSplitTab.id) {
+          detail.accepted = true
+          droppedRefs.push(detail.reference.id)
+        }
+      })
+      targetFrame.append(fakeComposer)
+      const splitBeforeRefDrop = JSON.stringify(layoutRoot())
+      hit = [fakeComposer, targetFrame, host]
+      await act(async () => {
+        termFrame.querySelector('[data-pane-header]')!.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 9, clientX: 600, clientY: 200 })
+        )
+        window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 9, clientX: 200, clientY: 320 }))
+      })
+      assert.equal(split.getState().dragOver, null, 'hovering an accepting composer suppresses split-dock preview')
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, clientX: 200, clientY: 320 }))
+      })
+      assert.deepEqual(droppedRefs, [termSplitTab.id], 'dropping split terminal pane header inserts its tab reference')
+      assert.equal(JSON.stringify(layoutRoot()), splitBeforeRefDrop, 'tab reference drop preserves split layout')
+      assert.equal(sessions.getState().activeTabId, 'B', 'dropping onto another pane composer activates that pane')
+      fakeComposer.remove()
+      split.getState().closePane(termPaneId)
+
       const nextA = collectPaneNodes(layoutRoot()).find((pane) => pane.tabId === 'A')!
       const c = split.getState().splitPane(nextA.id, 'C', 'right')
       sessions.setState({ activeTabId: 'C' })

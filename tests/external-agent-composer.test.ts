@@ -63,7 +63,14 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
         }),
         browser: {
           onState: () => () => {},
-          getState: async () => ({ browserId: '', url: '' })
+          getState: async () => ({ browserId: '', url: '' }),
+          close: async () => {}
+        },
+        terminal: {
+          close: async () => {}
+        },
+        externalAgents: {
+          closeSession: async () => {}
         }
       }
     })
@@ -364,5 +371,74 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
     expect(container.querySelector<HTMLElement>('[data-startup-composer]')!.hidden).toBe(false)
     expect(container.querySelector('[data-approval-prompt]')).toBeNull()
     expect(control!.textContent).toContain('keep my draft')
+
+    // Dragging browser/terminal tabs onto ExternalAgentComposer inserts tab references and respects provider switches.
+    const { dropTabReference, hoverTabReference } = await import('../src/renderer/src/components/composer/tab-reference')
+    const { useSessionsStore } = await import('../src/renderer/src/stores/sessions')
+    const { useExternalAgentsStore } = await import('../src/renderer/src/stores/external-agents')
+    const composerTarget = container.querySelector<HTMLElement>('[data-tab-reference-target]')!
+    expect(composerTarget).not.toBeNull()
+    const browserTab = { id: 'browser:b1', kind: 'browser' as const, title: 'Browser', cwd: '/repo', loadState: 'ready' as const }
+    const otherCwdBrowser = { id: 'browser:b2', kind: 'browser' as const, title: 'Other', cwd: '/other', loadState: 'ready' as const }
+    const termTab = { id: 'terminal:t1', kind: 'terminal' as const, title: 'Terminal', cwd: '/repo', loadState: 'ready' as const }
+    const extTab = {
+      id: tabId,
+      kind: 'external-agent' as const,
+      title: 'Antigravity',
+      cwd: '/repo',
+      loadState: 'ready' as const,
+      externalAgent: { provider: 'agy' as const, externalSessionId: 's-1', mode: 'gui' as const }
+    }
+    const openTabs = [extTab, browserTab, otherCwdBrowser, termTab]
+    const prevCleanup = cleanup
+    cleanup = async () => {
+      await act(async () => { root.unmount() })
+      container.remove()
+      useComposerDraftsStore.getState().discard(tabId)
+      useSessionsStore.setState({ openTabs: [] })
+      useExternalAgentsStore.setState({ providers: [] })
+      await GlobalRegistrator.unregister()
+    }
+    void prevCleanup
+    await act(async () => {
+      useSessionsStore.setState({ openTabs })
+      useExternalAgentsStore.setState({
+        providers: [
+          {
+            id: 'agy',
+            name: 'Antigravity',
+            description: 'Antigravity CLI',
+            installed: true,
+            binaryPath: '/usr/local/bin/agy',
+            version: '1.6.4',
+            customPath: null,
+            defaultMode: 'gui',
+            skipPermissions: false,
+            builtinBrowser: true,
+            builtinTerminal: false,
+            capabilities: AGY_CAPS
+          }
+        ]
+      })
+    })
+
+    let accepted = false
+    await act(async () => {
+      accepted = hoverTabReference(composerTarget, browserTab, openTabs)
+    })
+    expect(accepted).toBe(true)
+    expect(container.querySelector('[data-composer-drop-hint="tab"]')).not.toBeNull()
+
+    await act(async () => {
+      expect(hoverTabReference(composerTarget, termTab, openTabs)).toBe(false)
+      expect(hoverTabReference(composerTarget, otherCwdBrowser, openTabs)).toBe(false)
+    })
+
+    let dropped = false
+    await act(async () => {
+      dropped = dropTabReference(composerTarget, browserTab, 10, 10, openTabs)
+    })
+    expect(dropped).toBe(true)
+    expect(control!.textContent).toContain('Browser: b1')
   })
 })

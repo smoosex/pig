@@ -30,6 +30,7 @@ import { failureMessage } from '../../lib/ipc-error'
 import { matchesShortcut } from '../../lib/shortcuts'
 import { cn } from '../../lib/utils'
 import { useExternalAgentsStore } from '../../stores/external-agents'
+import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -57,6 +58,8 @@ import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLay
 import { ContextMeter } from '../composer/ContextUsageButton'
 import { trimComposer } from '../composer/document'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from '../composer/file-drag'
+import { tabMentions, type TabMention } from '../composer/tab-mentions'
+import { useTabReferenceDrop } from '../composer/useTabReferenceDrop'
 import { MentionSuggestions } from '../composer/MentionSuggestions'
 import { inferModelBrandProvider, ModelBrandIcon } from '../composer/ModelBrandIcon'
 import { SlashSuggestions } from '../composer/SlashSuggestions'
@@ -557,13 +560,15 @@ export function ExternalAgentComposer({
   const sendShortcut = useSettingsStore((s) => s.sendShortcut)
   const boxRef = useRef<HTMLDivElement>(null)
   const keyHandlerRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
-  const [dragKind, setDragKind] = useState<ComposerDragKind | null>(null)
+  const [htmlDragKind, setHtmlDragKind] = useState<ComposerDragKind | null>(null)
 
   const canMentionFiles = capabilities.fileContext
   const canAttachImages = capabilities.images
   const mentionCwd = canMentionFiles ? cwd : null
   const providerStatus = useExternalAgentsStore((s) => s.providers.find((item) => item.id === provider))
-  const canMentionTabs = providerStatus ? providerStatus.builtinBrowser || providerStatus.builtinTerminal : true
+  const canMentionBrowser = providerStatus ? providerStatus.builtinBrowser : true
+  const canMentionTerminal = providerStatus ? providerStatus.builtinTerminal : true
+  const canMentionTabs = canMentionBrowser || canMentionTerminal
   const placeholderText = t('externalAgents.composerPlaceholder', { name: providerName })
 
   const attachments = useComposerImages(tabId)
@@ -580,7 +585,7 @@ export function ExternalAgentComposer({
     onKeyDown: (event) => keyHandlerRef.current(event),
     onPasteImages: canAttachImages ? attachments.add : NOOP_PASTE_IMAGES
   })
-  const { editor, draftFlags, dropExternal } = document
+  const { editor, draftFlags, dropExternal, insertTabReference } = document
 
   const { modelOption, thoughtOption, otherOptions } = useMemo(() => {
     const sorted = [...configOptions].sort((a, b) => CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category])
@@ -634,20 +639,36 @@ export function ExternalAgentComposer({
   })
   const mentionContext = useMemo(() => ({ cwd: mentions.cwd, sessionId: tabId }), [mentions.cwd, tabId])
 
-  useEffect(() => {
-    setDragKind(null)
-  }, [tabId, disabled])
+  const acceptsTab = useCallback((reference: TabMention) => {
+    if (reference.kind === 'browser' && !canMentionBrowser) return false
+    if (reference.kind === 'terminal' && !canMentionTerminal) return false
+    const { openTabs } = useSessionsStore.getState()
+    return tabMentions(openTabs, tabId, mentions.cwd)
+      .some((item) => item.kind === reference.kind && item.id === reference.id)
+  }, [canMentionBrowser, canMentionTerminal, tabId, mentions.cwd])
+  const tabDragOver = useTabReferenceDrop({
+    boxRef,
+    enabled: Boolean(editor && !disabled && !hasApproval && canMentionTabs),
+    acceptsTab,
+    onDropTab: insertTabReference,
+    resetKey: tabId
+  })
+  const dragKind: ComposerDragKind | null = tabDragOver ? 'tab' : htmlDragKind
 
   useEffect(() => {
-    if (!dragKind) return
-    const clear = () => setDragKind(null)
+    setHtmlDragKind(null)
+  }, [tabId, disabled, hasApproval])
+
+  useEffect(() => {
+    if (!htmlDragKind) return
+    const clear = () => setHtmlDragKind(null)
     window.addEventListener('dragend', clear)
     window.addEventListener('drop', clear)
     return () => {
       window.removeEventListener('dragend', clear)
       window.removeEventListener('drop', clear)
     }
-  }, [dragKind])
+  }, [htmlDragKind])
 
   const hasContent = Boolean(
     draftFlags.hasText ||
@@ -751,6 +772,7 @@ export function ExternalAgentComposer({
         <PopoverAnchor asChild>
           <ComposerSurface
             ref={boxRef}
+            data-tab-reference-target
             hidden={hasApproval}
             before={(
               <>
@@ -769,7 +791,7 @@ export function ExternalAgentComposer({
                 acceptImages: canAttachImages,
                 internalDragging: Boolean(editor?.view.dragging)
               })
-              setDragKind(kind)
+              setHtmlDragKind(kind)
               if (kind) {
                 if (!event.defaultPrevented) {
                   event.preventDefault()
@@ -782,10 +804,10 @@ export function ExternalAgentComposer({
             }}
             onDragLeave={(event) => {
               if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-              setDragKind(null)
+              setHtmlDragKind(null)
             }}
             onDrop={(event) => {
-              setDragKind(null)
+              setHtmlDragKind(null)
               if (!event.defaultPrevented) dropExternal(event.nativeEvent)
             }}
             toolbar={

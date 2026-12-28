@@ -1,4 +1,4 @@
-import { Activity, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent } from '@tiptap/react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Folder, GitBranch } from 'lucide-react'
@@ -24,8 +24,8 @@ import { useWorkspaceVisible } from './WorkspaceLayout'
 import { useComposer } from './composer/useComposer'
 import { composerEditorClass, ComposerSurface, composerTextLayout } from './composer/ComposerSurface'
 import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from './composer/file-drag'
-import { TAB_REFERENCE_DRAG, TAB_REFERENCE_DROP } from './composer/tab-reference'
 import { tabMentions, type TabMention } from './composer/tab-mentions'
+import { useTabReferenceDrop } from './composer/useTabReferenceDrop'
 import { useSessionsStore } from '../stores/sessions'
 
 export interface ComposerProps {
@@ -55,12 +55,22 @@ export const Composer = memo(function Composer({
   const reducedMotion = useReducedMotion()
   const approval = useApprovalPrompt(sessionId)
   const [htmlDragKind, setHtmlDragKind] = useState<ComposerDragKind | null>(null)
-  const [tabDragOver, setTabDragOver] = useState(false)
+  const acceptsTab = useCallback((reference: TabMention) => {
+    const { openTabs } = useSessionsStore.getState()
+    return tabMentions(openTabs, sessionId, mentions.cwd)
+      .some((item) => item.kind === reference.kind && item.id === reference.id)
+  }, [sessionId, mentions.cwd])
+  const tabDragOver = useTabReferenceDrop({
+    boxRef,
+    enabled: Boolean(editor && !inputDisabled && !bashMode && approval === undefined),
+    acceptsTab,
+    onDropTab: insertTabReference,
+    resetKey: sessionId
+  })
   const dragKind: ComposerDragKind | null = tabDragOver ? 'tab' : htmlDragKind
 
   useEffect(() => {
     setHtmlDragKind(null)
-    setTabDragOver(false)
   }, [sessionId, inputDisabled, bashMode, approval])
 
   useEffect(() => {
@@ -73,33 +83,6 @@ export const Composer = memo(function Composer({
       window.removeEventListener('drop', clear)
     }
   }, [htmlDragKind])
-
-  useEffect(() => {
-    const box = boxRef.current
-    if (!box) return
-    const acceptsTab = (reference: TabMention | null | undefined): reference is TabMention => {
-      if (!reference || !editor || inputDisabled || bashMode || approval !== undefined) return false
-      const { openTabs } = useSessionsStore.getState()
-      return tabMentions(openTabs, sessionId, mentions.cwd)
-        .some((item) => item.kind === reference.kind && item.id === reference.id)
-    }
-    const onDrag = (event: Event) => {
-      const { reference } = (event as CustomEvent<{ reference: TabMention | null }>).detail
-      setTabDragOver(acceptsTab(reference))
-    }
-    const onDrop = (event: Event) => {
-      setTabDragOver(false)
-      const { reference } = (event as CustomEvent<{ reference: TabMention; x: number; y: number }>).detail
-      if (!acceptsTab(reference)) return
-      insertTabReference(reference)
-    }
-    box.addEventListener(TAB_REFERENCE_DRAG, onDrag)
-    box.addEventListener(TAB_REFERENCE_DROP, onDrop)
-    return () => {
-      box.removeEventListener(TAB_REFERENCE_DRAG, onDrag)
-      box.removeEventListener(TAB_REFERENCE_DROP, onDrop)
-    }
-  }, [editor, insertTabReference, inputDisabled, bashMode, approval, sessionId, mentions.cwd])
   // Answering hands the keyboard back to the prompt it replaced.
   const hadApproval = useRef(false)
   useEffect(() => {

@@ -211,8 +211,7 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
         const tab = !isGroupDrag(activeId, sourcePaneId)
           ? (openTabs.find((item) => item.id === tabId) ?? null)
           : null
-        if (isReferenceableTab(tab)) {
-          hoverTabReference(composer, tab, openTabs)
+        if (isReferenceableTab(tab) && hoverTabReference(composer, tab, openTabs)) {
           updateDropTarget(null)
           useSplitLayoutStore.getState().setDragOver(null)
           return
@@ -281,9 +280,19 @@ export function useTabStripDnd(visibleTabs: OpenTab[], groupedTabIds: Readonly<R
       const tab = openTabs.find((item) => item.id === tabId)
       // A merged strip slot denotes the whole group, not one of its tabs; only browser/terminal tabs can be referenced.
       if (isReferenceableTab(tab) && !isGroupDrag(String(active.id), sourcePaneId)) {
-        dropTabReference(composer, tab, point.clientX, point.clientY, openTabs)
-        clearDrag()
-        return
+        if (dropTabReference(composer, tab, point.clientX, point.clientY, openTabs)) {
+          const targetPaneId = composer.closest('[data-pane-id]')?.getAttribute('data-pane-id')
+          if (targetPaneId) {
+            const targetGroup = groupOfPane(groups, targetPaneId)
+            const targetNode = targetGroup ? findPaneNode(targetGroup.root, targetPaneId) : null
+            if (targetNode) {
+              useSplitLayoutStore.getState().setActivePane(targetNode.id)
+              useSessionsStore.getState().setActive(targetNode.tabId)
+            }
+          }
+          clearDrag()
+          return
+        }
       }
     }
 
