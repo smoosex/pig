@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-28
+
+### 新增
+- **Bot 直接委派外部 CLI Agent**：支持在 `设置 → Bot` 指定默认执行器（如 `agy`），或在单次任务中指定外部 Agent、模型、思考强度与权限设置，自动在现有任务账本与 worktree 链路中运行，提供实时进展、镜像审批卡、无损权限切换与会话查看。
+- **外部 Agent 操控内置浏览器与终端**：外部 CLI Agent 会话（含 GUI 模式、终端模式及 Bot 托管任务）现可通过按会话隔离的 `pig-ctl` 专用命令与内置技能驱动当前工作区的 Pig 内置浏览器和可见交互式终端；支持在 `设置 → 外部 Agent` 独立开关、`@[browser:]`/`@[terminal:]` 标签提及、共享的接管／交还控制条，以及 GUI 模式下 `browser_upload` 强制本机路径确认。
+- **内置浏览器一键清理缓存**：在 `设置 → 通用设置 → 存储与缓存` 查看并一键清理内置浏览器磁盘缓存，保留登录状态与浏览历史。
+
+### 优化
+- **Windows / Linux 自定义窗口控制按钮**：在 Windows 与 Linux 平台用贴合 Glass／Solid 主题的 Pig 风格窗口控制按钮替换 Chromium 默认 `titleBarOverlay`。
+- **Windows 应用内静默更新**：校验通过的 Windows 安装包现改为后台静默覆盖安装，完成后自动重新拉起 Pig。
+
+### 修复
+- **外部 CLI 热升级与首响应静默卡死**：检测到本地外部 CLI 二进制更新时自动优雅退役旧常驻守护进程（不中断在跑会话、新会话立即使用新版）；并为 ACP `session/prompt` 增加 90 秒首响应看门狗与单次自动重试，避免上游偶发静默挂起导致会话无限等待。
+
 ## [0.0.11] - 2026-12-25
 
 ### 优化
@@ -135,7 +149,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.11...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.12...HEAD
+[0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9

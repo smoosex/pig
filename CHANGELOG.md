@@ -6,6 +6,20 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-28
+
+### Added
+- **Bot delegation to external CLI agents**: Delegate Bot tasks directly to installed external CLI agents (such as `agy`) by setting a default executor in `Settings → Bot` or choosing an executor, model, thinking effort, or permission override per task, with live progress tracking, mirrored approval cards, lossless permission switching, and session inspection.
+- **External agent built-in browser & terminal control**: External CLI agent sessions (GUI mode, terminal mode, and Bot-delegated tasks) can now drive Pig's built-in browser and visible interactive terminal tabs via the session-scoped `pig-ctl` CLI and built-in skills, with independent switches in `Settings → External Agents`, `@[browser:]`/`@[terminal:]` tab mentions, shared takeover/return-to-agent overlays, and mandatory Pig confirmation for `browser_upload`.
+- **One-click browser cache cleaner**: Measure and clear Pig's built-in browser disk caches from `Settings → General → Storage & cache` while keeping sign-ins and browsing history intact.
+
+### Improved
+- **Custom Windows & Linux window controls**: Replaced Chromium's native `titleBarOverlay` on Windows and Linux with Pig-styled top-right window controls matching Glass and Solid themes.
+- **Silent Windows in-app updates**: Verified Windows in-app updates now install silently in the background and automatically relaunch Pig upon completion.
+
+### Fixed
+- **External CLI hot upgrades & silent prompt stalls**: Automatically retire stale resident ACP daemons when the external CLI binary upgrades on disk (preserving active sessions while routing new sessions to the updated binary), and recover from silent upstream `session/prompt` stalls via a 90-second first-response watchdog with one automatic retry.
+
 ## [0.0.11] - 2026-12-25
 
 ### Improved
@@ -135,7 +149,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.11...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.12...HEAD
+[0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/smoosex/pig/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/smoosex/pig/compare/v0.0.8...v0.0.9
