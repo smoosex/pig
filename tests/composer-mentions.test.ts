@@ -563,4 +563,115 @@ describe('file drag into the composer', () => {
     })
     container.remove()
   })
+
+  test('tabMentions produces readable webpage/terminal labels, numbers duplicates, and prioritizes same-split peers', async () => {
+    const { sanitizeTerminalText, tabMentionLabel, tabMentionMatches, tabMentions, tabMentionText } = await import(
+      '../src/renderer/src/components/composer/tab-mentions'
+    )
+    assert.equal(sanitizeTerminalText('░▒▓ \uf179 .../bot-629e33 \ue0b0 ⠋ \u{f02a2} vite'), '.../bot-629e33 vite')
+
+    const projects = [
+      { cwd: '/repo/lumina', name: 'lumina', worktrees: [{ cwd: '/repo/lumina' }] },
+      {
+        cwd: '/repo/random-picture',
+        name: 'random-picture',
+        worktrees: [{ cwd: '/repo/random-picture' }, { cwd: '/repo/worktrees/bot-629e33' }]
+      }
+    ]
+    const openTabs = [
+      { id: 'sess-1', kind: 'project' as const, title: 'Chat', cwd: '/repo/worktrees/bot-629e33', loadState: 'ready' as const },
+      { id: 'browser:11111111-aaaa', kind: 'browser' as const, title: 'Browser', cwd: '/repo/worktrees/bot-629e33', loadState: 'ready' as const },
+      { id: 'browser:22222222-bbbb', kind: 'browser' as const, title: 'Browser', cwd: '/repo/worktrees/bot-629e33', loadState: 'ready' as const },
+      { id: 'browser:33333333-cccc', kind: 'browser' as const, title: 'Browser', cwd: '/repo/worktrees/bot-629e33', loadState: 'ready' as const },
+      { id: 'terminal:44444444-dddd', kind: 'terminal' as const, title: 'Terminal', cwd: '/repo/lumina', loadState: 'ready' as const },
+      { id: 'terminal:55555555-eeee', kind: 'terminal' as const, title: 'Terminal', cwd: '/repo/random-picture', loadState: 'ready' as const },
+      { id: 'terminal:66666666-ffff', kind: 'terminal' as const, title: 'Dev Server', cwd: '/repo/worktrees/bot-629e33', loadState: 'ready' as const }
+    ]
+
+    const list = tabMentions(openTabs, 'sess-1', '/repo/worktrees/bot-629e33', {
+      browsers: {
+        'browser:11111111-aaaa': { title: 'Pig App', url: 'http://localhost:5173/' },
+        'browser:22222222-bbbb': { title: 'Pig App', url: 'http://localhost:5173/settings' },
+        'browser:33333333-cccc': { title: '', url: 'https://www.github.com/smoosex/pig' }
+      },
+      readTerminal: (id) =>
+        id === 'terminal:44444444-dddd'
+          ? { title: 'smoose@mac: ~/repo/other-dir', cwd: '/repo/other-dir' }
+          : id === 'terminal:55555555-eeee'
+            ? { title: '⠋ \uf179 vite ░▒▓', cwd: '/repo/random-picture' }
+            : id === 'terminal:66666666-ffff'
+              ? { title: 'zsh', cwd: '/repo/worktrees/bot-629e33' }
+              : null,
+      splitPeerIds: new Set(['browser:33333333-cccc']),
+      projects,
+      newBrowserTabLabel: 'New tab'
+    })
+
+    // Priority: same-split > current worktree > same project worktree > other project.
+    assert.deepEqual(
+      list.map((item) => ({
+        id: item.id,
+        label: tabMentionLabel(item),
+        detail: item.detail,
+        inSameSplit: Boolean(item.inSameSplit),
+        inCurrentScope: Boolean(item.inCurrentScope),
+        wire: tabMentionText(item)
+      })),
+      [
+        {
+          id: 'browser:33333333-cccc',
+          label: 'github.com',
+          detail: 'www.github.com/smoosex/pig',
+          inSameSplit: true,
+          inCurrentScope: false,
+          wire: '@[browser:33333333-cccc]'
+        },
+        {
+          id: 'browser:11111111-aaaa',
+          label: 'Pig App #1',
+          detail: 'localhost:5173',
+          inSameSplit: false,
+          inCurrentScope: false,
+          wire: '@[browser:11111111-aaaa]'
+        },
+        {
+          id: 'browser:22222222-bbbb',
+          label: 'Pig App #2',
+          detail: 'localhost:5173/settings',
+          inSameSplit: false,
+          inCurrentScope: false,
+          wire: '@[browser:22222222-bbbb]'
+        },
+        {
+          id: 'terminal:66666666-ffff',
+          label: 'Dev Server',
+          detail: 'random-picture / bot-629e33',
+          inSameSplit: false,
+          inCurrentScope: true,
+          wire: '@[terminal:66666666-ffff]'
+        },
+        {
+          id: 'terminal:55555555-eeee',
+          label: 'Terminal #2',
+          detail: 'vite · random-picture',
+          inSameSplit: false,
+          inCurrentScope: true,
+          wire: '@[terminal:55555555-eeee]'
+        },
+        {
+          id: 'terminal:44444444-dddd',
+          label: 'Terminal #1',
+          detail: 'other-dir',
+          inSameSplit: false,
+          inCurrentScope: false,
+          wire: '@[terminal:44444444-dddd]'
+        }
+      ]
+    )
+
+    assert.equal(tabMentionMatches(list[0]!, 'github'), true)
+    assert.equal(tabMentionMatches(list[3]!, 'random-picture'), true)
+    assert.equal(tabMentionMatches(list[4]!, 'vite'), true)
+    assert.equal(tabMentionMatches(list[5]!, 'other-dir'), true)
+  })
 })

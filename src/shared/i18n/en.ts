@@ -1170,6 +1170,10 @@ export const en: Messages = {
     edited: 'Edited in this chat',
     groupBrowser: 'Browsers',
     groupTerminal: 'Terminals',
+    inSplit: 'In split',
+    currentProject: 'Current project',
+    newBrowserTab: 'New tab',
+    clickToLocate: 'Click to focus',
     groupIssue: 'Board issues',
     groupFile: 'Files'
   },

@@ -58,6 +58,8 @@ if (process.argv.includes('--terminal-input-fixture')) {
     attachCustomKeyEventHandler(handler: typeof keyHandler) { keyHandler = handler }
     onData(listener: (data: string) => void) { input = listener }
     onBinary(listener: (data: string) => void) { binaryInput = listener }
+    onTitleChange() {}
+    parser = { registerOscHandler() {} }
     resizeCallback?: typeof resizeListener
     onResize(listener: typeof resizeListener) { resizeListener = listener; this.resizeCallback = listener }
     resize(cols: number, rows: number) {

@@ -16,6 +16,7 @@ import { t } from '../lib/i18n'
 import { eventAccelerator, IS_MAC, isShellChord, shortcutBindings } from '../lib/shortcuts'
 import { findShortcut, WINDOW_SHORTCUT_ACTIONS } from '../../../shared/shortcuts'
 import { useSessionsStore } from '../stores/sessions'
+import { registerTerminalInfoReader, useTabMentionMetaStore, type TerminalLiveMeta } from '../stores/tab-mention-meta'
 import { TERMINAL_COLS, TERMINAL_ROWS, TERMINAL_MAX_WRITE, type TerminalEvent } from '../../../shared/terminal'
 import { failureMessage } from '../lib/ipc-error'
 
@@ -153,6 +154,10 @@ interface Entry {
   /** True once two animation frames have elapsed after parking (past paint and IO pause). */
   webglReadyToDetach: boolean
   element: HTMLDivElement
+  /** Latest OSC 0/2 title emitted by the running shell or program. */
+  title: string
+  /** Latest OSC 7 working directory reported by the shell, if any. */
+  cwd: string
   status: 'starting' | 'running' | 'ended'
   /** Focus asked for before the font loaded and xterm opened. */
   focusOnOpen: boolean
@@ -160,6 +165,26 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>()
+
+function parseOsc7Cwd(data: string): string {
+  if (!data.startsWith('file://')) return ''
+  try {
+    const parsed = new URL(data)
+    if (parsed.protocol !== 'file:') return ''
+    const pathname = decodeURIComponent(parsed.pathname)
+    return /^\/[a-zA-Z]:\//.test(pathname) ? pathname.slice(1) : pathname
+  } catch {
+    return ''
+  }
+}
+
+function readTerminalMeta(id: string): TerminalLiveMeta | null {
+  const entry = entries.get(id)
+  if (!entry) return null
+  return { title: entry.title, cwd: entry.cwd }
+}
+
+registerTerminalInfoReader(readTerminalMeta)
 const parkedWebglQueue = new Set<Entry>()
 let parkedWebglGraceMs = DEFAULT_PARKED_WEBGL_GRACE_MS
 let parking: HTMLDivElement | null = null
@@ -362,6 +387,7 @@ function dispose(id: string): void {
   const entry = entries.get(id)
   if (!entry) return
   entries.delete(id)
+  useTabMentionMetaStore.getState().bumpTerminalRevision()
   cancelWebglDetach(entry)
   // Dispose the terminal before WebGL cleanup so WebglAddon sees `_isDisposed` and skips creating a throwaway DomRenderer.
   entry.term.dispose()
@@ -423,9 +449,23 @@ function create(id: string, cwd: string | null, host: HTMLElement): Entry {
   term.resize(120, 30)
   const entry: Entry = {
     term, fit, webgl: null, parkedNoop: false, themeDirty: false, cancelWebglDetach: null, webglReadyToDetach: false,
-    element, status: 'starting', focusOnOpen: false, ready: Promise.resolve()
+    element, title: '', cwd: '', status: 'starting', focusOnOpen: false, ready: Promise.resolve()
   }
   entries.set(id, entry)
+  term.onTitleChange((nextTitle) => {
+    const cleaned = nextTitle.trim()
+    if (cleaned === entry.title) return
+    entry.title = cleaned
+    useTabMentionMetaStore.getState().bumpTerminalRevision()
+  })
+  term.parser.registerOscHandler(7, (data) => {
+    const nextCwd = parseOsc7Cwd(data)
+    if (nextCwd && nextCwd !== entry.cwd) {
+      entry.cwd = nextCwd
+      useTabMentionMetaStore.getState().bumpTerminalRevision()
+    }
+    return false
+  })
   const sendInput = (data: string, binary = false): void => {
     if (entry.status !== 'running') return
     // Invoke messages preserve send order, including the next key after a paste. Never split a surrogate pair.

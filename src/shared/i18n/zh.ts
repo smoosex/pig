@@ -1167,6 +1167,10 @@ export const zh = {
     edited: '已在此聊天中编辑',
     groupBrowser: '浏览器',
     groupTerminal: '终端',
+    inSplit: '当前分屏',
+    currentProject: '当前项目',
+    newBrowserTab: '新标签页',
+    clickToLocate: '点击定位',
     groupIssue: '看板事项',
     groupFile: '文件'
   },

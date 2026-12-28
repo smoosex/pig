@@ -5,6 +5,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dn
 import { CSS } from '@dnd-kit/utilities'
 import { useSessionsStore } from '../stores/sessions'
 import { useExternalAgentsStore } from '../stores/external-agents'
+import { useTabMentionMetaStore } from '../stores/tab-mention-meta'
 import { useBotStore } from '../stores/bot'
 import { useProjectAction } from './sidebar/project-action'
 import type { OpenTab } from '../stores/sessions'
@@ -395,6 +396,7 @@ interface TabFaceProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onSelect'> 
   error?: string
   split?: boolean
   preview?: boolean
+  highlighted?: boolean
   onSelect?: (event: MouseEvent<HTMLDivElement>) => void
   onPin?: () => void
   onClose?: () => void
@@ -422,6 +424,7 @@ function TabFace({
   error,
   split,
   preview = false,
+  highlighted = false,
   className,
   onSelect,
   onPin,
@@ -447,6 +450,7 @@ function TabFace({
       data-session-tab={listed ? true : undefined}
       data-tab-active={active && listed ? true : undefined}
       data-tab-preview={preview && listed ? true : undefined}
+      data-tab-mention-highlight={highlighted && listed ? 'true' : undefined}
       aria-current={active && listed ? true : undefined}
       aria-hidden={leaving || undefined}
       className={cn(
@@ -463,7 +467,8 @@ function TabFace({
             // The frost behind the rail is the window's native material; the selected face only paints the glass optics.
             active
               ? 'bg-glass-tab-active-background bg-(image:--glass-tab-active-sheen) shadow-glass-tab-active inset-ring-1 inset-ring-glass-tab-active-border after:opacity-0 solid:bg-tab-active-background solid:bg-none solid:shadow-xs solid:inset-ring-border'
-              : 'hover:bg-glass-prompt-foreground/8 focus-within:bg-glass-prompt-foreground/8 solid:hover:bg-tab-hover-background solid:focus-within:bg-tab-hover-background'
+              : 'hover:bg-glass-prompt-foreground/8 focus-within:bg-glass-prompt-foreground/8 solid:hover:bg-tab-hover-background solid:focus-within:bg-tab-hover-background',
+            highlighted && 'bg-primary/14 text-primary inset-ring-2 inset-ring-primary/70 after:opacity-0 solid:bg-primary/14 solid:text-primary solid:inset-ring-primary/70'
           ],
         className
       )}
@@ -616,6 +621,11 @@ function Tab({
     }
     return state.sessions[tabId]?.state === 'running'
   })
+  const locateHighlighted = useTabMentionMetaStore(
+    (state) =>
+      state.highlightedTabId !== null &&
+      (state.highlightedTabId === tabId || Boolean(splitTabIds?.includes(state.highlightedTabId)))
+  )
   const streaming = piStreaming || externalStreaming
   const dirty = useFilesStore((state) => {
     const document = path ? state.documents[fileKey(cwd, path)] : undefined
@@ -646,6 +656,7 @@ function Tab({
       streaming={streaming}
       split={split}
       preview={preview}
+      highlighted={locateHighlighted}
       editing={rename.editing}
       error={failure}
       title={failure ?? title}

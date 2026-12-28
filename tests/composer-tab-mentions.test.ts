@@ -26,7 +26,7 @@ describe('open tab mentions', () => {
   test('atomic draft serializes stable browser and terminal identities', () => {
     const item = tabMentions(tabs, 'session-123').find((entry) => entry.kind === 'terminal')!
     expect(tabMentions(tabs, 'session-123').some((entry) => entry.id === 'session-123' || entry.id === 'session-456')).toBe(false)
-    expect(tabMentionLabel(item)).toBe('Shell: def')
+    expect(tabMentionLabel(item)).toBe('Shell')
     expect(tabMentionLabel({ id: 'browser:0123456789ab', title: '浏览器' })).toBe('浏览器: 01234567')
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'tabMention', attrs: item }, { type: 'text', text: ' hello' }] }] }
     expect(serializeComposerDocument(doc).text).toBe('@[terminal:def] hello')

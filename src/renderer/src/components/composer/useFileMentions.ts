@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import { api, type FileSuggestion } from '../../ipc/api'
 import { fileMentionText } from '../../../../shared/file-mentions'
 import { skillMentionText } from '../../../../shared/skill-mentions'
+import { useT } from '../../hooks/useT'
 import { atMentionToken, mentionValue } from './mentions'
 import { useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
+import { collectPaneNodes, groupOfTab, useSplitLayoutStore } from '../../stores/split-layout'
+import { readTerminalLiveMeta, useTabMentionMetaStore } from '../../stores/tab-mention-meta'
 import { issueMentionText, scopedIssueMentions, type IssueMention } from './issue-mentions'
 import { tabMentionMatches, tabMentions, tabMentionText, type TabMention } from './tab-mentions'
 
@@ -107,13 +110,17 @@ export function useFileMentions({
   includeTabs?: boolean
   includeIssues?: boolean
 }) {
+  const t = useT()
   const [target, setTarget] = useState<MentionTarget | null>(null)
   const [files, setItems] = useState<FileSuggestion[]>([])
   const tabs = useSessionsStore((state) => state.openTabs)
   const projects = useSessionsStore((state) => state.projects)
+  const splitGroups = useSplitLayoutStore((state) => state.groups)
   const kanbanItems = useKanbanStore((state) => state.items)
   const kanbanLoaded = useKanbanStore((state) => state.loaded)
-  const [browserUrls, setBrowserUrls] = useState<Record<string, string>>({})
+  const browsers = useTabMentionMetaStore((state) => state.browsers)
+  const terminalRevision = useTabMentionMetaStore((state) => state.terminalRevision)
+  const ensureBrowserMeta = useTabMentionMetaStore((state) => state.ensureBrowserMeta)
   const [itemsFor, setItemsFor] = useState<string | null>(null)
   const [index, setIndex] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -211,18 +218,24 @@ export function useFileMentions({
     return () => clearTimeout(timer)
   }, [cwd, query, select])
 
-  useEffect(() => {
-    if (!includeTabs || query === null || disabled || !tabs.some((tab) => tab.kind === 'browser')) return
-    let active = true
-    const accept = (state: { browserId: string; url: string }) => {
-      if (active) setBrowserUrls((current) => current[state.browserId] === state.url ? current : { ...current, [state.browserId]: state.url })
+  const splitPeerIds = useMemo(() => {
+    if (!resetKey) return undefined
+    const group = groupOfTab(splitGroups, resetKey)
+    if (!group) return undefined
+    const ids = new Set<string>()
+    for (const pane of collectPaneNodes(group.root)) {
+      if (pane.tabId !== resetKey) ids.add(pane.tabId)
     }
-    const off = api.browser.onState(accept)
-    for (const tab of tabMentions(tabs, resetKey, cwd)) if (tab.kind === 'browser') void api.browser.getState(tab.id).then(accept, (error: unknown) => {
-      console.error(`Failed to read browser ${tab.id} for @ mentions`, error)
-    })
-    return () => { active = false; off() }
-  }, [includeTabs, tabs, resetKey, cwd, query === null, disabled])
+    return ids.size > 0 ? ids : undefined
+  }, [resetKey, splitGroups])
+
+  useEffect(() => {
+    if (!includeTabs || query === null || disabled) return
+    const browserIds = tabMentions(tabs, resetKey, cwd)
+      .filter((tab) => tab.kind === 'browser')
+      .map((tab) => tab.id)
+    if (browserIds.length > 0) ensureBrowserMeta(browserIds)
+  }, [includeTabs, tabs, resetKey, cwd, query === null, disabled, ensureBrowserMeta])
 
   useEffect(() => {
     if (includeIssues && query !== null && !disabled && !kanbanLoaded) {
@@ -240,15 +253,37 @@ export function useFileMentions({
     cwd,
     query
   }).map((issue) => ({ kind: 'issue', issue }))
-  const tabItems: MentionItem[] = !includeTabs || query === null ? [] : tabMentions(tabs, resetKey, cwd)
-    .map((tab) => tab.kind === 'browser' && browserUrls[tab.id] ? { ...tab, detail: [browserUrls[tab.id], tab.detail].filter(Boolean).join(' · ') } : tab)
-    .filter((tab) => tabMentionMatches(tab, query))
-    .map((tab) => ({ kind: 'tab', tab }))
+  const tabItems: MentionItem[] = useMemo(() => {
+    if (!includeTabs || query === null) return []
+    void terminalRevision
+    return tabMentions(tabs, resetKey, cwd, {
+      browsers,
+      readTerminal: readTerminalLiveMeta,
+      splitPeerIds,
+      projects,
+      defaultBrowserTitle: t('fileMention.groupBrowser'),
+      defaultTerminalTitle: t('fileMention.groupTerminal'),
+      newBrowserTabLabel: t('fileMention.newBrowserTab')
+    })
+      .filter((tab) => tabMentionMatches(tab, query))
+      .map((tab) => ({ kind: 'tab', tab }))
+  }, [includeTabs, query, tabs, resetKey, cwd, browsers, terminalRevision, splitPeerIds, projects, t])
   const prefixCount = issueItems.length + tabItems.length
   const items: MentionItem[] = [...issueItems, ...tabItems, ...files.map((file): MentionItem => ({ kind: 'file', file }))]
   const loading = itemsFor !== query
   const open = !disabled && query !== null && !dismissed && items.length > 0
   const selectedIndex = Math.min(index, Math.max(0, items.length - 1))
+
+  const highlightedTabId = open && items[selectedIndex]?.kind === 'tab' ? items[selectedIndex].tab.id : null
+  useEffect(() => {
+    if (!highlightedTabId) return
+    useTabMentionMetaStore.getState().setHighlightedTabId(highlightedTabId)
+    return () => {
+      if (useTabMentionMetaStore.getState().highlightedTabId === highlightedTabId) {
+        useTabMentionMetaStore.getState().setHighlightedTabId(null)
+      }
+    }
+  }, [highlightedTabId])
 
   const handleKeyDown = (event: KeyboardEvent): boolean => {
     if (!open) return false

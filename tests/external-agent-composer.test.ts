@@ -61,9 +61,15 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
           modifiedAt: 1,
           lineCount: 12
         }),
+        selectOpenProjectWorkspace: async () => {},
+        saveStandaloneTabs: async () => {},
         browser: {
           onState: () => () => {},
-          getState: async () => ({ browserId: '', url: '' }),
+          getState: async (browserId: string) => ({
+            browserId,
+            url: browserId === 'browser:b1' ? 'https://pig.dev/docs' : '',
+            title: browserId === 'browser:b1' ? 'Pig Docs' : ''
+          }),
           close: async () => {}
         },
         terminal: {
@@ -376,6 +382,7 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
     const { dropTabReference, hoverTabReference } = await import('../src/renderer/src/components/composer/tab-reference')
     const { useSessionsStore } = await import('../src/renderer/src/stores/sessions')
     const { useExternalAgentsStore } = await import('../src/renderer/src/stores/external-agents')
+    const { useTabMentionMetaStore } = await import('../src/renderer/src/stores/tab-mention-meta')
     const composerTarget = container.querySelector<HTMLElement>('[data-tab-reference-target]')!
     expect(composerTarget).not.toBeNull()
     const browserTab = { id: 'browser:b1', kind: 'browser' as const, title: 'Browser', cwd: '/repo', loadState: 'ready' as const }
@@ -395,13 +402,17 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
       await act(async () => { root.unmount() })
       container.remove()
       useComposerDraftsStore.getState().discard(tabId)
-      useSessionsStore.setState({ openTabs: [] })
+      useSessionsStore.setState({ openTabs: [], activeTabId: null })
       useExternalAgentsStore.setState({ providers: [] })
+      useTabMentionMetaStore.setState({ browsers: {}, highlightedTabId: null })
       await GlobalRegistrator.unregister()
     }
     void prevCleanup
     await act(async () => {
       useSessionsStore.setState({ openTabs })
+      useTabMentionMetaStore.setState({
+        browsers: { 'browser:b1': { title: 'Pig Docs', url: 'https://pig.dev/docs' } }
+      })
       useExternalAgentsStore.setState({
         providers: [
           {
@@ -439,6 +450,23 @@ describe('ExternalAgentComposer native Tiptap parity', () => {
       dropped = dropTabReference(composerTarget, browserTab, 10, 10, openTabs)
     })
     expect(dropped).toBe(true)
-    expect(control!.textContent).toContain('Browser: b1')
+    const chip = control!.querySelector<HTMLButtonElement>('[data-tab-mention-chip="browser:b1"]')
+    expect(chip).not.toBeNull()
+    expect(chip!.textContent).toBe('Pig Docs')
+    expect(chip!.title).toContain('pig.dev/docs')
+
+    // Hovering a composer tab chip highlights that tab for visual location; clicking activates it.
+    await act(async () => {
+      chip!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    })
+    expect(useTabMentionMetaStore.getState().highlightedTabId).toBe('browser:b1')
+    await act(async () => {
+      chip!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+    })
+    expect(useTabMentionMetaStore.getState().highlightedTabId).toBeNull()
+    await act(async () => {
+      chip!.click()
+    })
+    expect(useSessionsStore.getState().activeTabId).toBe('browser:b1')
   })
 })

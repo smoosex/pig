@@ -22,6 +22,7 @@ import {
   type PaneNode
 } from '../../stores/split-layout'
 import { useSessionsStore, type OpenTab } from '../../stores/sessions'
+import { useTabMentionMetaStore } from '../../stores/tab-mention-meta'
 import { useT } from '../../hooks/useT'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -461,7 +462,7 @@ export function SplitPaneContainer({
     const frameVisible = measureActive && mode === 'visible'
     const splitFrame = collapsing ? Boolean(wasSplit) : mode === 'visible' && Boolean(group)
     return (
-      <PaneFrame key={node.tabId} paneId={node.id} isActive={isActive} rect={rect} scene={scene}
+      <PaneFrame key={node.tabId} paneId={node.id} tabId={node.tabId} isActive={isActive} rect={rect} scene={scene}
         animate={mode === 'visible' && scene.animate && !samePaneRect(scene.previous[node.tabId], rect) && !reduced}
         entering={mode === 'visible' && !scene.previous[node.tabId]} split={splitFrame}
         native={paneTab?.kind === 'browser'} retainedHidden={retainedHidden}
@@ -523,14 +524,17 @@ interface PaneScene {
 
 /** Content stays a flat, tab-keyed sibling while the resize tree only measures empty slots. */
 function PaneFrame({
-  paneId, isActive, rect, scene, animate, entering, split, native, retainedHidden,
+  paneId, tabId, isActive, rect, scene, animate, entering, split, native, retainedHidden,
   collapsing, collapseTarget, onCollapseComplete, onSelect, children
 }: {
-  paneId: string; isActive: boolean; rect: PaneRect; scene: PaneScene; animate: boolean; entering: boolean; split: boolean;
+  paneId: string; tabId: string; isActive: boolean; rect: PaneRect; scene: PaneScene; animate: boolean; entering: boolean; split: boolean;
   native: boolean; retainedHidden: boolean; collapsing: boolean; collapseTarget?: PaneRect;
   onCollapseComplete?: () => void; onSelect: () => void; children: ReactNode
 }) {
   const present = useIsPresent()
+  const locateHighlighted = useTabMentionMetaStore(
+    (state) => !retainedHidden && !collapsing && state.highlightedTabId === tabId
+  )
   const collapsingRef = useRef(collapsing)
   collapsingRef.current = collapsing
   const initial = animate ? collapsedPaneRect(rect, Object.values(scene.previous)) : rect
@@ -544,6 +548,7 @@ function PaneFrame({
   return <motion.div data-pane-frame data-pane-id={paneId} data-split-pane={split ? 'true' : undefined}
     data-pane-retained={retainedHidden ? 'true' : undefined}
     data-pane-collapsing={collapsing ? 'true' : undefined}
+    data-tab-mention-highlight={locateHighlighted ? 'true' : undefined}
     data-active={isActive ? 'true' : 'false'} onClick={onSelect}
     initial={animate ? { ...initial } : false}
     animate={{ ...targetRect, transition: { duration, ease: [0.22, 1, 0.36, 1] } }}
@@ -556,9 +561,10 @@ function PaneFrame({
     exit="exit"
     inert={retainedHidden || collapsing || !present || undefined}
     aria-hidden={retainedHidden || collapsing || !present || undefined}
-    className={cn('absolute min-h-0 min-w-0 overflow-hidden [contain:layout_style] transition-[background-color,border-color] duration-200 motion-reduce:transition-none',
+    className={cn('absolute min-h-0 min-w-0 overflow-hidden [contain:layout_style] transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none',
       retainedHidden && 'hidden',
-      split && 'rounded-lg border border-border/60 bg-glass-pane-background bg-(image:--glass-pane-sheen) shadow-glass-pane solid:bg-card solid:bg-none solid:shadow-md')}>
+      split && 'rounded-lg border border-border/60 bg-glass-pane-background bg-(image:--glass-pane-sheen) shadow-glass-pane solid:bg-card solid:bg-none solid:shadow-md',
+      locateHighlighted && 'border-primary/70 ring-2 ring-inset ring-primary/65')}>
     <div className="absolute top-0 left-0 h-full w-full" style={clip ? {
       width: Math.max(0, rect.width - (split ? 2 : 0)), height: Math.max(0, rect.height - (split ? 2 : 0)),
       left: right ? 'auto' : 0, right: right ? 0 : undefined,
@@ -589,6 +595,7 @@ function PaneHeader({
   onClose: () => void
 }) {
   const t = useT()
+  const locateHighlighted = useTabMentionMetaStore((state) => state.highlightedTabId === tabId)
   const rename = useSessionRename(tabId, tab?.meta?.path)
   const action = useProjectAction()
   const failure = action.error ?? rename.error ?? undefined
@@ -600,15 +607,17 @@ function PaneHeader({
       onPointerDown={rename.editing ? undefined : onPointerDown}
       onDoubleClick={preview ? () => useSessionsStore.getState().pinFileTab(tabId) : undefined}
       className={cn(
-        'flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-border/40 px-4 select-none transition-colors duration-200 motion-reduce:transition-none active:cursor-grabbing',
-        isActive ? 'bg-glass-prompt-foreground/10 solid:bg-primary/10' : 'bg-muted/20'
+        'flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-border/40 px-4 select-none transition-colors duration-150 motion-reduce:transition-none active:cursor-grabbing',
+        locateHighlighted
+          ? 'bg-primary/15 text-primary'
+          : isActive ? 'bg-glass-prompt-foreground/10 solid:bg-primary/10' : 'bg-muted/20'
       )}
     >
-      {tab ? <TabKindIcon kind={tab.kind} path={tab.path} externalProvider={tab.externalAgent?.provider} className="text-muted-foreground" /> : null}
+      {tab ? <TabKindIcon kind={tab.kind} path={tab.path} externalProvider={tab.externalAgent?.provider} className={locateHighlighted ? 'text-primary' : 'text-muted-foreground'} /> : null}
       {rename.editing ? (
         <SessionRenameField className="h-5 flex-1 select-text" value={renameValue} onCommit={rename.commit} onCancel={rename.cancel} />
       ) : (
-        <span className={cn('min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground', preview && 'italic')}>{title}</span>
+        <span className={cn('min-w-0 flex-1 truncate text-xs font-medium', locateHighlighted ? 'text-primary' : 'text-muted-foreground', preview && 'italic')}>{title}</span>
       )}
       {failure ? <CircleAlert role="img" aria-label={failure} className="size-3.5 shrink-0 text-destructive" /> : null}
       <Button
