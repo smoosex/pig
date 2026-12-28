@@ -87,6 +87,8 @@ export interface ExternalAgentProvider {
   readonly description: string
   readonly defaultBinaryName: string
   readonly capabilities: ExternalAgentCapabilities
+  /** True when the transport can switch `skipPermissions` live via `setConfigOption('mode', ...)` without respawning. */
+  readonly liveSkipPermissions?: boolean
   /** Fast synchronous executable lookup without spawning `--version`. */
   locateBinary?(customPath?: string | null): { binaryPath: string | null; error?: string }
   resolveBinary(customPath?: string | null, forceRefresh?: boolean): Promise<ExternalAgentBinaryResolution>
@@ -99,6 +101,8 @@ export interface ExternalAgentProvider {
   /** Retires resident daemons whose underlying binary changed or matches a replaced path. */
   drainStaleDaemons?(retiredBinaryPath?: string): void
   shutdown?(): Promise<void>
+  /** Fast non-mutating config option probe (models / effort) for Settings pickers without creating disk sessions. */
+  probeConfigOptions?(binaryPath: string, appVersion: string): Promise<ExternalAgentConfigOption[]>
   listSessions(binaryPath: string, appVersion: string, cwd?: string): Promise<ExternalAgentSessionSummary[]>
   getAccountQuota?(binaryPath: string): Promise<ExternalAgentAccountQuota>
   createGuiSession(params: {
@@ -106,8 +110,8 @@ export interface ExternalAgentProvider {
     binaryPath: string
     cwd: string
     externalSessionId?: string
-    /** When set, branches from an existing external session via ACP `session/fork` instead of creating or resuming. */
-    forkFrom?: { sessionId: string; messageId?: string }
+    /** When set, branches from an existing external session via provider fork instead of creating or resuming. */
+    forkFrom?: { sessionId: string; messageId?: string; turnId?: string }
     appVersion: string
     /** Launch with official `--dangerously-skip-permissions` when explicitly opted in by the user. */
     skipPermissions?: boolean
@@ -121,8 +125,8 @@ export interface ExternalAgentProvider {
     beforeSessionLoad?: () => Promise<void>
     /** Allocates a per-session `pig-ctl` env slot (runs this session in an isolated warm-standby daemon). */
     toolSlotFactory?: () => Promise<ExternalToolSlot | null>
-    /** Configures a claimed/created tool slot before the ACP session opens and optionally returns system-prompt guidance. */
-    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string }
+    /** Configures a claimed/created tool slot before the session opens and returns system-prompt guidance and read-only runtime dirs. */
+    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string; allowedDirs?: string[] }
     callbacks: ExternalAgentGuiCallbacks
   }): Promise<ExternalAgentGuiHandle>
   terminalLaunchSpec(params: {
@@ -131,6 +135,7 @@ export interface ExternalAgentProvider {
     externalSessionId: string
     appVersion: string
     skipPermissions?: boolean
+    isEmptySession?: boolean
     model?: string
     thoughtLevel?: string
     toolEnv?: ExternalToolEnv

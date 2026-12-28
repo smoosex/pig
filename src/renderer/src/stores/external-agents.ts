@@ -409,7 +409,7 @@ interface ExternalAgentsStore {
   disposeSession: (tabId: string) => void
 }
 
-type TabMetaSync = (tabId: string, patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean }) => void
+type TabMetaSync = (tabId: string, patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean; externalSessionId?: string }) => void
 let tabMetaSync: TabMetaSync | null = null
 let activeTabReader: (() => string | null) | null = null
 
@@ -730,6 +730,7 @@ export const useExternalAgentsStore = create<ExternalAgentsStore>((set, get) => 
           get().hydrateOpenResult(result)
           tabMetaSync?.(result.tabId, {
             ...(result.title ? { title: result.title } : {}),
+            ...(result.externalSessionId ? { externalSessionId: result.externalSessionId } : {}),
             mode: result.mode,
             skipPermissions: Boolean(result.skipPermissions)
           })
@@ -987,10 +988,11 @@ if (typeof window !== 'undefined' && window.api?.externalAgents?.onEvent) {
       dispatchTerminalEvent(event.tabId, { kind: 'failed', message: event.message })
     }
 
-    if (event.kind === 'session-meta' && (event.title || event.skipPermissions !== undefined)) {
+    if (event.kind === 'session-meta' && (event.title || event.skipPermissions !== undefined || event.externalSessionId)) {
       tabMetaSync?.(event.tabId, {
         ...(event.title ? { title: event.title } : {}),
-        ...(event.skipPermissions !== undefined ? { skipPermissions: event.skipPermissions } : {})
+        ...(event.skipPermissions !== undefined ? { skipPermissions: event.skipPermissions } : {}),
+        ...(event.externalSessionId ? { externalSessionId: event.externalSessionId } : {})
       })
     } else if (event.kind === 'state') {
       tabMetaSync?.(event.tabId, { mode: event.mode })

@@ -6,7 +6,7 @@
 import type { FileReadResult, FileStamp, FileWriteResult, FollowUpAction, PromptStreamingBehavior, SaveFileAsResult } from './api'
 import type { PastedTextDisplayMetadata } from './pasted-text'
 
-export const EXTERNAL_AGENT_PROVIDERS = ['agy'] as const
+export const EXTERNAL_AGENT_PROVIDERS = ['agy', 'codex', 'claude'] as const
 export type ExternalAgentProviderId = (typeof EXTERNAL_AGENT_PROVIDERS)[number]
 
 /** Synthetic `mode` configOption value representing official `--dangerously-skip-permissions`. */

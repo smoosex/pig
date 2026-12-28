@@ -63,6 +63,8 @@ export function inferModelBrandProvider(modelNameOrId: string, fallbackProvider?
   if (lower.includes('mistral') || lower.includes('codestral')) return 'mistral'
   if (lower.includes('grok')) return 'xai'
   if (fallbackProvider === 'agy') return 'google'
+  if (fallbackProvider === 'codex') return 'openai'
+  if (fallbackProvider === 'claude') return 'anthropic'
   return fallbackProvider ?? null
 }
 

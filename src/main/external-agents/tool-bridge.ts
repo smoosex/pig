@@ -40,6 +40,7 @@ export interface ExternalToolSlot {
   readonly env: ExternalToolEnv
   readonly browserSkillPath: string
   readonly terminalSkillPath: string
+  readonly screenshotsDir?: string
   setFlags(flags: ExternalToolFlags): void
   bind(tabId: string, flags?: ExternalToolFlags): void
   revoke(): void
@@ -480,7 +481,7 @@ export class ExternalAgentToolBridge {
 
   async createSlot(initial?: { tabId?: string; browser?: boolean; terminal?: boolean }): Promise<ExternalToolSlot | null> {
     if (this.closed) return null
-    const { port, binDir, browserSkillPath, terminalSkillPath } = await this.ensureStarted()
+    const { port, binDir, browserSkillPath, terminalSkillPath, screenshotsDir } = await this.ensureStarted()
     const token = randomBytes(16).toString('hex')
     const secret = randomBytes(24).toString('hex')
     const record: SlotRecord = {
@@ -499,6 +500,7 @@ export class ExternalAgentToolBridge {
       token,
       browserSkillPath,
       terminalSkillPath,
+      screenshotsDir,
       env: {
         binDir,
         vars: {

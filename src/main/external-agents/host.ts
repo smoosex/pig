@@ -479,6 +479,14 @@ export class ExternalAgentHost {
     if (!provider.capabilities.gui) {
       throw new Error(`${provider.name} does not support GUI protocol configuration`)
     }
+    if (provider.probeConfigOptions) {
+      const rawOptions = await provider.probeConfigOptions(binaryPath, this.appVersion)
+      const options = extractModelAndThoughtOptions(rawOptions)
+      if (options.length > 0) {
+        await saveExternalAgentOptionsCache(provider.id, options).catch(() => {})
+      }
+      return options
+    }
     const skipPermissions = Boolean(provider.capabilities.skipPermissions && pref?.skipPermissions)
     const provisionalTabId = externalAgentTabId(provider.id, `probe-${randomUUID()}`)
     const handle = await provider.createGuiSession({
@@ -881,7 +889,7 @@ export class ExternalAgentHost {
       toolSlot?.revoke()
       await handle.close()
       session.guiHandle = null
-      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref)
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref, true)
     }
 
     this.emit(session, { tabId, kind: 'state', state: 'ready', mode: targetMode })
@@ -1018,6 +1026,7 @@ export class ExternalAgentHost {
     this.emit(session, { tabId: session.tabId, kind: 'state', state: 'switching', mode: params.mode })
 
     try {
+      const wasEmptySession = session.guiHandle ? session.guiHandle.getCachedHistory().totalTurns === 0 : false
       if (session.guiHandle) {
         const handle = session.guiHandle
         session.guiHandle = null
@@ -1050,7 +1059,7 @@ export class ExternalAgentHost {
       if (closeTerminalPromise) await closeTerminalPromise
       this.releaseWorkspaceTools(session.tabId)
       this.clearPromptQueues(session, true)
-      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref)
+      await this.spawnSessionTerminal(session, binaryPath, params.cols ?? DEFAULT_COLS, params.rows ?? DEFAULT_ROWS, pref, wasEmptySession)
       session.state = 'ready'
       this.emit(session, { tabId: session.tabId, kind: 'state', state: 'ready', mode: 'terminal' })
       void Promise.resolve(this.sessionGates.get(session.tabId)?.onUserAction?.('switch_mode')).catch(() => {})
@@ -1138,7 +1147,8 @@ export class ExternalAgentHost {
       }
       const isLastTurn = turnIndex === cached.totalTurns - 1
       const messageId = extractExternalTurnForkMessageId(targetTurn)
-      if (!isLastTurn && !messageId) {
+      const turnId = targetTurn.id && !/^turn-\d+$/.test(targetTurn.id) ? targetTurn.id : undefined
+      if (!isLastTurn && !messageId && !turnId) {
         throw new Error('Cannot fork from this earlier turn because no provider message anchor is available')
       }
 
@@ -1169,7 +1179,8 @@ export class ExternalAgentHost {
         skipPermissions: session.skipPermissions,
         forkFrom: {
           sessionId: session.externalSessionId,
-          ...(!isLastTurn && messageId ? { messageId } : {})
+          ...(!isLastTurn && messageId ? { messageId } : {}),
+          ...(!isLastTurn && turnId ? { turnId } : {})
         },
         carryOverHistory
       })
@@ -1408,6 +1419,24 @@ export class ExternalAgentHost {
     }
     if (session.state === 'running') {
       throw new Error('Wait for the current turn to finish before changing permission mode')
+    }
+
+    // Transports like Codex (`turn/start` approvalPolicy + sandboxPolicy) switch live without respawning.
+    if (session.provider.liveSkipPermissions) {
+      const prevSkip = session.skipPermissions
+      session.skipPermissions = wantsSkip
+      try {
+        const target = wantsSkip ? EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE : (targetModeValue ?? 'default')
+        const rawOptions = await session.guiHandle.setConfigOption('mode', target)
+        const decorated = decorateConfigOptions(session.provider, rawOptions, session.skipPermissions)
+        this.emit(session, { tabId: session.tabId, kind: 'session-meta', skipPermissions: session.skipPermissions })
+        this.emit(session, { tabId: session.tabId, kind: 'config-options', options: decorated })
+        this.persistSnapshotInBackground(session, session.guiHandle, { refreshRemoteUpdatedAt: false })
+        return decorated
+      } catch (error) {
+        session.skipPermissions = prevSkip
+        throw error
+      }
     }
 
     const oldHandle = session.guiHandle
@@ -1990,7 +2019,7 @@ export class ExternalAgentHost {
 
   private createToolOptions(pref: ExternalAgentProviderSettings | undefined, tabId?: string): {
     toolSlotFactory?: () => Promise<ExternalToolSlot | null>
-    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string }
+    prepareToolSlot?: (slot: ExternalToolSlot) => { systemPromptAppend?: string; allowedDirs?: string[] }
     getClaimedSlot: () => ExternalToolSlot | null
   } {
     const flags = this.builtinToolFlags(pref)
@@ -2002,12 +2031,21 @@ export class ExternalAgentHost {
         claimed = slot
         if (tabId) slot.bind(tabId, flags)
         else slot.setFlags(flags)
+        const allowedDirs = new Set<string>()
+        if (flags.browser) {
+          allowedDirs.add(dirname(slot.browserSkillPath))
+          if (slot.screenshotsDir) allowedDirs.add(slot.screenshotsDir)
+        }
+        if (flags.terminal) {
+          allowedDirs.add(dirname(slot.terminalSkillPath))
+        }
         return {
           systemPromptAppend: buildBuiltinToolsSystemPrompt({
             ...flags,
             browserSkillPath: slot.browserSkillPath,
             terminalSkillPath: slot.terminalSkillPath
-          })
+          }),
+          allowedDirs: [...allowedDirs]
         }
       },
       getClaimedSlot: () => claimed
@@ -2109,6 +2147,10 @@ export class ExternalAgentHost {
     this.revokeSessionToolSlot(session)
     session.toolSlot = tools.getClaimedSlot()
     session.guiHandle = handle
+    if (handle.externalSessionId && handle.externalSessionId !== session.externalSessionId) {
+      session.externalSessionId = handle.externalSessionId
+      this.emit(session, { tabId: session.tabId, kind: 'session-meta', externalSessionId: handle.externalSessionId })
+    }
     this.registerArtifacts(session, handle.snapshot.artifacts)
     if (tools.toolSlotFactory) this.refillStandby(session.provider, binaryPath, session.skipPermissions)
     return handle
@@ -2156,7 +2198,8 @@ export class ExternalAgentHost {
     binaryPath: string,
     cols: number,
     rows: number,
-    pref?: ExternalAgentProviderSettings
+    pref?: ExternalAgentProviderSettings,
+    isEmptySession = false
   ): Promise<void> {
     const saved = normalizeSavedConfig(session.savedConfig)
     const resolvedPref = pref ?? (await loadExternalAgentsSettings()).providers[session.provider.id]
@@ -2173,6 +2216,7 @@ export class ExternalAgentHost {
       externalSessionId: session.externalSessionId,
       appVersion: this.appVersion,
       skipPermissions: session.skipPermissions,
+      ...(isEmptySession ? { isEmptySession: true } : {}),
       ...(saved?.model ? { model: saved.model } : {}),
       ...(saved?.thoughtLevel ? { thoughtLevel: saved.thoughtLevel } : {}),
       ...(slot ? { toolEnv: slot.env } : {})
@@ -2222,6 +2266,7 @@ export class ExternalAgentHost {
 
   private forwardGuiEvent(session: ManagedSession, event: ExternalAgentEvent): void {
     if (event.kind === 'session-meta' && event.title) session.title = event.title
+    if (event.kind === 'session-meta' && event.externalSessionId) session.externalSessionId = event.externalSessionId
     if (event.kind === 'artifacts') this.registerArtifacts(session, event.artifacts)
     if (event.kind === 'config-options') this.cacheProviderConfigOptions(session.provider.id, event.options)
     if (event.kind === 'permission-request') {

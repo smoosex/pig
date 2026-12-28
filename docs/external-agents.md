@@ -1,6 +1,6 @@
 # 外部 Agent（External CLI Agents）
 
-Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 Agent（首期支持 Antigravity `agy`，架构面向后续 `codex` / `claude` 等 provider 扩展），提供默认 **GUI 模式** 与原生 **终端模式** 之间的无损切换，并与 Pig 内置 Pi SDK 会话彻底隔离。
+Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 Agent（内置支持 Antigravity `agy`、OpenAI Codex `codex` 与 Anthropic Claude Code `claude`），提供默认 **GUI 模式** 与原生 **终端模式** 之间的无损切换，并与 Pig 内置 Pi SDK 会话彻底隔离。
 
 ## 目录与分层
 
@@ -14,8 +14,8 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 | `src/main/external-agents/settings.ts` | `$PIG_DIR/settings.json` 下 `externalAgents` 命名空间的并发安全读写 |
 | `src/main/external-agents/snapshots.ts` | `$PIG_DIR/external-agents/snapshots/` 下 Pig 自有轻量 UI 快照（分层截断超大工具输出/Diff、保留最近 30 轮与 `remoteUpdatedAt`） |
 | `src/main/external-agents/provider-cache.ts` | `$PIG_DIR/external-agents/provider-cache.json` 缓存各 provider 最近观测到的 `model` / `thought_level` 选项，供设置页与 Bot 按需读取 |
-| `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
-| `src/main/external-agents/providers/<id>/` | 具体 CLI 适配器（首期 `providers/agy/`） |
+| `src/main/external-agents/transports/` | 可复用协议与 PTY 层：`jsonrpc-stdio.ts`（JSON-RPC 2.0 NDJSON）、`acp-daemon.ts`（单进程多会话常驻复用与空闲预热）、`acp-session.ts`（标准 ACP 驱动、`session/resume` 快速恢复与主进程尾部分页）、`codex-session.ts`（官方 `codex app-server --stdio` JSON-RPC 2.0 驱动与常驻复用池）、`claude-session.ts`（官方 Claude Code `stream-json` 双向控制协议驱动）、`terminal-bridge.ts`（独立 `history: null` PTY 桥） |
+| `src/main/external-agents/providers/<id>/` | 具体 CLI 适配器（`providers/agy/`、`providers/codex/`、`providers/claude/`，其中 `claude/history.ts` 仅只读扫描 `~/.claude/projects/` 会话 JSONL 用于历史列表与终端回放，绝不触碰凭据/token 文件） |
 | `src/main/external-agents/registry.ts` | Provider 统一注册表 |
 | `src/main/external-agents/host.ts` | 窗口归属校验、GUI ↔ 终端互斥切换、登录终端、内置浏览器/终端工具槽绑定与本地确认卡、Bot 托管钩子（事件/结算订阅、通知抑制、托管锁、`closeSessionsForCwd`）与关闭回收 |
 | `src/main/external-agents/tool-bridge.ts` | 仅监听 `127.0.0.1` 随机端口的回环工具桥，物化 `$PIG_DIR/external-agents/runtime/` 下的 `pig-ctl` 专有命令与静态内置 `SKILL.md`，按会话签发独立 Bearer 令牌 |
@@ -26,10 +26,13 @@ Pig 支持在项目工作区内直接接入本地已安装的外部 CLI 编程 A
 
 ## 合规与隔离边界
 
-- **只调用官方公开接口**：`agy` 仅调用官方子命令与标准协议：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <sessionId>`（可附带官方 `--model` / `--effort` 还原该会话记录的模型与思考强度）、`agy login`、`agy --version`、`agy usage --json`。
-- **禁止接触凭据与内部实现**：不读取/复制/代理 `~/.gemini/antigravity-cli/` 或其他第三方 CLI 的 OAuth token、数据库和内部缓存；不传递调试或内部旗标；绝不静默附加跳过权限参数（仅在用户主动于模式菜单或设置中显式选择「跳过权限确认」时才传递官方 `--dangerously-skip-permissions`，且与普通模式隔离在独立 ACP 守护进程中）；不在系统 PATH 安装全局包装脚本。
+- **只调用官方公开接口**：
+  - `agy`：`agy acp`（ACP JSON-RPC 2.0 over stdio）、`agy --resume <id>`、`agy login`、`agy --version`、`agy usage --json`。
+  - `codex`：`codex app-server --stdio`（官方 JSON-RPC 2.0 over stdio，复用 `jsonrpc-stdio.ts` 与常驻多路复用池，支持 `thread/start|resume|fork|list|read`、`model/list`、`skills/list`、`account/rateLimits/read`、命令/改文件/权限审批与 `developerInstructions` 注入）、`codex resume <id>`（0 轮空会话直接启动 `codex`）、`codex login`、`codex --version`；开启「跳过权限确认」时使用官方 `approvalPolicy: "never"` + `sandbox: "danger-full-access"` / `--dangerously-bypass-approvals-and-sandbox`。
+  - `claude`：`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`（官方双向控制协议，支持 `initialize`、`set_model`、`apply_flag_settings` 实时改 `effortLevel`、`set_permission_mode`、`get_context_usage`、`get_usage`、`can_use_tool` 审批卡、`interrupt`、`--fork-session` 与 `--append-system-prompt` 注入）、`claude --resume <id>`（0 轮空会话传 `--session-id <id>`）、`claude auth login`、`claude --version`；开启「跳过权限确认」时使用官方 `--dangerously-skip-permissions`；历史列表与终端切回 GUI 回放通过只读扫描 `~/.claude/projects/` 会话 JSONL 实现。
+- **禁止接触凭据与内部实现**：不读取/复制/代理任何第三方 CLI 的 OAuth token、凭据文件（如 `~/.claude/.credentials.json`、`~/.claude.json`、`~/.codex/auth.json`、`~/.gemini/`）和私有数据库；不传递调试或内部旗标；绝不静默附加跳过权限参数；不在系统 PATH 安装全局包装脚本。
 - **环境净化与跨平台进程管理**：
-  - 子进程统一通过 `sanitizedExternalEnv` 大小写不敏感地剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`），并在 Windows 上去重仅大小写不同的环境键（如 `Path`/`PATH`）。
+  - 子进程统一通过 `sanitizedExternalEnv` 大小写不敏感地剔除 `PIG_DIR`、`PI_CODING_AGENT_DIR`、`ELECTRON_RUN_AS_NODE`、`CLAUDECODE` 以及第三方包装器环境变量（`SC_*`、`SUPER_ENGINEERING_*`、`SUPERCONDUCTOR_*`），并在 Windows 上去重仅大小写不同的环境键（如 `Path`/`PATH`）。
   - Windows 上若外部 CLI 解析为 `.cmd`/`.bat` shim（如 npm 全局安装），stdio 子进程（`--version`、`usage --json`、`agy acp`）统一经 `prepareExternalCommand` 以 `cmd.exe /d /e:on /v:off /s /c` + `windowsVerbatimArguments: true` 与 BatBadBut 安全转义启动并隐藏控制台窗口（`windowsHide: true`）；PTY 视图经 `prepareExternalPtyCommand` 传递预转义命令行字符串并在 `pty-host-worker.ts` 退出时调用无参 `pty.kill()` 避免 `node-pty` 在 Windows 抛异常；ACP 守护进程关闭时通过 `taskkill /T /F` 整树回收子进程。点击设置页「重新检测」时会先刷新系统 `PATH`（Windows 读取注册表 Machine+User `Path` 并展开 `%VAR%`，macOS/Linux 重探登录 Shell），无需重启 Pig 即可识别运行期间新安装的 CLI。工作区与工作区外文档路径比对对 Windows 盘符路径做大小写不敏感归一化。
 - **与 Pi 运行时隔离**：
   - 外部 Agent 标签复用 Pig 共享的 Tiptap 输入内核（`useComposerEditor` + `useFileMentions` + `useComposerImages` + `useSlashCommands` + `ComposerSurface`，获得一致的全区域点击聚焦、`composer.focus` 快捷键、行内 `@file` 与技能芯片、开启内置工具时的 `@[browser:]`/`@[terminal:]` 标签提及、超长粘贴折叠、工作区/外部 OS 文件与图片拖拽及标签页草稿持久化）以及原生审批卡（`ApprovalCardView`，审批期间以 `hidden` 原位替换输入框保留草稿、支持数字键/方向键/`Esc` 与 600ms 防误触、按队列逐条展示且不提供 ACP 不支持的拒绝理由输入），但隔离所有 Pi 专属运行时控件与语义（不挂载 Pi 权限模式、沙箱、`SessionTree`、OM 记忆、Bash 模式、Pi 斜杠命令或 `@[issue:]` 提及）；底栏仅按能力呈现该 Agent 自身下发的 `configOptions`、斜杠命令/技能与上下文用量。

@@ -250,7 +250,7 @@ export interface SessionsStore {
   /** Updates cached title or active mode on an open external-agent tab. */
   updateExternalAgentTab: (
     tabId: string,
-    patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean }
+    patch: { title?: string; mode?: ExternalAgentViewMode; skipPermissions?: boolean; externalSessionId?: string }
   ) => void
   /** Open an external-agent-produced document (e.g. plan.md) in a workspace tab beside the conversation. */
   openExternalArtifactTab: (cwd: string, sourceTabId: string, path: string) => void

@@ -250,7 +250,7 @@ function formatInputPreview(raw: unknown): string | undefined {
 export function isAcpAuthError(error: unknown): boolean {
   if (error instanceof JsonRpcRemoteError && error.code === -32000) return true
   const msg = error instanceof Error ? error.message : String(error)
-  return /auth(?:entication)?\s+required|not\s+authenticated|please\s+log\s*in|unauthenticated|unauthorized/i.test(msg)
+  return /auth(?:entication)?\s+(?:required|error|failed)|not\s+(?:authenticated|logged\s+in)|please\s+(?:log\s*in|run\s+\/login)|login\s+required|invalid\s+api\s+key|unauthenticated|unauthorized|codex\s+login|claude\s+auth\s+login/i.test(msg)
 }
 
 export function sliceTailTurnPage(

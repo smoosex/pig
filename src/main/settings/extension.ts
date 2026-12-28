@@ -31,7 +31,7 @@ const botAvatar = oneOf(exhaustiveKeys<BotAvatarId>({
   circle: true, drop: true, star: true, droid: true, mech: true, alien: true,
   hexagon: true, cat: true, cloud: true, pill: true, pebble: true, puddle: true
 }))
-const botExecutor = oneOf(exhaustiveKeys<BotExecutorKind>({ pi: true, agy: true }))
+const botExecutor = oneOf(exhaustiveKeys<BotExecutorKind>({ pi: true, agy: true, codex: true, claude: true }))
 const modelRef = obj({ provider: str({ minLength: 1 }), id: str({ minLength: 1 }) })
 const nullableModelRef = union([modelRef, nul()])
 const nullableThinking = union([thinking, nul()])

@@ -130,7 +130,7 @@ const startTaskSchema = obj({
   intent: str({ minLength: 1, description: 'Clear, self-contained specification of what to investigate, run, or change in the project workspace.' }),
   mode: oneOf(['read', 'write'] as const),
   executor: opt(oneOf(BOT_EXECUTOR_KINDS, {
-    description: 'Optional execution backend override ("pi" or an installed external agent id such as "agy"). Omit to use Bot’s configured default task executor.'
+    description: 'Optional execution backend override ("pi" or an installed external agent id such as "agy", "codex", "claude"). Omit to use Bot’s configured default task executor.'
   })),
   externalModel: opt(str({
     minLength: 1,

@@ -1114,10 +1114,12 @@ export const createTabsSlice: SessionSlice<
         const nextTitle = patch.title ?? tab.title
         const nextMode = patch.mode ?? tab.externalAgent.mode
         const nextSkip = patch.skipPermissions !== undefined ? patch.skipPermissions : Boolean(tab.externalAgent.skipPermissions)
+        const nextExternalId = patch.externalSessionId ?? tab.externalAgent.externalSessionId
         if (
           nextTitle === tab.title &&
           nextMode === tab.externalAgent.mode &&
-          nextSkip === Boolean(tab.externalAgent.skipPermissions)
+          nextSkip === Boolean(tab.externalAgent.skipPermissions) &&
+          nextExternalId === tab.externalAgent.externalSessionId
         ) {
           return tab
         }
@@ -1127,7 +1129,7 @@ export const createTabsSlice: SessionSlice<
           title: nextTitle,
           externalAgent: {
             provider: tab.externalAgent.provider,
-            externalSessionId: tab.externalAgent.externalSessionId,
+            externalSessionId: nextExternalId,
             mode: nextMode,
             ...(nextSkip ? { skipPermissions: true } : {})
           }
