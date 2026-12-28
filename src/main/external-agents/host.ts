@@ -383,6 +383,7 @@ export class ExternalAgentHost {
       this.providers.list().map(async (provider) => {
         const pref = settings.providers[provider.id]
         const resolved = await provider.resolveBinary(pref?.binaryPath, refresh)
+        if (refresh) provider.drainStaleDaemons?.()
         const cached = this.liveProviderConfigOptions(provider.id) ?? optionsCache[provider.id]
         return toProviderStatus(provider, pref, resolved, cached)
       })
@@ -429,12 +430,15 @@ export class ExternalAgentHost {
     patch: ExternalAgentProviderSettingsPatch
   ): Promise<ExternalAgentProviderStatus> {
     const provider = this.providers.get(providerId)
+    const prevSettings = await loadExternalAgentsSettings()
+    const prevBinaryPath = provider.locateBinary?.(prevSettings.providers[providerId]?.binaryPath).binaryPath ?? undefined
     const [settings, optionsCache] = await Promise.all([
       updateExternalAgentProviderSettings(providerId, patch),
       readExternalAgentOptionsCache()
     ])
     const pref = settings.providers[providerId]
     const resolved = await provider.resolveBinary(pref?.binaryPath, true)
+    provider.drainStaleDaemons?.(prevBinaryPath && prevBinaryPath !== resolved.binaryPath ? prevBinaryPath : undefined)
     const cached = this.liveProviderConfigOptions(provider.id) ?? optionsCache[provider.id]
     return toProviderStatus(provider, pref, resolved, cached)
   }

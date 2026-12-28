@@ -4,10 +4,20 @@
  * notifications and permission requests by `sessionId`, and exposes idempotent pre-warming and
  * short-lived `updatedAt` lookup for `session/resume` freshness validation.
  */
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { ExternalAgentProviderId, ExternalAgentSessionSummary } from '../../../shared/external-agents'
 import { sanitizedExternalEnv } from '../binary'
 import { JsonRpcStdioClient } from './jsonrpc-stdio'
+
+export function readBinaryStamp(binaryPath: string): string {
+  try {
+    const st = statSync(binaryPath)
+    return `${st.ino}:${st.mtimeMs}:${st.size}`
+  } catch {
+    return ''
+  }
+}
 
 const INIT_TIMEOUT_MS = 15_000
 const LIST_TIMEOUT_MS = 15_000
@@ -51,7 +61,9 @@ export class AcpDaemon {
   private capabilities: AcpCapabilities | null = null
   private warmPromise: Promise<void> | null = null
   private inFlightList: Promise<ExternalAgentSessionSummary[]> | null = null
+  private activeRequests = 0
   private warmed = false
+  private draining = false
   private idleTimer: NodeJS.Timeout | null = null
   private closed = false
 
@@ -59,7 +71,8 @@ export class AcpDaemon {
     readonly binaryPath: string,
     readonly args: readonly string[],
     private readonly appVersion: string,
-    private readonly onDispose: () => void
+    private readonly onDispose: () => void,
+    readonly binaryStamp = readBinaryStamp(binaryPath)
   ) {
     this.client = new JsonRpcStdioClient({
       file: binaryPath,
@@ -126,12 +139,14 @@ export class AcpDaemon {
 
   async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     this.clearIdleTimer()
-    await this.ensureInitialized()
+    this.activeRequests += 1
     try {
+      await this.ensureInitialized()
       const result = await this.client.request<T>(method, params, timeoutMs)
       if (method.startsWith('session/')) this.warmed = true
       return result
     } finally {
+      this.activeRequests = Math.max(0, this.activeRequests - 1)
       this.scheduleIdleIfEmpty()
     }
   }
@@ -244,6 +259,19 @@ export class AcpDaemon {
     await this.warmPromise
   }
 
+  /**
+   * Stops accepting new sessions on this daemon (e.g. after the underlying CLI binary was upgraded).
+   * Closes immediately when idle, or as soon as all active sessions & in-flight requests finish.
+   */
+  markDraining(): void {
+    if (this.closed || this.draining) return
+    this.draining = true
+    this.clearIdleTimer()
+    if (this.receivers.size === 0 && this.activeRequests === 0) {
+      void this.close()
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
@@ -303,10 +331,15 @@ export class AcpDaemon {
   }
 
   private scheduleIdleIfEmpty(): void {
-    if (this.closed || this.receivers.size > 0 || this.idleTimer) return
+    if (this.closed || this.receivers.size > 0 || this.activeRequests > 0) return
+    if (this.draining) {
+      void this.close()
+      return
+    }
+    if (this.idleTimer) return
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null
-      if (this.receivers.size === 0) void this.close()
+      if (this.receivers.size === 0 && this.activeRequests === 0) void this.close()
     }, IDLE_TTL_MS)
     this.idleTimer.unref()
   }
@@ -314,22 +347,63 @@ export class AcpDaemon {
 
 export class AcpDaemonPool {
   private readonly daemons = new Map<string, AcpDaemon>()
+  private readonly drainingDaemons = new Set<AcpDaemon>()
+
+  private retireDaemon(key: string, daemon: AcpDaemon): void {
+    if (this.daemons.get(key) === daemon) this.daemons.delete(key)
+    if (!daemon.isAlive) return
+    this.drainingDaemons.add(daemon)
+    daemon.markDraining()
+  }
 
   acquire(binaryPath: string, args: readonly string[], appVersion: string): AcpDaemon {
     const key = `${binaryPath}\0${args.join('\0')}`
+    const currentStamp = readBinaryStamp(binaryPath)
     const existing = this.daemons.get(key)
-    if (existing && existing.isAlive) return existing
-    const daemon = new AcpDaemon(binaryPath, args, appVersion, () => {
-      if (this.daemons.get(key) === daemon) this.daemons.delete(key)
-    })
+    if (existing && existing.isAlive) {
+      if (!currentStamp || !existing.binaryStamp || existing.binaryStamp === currentStamp) {
+        return existing
+      }
+      this.retireDaemon(key, existing)
+    }
+    const daemon = new AcpDaemon(
+      binaryPath,
+      args,
+      appVersion,
+      () => {
+        if (this.daemons.get(key) === daemon) this.daemons.delete(key)
+        this.drainingDaemons.delete(daemon)
+      },
+      currentStamp
+    )
     this.daemons.set(key, daemon)
     return daemon
   }
 
+  /**
+   * Retires daemons whose on-disk binary has changed (or disappeared), plus any daemons bound to a
+   * retired custom binary path. Active sessions finish undisturbed; idle daemons close immediately.
+   */
+  drainStale(retiredBinaryPath?: string): void {
+    for (const [key, daemon] of [...this.daemons.entries()]) {
+      if (!daemon.isAlive) {
+        this.daemons.delete(key)
+        continue
+      }
+      const pathRetired = Boolean(retiredBinaryPath && daemon.binaryPath === retiredBinaryPath)
+      const currentStamp = readBinaryStamp(daemon.binaryPath)
+      const binaryChanged = Boolean(daemon.binaryStamp) && (!currentStamp || currentStamp !== daemon.binaryStamp)
+      if (pathRetired || binaryChanged) {
+        this.retireDaemon(key, daemon)
+      }
+    }
+  }
+
   async closeAll(): Promise<void> {
-    const all = [...this.daemons.values()]
+    const all = new Set<AcpDaemon>([...this.daemons.values(), ...this.drainingDaemons])
     this.daemons.clear()
-    await Promise.allSettled(all.map((daemon) => daemon.close()))
+    this.drainingDaemons.clear()
+    await Promise.allSettled([...all].map((daemon) => daemon.close()))
   }
 }
 

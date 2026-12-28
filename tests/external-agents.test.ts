@@ -8,7 +8,7 @@
  */
 import { describe, expect, mock, test } from 'bun:test'
 mock.module('electron', () => ({ app: { isPackaged: false } }))
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -658,6 +658,75 @@ describe('ACP JSON-RPC stdio transport end-to-end', () => {
         } finally {
           await handle.close()
         }
+      } finally {
+        await pool.closeAll()
+      }
+    })
+  }, 15_000)
+
+  test('drains stale daemon on binary upgrade while preserving active sessions and launching new sessions on the upgraded binary', async () => {
+    await withTempDir(async (dir) => {
+      const { binPath, logPath } = createFakeAcpExecutable(dir)
+      const pool = new AcpDaemonPool()
+      try {
+        // 1. Start an active session on v1 binary.
+        const oldSession = await createAcpGuiSession({
+          tabId: 'ext:agy:old',
+          binaryPath: binPath,
+          args: ['acp'],
+          cwd: dir,
+          appVersion: '0.1.0',
+          pool,
+          callbacks: { onEvent: () => {}, onExit: () => {} }
+        })
+        const v1Pid = readRpcLog(logPath).find((r) => r.method === 'session/new')!.pid
+        const v1Daemon = pool.acquire(binPath, ['acp'], '0.1.0')
+        expect(v1Daemon.isAlive).toBe(true)
+
+        // 2. Atomically replace the CLI binary on disk (simulating an in-place CLI upgrade).
+        const stagedBin = `${binPath}.new`
+        writeFileSync(stagedBin, `${readFileSync(binPath, 'utf8')}\n# upgraded v2\n`, 'utf8')
+        chmodSync(stagedBin, 0o755)
+        renameSync(stagedBin, binPath)
+
+        // 3. New session immediately spawns a fresh daemon on the upgraded binary, while the old session keeps working undisturbed.
+        const newSession = await createAcpGuiSession({
+          tabId: 'ext:agy:new',
+          binaryPath: binPath,
+          args: ['acp'],
+          cwd: dir,
+          appVersion: '0.1.0',
+          pool,
+          callbacks: { onEvent: () => {}, onExit: () => {} }
+        })
+        const newPids = readRpcLog(logPath).filter((r) => r.method === 'session/new').map((r) => r.pid)
+        expect(new Set(newPids).size).toBe(2)
+        expect(newPids[1]).not.toBe(v1Pid)
+
+        // Old session still finishes prompts cleanly on the draining v1 daemon.
+        await oldSession.prompt({ text: 'still alive on v1' })
+        expect(v1Daemon.isAlive).toBe(true)
+
+        // Closing the last session on the draining v1 daemon closes v1 immediately without waiting for IDLE_TTL_MS.
+        await oldSession.close()
+        for (let i = 0; i < 40 && v1Daemon.isAlive; i++) {
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        expect(v1Daemon.isAlive).toBe(false)
+
+        // Idle daemon is closed immediately by drainStale() when binary changes again.
+        await newSession.close()
+        const v2Daemon = pool.acquire(binPath, ['acp'], '0.1.0')
+        expect(v2Daemon.isAlive).toBe(true)
+        const stagedV3 = `${binPath}.v3`
+        writeFileSync(stagedV3, `${readFileSync(binPath, 'utf8')}\n# upgraded v3\n`, 'utf8')
+        chmodSync(stagedV3, 0o755)
+        renameSync(stagedV3, binPath)
+        pool.drainStale()
+        for (let i = 0; i < 40 && v2Daemon.isAlive; i++) {
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        expect(v2Daemon.isAlive).toBe(false)
       } finally {
         await pool.closeAll()
       }

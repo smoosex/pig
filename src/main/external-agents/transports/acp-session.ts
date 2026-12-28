@@ -1074,6 +1074,9 @@ export function createAcpProvider(spec: AcpProviderSpec): ExternalAgentProvider 
     warm(binaryPath, appVersion, skipPermissions = false) {
       return sharedAcpDaemonPool.acquire(binaryPath, spec.acpArgs(skipPermissions), appVersion).warm(spec.id)
     },
+    drainStaleDaemons(retiredBinaryPath) {
+      sharedAcpDaemonPool.drainStale(retiredBinaryPath)
+    },
     shutdown() {
       return sharedAcpDaemonPool.closeAll()
     },

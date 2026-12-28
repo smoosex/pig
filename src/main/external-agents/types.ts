@@ -89,6 +89,8 @@ export interface ExternalAgentProvider {
   locateBinary?(customPath?: string | null): { binaryPath: string | null; error?: string }
   resolveBinary(customPath?: string | null, forceRefresh?: boolean): Promise<ExternalAgentBinaryResolution>
   warm?(binaryPath: string, appVersion: string, skipPermissions?: boolean): Promise<void>
+  /** Retires resident daemons whose underlying binary changed or matches a replaced path. */
+  drainStaleDaemons?(retiredBinaryPath?: string): void
   shutdown?(): Promise<void>
   listSessions(binaryPath: string, appVersion: string, cwd?: string): Promise<ExternalAgentSessionSummary[]>
   getAccountQuota?(binaryPath: string): Promise<ExternalAgentAccountQuota>
