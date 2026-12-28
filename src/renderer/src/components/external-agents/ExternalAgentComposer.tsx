@@ -6,7 +6,7 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EditorContent, type JSONContent } from '@tiptap/react'
-import { ArrowUp, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, ShieldOff, SlidersHorizontal } from 'lucide-react'
+import { ArrowUp, ChevronDown, FoldVertical, LoaderCircle, RotateCw, Shield, SlidersHorizontal, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { EXTERNAL_AGENT_SKIP_PERMISSIONS_MODE } from '../../../../shared/external-agents'
 import { createInlinePastedTextDisplayMetadata, type PastedTextDisplayMetadata } from '../../../../shared/pasted-text'
@@ -83,7 +83,7 @@ const toolbarBtn =
 
 function ConfigOptionIcon({ category, skipPermissions }: { category: ExternalAgentConfigCategory; skipPermissions?: boolean }) {
   switch (category) {
-    case 'mode': return skipPermissions ? <ShieldOff className="shrink-0" /> : <Shield className="shrink-0" />
+    case 'mode': return skipPermissions ? <Zap className="shrink-0" /> : <Shield className="shrink-0" />
     default: return <SlidersHorizontal className="shrink-0" />
   }
 }
@@ -237,7 +237,7 @@ function ConfigOptionPicker({
                 {isSkipChoice && index > 0 ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuRadioItem value={choice.value} className="flex flex-col items-start gap-0.5">
                   <span className={cn('inline-flex items-center gap-1 text-xs font-medium', isSkipChoice && 'text-warning')}>
-                    {isSkipChoice ? <ShieldOff className="size-3 shrink-0" /> : null}
+                    {isSkipChoice ? <Zap className="size-3 shrink-0" /> : null}
                     <span>{choiceName}</span>
                   </span>
                   {choiceDesc ? (
