@@ -561,7 +561,7 @@ function PaneFrame({
     exit="exit"
     inert={retainedHidden || collapsing || !present || undefined}
     aria-hidden={retainedHidden || collapsing || !present || undefined}
-    className={cn('absolute min-h-0 min-w-0 overflow-hidden [contain:layout_style] transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none',
+    className={cn('absolute min-h-0 min-w-0 overflow-hidden [contain:layout_style] transition-[background-color,border-color,box-shadow] duration-200 motion-reduce:transition-none',
       retainedHidden && 'hidden',
       split && 'rounded-lg border border-border/60 bg-glass-pane-background bg-(image:--glass-pane-sheen) shadow-glass-pane solid:bg-card solid:bg-none solid:shadow-md',
       locateHighlighted && 'border-primary/70 ring-2 ring-inset ring-primary/65')}>
@@ -607,7 +607,7 @@ function PaneHeader({
       onPointerDown={rename.editing ? undefined : onPointerDown}
       onDoubleClick={preview ? () => useSessionsStore.getState().pinFileTab(tabId) : undefined}
       className={cn(
-        'flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-border/40 px-4 select-none transition-colors duration-150 motion-reduce:transition-none active:cursor-grabbing',
+        'flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-border/40 px-4 select-none transition-colors duration-200 motion-reduce:transition-none active:cursor-grabbing',
         locateHighlighted
           ? 'bg-primary/15 text-primary'
           : isActive ? 'bg-glass-prompt-foreground/10 solid:bg-primary/10' : 'bg-muted/20'
