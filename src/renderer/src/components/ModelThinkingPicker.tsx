@@ -137,15 +137,30 @@ export function ModelThinkingMenu({
           <InputGroupButton
             size="xs"
             variant="ghost"
-            className={cn(toolbarBtn, 'min-w-0 max-w-60 shrink gap-1.5')}
+            className={cn(toolbarBtn, 'min-w-0 max-w-60 shrink justify-start gap-0 overflow-hidden')}
             disabled={disabled}
             aria-label={trigger.ariaLabel ?? trigger.label}
             title={trigger.title ?? trigger.ariaLabel ?? trigger.label}
           >
             {trigger.icon}
-            <span className="truncate">{trigger.label}</span>
+            <span
+              className={cn(
+                'min-w-0 truncate',
+                trigger.icon && 'ml-1.5',
+                trigger.thinkingLabel && 'hidden @[12rem]/composer-tools:inline'
+              )}
+            >
+              {trigger.label}
+            </span>
             {trigger.thinkingLabel ? (
-              <span className="shrink-0 font-normal text-primary">{trigger.thinkingLabel}</span>
+              <span
+                className={cn(
+                  'min-w-0 truncate font-normal text-primary @[12rem]/composer-tools:shrink-0',
+                  (trigger.icon || trigger.label) && 'ml-1.5'
+                )}
+              >
+                {trigger.thinkingLabel}
+              </span>
             ) : null}
           </InputGroupButton>
         ) : (

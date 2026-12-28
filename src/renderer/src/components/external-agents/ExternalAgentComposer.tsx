@@ -83,8 +83,8 @@ const toolbarBtn =
 
 function ConfigOptionIcon({ category, skipPermissions }: { category: ExternalAgentConfigCategory; skipPermissions?: boolean }) {
   switch (category) {
-    case 'mode': return skipPermissions ? <ShieldOff data-icon="inline-start" /> : <Shield data-icon="inline-start" />
-    default: return <SlidersHorizontal data-icon="inline-start" />
+    case 'mode': return skipPermissions ? <ShieldOff className="shrink-0" /> : <Shield className="shrink-0" />
+    default: return <SlidersHorizontal className="shrink-0" />
   }
 }
 
@@ -192,24 +192,35 @@ function ConfigOptionPicker({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <InputGroupButton
-          size="xs"
-          variant="ghost"
-          disabled={disabled || busy || option.options.length === 0}
-          className={cn(
-            toolbarBtn,
-            'max-w-44 gap-1',
-            isSkipActive
-              ? 'text-warning hover:text-warning'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
-          title={triggerTitle}
-        >
-          {busy ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <ConfigOptionIcon category={option.category} skipPermissions={isSkipActive} />}
-          <span className="truncate">{label}</span>
-        </InputGroupButton>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <InputGroupButton
+              size="xs"
+              variant="ghost"
+              disabled={disabled || busy || option.options.length === 0}
+              aria-label={label}
+              className={cn(
+                toolbarBtn,
+                'min-w-0 max-w-44 shrink justify-start gap-1 overflow-hidden px-1.5 @[15rem]/composer-tools:px-2',
+                isSkipActive
+                  ? 'text-warning hover:text-warning'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {busy ? (
+                <LoaderCircle className="shrink-0 animate-spin" />
+              ) : (
+                <ConfigOptionIcon category={option.category} skipPermissions={isSkipActive} />
+              )}
+              <span className="hidden truncate @[15rem]/composer-tools:inline">{label}</span>
+            </InputGroupButton>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          {triggerTitle && triggerTitle !== label ? `${label} · ${triggerTitle}` : label}
+        </TooltipContent>
+      </Tooltip>
       <DropdownMenuContent
         align="start"
         side="top"

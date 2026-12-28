@@ -11,6 +11,7 @@ import { useT } from '../../hooks/useT'
 import { Button } from '../ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/empty'
 import { BotManagedBanner } from '../bot/BotManagedBanner'
+import { useWorkspaceVisible } from '../WorkspaceLayout'
 import { ExternalAgentGuiView } from './ExternalAgentGuiView'
 
 const ExternalAgentTerminalView = lazy(() => import('./ExternalAgentTerminalView'))
@@ -60,12 +61,19 @@ export function ExternalAgentPane({
     if (!providersLoaded) void loadProviders()
   }, [loadProviders, providersLoaded])
 
+  const visible = useWorkspaceVisible()
   const isCreating = meta.externalSessionId.startsWith('creating-')
   const isAuthOnly = meta.externalSessionId.startsWith('auth-')
 
   useEffect(() => {
     if (!active || isCreating) return
     markRead(tab.id)
+  }, [active, isCreating, markRead, tab.id])
+
+  // Connect whenever the pane is visible on screen (including unfocused panes in a split)
+  // without waiting for a click, while keeping focus/unread tracking tied to `active`.
+  useEffect(() => {
+    if ((!visible && !active) || isCreating) return
     if (!hasSession || (!initialized && sessionState === 'idle')) {
       void ensureConnected({
         tabId: tab.id,
@@ -76,7 +84,7 @@ export function ExternalAgentPane({
         ...(meta.skipPermissions ? { skipPermissions: true } : {})
       })
     }
-  }, [active, ensureConnected, hasSession, initialized, isCreating, markRead, meta.externalSessionId, meta.mode, meta.provider, meta.skipPermissions, sessionState, tab.cwd, tab.id])
+  }, [active, ensureConnected, hasSession, initialized, isCreating, meta.externalSessionId, meta.mode, meta.provider, meta.skipPermissions, sessionState, tab.cwd, tab.id, visible])
 
   const mode: ExternalAgentViewMode = sessionMode ?? meta.mode
   const state = sessionState ?? 'connecting'
