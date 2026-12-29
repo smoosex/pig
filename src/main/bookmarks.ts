@@ -5,7 +5,7 @@ import { dirname } from 'node:path'
 import type { BookmarkSnapshot, ReplyBookmark } from '../shared/bookmarks'
 import { externalAgentReplyEntryId, replyBookmarkId } from '../shared/bookmarks'
 import { isExternalAgentProviderId } from '../shared/external-agents'
-import { externalAgentTabId } from '../shared/tab-ids'
+import { EXTERNAL_AGENT_SESSION_ID_PATTERN, parseExternalAgentTabId } from '../shared/tab-ids'
 import { pigPath } from './pig-dir'
 
 function parseSnapshot(text: string): BookmarkSnapshot {
@@ -31,8 +31,10 @@ function parseSnapshot(text: string): BookmarkSnapshot {
       }
     } else if (item.kind === 'external-agent') {
       const ext = item.externalAgent
-      if (!ext || !isExternalAgentProviderId(ext.provider) || typeof ext.externalSessionId !== 'string' || !ext.externalSessionId ||
-        ext.id !== externalAgentTabId(ext.provider, ext.externalSessionId) ||
+      const parsedExtId = ext && typeof ext.id === 'string' ? parseExternalAgentTabId(ext.id) : null
+      if (!ext || !isExternalAgentProviderId(ext.provider) ||
+        !parsedExtId || parsedExtId.provider !== ext.provider ||
+        typeof ext.externalSessionId !== 'string' || !EXTERNAL_AGENT_SESSION_ID_PATTERN.test(ext.externalSessionId) ||
         typeof ext.cwd !== 'string' || typeof ext.title !== 'string' || typeof ext.firstMessage !== 'string' ||
         (ext.skipPermissions !== undefined && typeof ext.skipPermissions !== 'boolean') ||
         !Number.isSafeInteger(item.turnIndex) || item.turnIndex < 0 ||

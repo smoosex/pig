@@ -12,6 +12,7 @@ import type { OpenTab } from '../stores/sessions'
 import { fileKey, isDirty, useFilesStore } from '../stores/files'
 import { glassOrbIconButton, glassOrbSlot } from './sidebar/sidebar-surface'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut } from './ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { ExternalAgentIcon } from './external-agents/ExternalAgentIcon'
 import type { ExternalAgentProviderId } from '../../../shared/external-agents'
 import { TabContextMenu } from './TabContextMenu'
@@ -300,9 +301,21 @@ export function NewTabButton({ sidebarTab, sidebarLayout }: { sidebarTab: Sideba
   return (
     <div className="no-drag flex shrink-0 items-center gap-0.5">
       {workspaceError ? (
-        <span title={workspaceError} role="alert" className="text-destructive">
-          <CircleAlert />
-        </span>
+        <div className={glassOrbSlot}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                role="alert"
+                aria-label={workspaceError}
+                title={workspaceError}
+                className="inline-flex size-5.5 items-center justify-center rounded-full text-destructive solid:size-7"
+              >
+                <CircleAlert className="size-3.5 solid:size-4" />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="end">{workspaceError}</TooltipContent>
+          </Tooltip>
+        </div>
       ) : null}
       <div className={glassOrbSlot}>
         <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>

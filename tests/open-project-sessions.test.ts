@@ -605,6 +605,30 @@ describe('open project sessions', () => {
     expect(loaded.standaloneOrder).toEqual([])
     expect(loaded.activeStandaloneTabId).toBeNull()
   })
+
+  test('persists external-agent tabs whose externalSessionId changed after recovery while rejecting invalid provider/id pairs', async () => {
+    const cwd = resolve(join(root, 'codex-project'))
+    const recoveredTab = {
+      id: 'ext:codex:thread-old-1',
+      kind: 'external-agent' as const,
+      cwd,
+      provider: 'codex' as const,
+      externalSessionId: 'thread-new-2',
+      mode: 'gui' as const,
+      title: 'Codex'
+    }
+    await state.saveOpenToolTabs([recoveredTab])
+    const loaded = await state.loadOpenProjectSessions()
+    expect(loaded.tools).toEqual([recoveredTab])
+
+    for (const invalid of [
+      { ...recoveredTab, id: 'ext:agy:thread-old-1' },
+      { ...recoveredTab, id: 'not-an-ext-id' },
+      { ...recoveredTab, externalSessionId: '../bad/id' }
+    ]) {
+      expect(() => state.saveOpenToolTabs([invalid])).toThrow('Invalid open tool tabs')
+    }
+  })
 })
 
 test('terminal records survive only for the terminal tabs that will come back', async () => {

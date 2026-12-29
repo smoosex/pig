@@ -72,29 +72,51 @@ useSessionsStore.subscribe((state, previous) => {
 // until the restore has merged the saved list, so an early tab cannot replace it; the first write after
 // that also drops what did not come back, such as a tab of a worktree since deleted.
 let savedToolTabs: string | null = null
+let lastToolTabsError: string | null = null
 useSessionsStore.subscribe((state, previous) => {
   if (!state.workspaceRestoreReady || (state.openTabs === previous.openTabs && savedToolTabs !== null)) return
   const tabs = toolTabMemberships(state.openTabs)
   const signature = JSON.stringify(tabs)
   if (signature === savedToolTabs) return
   savedToolTabs = signature
-  void api.saveOpenToolTabs(tabs).catch((error: unknown) => {
-    useSessionsStore.setState({ workspaceError: failureMessage(error) })
-  })
+  void api.saveOpenToolTabs(tabs).then(
+    () => {
+      if (lastToolTabsError && useSessionsStore.getState().workspaceError === lastToolTabsError) {
+        useSessionsStore.setState({ workspaceError: null })
+      }
+      lastToolTabsError = null
+    },
+    (error: unknown) => {
+      const message = failureMessage(error)
+      lastToolTabsError = message
+      useSessionsStore.setState({ workspaceError: message })
+    }
+  )
 })
 
 // The split groups come back too; the same restore gate applies, and the write after it carries whatever
 // the restore put on screen.
 let savedSplit: string | null = null
+let lastSplitError: string | null = null
 function saveSplitLayout(): void {
   if (!useSessionsStore.getState().workspaceRestoreReady) return
   const layouts = useSplitLayoutStore.getState().groups.map(({ root, activePaneId }) => ({ root, activePaneId }))
   const signature = JSON.stringify(layouts)
   if (signature === savedSplit) return
   savedSplit = signature
-  void api.saveOpenSplitLayouts(layouts).catch((error: unknown) => {
-    useSessionsStore.setState({ workspaceError: failureMessage(error) })
-  })
+  void api.saveOpenSplitLayouts(layouts).then(
+    () => {
+      if (lastSplitError && useSessionsStore.getState().workspaceError === lastSplitError) {
+        useSessionsStore.setState({ workspaceError: null })
+      }
+      lastSplitError = null
+    },
+    (error: unknown) => {
+      const message = failureMessage(error)
+      lastSplitError = message
+      useSessionsStore.setState({ workspaceError: message })
+    }
+  )
 }
 useSplitLayoutStore.subscribe((state, previous) => {
   if (state.groups !== previous.groups) saveSplitLayout()

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-write'
 import type { OpenProjectSessionsState, OpenProjectWorkspace, OpenToolTab, OpenToolTabMembership } from '../shared/api'
 import { pigDir, pigPath } from './pig-dir'
-import { changesTabId, externalAgentTabId, fileTabId, parseExternalAgentTabId } from '../shared/tab-ids'
+import { changesTabId, EXTERNAL_AGENT_SESSION_ID_PATTERN, fileTabId, parseExternalAgentTabId } from '../shared/tab-ids'
 import { isExternalAgentProviderId } from '../shared/external-agents'
 import { TERMINAL_ID_PATTERN } from '../shared/terminal'
 import { isBrowserUrl } from './features/browser/validation'
@@ -102,14 +102,16 @@ function normalizeTool(value: unknown): OpenToolTab | null {
   if (item.kind === 'external-agent') {
     if (typeof item.cwd !== 'string' || !item.cwd) return null
     if (!isExternalAgentProviderId(item.provider)) return null
-    if (typeof item.externalSessionId !== 'string' || !item.externalSessionId) return null
-    const expectedId = externalAgentTabId(item.provider, item.externalSessionId)
-    if (item.id !== expectedId || !parseExternalAgentTabId(item.id)) return null
+    if (typeof item.externalSessionId !== 'string' || !EXTERNAL_AGENT_SESSION_ID_PATTERN.test(item.externalSessionId)) return null
+    if (typeof item.id !== 'string') return null
+    // `id` stays the stable Pig tab key even when empty-thread recovery replaces `externalSessionId`.
+    const parsed = parseExternalAgentTabId(item.id)
+    if (!parsed || parsed.provider !== item.provider) return null
     const mode = item.mode === 'terminal' ? 'terminal' : 'gui'
     const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 200) : undefined
     const skipPermissions = item.skipPermissions === true ? true : undefined
     return {
-      id: expectedId,
+      id: item.id,
       kind: 'external-agent',
       cwd: resolve(item.cwd),
       provider: item.provider,

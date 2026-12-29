@@ -35,20 +35,46 @@ async function fixture(): Promise<void> {
   try {
     const store = new BookmarkStore(() => file)
     assert.deepEqual(await store.list(), { revision: 0, items: [] })
-    await Promise.all([store.add(item('a')), store.add(item('b')), store.add(externalItem(2))])
-    assert.deepEqual((await store.list()).items.map(item => item.id), ['ext:agy:s1/turn-3', 'session/b', 'session/a'])
+    const recoveredExternal: ReplyBookmark = {
+      id: 'ext:codex:old-thread/turn-1',
+      entryId: 'turn-1',
+      turnId: 'turn-1',
+      turnIndex: 0,
+      kind: 'external-agent',
+      preview: 'Recovered Codex reply',
+      createdAt: 3,
+      externalAgent: {
+        id: 'ext:codex:old-thread',
+        provider: 'codex',
+        externalSessionId: 'new-thread',
+        cwd: '/project',
+        title: 'Codex',
+        firstMessage: 'Hi codex'
+      }
+    }
+    await Promise.all([store.add(item('a')), store.add(item('b')), store.add(externalItem(2)), store.add(recoveredExternal)])
+    assert.deepEqual((await store.list()).items.map(item => item.id), [
+      'ext:codex:old-thread/turn-1',
+      'ext:agy:s1/turn-3',
+      'session/b',
+      'session/a'
+    ])
     const revision = (await store.list()).revision
     assert.equal((await store.add(item('a'))).revision, revision, 'duplicate adds are idempotent')
     assert.equal((await store.add(externalItem(2))).revision, revision, 'duplicate external-agent adds are idempotent')
     assert.equal((await stat(file)).mode & 0o777, 0o600)
     assert.deepEqual(await new BookmarkStore(() => file).list(), await store.list(), 'restart preserves every reference')
     await Promise.all([store.remove('session/a'), store.add(item('c'))])
-    assert.deepEqual((await store.list()).items.map(item => item.entryId), ['c', 'turn-3', 'b'])
+    assert.deepEqual((await store.list()).items.map(item => item.entryId), ['c', 'turn-1', 'turn-3', 'b'])
     assert.equal((await store.remove('missing')).revision, (await store.list()).revision)
     for (const invalid of [
       '{SECRET-broken',
       JSON.stringify({ revision: 1, items: [{}] }),
-      JSON.stringify({ revision: 1, items: [{ ...externalItem(0), entryId: 'turn-2' }] })
+      JSON.stringify({ revision: 1, items: [{ ...externalItem(0), entryId: 'turn-2' }] }),
+      JSON.stringify({
+        revision: 1,
+        items: [{ ...recoveredExternal, externalAgent: { ...recoveredExternal.externalAgent, provider: 'agy' } }]
+      })
     ]) {
       await writeFile(file, invalid)
       await assert.rejects(store.list(), /Invalid bookmark/)
