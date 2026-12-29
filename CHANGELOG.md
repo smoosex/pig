@@ -6,6 +6,16 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-29
+
+### Improved
+- **Unified top-left mode switcher**: Replaced shifting per-mode header buttons across Workspace, Board, and Bot with a fixed `[Workspace · Board · Bot]` segmented switcher (direct one-way navigation with active-mode highlight and no accidental toggle-back on repeat clicks), followed by each stage's dedicated left-panel button (`Left sidebar`, `Filter drawer`, or `Tasks drawer`).
+- **Fluid project space switcher**: Removed layout-reflowing width transitions, per-pixel pointer measurements, and per-dot tooltip portal churn from the sidebar project space strip so hovering across spaces stays smooth and icons remain centered.
+- **Pi SDK 1.12, Mermaid 13 & runtime upgrades**: Upgraded the built-in Pi SDK to `1.12.0` (adding Claude Opus/Sonnet 5.6, Gemini Helium, classifier/image model support, and upstream fixes), upgraded Mermaid to `13.0.0`, and refreshed core runtime and UI dependencies (`sandbox-runtime 0.0.84`, `motion 15`, `radix-ui 1.10`, `fontsource 6`).
+
+### Fixed
+- **External-agent tab & bookmark persistence after recovery**: Fixed persistent `Invalid open tool tabs` header errors triggered when restarting an empty Codex tab replaces its underlying `externalSessionId`, kept bookmarks valid on recovered tabs, cleared transient save errors on recovery, and aligned the header alert icon sizing and tooltip with adjacent controls.
+
 ## [0.0.13] - 2026-12-28
 
 ### Added
@@ -164,7 +174,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.13...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.14...HEAD
+[0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11

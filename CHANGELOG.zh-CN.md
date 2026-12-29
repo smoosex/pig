@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-29
+
+### 优化
+- **统一左上角三模式切换栏**：将工作区、看板与 Bot 三端顶栏左侧统一为固定顺序的 `[工作区 · 看板 · Bot]` 胶囊切换器（点哪个进哪个，当前模式高亮且重复点击不回跳），分隔线右侧仅保留当前模式专属的左侧面板开关（左侧边栏／筛选抽屉／任务抽屉），彻底消除跨模式按钮移位与变身。
+- **侧栏项目空间切换丝滑化**：移除底部空间圆点条的宽度布局过渡、逐像素指针几何测量及逐点拆建 Tooltip Portal 开销，改用固定槽位、GPU 合成微缩放与共用轻量提示条，消除悬停划过时的卡顿与圆点偏位。
+- **Pi SDK 1.12、Mermaid 13 与核心依赖升级**：升级内置 Pi SDK 至 `1.12.0`（支持 Claude Opus/Sonnet 5.6、Gemini Helium、分类／图片模型配置及多项上游修复与安全更新），升级 Mermaid 至 `13.0.0`，并同步升级 `sandbox-runtime 0.0.84`、`motion 15`、`radix-ui 1.10` 与 `fontsource 6`。
+
+### 修复
+- **外部 Agent 恢复会话后的标签与书签持久化**：修复重启空 Codex 会话自动重建底层 `externalSessionId` 后导致主进程持续报错 `Invalid open tool tabs` 并在顶栏常驻红叹号的问题，同步放宽恢复后会话的书签校验、支持持久化恢复后自动消警，并统一顶栏告警图标尺寸与 Tooltip 样式。
+
 ## [0.0.13] - 2026-12-28
 
 ### 新增
@@ -164,7 +174,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.13...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.14...HEAD
+[0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/smoosex/pig/compare/v0.0.10...v0.0.11
