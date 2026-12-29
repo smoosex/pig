@@ -55,8 +55,8 @@ export function SpaceGlyph({
         data-space-dot=""
         aria-hidden="true"
         className={cn(
-          'block rounded-full bg-current transition-[width,height,opacity] duration-150 motion-reduce:transition-none',
-          active ? 'size-1.25 opacity-100' : 'size-1 opacity-45',
+          'block size-1.25 rounded-full bg-current transition-[transform,opacity] duration-100 motion-reduce:transition-none',
+          active ? 'scale-100 opacity-100' : 'scale-80 opacity-45',
           className
         )}
       />
