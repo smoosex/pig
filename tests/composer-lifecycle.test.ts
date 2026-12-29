@@ -67,7 +67,7 @@ async function runFixture(name: string): Promise<void> {
         } as unknown as ClipboardEvent
         let handled = false
         await act(async () => {
-          handled = Boolean(props.handlePaste!.call(undefined, editor.view, event, editor.state.selection.content()))
+          handled = Boolean(props.handlePaste!.call(undefined, editor.view, event, editor.state.selection.content(), false))
         })
         assert.equal(handled, true)
         assert.equal(prevented, true)
@@ -173,7 +173,7 @@ async function runFixture(name: string): Promise<void> {
         props.handlePaste!.call(undefined, editor.view, {
           clipboardData: { getData: () => '', files: [new File(['image'], 'image.png', { type: 'image/png' })], items: [] },
           preventDefault: () => {}
-        } as unknown as ClipboardEvent, editor.state.selection.content())
+        } as unknown as ClipboardEvent, editor.state.selection.content(), false)
       })
       assert.equal(state.getDraft().text, '保留草稿')
       assert.equal(imagePastes, 0)

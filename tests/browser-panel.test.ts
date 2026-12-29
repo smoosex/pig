@@ -353,7 +353,10 @@ async function fixture() {
   assert.ok(container.querySelector('[aria-label="browser.clearMarks"]'))
   assert.equal(document.querySelector('[role="menu"]'), null)
   const destinationButton = container.querySelector<HTMLButtonElement>('[aria-label="browser.chooseSession"]')!
-  await act(async () => { destinationButton.focus() })
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    destinationButton.focus()
+  })
   await flush()
   assert.ok(document.querySelector('[role="tooltip"]')?.textContent?.includes('browser.chooseSession'), 'the destination arrow has its own tooltip')
   await act(async () => { destinationButton.blur() })

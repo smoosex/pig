@@ -9,6 +9,7 @@ async function fixture(scenario: string): Promise<void> {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
   GlobalRegistrator.register({ url: 'http://localhost' })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  Reflect.deleteProperty(Element.prototype, 'animate')
   const noop = () => {}
   let browserShortcut: (action: import('../src/shared/browser').BrowserHostShortcut) => void = noop
   Object.assign(window, { api: {

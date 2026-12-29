@@ -68,7 +68,8 @@ async function fixture(): Promise<void> {
     assert.equal(tooltip(), null)
     trigger.blur()
     window.dispatchEvent(new Event('focus'))
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    await flush()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
     await act(async () => trigger.focus())
     assert.equal(tooltip()?.textContent, 'Details', 'keyboard navigation still opens focused tooltips')
 

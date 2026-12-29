@@ -9,6 +9,7 @@ async function fixture(scenario: Scenario): Promise<void> {
   const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
   GlobalRegistrator.register()
   ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  Reflect.deleteProperty(Element.prototype, 'animate')
   HTMLElement.prototype.scrollIntoView = () => {}
   type ToastOptions = { id: string; duration: number; description?: string; action?: { onClick: () => void } }
   const shown: Array<{ message: string; options: ToastOptions }> = []

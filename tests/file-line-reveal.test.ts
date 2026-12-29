@@ -49,7 +49,7 @@ async function fixture(name: string): Promise<void> {
     },
     onDiffChanged: () => () => {}
   }
-  Object.defineProperty(globalThis, 'window', { value: { api }, configurable: true })
+  Object.assign(window, { api })
 
   // Each surface mounts its own editor, and one the library has cleaned up answers nothing — which is
   // what makes a reveal spent on a replaced surface disappear rather than land.
