@@ -13,7 +13,7 @@ import {
   type VoiceSettingsPatch
 } from '../../shared/voice'
 import { writeFileAtomic } from '../atomic-write'
-import { pigPath } from '../pig-dir'
+import { pigDir } from '../pig-dir'
 
 interface StoredVoiceSettings {
   version: 1
@@ -59,7 +59,7 @@ export class VoiceStore {
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(baseDir?: string) {
-    this.dir = baseDir ?? pigPath('voice')
+    this.dir = baseDir ?? join(pigDir(), 'voice')
     this.filePath = join(this.dir, 'settings.json')
   }
 

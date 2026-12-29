@@ -79,7 +79,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
   { id: 'general:review', section: 'general', titleText: 'Review', descriptionKey: 'plugins.reviewModelHint', targetText: 'Review', keywords: ['review', 'code review', 'diff'] },
   { id: 'general:web', section: 'general', titleText: 'Web', descriptionKey: 'webSearch.defaultProviderHint', targetText: 'Web', keywords: ['web', 'search', 'exa', 'tavily', 'brave', 'serper', 'perplexity'] },
   { id: 'general:subagents', section: 'general', titleText: 'Subagents', descriptionKey: 'plugins.subagentModelHint', targetText: 'Subagents', keywords: ['subagent', 'agent', 'concurrent'] },
-  { id: 'general:voice', section: 'general', titleKey: 'voice.engineTitle', descriptionKey: 'voice.engineDescription', targetKey: 'voice.engineTitle', keywords: ['voice', 'speech', 'asr', 'mic', 'microphone', 'qwen', 'apple', '语音', '麦克风', '千问'] },
+  { id: 'general:voice', section: 'general', titleKey: 'voice.engineTitle', descriptionKey: 'voice.engineDescription', targetKey: 'voice.engineTitle', keywords: ['voice', 'speech', 'asr', 'mic', 'microphone', 'qwen', 'apple'] },
   { id: 'general:updates', section: 'general', titleKey: 'updates.sectionTitle', descriptionKey: 'updates.statusIdle', targetKey: 'updates.autoCheck', keywords: ['update', 'version', 'upgrade', 'release'] },
   { id: 'general:browser-cache', section: 'general', titleKey: 'settings.browserCacheTitle', targetKey: 'settings.browserCacheTitle', keywords: ['browser', 'cache', 'storage', 'clear'] },
   { id: 'general:onboarding', section: 'general', titleKey: 'onboarding.settingsGuideTitle', targetKey: 'onboarding.settingsGuideTitle', keywords: ['onboarding', 'welcome', 'guide'] },

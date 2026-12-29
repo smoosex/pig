@@ -85,6 +85,8 @@ async function fixture(failure: Failure): Promise<void> {
     'features/browser/history': { flushBrowserHistory: async () => {} },
     'chats': { pruneEmptyChatDirs: async () => { chatPrunes++ } },
     'pig-dir': { pigDir: () => root },
+    'remote/gateway': { initializeRemoteGateway: asyncNoop, shutdownRemoteGateway: asyncNoop },
+    'voice/service': { shutdownVoiceService: asyncNoop, voiceService: () => ({ stopApple: asyncNoop }) },
     'shell-env': { importShellEnvironment: asyncNoop },
     'mcp/manager': { cancelMcpOperations: asyncNoop },
     'mcp/settings': { flushToolMutations: asyncNoop }

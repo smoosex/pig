@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net'
 import { basename, extname } from 'node:path'
 import type { ModelCatalog, ScopedModelSettings, SessionControls, ThinkingLevel } from '../../shared/api'
 import { isThinkingLevel } from '../../shared/api'
+import { translate } from '../../shared/i18n'
 import {
   DEFAULT_BOT_AVATAR,
   isBotReactionEmoji,
@@ -150,15 +151,35 @@ function imageMimeForPath(filePath: string): string | null {
   return IMAGE_MIME_BY_EXT[extname(filePath).toLowerCase()] ?? null
 }
 
+const ZH_REJECT_TOKENS = [translate('zh-CN', 'permissions.deny'), translate('zh-CN', 'common.cancel')]
+const ZH_ALWAYS_TOKENS = [translate('zh-CN', 'permissions.allowSession')]
+const ZH_ALLOW_TOKENS = [translate('zh-CN', 'permissions.allowOnce'), translate('zh-CN', 'longTerm.confirm')]
+
 function classifyPiOptionKind(label: string, index: number, total: number): RemoteApprovalOptionKind {
   const lower = label.trim().toLowerCase()
-  if (index === total - 1 && (lower.includes('deny') || lower.includes('reject') || lower.includes('cancel') || lower.includes('拒绝') || lower.includes('取消'))) {
+  if (
+    index === total - 1 &&
+    (lower.includes('deny') ||
+      lower.includes('reject') ||
+      lower.includes('cancel') ||
+      ZH_REJECT_TOKENS.some((tok) => lower.includes(tok)))
+  ) {
     return 'reject_once'
   }
-  if (lower.includes('always') || lower.includes('session') || lower.includes('project') || lower.includes('始终') || lower.includes('本次会话') || lower.includes('永久')) {
+  if (
+    lower.includes('always') ||
+    lower.includes('session') ||
+    lower.includes('project') ||
+    ZH_ALWAYS_TOKENS.some((tok) => lower.includes(tok))
+  ) {
     return 'allow_always'
   }
-  if (lower.includes('allow') || lower.includes('approve') || lower.includes('yes') || lower.includes('允许') || lower.includes('确认')) {
+  if (
+    lower.includes('allow') ||
+    lower.includes('approve') ||
+    lower.includes('yes') ||
+    ZH_ALLOW_TOKENS.some((tok) => lower.includes(tok))
+  ) {
     return 'allow_once'
   }
   if (index === total - 1 && total >= 2) return 'reject_once'

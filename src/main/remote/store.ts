@@ -8,7 +8,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { REMOTE_DEFAULT_PORT, type RemoteDevicePlatform } from '../../shared/remote-protocol'
 import { writeFileAtomic } from '../atomic-write'
-import { pigPath } from '../pig-dir'
+import { pigDir } from '../pig-dir'
 import { generateX25519KeyPair } from './crypto'
 
 export interface RemoteHostState {
@@ -125,7 +125,7 @@ export class RemoteStore {
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(baseDir?: string) {
-    this.dir = baseDir ?? pigPath('remote')
+    this.dir = baseDir ?? join(pigDir(), 'remote')
     this.statePath = join(this.dir, 'state.json')
     this.devicesPath = join(this.dir, 'devices.json')
   }

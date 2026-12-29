@@ -706,7 +706,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           cleanupWebAudio(capture)
           activeCapture = null
           const message = failureMessage(error)
-          const micDenied = /mic|microphone|permission|麦克风/i.test(message)
+          const micDenied =
+            message === t('voice.errorMicDenied') || /mic|microphone|permission/i.test(message)
           set({
             target: null,
             phase: 'idle',

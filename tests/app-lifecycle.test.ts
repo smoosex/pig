@@ -147,6 +147,8 @@ async function fixture(mode: string): Promise<void> {
     'features/browser/history': { flushBrowserHistory: asyncNoop },
     'chats': { pruneEmptyChatDirs: asyncNoop },
     'pig-dir': { pigDir: () => '/unused' },
+    'remote/gateway': { initializeRemoteGateway: asyncNoop, shutdownRemoteGateway: asyncNoop },
+    'voice/service': { shutdownVoiceService: asyncNoop, voiceService: () => ({ stopApple: asyncNoop }) },
     'shell-env': { importShellEnvironment: () => shell.promise },
     'mcp/manager': { cancelMcpOperations: asyncNoop },
     'mcp/settings': { flushToolMutations: asyncNoop }
