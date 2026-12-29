@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index ee7b3d926ce5b9682bb3efdd491df7462c01236b..d1ea39f7a776bdf2b5a610076a255de3ef78f34a 100644
+index 6811d69..d2601bb 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -187,6 +187,8 @@ export interface PromptOptions {
@@ -12,10 +12,10 @@ index ee7b3d926ce5b9682bb3efdd491df7462c01236b..d1ea39f7a776bdf2b5a610076a255de3
  /** Options for model/thinking mutations. */
  export interface ModelMutationOptions {
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 0be74a1b2ab4186a243633fd98a14d215114e2f4..96295b201cc6f3de7fd2e604cc47411ce84f1184 100644
+index 71fa089..f29ff56 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
-@@ -1762,6 +1762,9 @@ export class AgentSession {
+@@ -1816,6 +1816,9 @@ export class AgentSession {
              await this._queuePrompt(prepared.text, prepared.images, options);
              return;
          }
@@ -26,7 +26,7 @@ index 0be74a1b2ab4186a243633fd98a14d215114e2f4..96295b201cc6f3de7fd2e604cc47411c
      }
      /**
 diff --git a/dist/core/extensions/loader.js b/dist/core/extensions/loader.js
-index d8f5ee14b88509731f36c39fef390278287dd13e..c1bee5f406370ea5ae42772b2edc49a2212bd0d5 100644
+index 38ac9bd..0d2bbb2 100644
 --- a/dist/core/extensions/loader.js
 +++ b/dist/core/extensions/loader.js
 @@ -63,6 +63,8 @@ function getAliases() {
@@ -39,7 +39,7 @@ index d8f5ee14b88509731f36c39fef390278287dd13e..c1bee5f406370ea5ae42772b2edc49a2
          "@earendil-works/pi-agent-core": piAgentCoreEntry,
          "@earendil-works/pi-tui": piTuiEntry,
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 0f5e4d726792d86de6f3cbcb4852627c709352e1..68cc1a5c4f4a49693e52a948f5b9c47595285d46 100644
+index 7bc3bc2..40094d3 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
 @@ -10,7 +10,8 @@
@@ -53,7 +53,7 @@ index 0f5e4d726792d86de6f3cbcb4852627c709352e1..68cc1a5c4f4a49693e52a948f5b9c475
  import type { BashResult } from "../bash-executor.ts";
  import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../cache-warmer.ts";
 diff --git a/dist/core/system-prompt.d.ts b/dist/core/system-prompt.d.ts
-index 4af86187b69e25f58d4f1959df02629da2c53621..8156c93edf7e9ee3fe310ca92ff1542f67cf7ade 100644
+index 82e6fee..7d6168e 100644
 --- a/dist/core/system-prompt.d.ts
 +++ b/dist/core/system-prompt.d.ts
 @@ -22,7 +22,10 @@ export interface BuildSystemPromptOptions {
@@ -66,16 +66,16 @@ index 4af86187b69e25f58d4f1959df02629da2c53621..8156c93edf7e9ee3fe310ca92ff1542f
 +     * untagged identity text while keeping the default tools, rules and docs sections.
 +     */
      sections?: Record<string, string>;
-     /** Working directory. */
-     cwd: string;
+     /**
+      * Model the prompt is sent to, rendered as the `model` section. Agent sessions set it from the
 diff --git a/dist/core/system-prompt.js b/dist/core/system-prompt.js
-index 94c320ec7175265d067891d044d5b37407bdbbb4..89d88aa17e6355b38a928eb89ccbac4069870a05 100644
+index 6a9b529..c5a9183 100644
 --- a/dist/core/system-prompt.js
 +++ b/dist/core/system-prompt.js
-@@ -68,8 +68,10 @@ function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
+@@ -73,8 +73,10 @@ function renderModel({ id, name, provider }) {
  export function buildSystemPromptSections(input) {
      const options = normalizeBuildSystemPromptOptions(input);
-     const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, cwd, contextFiles, skills, } = options;
+     const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, model, cwd, contextFiles, skills, } = options;
 +    // Pig patch: a custom `preamble` section replaces the default identity while the default
 +    // tools, rules and docs sections are still generated (unlike `customPrompt`).
      for (const name of Object.keys(customSections)) {
@@ -85,10 +85,10 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..89d88aa17e6355b38a928eb89ccbac40
          }
      }
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
-index ba5ff5a0b20e56f6263215e12dceab6c8d3f2013..0252b27f6d632face80418e0d2251771b881a8ba 100644
+index 41da7c2..d06c605 100644
 --- a/dist/extensions/mcp/index.d.ts
 +++ b/dist/extensions/mcp/index.d.ts
-@@ -25,6 +25,7 @@
+@@ -27,6 +27,7 @@
   * their exposure; the last two are saved to the `mcp.json` that defines the server, or apply to the
   * current session for registered servers.
   */
@@ -96,7 +96,7 @@ index ba5ff5a0b20e56f6263215e12dceab6c8d3f2013..0252b27f6d632face80418e0d2251771
  import type { ExtensionContext, ExtensionFactory } from "../../core/extensions/types.ts";
  import { type LoadedMcpConfig, type McpServerConfigPatch, type McpServerEntry } from "./config.ts";
  import type { McpOAuthCredentialStore } from "./oauth.ts";
-@@ -35,12 +36,13 @@ export interface McpExtensionOptions {
+@@ -37,12 +38,13 @@ export interface McpExtensionOptions {
      loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
      /** Defaults to stdio and streamable HTTP transports built from the server config. */
      createTransport?: McpTransportFactory;
@@ -112,10 +112,10 @@ index ba5ff5a0b20e56f6263215e12dceab6c8d3f2013..0252b27f6d632face80418e0d2251771
       * Saves `/mcp` changes to the server's config file: its project `override` when set, else its
       * `source`. Defaults to editing that `mcp.json`.
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207adf9ba27 100644
+index 9d1163a..f823731 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -476,8 +476,9 @@ export function createMcpExtension(options = {}) {
+@@ -514,8 +514,9 @@ export function createMcpExtension(options = {}) {
              const connection = new runtime.McpServerConnection({
                  entry: server.entry,
                  cwd: sessionCwd,
@@ -126,7 +126,7 @@ index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207
                  providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
                  log: getServerLog(runtime),
                  onTools: (connection) => {
-@@ -588,6 +589,7 @@ export function createMcpExtension(options = {}) {
+@@ -629,6 +630,7 @@ export function createMcpExtension(options = {}) {
              try {
                  await track(runtime.signInMcpServer({
                      serverUrl: url,
@@ -134,7 +134,7 @@ index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207
                      store: getCredentials(runtime).forServer(server.entry.name, url),
                      settings: connection.oauthSettings(),
                      challenge: connection.challenge,
-@@ -821,7 +823,7 @@ export function createMcpExtension(options = {}) {
+@@ -865,7 +867,7 @@ export function createMcpExtension(options = {}) {
              return signIn(server, {
                  showAuthorizationUrl: (url) => {
                      authorizationUrl = url.href;
@@ -143,7 +143,7 @@ index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207
                  },
                  promptForRedirectUrl: async (signal) => {
                      const value = await ui.redirectUrl(title, authorizationUrl, signal);
-@@ -973,7 +975,7 @@ export function createMcpExtension(options = {}) {
+@@ -1017,7 +1019,7 @@ export function createMcpExtension(options = {}) {
                  failure = await signIn(server, {
                      showAuthorizationUrl: (url) => {
                          ctx.ui.notify(`Sign in to MCP server "${name}" in your browser:\n${url.href}`, "info");
@@ -153,7 +153,7 @@ index cd923250debc6ceb433653822a4a575eca418515..ec4e6d5cc4fd341d37baf614f7a29207
                      promptForRedirectUrl: (signal) => ctx.ui.input(`Waiting for sign-in to "${name}". If the browser cannot reach this machine, paste the URL it was redirected to.`, "http://127.0.0.1:.../callback?code=...", { signal }),
                  });
 diff --git a/dist/extensions/mcp/oauth.d.ts b/dist/extensions/mcp/oauth.d.ts
-index 49020c27cea1aae4fadff430e89924bcbfb933e8..9fba5e47a2e826bba18e2340df12855e3307dcc4 100644
+index 49020c2..9fba5e4 100644
 --- a/dist/extensions/mcp/oauth.d.ts
 +++ b/dist/extensions/mcp/oauth.d.ts
 @@ -9,6 +9,7 @@
@@ -187,7 +187,7 @@ index 49020c27cea1aae4fadff430e89924bcbfb933e8..9fba5e47a2e826bba18e2340df12855e
  //# sourceMappingURL=oauth.d.ts.map
 \ No newline at end of file
 diff --git a/dist/extensions/mcp/oauth.js b/dist/extensions/mcp/oauth.js
-index 1b0ce1aebd65ac2d6a46eb280905eee8e416e94f..cb87c123e7cefd49974511c7dd3f246a5e464e64 100644
+index 1b0ce1a..cb87c12 100644
 --- a/dist/extensions/mcp/oauth.js
 +++ b/dist/extensions/mcp/oauth.js
 @@ -158,7 +158,7 @@ function renderCallbackPage(page) {
@@ -214,7 +214,7 @@ index 1b0ce1aebd65ac2d6a46eb280905eee8e416e94f..cb87c123e7cefd49974511c7dd3f246a
              callback,
              authorization,
 diff --git a/dist/extensions/mcp/runtime.d.ts b/dist/extensions/mcp/runtime.d.ts
-index f1526873d261d175fbe68b1d492ca9a91ed979bd..de1e866bcee8ed6cb37347d0a2713a9ab94c6da1 100644
+index f152687..de1e866 100644
 --- a/dist/extensions/mcp/runtime.d.ts
 +++ b/dist/extensions/mcp/runtime.d.ts
 @@ -3,7 +3,7 @@
@@ -244,7 +244,7 @@ index f1526873d261d175fbe68b1d492ca9a91ed979bd..de1e866bcee8ed6cb37347d0a2713a9a
          providerToken?: (provider: string) => Promise<string | undefined>;
          onTools: (connection: McpServerConnection) => void;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
-index 2041fff32a8634f18ea095cf613debbe4b92023e..0926fd58f5371638f20b30e06fa685c61671d2fc 100644
+index 2041fff..0926fd5 100644
 --- a/dist/extensions/mcp/runtime.js
 +++ b/dist/extensions/mcp/runtime.js
 @@ -61,13 +61,14 @@ function expandHome(value) {
@@ -272,7 +272,7 @@ index 2041fff32a8634f18ea095cf613debbe4b92023e..0926fd58f5371638f20b30e06fa685c6
                      this.challenge = challenge;
                  },
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 69cd52b208d7bd8f22e4f71178f0ab80a3185493..9113ad429717e24075eea9c9f10dfba17359224c 100644
+index d597472..03ff34d 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -11,7 +11,7 @@ export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts"
@@ -285,7 +285,7 @@ index 69cd52b208d7bd8f22e4f71178f0ab80a3185493..9113ad429717e24075eea9c9f10dfba1
  export type { PackageInstallFailure, PackageManager, PathMetadata, ProgressCallback, ProgressEvent, ResolvedPaths, ResolvedResource, } from "./core/package-manager.ts";
  export { DefaultPackageManager } from "./core/package-manager.ts";
 diff --git a/dist/index.js b/dist/index.js
-index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..4b154d30b8ce296d8798da7c375af235fcae6c42 100644
+index 592c645..4b154d3 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -10,7 +10,7 @@ export { createEventBus } from "./core/event-bus.js";

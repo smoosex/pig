@@ -1994,9 +1994,12 @@ describe('renderer reducer and persisted external-agent tool tabs', () => {
         mode: 'gui' as const,
         skipPermissions: true
       }
-      expect(() => saveOpenToolTabs([{ ...validTab, id: 'ext:agy:wrong-id' }])).toThrow('Invalid open tool tabs')
-      await saveOpenToolTabs([validTab])
-      expect((await loadOpenProjectSessions()).tools).toEqual([validTab])
+      expect(() => saveOpenToolTabs([{ ...validTab, id: 'ext:codex:conv-123_abc' }])).toThrow('Invalid open tool tabs')
+      expect(() => saveOpenToolTabs([{ ...validTab, id: 'ext:agy:bad/id' }])).toThrow('Invalid open tool tabs')
+      expect(() => saveOpenToolTabs([{ ...validTab, externalSessionId: 'bad/id' }])).toThrow('Invalid open tool tabs')
+      const recoveredTab = { ...validTab, id: 'ext:agy:orig-id' }
+      await saveOpenToolTabs([validTab, recoveredTab])
+      expect((await loadOpenProjectSessions()).tools).toEqual([validTab, recoveredTab])
     })
   })
 })
