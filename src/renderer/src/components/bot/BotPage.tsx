@@ -102,8 +102,8 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport
 } from '../ui/message-scroller'
-import { BotOrbButton } from './BotOrbButton'
-import { KanbanToggleButton } from '../kanban/KanbanToggleButton'
+import { StageSwitcher } from '../StageSwitcher'
+import type { AppStage } from '../../lib/radial-reveal'
 import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
 import { BotLiveTaskBar } from './BotLiveTaskBar'
 import { BotTaskCard, type BotTaskNavigation } from './BotTaskCard'
@@ -366,12 +366,12 @@ export const BotPage = memo(function BotPage({
   active = true,
   revealing = false,
   onJumpToWorkspace,
-  onOpenKanban
+  onSelectStage
 }: {
   active?: boolean
   revealing?: boolean
   onJumpToWorkspace: (options: BotWorkspaceJumpOptions) => void
-  onOpenKanban?: (originEl?: HTMLElement | null) => void
+  onSelectStage?: (stage: AppStage) => void
 }) {
   const t = useT()
   const windowActive = useWindowActive()
@@ -641,8 +641,16 @@ export const BotPage = memo(function BotPage({
     >
       {/* Minimal h-10 draggable top bar */}
       <header data-bot-header className={cn('drag relative flex h-10 shrink-0 items-center justify-between', TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET)}>
-        {/* Mirror Workspace's [SidebarToggle, KanbanToggleButton, divider, BotOrbButton] slots so BotOrbButton stays pixel-aligned */}
-        <div className="flex h-full shrink-0 items-center gap-1">
+        <div data-header-leading className="flex h-full shrink-0 items-center gap-1">
+          <StageSwitcher
+            activeStage="bot"
+            visible={visible}
+            onSelectStage={(stage) => {
+              if (onSelectStage) onSelectStage(stage)
+              else if (stage === 'workspace') closeBot()
+            }}
+          />
+          <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
           <div className={glassOrbSlot}>
             <StageTooltip
               active={visible}
@@ -697,13 +705,6 @@ export const BotPage = memo(function BotPage({
               </button>
             </StageTooltip>
           </div>
-          {onOpenKanban ? (
-            <KanbanToggleButton registerAnchor={visible} onClick={onOpenKanban} data-bot-open-kanban />
-          ) : (
-            <span aria-hidden="true" className="size-7 shrink-0" />
-          )}
-          <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
-          <BotOrbButton registerAnchor={visible} />
         </div>
 
         <div className="pointer-events-none absolute inset-x-48 flex items-center justify-center">

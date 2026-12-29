@@ -239,6 +239,10 @@ export const zh = {
     sentenceSeparator: '。'
   },
   app: {
+    stageSwitcher: '切换模式',
+    stageWorkspace: '工作区',
+    stageKanban: '看板',
+    stageBot: 'Bot',
     sidebarLeft: '左侧边栏',
     sidebarRight: '右侧边栏',
     windowMinimize: '最小化',

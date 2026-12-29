@@ -75,11 +75,11 @@ $PIG_DIR/bot/
 
 ## 页面布局、入口与转场
 
-- **全局顶栏入口（`BotOrbButton`）**：固定在顶栏左侧 `[侧栏/返回/任务] [看板/筛选] | [BotOrbButton]`，工作区、看板与 Bot 三端保持相同屏幕坐标，独立于左侧栏折叠；`size-7` 命中区不裁切，Glass 下以 `24px` 透明水晶球（`--glass-orb-*`、`--bot-orb-*` 均位于 `themes/glass.css`，适配全部 8 套内置与自定义主题）包裹 `<BotAvatar size={16} />`（Solid 无外壳），运行/思考态切 `working`、`prefers-reduced-motion` 或隐藏时暂停。状态优先级：`blocked_approval`（`warning` 柔光+微点）> `attention`（`destructive` 柔光+微点）> `running`（`working` 动效无角标）> `unread`（`--bot-orb-glow`+`primary` 微点）> `idle`。设置页「Bot」分区提供头像款式与默认执行模型配置。
+- **全局顶栏模式切换（`StageSwitcher` + `BotOrbButton`）**：工作区、看板与 Bot 三端顶栏左侧共享固定排布 `[工作区 · 看板 · Bot] | [当前模式左面板开关]`（单向切换，当前模式高亮且重复点击无效；`BotOrbButton` 始终位于三模式胶囊最右端并保持相同屏幕坐标）。胶囊复用 `TabBar` 的 Glass／Solid 轨道与激活态药丸样式；独立渲染 `BotOrbButton` 时保留 `24px` 透明水晶球包裹 `<BotAvatar size={16} />`，运行/思考态切 `working`、`prefers-reduced-motion` 或隐藏时暂停。状态优先级：`blocked_approval`（`warning` 柔光+微点）> `attention`（`destructive` 柔光+微点）> `running`（`working` 动效无角标）> `unread`（`--bot-orb-glow`+`primary` 微点）> `idle`。设置页「Bot」分区提供头像款式与默认执行模型配置。
 - **非 Bot 页弹出气泡（`BotPeekBubble`）**：仅不在 Bot 页收到新 `send_message` 或审批阻塞时，经 Portal 锚定圆珠下方，固定 `w-76`、正文 `line-clamp-2` 严格截断、单气泡原地更新并显示 `+N 条未读`；普通消息 6s 自动收起（悬停/聚焦暂停），审批气泡不自动消失；Glass 下禁止 `backdrop-filter`，与原生浏览器区域相交时走 [浏览器](browser.md) 截帧交接协议。Bot 托管期间抑制受控 Session 自身完成通知：聚焦工作区弹 `BotPeekBubble`，窗口失焦或设置页遮挡时发系统通知直达 Bot 页。
 - **舞台瞬切与保活**：工作区、看板与 Bot 三端切换直接瞬切（不做全屏 `clip-path`/`mask-image` 径向擦除动画），避免透明 Glass 双层全屏光栅化卡顿；原生浏览器监听 `[data-stage-overlay]` 先截帧隐藏、退出后恢复；非活动舞台以 `Activity` + `hidden`/`inert` 保活不卸载，`radial-reveal.ts` 仅保留舞台锚点（供 `BotPeekBubble` 定位）。
 - **Bot 对话剧场（`BotPage`）**：
-  - 极简顶栏左侧依次为圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环）、`KanbanToggleButton`、分隔线与 `BotOrbButton`，右侧为导出会话按钮（HTML/JSONL）。
+  - 极简顶栏左侧依次为共享模式胶囊 `[工作区 · 看板 · Bot]`、分隔线与圆形水珠任务抽屉触发器（`data-bot-tasks-trigger`，运行中沿外缘旋转细弧、待审批琥珀呼吸环），右侧为导出会话按钮（HTML/JSONL）。
   - 顶部 `BotLiveTaskBar` 仅在有活跃或待汇报任务时展开，居中对齐 `max-w-3xl`，按 `blocked_approval > running/starting > stopping` 最多显示 3 张胶囊（超出折叠 `+M 个任务`），提供实时阶段、跳转现场与精确停止。
   - 主体 `BotConversationStage` 复用工作区 `MessageScroller` 与 `--chat-edge-fade`，仅投影用户气泡（含 `BubbleReactions`、局部/整条引用与点击回跳）、Bot 流式/正式气泡（`Streamdown` 原地落盘 + 分类 `WaitLine` 状态行 + 图片/GIF 附件内联预览与正文去重、非图片附件芯片）、结构化任务卡（同任务仅最新引用展开完整卡，≥2 任务折叠汇总条）、统一 `show_widget` 对话内卡片（`kind: 'ui_card'`，支持沙箱 HTML 自由画布、原生内联选择表单与设置直达动作，不替换输入框）、真实镜像审批卡（与后台 Session 共用 `requestId`）与系统兜底卡。
   - `BotComposer` 复用 `ComposerSurface`/`ComposerControls`/`useComposerEditor`/`useComposerImages`（支持输入 `@` 提及项目与看板事项、引用预览条、长文本粘贴折叠、图片/文件拖入、合并式模型与底部思考强度阶梯条，不展示权限与 `@` 工具栏按钮，节流同步 `hasDraft`/`typing`）；Bot 页收到关闭标签快捷键时返回工作区。

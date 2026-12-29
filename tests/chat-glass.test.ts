@@ -210,10 +210,17 @@ async function fixture(scenario: string): Promise<void> {
         assert.equal(buttons[2].getAttribute('aria-pressed'), 'true', 'bookmarks sit between creation and the right sidebar toggle')
         assert.ok(!buttons[2].className.includes('aria-pressed:bg-'), 'right sidebar toggle keeps no persistent pressed background, matching left sidebar')
         const leadingAll = [...host.querySelectorAll<HTMLButtonElement>('[data-header-leading] button')]
-        assert.equal(leadingAll.length, 3, 'leading header renders sidebar, kanban, and Bot orb buttons')
-        assert.ok(leadingAll[2].hasAttribute('data-bot-orb-button'), 'BotOrbButton sits after sidebar and kanban toggles instead of sandwiched between them')
-        const leadingButtons = leadingAll.slice(0, 2)
-        for (const orb of [...leadingButtons, ...buttons]) {
+        assert.equal(leadingAll.length, 4, 'leading header renders [Workspace | Board | Bot] switcher plus left sidebar toggle')
+        const switcher = host.querySelector<HTMLElement>('[data-stage-switcher]')!
+        assert.ok(switcher && switcher.classList.contains('bg-glass-tab-bar-background') && switcher.classList.contains('rounded-full'), 'stage switcher shares TabBar pill track styling')
+        assert.deepEqual(
+          leadingAll.slice(0, 3).map((btn) => btn.getAttribute('data-stage-button')),
+          ['workspace', 'kanban', 'bot']
+        )
+        assert.equal(leadingAll[0].getAttribute('aria-current'), 'page', 'Workspace button is marked active')
+        assert.ok(leadingAll[2].hasAttribute('data-bot-orb-button'), 'Bot sits at the trailing end of the 3-mode switcher')
+        const sidebarOrb = leadingAll[3]
+        for (const orb of [sidebarOrb, ...buttons]) {
           assert.ok(orb.classList.contains('bg-glass-orb-background') && orb.classList.contains('shadow-glass-orb') && orb.classList.contains('rounded-full'), 'header buttons match SurfaceStyleToggle glass orb style')
         }
         assert.ok(!strip.contains(newButton), 'the add action cannot take width from the tab rail')

@@ -1,21 +1,19 @@
 /**
  * Full-window Kanban stage sibling of Workspace and Bot:
- * - No permanent left sidebar; top-left leading slots align pixel-for-pixel with Workspace and Bot:
- *   [Back to Workspace] [Filter Drawer] | [BotOrbButton]
+ * - No permanent left sidebar; top-left leading header shares `[Workspace | Board | Bot]`
+ *   followed by the Kanban-specific `[Filter Drawer]` orb button.
  * - Retained via `<Activity>` in App so Workspace <-> Kanban <-> Bot transitions stay instant.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { ArrowLeft, ListFilter } from 'lucide-react'
+import { memo, useEffect, useMemo } from 'react'
+import { ListFilter } from 'lucide-react'
 import { baseName } from '../../../../shared/paths'
 import { useT } from '../../hooks/useT'
-import { instantPress } from '../../lib/instant-press'
-import { clearStageAnchor, registerStageAnchor } from '../../lib/radial-reveal'
+import type { AppStage } from '../../lib/radial-reveal'
 import { cn } from '../../lib/utils'
 import { TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET } from '../../lib/platform'
 import { countActiveKanbanFilters, useKanbanStore } from '../../stores/kanban'
 import { useSessionsStore } from '../../stores/sessions'
-import { BotOrbButton } from '../bot/BotOrbButton'
-import { ShortcutKbd } from '../ShortcutKbd'
+import { StageSwitcher } from '../StageSwitcher'
 import { glassOrbIconButton, glassOrbSlot } from '../sidebar/sidebar-surface'
 import { StageTooltip, TooltipContent } from '../ui/tooltip'
 import type { KanbanCardCallbacks } from './KanbanCard'
@@ -26,16 +24,15 @@ import { KanbanView } from './KanbanView'
 export const KanbanPage = memo(function KanbanPage({
   active = false,
   revealing = false,
-  onBackToWorkspace,
+  onSelectStage,
   callbacks
 }: {
   active?: boolean
   revealing?: boolean
-  onBackToWorkspace: (originEl?: HTMLElement | null) => void
+  onSelectStage: (stage: AppStage) => void
   callbacks: KanbanCardCallbacks
 }) {
   const t = useT()
-  const backBtnRef = useRef<HTMLButtonElement | null>(null)
   const filterDrawerOpen = useKanbanStore((s) => s.filterDrawerOpen)
   const toggleFilterDrawer = useKanbanStore((s) => s.toggleFilterDrawer)
   const projectScope = useKanbanStore((s) => s.projectScope)
@@ -67,17 +64,6 @@ export const KanbanPage = memo(function KanbanPage({
     return parts.join(' · ')
   }, [projectScope, priorityFilter, statusFilter, labelFilter, projects, t])
 
-  const handleBack = useCallback(() => {
-    onBackToWorkspace(backBtnRef.current)
-  }, [onBackToWorkspace])
-
-  useLayoutEffect(() => {
-    if (!visible) return
-    const el = backBtnRef.current
-    registerStageAnchor('kanban', el)
-    return () => clearStageAnchor('kanban', el)
-  }, [visible])
-
   // Esc inside Kanban (when no dialog/drawer/input owns focus) returns to Workspace, mirroring BotPage.
   useEffect(() => {
     if (!visible || filterDrawerOpen || dialogOpen) return
@@ -89,11 +75,11 @@ export const KanbanPage = memo(function KanbanPage({
       }
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
       event.preventDefault()
-      handleBack()
+      onSelectStage('workspace')
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [visible, filterDrawerOpen, dialogOpen, handleBack])
+  }, [visible, filterDrawerOpen, dialogOpen, onSelectStage])
 
   return (
     <div
@@ -107,31 +93,9 @@ export const KanbanPage = memo(function KanbanPage({
         data-kanban-header
         className={cn('drag relative flex h-10 shrink-0 items-center justify-between', TITLEBAR_LEADING_INSET, TITLEBAR_TRAILING_INSET)}
       >
-        {/* Mirror Workspace/Bot [Slot 1, Slot 2, divider, BotOrbButton] so orbs stay pixel-aligned across all 3 stages */}
         <div data-header-leading className="flex h-full shrink-0 items-center gap-1">
-          <div className={glassOrbSlot}>
-            <StageTooltip
-              active={visible}
-              content={
-                <TooltipContent side="bottom" align="start">
-                  <span>{t('kanban.closeBoard')}</span>
-                  <span className="ml-1.5 inline-flex"><ShortcutKbd action="kanban.toggle" /></span>
-                </TooltipContent>
-              }
-            >
-              <button
-                ref={backBtnRef}
-                type="button"
-                data-kanban-back
-                aria-label={t('kanban.closeBoard')}
-                {...instantPress(handleBack)}
-                className={cn('no-drag', glassOrbIconButton, 'solid:text-muted-foreground solid:hover:text-foreground')}
-              >
-                <ArrowLeft />
-              </button>
-            </StageTooltip>
-          </div>
-
+          <StageSwitcher activeStage="kanban" visible={visible} onSelectStage={onSelectStage} />
+          <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
           <div className={glassOrbSlot}>
             <StageTooltip
               active={visible}
@@ -165,9 +129,6 @@ export const KanbanPage = memo(function KanbanPage({
               </button>
             </StageTooltip>
           </div>
-
-          <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
-          <BotOrbButton registerAnchor={visible} />
         </div>
 
         {filterSummary ? (

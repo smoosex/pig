@@ -17,6 +17,7 @@ import { cn } from '../../lib/utils'
 import { instantPress } from '../../lib/instant-press'
 import { StageTooltip, TooltipContent } from '../ui/tooltip'
 import { ShortcutKbd } from '../ShortcutKbd'
+import { stageSwitcherPillActive, stageSwitcherPillBase, stageSwitcherPillInactive } from '../sidebar/sidebar-surface'
 
 const IDLE_POSE: MoodAvatarPose = Object.freeze({})
 const SETTLE_MS = 1_500
@@ -61,14 +62,21 @@ const OrbAvatar = memo(function OrbAvatar({
 
 export const BotOrbButton = memo(function BotOrbButton({
   registerAnchor = true,
+  active,
+  inSwitcher = false,
+  onSelect,
   className
 }: {
   registerAnchor?: boolean
+  active?: boolean
+  inSwitcher?: boolean
+  onSelect?: (originEl?: HTMLElement | null) => void
   className?: string
 }) {
   const t = useT()
 
   const open = useBotStore((s) => s.open)
+  const isActive = active ?? open
   const avatar = useBotStore((s) => s.state?.avatar ?? DEFAULT_BOT_AVATAR)
   const tasks = useBotStore((s) => s.tasks)
   const approvals = useBotStore((s) => s.approvals)
@@ -76,7 +84,7 @@ export const BotOrbButton = memo(function BotOrbButton({
   const streaming = useBotStore((s) => s.streaming)
   const messagePeekOpen = useBotStore((s) => !s.open && s.peek !== null && s.peek.message.kind !== 'approval')
   const approvalPeekId = useBotStore((s) => (!s.open && s.peek?.message.kind === 'approval' ? s.peek.message.id : null))
-  const toggleBot = useBotStore((s) => s.toggleBot)
+  const openBot = useBotStore((s) => s.openBot)
 
   const moodActive = usePersonaMoodStore((s) => s.active)
   const mood = usePersonaMoodStore((s) => s.mood)
@@ -202,7 +210,7 @@ export const BotOrbButton = memo(function BotOrbButton({
           : unreadCount > 0 && !open ? t('bot.orbAriaUnread', { count: unreadCount })
             : t('bot.orbAriaIdle')
 
-  const tooltipTitle = open ? t('bot.backToWorkspace') : t('bot.enter')
+  const tooltipTitle = t('app.stageBot')
   const tooltipStatus =
     approvalCount > 0 ? t('bot.statusApproval', { count: approvalCount })
       : failedCount > 0 ? t('bot.tasksFailed', { count: failedCount })
@@ -210,6 +218,11 @@ export const BotOrbButton = memo(function BotOrbButton({
           : null
 
   const showBadge = statusKind === 'approval' || statusKind === 'attention' || statusKind === 'unread'
+  const handleSelect = () => {
+    if (isActive) return
+    if (onSelect) onSelect(buttonRef.current)
+    else openBot(buttonRef.current)
+  }
 
   return (
     <StageTooltip
@@ -225,15 +238,28 @@ export const BotOrbButton = memo(function BotOrbButton({
       <button
         ref={buttonRef}
         type="button"
+        data-stage-button="bot"
+        data-stage-active={isActive ? '' : undefined}
         data-bot-orb-button
         data-bot-mood-tone={moodTone}
         aria-expanded={open}
+        aria-pressed={isActive}
+        aria-current={isActive ? 'page' : undefined}
         aria-label={ariaLabel}
-        {...instantPress(() => toggleBot(buttonRef.current))}
+        {...(isActive ? {} : instantPress(handleSelect))}
         onPointerEnter={() => { if (registerAnchor) setHovered(true) }}
         onPointerLeave={() => setHovered(false)}
         className={cn(
-          'no-drag group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
+          inSwitcher
+            ? [
+                stageSwitcherPillBase,
+                'group',
+                isActive ? stageSwitcherPillActive : stageSwitcherPillInactive
+              ]
+            : [
+                'no-drag group relative inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none transition-transform duration-150 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-focus-ring motion-reduce:transition-none',
+                isActive ? 'cursor-default' : 'cursor-pointer hover:scale-105 active:scale-95'
+              ],
           (bouncing || moodMotion === 'bounce') && 'bot-orb-bounce motion-reduce:animate-none',
           !bouncing && moodMotion === 'settle' && 'bot-orb-settle motion-reduce:animate-none',
           className
@@ -253,17 +279,19 @@ export const BotOrbButton = memo(function BotOrbButton({
                 ? 'bg-primary/14 shadow-[0_0_10px_color-mix(in_srgb,var(--primary)_36%,transparent)]'
                 : (moodTone === 'subdued' || moodTone === 'tired') && moodAwake
                   ? 'bg-muted-foreground/14 shadow-[0_0_9px_color-mix(in_srgb,var(--muted-foreground)_28%,transparent)]'
-                  : 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
+                  : !isActive && 'group-hover:bg-bot-orb-glow/40 group-hover:shadow-[0_0_10px_var(--bot-orb-glow)]'
             )
           )}
         />
-        {/* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */}
-        <span
-          aria-hidden="true"
-          data-bot-orb-shell
-          className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
-        />
-        {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the crystal orb */}
+        {!inSwitcher ? (
+          /* Translucent 24px crystal glass orb base matching SurfaceStyleToggle (Glass only) */
+          <span
+            aria-hidden="true"
+            data-bot-orb-shell
+            className="pointer-events-none absolute inset-0.5 rounded-full bg-glass-orb-background shadow-glass-orb solid:hidden"
+          />
+        ) : null}
+        {/* Animated Bot avatar (16px body, 24px overscan canvas) seated inside the orb/pill */}
         <OrbAvatar
           type={avatar}
           state={avatarState}
@@ -274,11 +302,13 @@ export const BotOrbButton = memo(function BotOrbButton({
           restPose={moodVisual?.restPose ?? IDLE_POSE}
           paused={avatarPaused}
         />
-        {/* Curved top glass lens reflection sweeping over the avatar (Glass only) */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0.5 rounded-full bg-[image:var(--glass-orb-sheen)] solid:hidden"
-        />
+        {!inSwitcher ? (
+          /* Curved top glass lens reflection sweeping over the avatar (Glass only) */
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0.5 rounded-full bg-[image:var(--glass-orb-sheen)] solid:hidden"
+          />
+        ) : null}
         {/* Corner status micro-dot for actionable/unread cues only; running is already expressed by the hopping avatar */}
         {showBadge ? (
           <span

@@ -39,14 +39,13 @@ import { useWidgetStore } from './stores/widgets'
 import { useComposerDraftsStore } from './stores/composer-drafts'
 import { useKanbanStore } from './stores/kanban'
 import { useExternalAgentsStore } from './stores/external-agents'
-import { BotOrbButton } from './components/bot/BotOrbButton'
+import { StageSwitcher } from './components/StageSwitcher'
 import { BotPage, type BotWorkspaceJumpOptions } from './components/bot/BotPage'
 import { BotPeekBubble } from './components/bot/BotPeekBubble'
 import { WindowControls } from './components/WindowControls'
 import { EmptyProjectsView } from './components/EmptyProjectsView'
 import { resolveAutoOpenOnboarding } from './lib/onboarding'
 import { KanbanPage } from './components/kanban/KanbanPage'
-import { KanbanToggleButton } from './components/kanban/KanbanToggleButton'
 import type { KanbanCardCallbacks } from './components/kanban/KanbanCard'
 import { useSidebarPreferences } from './components/sidebar/use-sidebar-preferences'
 import { useSpaceWorkspaceSync } from './components/sidebar/use-space-workspace-sync'
@@ -888,6 +887,21 @@ export default function App() {
     else closeKanban(originEl)
   }, [closeSettings, openKanban, closeKanban])
 
+  const selectStage = useCallback((stage: AppStage) => {
+    closeSettings()
+    const bot = useBotStore.getState()
+    if (stage === 'bot') {
+      if (!bot.open) bot.openBot()
+      return
+    }
+    if (stage === 'kanban') {
+      openKanban()
+      return
+    }
+    if (bot.open) bot.closeBot()
+    else if (sidebarTabRef.current === 'kanban') closeKanban()
+  }, [closeSettings, openKanban, closeKanban])
+
   useLayoutEffect(() => {
     registerKanbanStageBridge({
       isOpen: () => sidebarTabRef.current === 'kanban',
@@ -1489,10 +1503,9 @@ export default function App() {
           {!settingsOpen ? (
             <>
               <div data-header-leading className={cn('flex h-full shrink-0 items-center gap-1 pr-3', TITLEBAR_LEADING_INSET, !leftCollapsed ? 'w-62' : 'w-52')}>
-                <SidebarToggle active={workspaceActive && !onboardingOpen} onClick={toggleLeftSidebar} />
-                <KanbanToggleButton registerAnchor={workspaceActive} onClick={openKanban} />
+                <StageSwitcher activeStage="workspace" visible={workspaceActive && !onboardingOpen} onSelectStage={selectStage} />
                 <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-glass-card-border solid:bg-border/80" />
-                <BotOrbButton registerAnchor={workspaceActive} />
+                <SidebarToggle active={workspaceActive && !onboardingOpen} onClick={toggleLeftSidebar} />
               </div>
               {/* Keep both 248px rails and the card's 8px gutters reserved when either sidebar is hidden. */}
               <div data-header-tabs className="absolute inset-x-64 inset-y-1 flex min-w-0 items-center justify-center">
@@ -1681,7 +1694,7 @@ export default function App() {
           <Activity mode={kanbanVisible ? 'visible' : 'hidden'}>
             <KanbanPage
               active={kanbanVisible}
-              onBackToWorkspace={closeKanban}
+              onSelectStage={selectStage}
               callbacks={kanbanCallbacks}
             />
           </Activity>
@@ -1690,7 +1703,7 @@ export default function App() {
           <Activity mode={botVisible ? 'visible' : 'hidden'}>
             <BotPage
               active={botVisible}
-              onOpenKanban={openKanban}
+              onSelectStage={selectStage}
               onJumpToWorkspace={handleBotJumpToWorkspace}
             />
           </Activity>

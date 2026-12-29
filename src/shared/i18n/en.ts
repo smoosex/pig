@@ -237,6 +237,10 @@ export const en: Messages = {
     sentenceSeparator: '. '
   },
   app: {
+    stageSwitcher: 'Switch mode',
+    stageWorkspace: 'Workspace',
+    stageKanban: 'Board',
+    stageBot: 'Bot',
     sidebarLeft: 'Left sidebar',
     sidebarRight: 'Right sidebar',
     windowMinimize: 'Minimize',

@@ -786,8 +786,10 @@ async function fixture() {
   })
   assert.equal(orbBtn.querySelector('[data-bot-orb-badge]')?.getAttribute('data-bot-orb-badge'), 'approval', 'approval badge takes priority over attention and unread')
   await act(async () => { orbBtn.click() })
-  assert.equal(useBotStore.getState().open, true, 'clicking BotOrbButton toggles Bot open')
+  assert.equal(useBotStore.getState().open, true, 'clicking BotOrbButton opens Bot')
   assert.equal(orbBtn.getAttribute('aria-expanded'), 'true')
+  await act(async () => { orbBtn.click() })
+  assert.equal(useBotStore.getState().open, true, 'clicking BotOrbButton again while already in Bot is a no-op')
   await act(async () => {
     useBotStore.setState({ tasks: [], approvals: [], unreadCount: 0, streaming: false })
   })
@@ -868,14 +870,14 @@ async function fixture() {
     'renders only one task card in the timeline under the latest referencing bubble'
   )
 
-  // Header tasks orb button sits immediately to the left of BotOrbButton, uses glass-orb styling, and opens the left-anchored drawer.
+  // Header tasks orb button sits to the right of the shared [Workspace | Board | Bot] switcher and opens the left-anchored drawer.
   const tasksTrigger = pageHost.querySelector<HTMLButtonElement>('[data-bot-tasks-trigger]')!
   const pageOrbBtn = pageHost.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
   assert.ok(tasksTrigger && pageOrbBtn, 'renders both tasks trigger and BotOrbButton in BotPage header')
   assert.equal(
-    Boolean(tasksTrigger.compareDocumentPosition(pageOrbBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
+    Boolean(pageOrbBtn.compareDocumentPosition(tasksTrigger) & Node.DOCUMENT_POSITION_FOLLOWING),
     true,
-    'places tasks trigger button to the left of BotOrbButton'
+    'places tasks trigger button after the stage switcher divider'
   )
   assert.equal(tasksTrigger.textContent?.trim(), '', 'renders compact icon-only tasks trigger button')
   assert.ok(tasksTrigger.className.includes('shadow-glass-orb') && tasksTrigger.className.includes('rounded-full'), 'uses glass-orb style matching SurfaceStyleToggle')
@@ -1757,12 +1759,14 @@ async function botTransitionFixture(): Promise<void> {
 
     const wsShell = host.querySelector<HTMLElement>('[data-workspace-shell]')!
     const wsOrb = wsShell.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
+    const wsWorkspaceBtn = wsShell.querySelector<HTMLButtonElement>('[data-stage-button="workspace"]')!
     assert.ok(wsShell && !wsShell.classList.contains('hidden'), 'starts in workspace')
+    assert.equal(wsWorkspaceBtn.getAttribute('aria-current'), 'page', 'marks Workspace button active in Workspace')
     assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb owns radial anchor before entering Bot')
 
-    // 1. Workspace -> Bot switches instantaneously without calling document.startViewTransition or WAAPI reveals.
+    // 1. Workspace -> Bot switches instantaneously via Bot button; repeating click on active Bot button is a no-op.
     await act(async () => {
-      useBotStore.getState().openBot(wsOrb)
+      wsOrb.click()
     })
     assert.equal(startViewTransitionCalls, 0, 'never uses document.startViewTransition for stage switches')
     const botPage = host.querySelector<HTMLElement>('[data-bot-page]')
@@ -1774,11 +1778,17 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(botPage.hasAttribute('data-stage-overlay'), true)
     assert.equal(transitionAnims.length, 0)
     const botOrb = botPage.querySelector<HTMLButtonElement>('[data-bot-orb-button]')!
+    assert.equal(botOrb.getAttribute('aria-current'), 'page', 'marks Bot button active in Bot')
     assert.equal(getBotOrbAnchor(), botOrb, 'BotPage orb takes anchor when Bot is active')
-
-    // 2. Closing Bot immediately restores Workspace while keeping BotPage mounted & inert.
     await act(async () => {
-      useBotStore.getState().closeBot(botOrb)
+      botOrb.click()
+    })
+    assert.equal(useBotStore.getState().open, true, 'repeat click on active Bot button does not leave Bot')
+
+    // 2. Clicking Workspace in Bot immediately restores Workspace while keeping BotPage mounted & inert.
+    const botWorkspaceBtn = botPage.querySelector<HTMLButtonElement>('[data-stage-button="workspace"]')!
+    await act(async () => {
+      botWorkspaceBtn.click()
     })
     assert.equal(document.documentElement.dataset.stageReveal, undefined)
     assert.equal(getBotOrbAnchor(), wsOrb, 'workspace orb reclaims anchor immediately')
@@ -1791,15 +1801,15 @@ async function botTransitionFixture(): Promise<void> {
 
     // 3. Re-entering Bot reuses the exact retained DOM node immediately.
     await act(async () => {
-      useBotStore.getState().openBot(wsOrb)
+      wsOrb.click()
     })
     assert.equal(host.querySelector('[data-bot-page]'), botPage, 'reuses retained BotPage instance without remounting')
     assert.equal(botPage.classList.contains('hidden'), false)
     assert.equal(wsShell.classList.contains('hidden'), true)
 
-    // 4. Bot -> Kanban switches directly to full-window KanbanPage without flashing Workspace.
-    const botKanbanBtn = botPage.querySelector<HTMLButtonElement>('[data-bot-open-kanban]')!
-    assert.ok(botKanbanBtn, 'BotPage renders Kanban toggle button')
+    // 4. Bot -> Kanban switches directly to full-window KanbanPage without flashing Workspace; repeat click on Kanban is a no-op.
+    const botKanbanBtn = botPage.querySelector<HTMLButtonElement>('[data-stage-button="kanban"]')!
+    assert.ok(botKanbanBtn, 'BotPage renders Kanban stage button')
     await act(async () => {
       botKanbanBtn.click()
     })
@@ -1811,6 +1821,12 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(botPage.classList.contains('hidden'), true)
     assert.equal(wsShell.classList.contains('hidden'), true, 'Workspace stays hidden during Bot -> Kanban switch')
     assert.equal(kanbanPage.hasAttribute('data-stage-overlay'), true)
+    const kanbanActiveBtn = kanbanPage.querySelector<HTMLButtonElement>('[data-stage-button="kanban"]')!
+    assert.equal(kanbanActiveBtn.getAttribute('aria-current'), 'page', 'marks Kanban button active in Kanban')
+    await act(async () => {
+      kanbanActiveBtn.click()
+    })
+    assert.equal(kanbanPage.classList.contains('hidden'), false, 'repeat click on active Kanban button does not leave Kanban')
 
     // 6. Kanban filter drawer lists only projects that have issues, activates primary orb tint, and clips stage.
     const { useKanbanStore } = await import('../src/renderer/src/stores/kanban')
@@ -1888,8 +1904,8 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(wsShell.classList.contains('hidden'), false, 'exiting Bot returns to Workspace')
     assert.equal(kanbanPage.classList.contains('hidden'), true)
 
-    // 8. Workspace -> Kanban -> Workspace switches instantaneously and retains the KanbanPage DOM node.
-    const wsKanbanBtn = wsShell.querySelector<HTMLButtonElement>('[data-kanban-toggle]')!
+    // 8. Workspace -> Kanban -> Workspace switches instantaneously via StageSwitcher and retains the KanbanPage DOM node.
+    const wsKanbanBtn = wsShell.querySelector<HTMLButtonElement>('[data-stage-button="kanban"]')!
     await act(async () => {
       wsKanbanBtn.click()
     })
@@ -1897,9 +1913,9 @@ async function botTransitionFixture(): Promise<void> {
     assert.equal(kanbanPage.classList.contains('hidden'), false)
     assert.equal(wsShell.classList.contains('hidden'), true)
 
-    const backBtn = kanbanPage.querySelector<HTMLButtonElement>('[data-kanban-back]')!
+    const kanbanWorkspaceBtn = kanbanPage.querySelector<HTMLButtonElement>('[data-stage-button="workspace"]')!
     await act(async () => {
-      backBtn.click()
+      kanbanWorkspaceBtn.click()
     })
     assert.equal(wsShell.classList.contains('hidden'), false)
     assert.equal(kanbanPage.classList.contains('hidden'), true)
