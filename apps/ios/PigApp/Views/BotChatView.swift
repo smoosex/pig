@@ -203,7 +203,8 @@ struct BotChatView: View {
             }
             .sheet(isPresented: $showModelPicker) {
                 ModelPickerSheet(store: store)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.fraction(0.68), .large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showHostSettings) {
                 HostSettingsSheet(store: store)

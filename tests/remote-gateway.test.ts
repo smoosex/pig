@@ -304,10 +304,20 @@ describe('RemoteGateway end-to-end', () => {
       },
       getModelCatalog: async () => ({
         models: [
-          { provider: 'anthropic', providerName: 'Anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', contextWindow: 200_000, reasoning: true, thinkingLevels: ['off', 'low', 'medium', 'high'] }
+          { provider: 'anthropic', providerName: 'Anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', contextWindow: 200_000, reasoning: true, thinkingLevels: ['off', 'low', 'medium', 'high'] },
+          { provider: 'openai', providerName: 'OpenAI', id: 'gpt-5', name: 'GPT-5', contextWindow: 200_000, reasoning: true, thinkingLevels: ['off', 'low', 'medium', 'high'] }
         ],
         revision: 1,
         refreshing: false
+      }),
+      getScopedModels: async () => ({
+        patterns: ['anthropic/claude-sonnet'],
+        selections: [],
+        missingProviderPatterns: [],
+        models: [
+          { provider: 'anthropic', providerName: 'Anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', contextWindow: 200_000, reasoning: true, thinkingLevels: ['off', 'low', 'medium', 'high'] }
+        ],
+        warnings: []
       }),
       discoverEndpoints: (port) => [`ws://127.0.0.1:${port}/v1/ws`],
       bindHost: '127.0.0.1',
@@ -454,6 +464,17 @@ describe('RemoteGateway end-to-end', () => {
       const mediaData = mediaEnv.data as { mimeType: string; data: string }
       expect(mediaData.mimeType).toBe('image/png')
       expect(Buffer.from(mediaData.data, 'base64').toString('utf8')).toBe('disk-preview-png!')
+
+      // 3c. List models returns full catalog alongside desktop scoped model keys
+      client1.sendJson(cipher1.seal({ kind: 'req', id: 'r-models', method: 'bot.listModels' }))
+      const modelsFrame = await client1.nextJson<RemoteEncryptedFrame>()
+      const modelsEnv = cipher1.open<RemoteServerEnvelope>(modelsFrame.seq, modelsFrame.ct)
+      expect(modelsEnv.kind).toBe('res')
+      if (modelsEnv.kind !== 'res' || !modelsEnv.ok) throw new Error('Expected ok bot.listModels response')
+      const modelsRes = modelsEnv.data as { models: unknown[]; scopedKeys: string[]; hasScope: boolean }
+      expect(modelsRes.models.length).toBe(2)
+      expect(modelsRes.hasScope).toBe(true)
+      expect(modelsRes.scopedKeys).toEqual(['anthropic/claude-sonnet'])
 
       // 4. Reply to both Pi and External mirrored approvals
       client1.sendJson(cipher1.seal({

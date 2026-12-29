@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { basename, extname } from 'node:path'
-import type { ModelCatalog, SessionControls, ThinkingLevel } from '../../shared/api'
+import type { ModelCatalog, ScopedModelSettings, SessionControls, ThinkingLevel } from '../../shared/api'
 import { isThinkingLevel } from '../../shared/api'
 import {
   DEFAULT_BOT_AVATAR,
@@ -116,6 +116,7 @@ export interface RemoteGatewayDeps {
   listPendingApprovals?: () => Promise<PendingApprovalRecord[]>
   replyPendingApproval?: (id: string, value: string | null, reason?: string) => Promise<boolean>
   getModelCatalog?: () => Promise<ModelCatalog>
+  getScopedModels?: () => Promise<ScopedModelSettings>
   discoverEndpoints?: (port: number) => string[]
   bindHost?: string
   advertiseBonjour?: boolean
@@ -287,6 +288,7 @@ export class RemoteGateway {
   private readonly listPendingApprovalsFn: () => Promise<PendingApprovalRecord[]>
   private readonly replyPendingApprovalFn: (id: string, value: string | null, reason?: string) => Promise<boolean>
   private readonly getModelCatalogFn: () => Promise<ModelCatalog>
+  private readonly getScopedModelsFn: () => Promise<ScopedModelSettings>
   private readonly discoverEndpointsFn: (port: number) => string[]
   private readonly bindHost: string
   private readonly advertiseBonjour: boolean
@@ -314,6 +316,7 @@ export class RemoteGateway {
     this.listPendingApprovalsFn = deps.listPendingApprovals ?? (async () => (await import('../extension-ui')).listPendingApprovals())
     this.replyPendingApprovalFn = deps.replyPendingApproval ?? (async (id, value, reason) => (await import('../extension-ui')).replyPendingApproval(id, value, reason))
     this.getModelCatalogFn = deps.getModelCatalog ?? (async () => (await import('../pi/model-catalog')).currentModelCatalog())
+    this.getScopedModelsFn = deps.getScopedModels ?? (async () => (await import('../pi/scoped-models')).getScopedModels())
     this.discoverEndpointsFn = deps.discoverEndpoints ?? discoverRemoteEndpoints
     this.bindHost = deps.bindHost ?? '0.0.0.0'
     this.advertiseBonjour = deps.advertiseBonjour ?? true
@@ -1199,7 +1202,11 @@ export class RemoteGateway {
       }
 
       case 'bot.listModels': {
-        const [catalog, snapshot] = await Promise.all([this.getModelCatalogFn(), bot.getSnapshot()])
+        const [catalog, scoped, snapshot] = await Promise.all([
+          this.getModelCatalogFn(),
+          this.getScopedModelsFn().catch(() => null),
+          bot.getSnapshot()
+        ])
         const models: RemoteModelOption[] = catalog.models.map((m) => ({
           provider: m.provider,
           ...(m.providerName ? { providerName: m.providerName } : {}),
@@ -1208,7 +1215,11 @@ export class RemoteGateway {
           reasoning: m.reasoning,
           thinkingLevels: [...m.thinkingLevels]
         }))
-        return { models, current: projectControls(snapshot.controls) }
+        const hasScope = Boolean(scoped && scoped.patterns.length > 0)
+        const scopedKeys = hasScope && scoped
+          ? scoped.models.map((m) => `${m.provider}/${m.id}`)
+          : []
+        return { models, scopedKeys, hasScope, current: projectControls(snapshot.controls) }
       }
 
       case 'bot.setModel': {

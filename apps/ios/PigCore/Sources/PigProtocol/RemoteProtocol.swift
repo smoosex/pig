@@ -656,6 +656,8 @@ public struct RemoteBotTimelinePage: Codable, Sendable, Equatable {
 
 public struct RemoteListModelsResponse: Codable, Sendable, Equatable {
     public let models: [RemoteModelOption]
+    public let scopedKeys: [String]?
+    public let hasScope: Bool?
     public let current: RemoteBotControls?
 }
 

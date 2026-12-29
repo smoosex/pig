@@ -115,6 +115,8 @@ public final class BotStore {
     public private(set) var approvals: [RemoteBotApproval] = []
     public private(set) var controls: RemoteBotControls?
     public private(set) var availableModels: [RemoteModelOption] = []
+    public private(set) var scopedModelKeys: [String] = []
+    public private(set) var hasModelScope = false
     public private(set) var mediaCache: [String: Data] = [:]
 
     public var replyTarget: RemoteBotTimelineItem?
@@ -299,6 +301,8 @@ public final class BotStore {
         phase = .demo
         applySnapshot(DemoFixtures.initialSnapshot())
         availableModels = DemoFixtures.demoModels()
+        scopedModelKeys = [DemoFixtures.demoModels().first?.id].compactMap { $0 }
+        hasModelScope = true
     }
 
     public func exitDemoMode() {
@@ -503,11 +507,15 @@ public final class BotStore {
     public func refreshModels() async {
         guard !isDemoMode else {
             availableModels = DemoFixtures.demoModels()
+            scopedModelKeys = [DemoFixtures.demoModels().first?.id].compactMap { $0 }
+            hasModelScope = true
             return
         }
         do {
             let res: RemoteListModelsResponse = try await client.call(method: "bot.listModels")
             availableModels = res.models
+            scopedModelKeys = res.scopedKeys ?? []
+            hasModelScope = res.hasScope ?? false
             if let current = res.current {
                 controls = current
             }
@@ -542,19 +550,18 @@ public final class BotStore {
     }
 
     public func setThinking(level: String) async {
-        if isDemoMode {
-            if let cur = controls {
-                controls = RemoteBotControls(
-                    provider: cur.provider,
-                    providerName: cur.providerName,
-                    modelId: cur.modelId,
-                    modelName: cur.modelName,
-                    thinkingLevel: level,
-                    thinkingLevels: cur.thinkingLevels
-                )
-            }
-            return
+        let previous = controls
+        if let cur = controls {
+            controls = RemoteBotControls(
+                provider: cur.provider,
+                providerName: cur.providerName,
+                modelId: cur.modelId,
+                modelName: cur.modelName,
+                thinkingLevel: level,
+                thinkingLevels: cur.thinkingLevels
+            )
         }
+        if isDemoMode { return }
         do {
             let res: ControlsRpcResponse = try await client.call(
                 method: "bot.setThinking",
@@ -562,6 +569,7 @@ public final class BotStore {
             )
             controls = res.controls
         } catch {
+            controls = previous
             lastError = error.localizedDescription
         }
     }
