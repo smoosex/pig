@@ -100,6 +100,20 @@ export function replyExtensionUI(sender: WebContents, id: string, value: string 
   if (request?.sender === sender && (value === null || typeof value === 'string'))
     request.finish(value, reason)
 }
+
+/**
+ * Resolves a pending permission approval from an authenticated non-window controller (e.g. mobile
+ * Remote Gateway). Strictly scoped to `approval === true` requests so arbitrary UI dialogs cannot
+ * be answered remotely; atomic consumption via `finish()` mirrors dismissal back to all windows.
+ */
+export function replyPendingApproval(id: string, value: string | null, reason?: string): boolean {
+  const request = requests.get(id)
+  if (!request?.approval) return false
+  if (value !== null && typeof value !== 'string') return false
+  if (value !== null && request.meta?.options && !request.meta.options.includes(value)) return false
+  request.finish(value, reason)
+  return !requests.has(id)
+}
 export function cancelExtensionUI(owner: string, scope?: Scope): void {
   for (const request of requests.values())
     if ((request.owner === owner && (scope === undefined || request.scope === scope)) || (scope === undefined && request.controller === owner)) request.finish(null)

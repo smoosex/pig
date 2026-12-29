@@ -21,6 +21,7 @@ Reference for answering questions about Pig itself—its workspace features, Bot
 - **Interactive Widgets**: Structured cards (forms, choices, tables, direct settings links) rendered inline inside conversations.
 - **Web Search & Fetch**: Built-in web search/fetch providers configured in `Settings → General → Web`.
 - **Subagents**: Delegate focused read/analysis subtasks with inherited permission ceilings (`Settings → General → Subagents`).
+- **Mobile Companion (`Settings → Mobile`)**: Opt-in local Remote Gateway for the Pig iOS companion app with single-use QR code pairing, X25519 + AES-256-GCM end-to-end encryption, paired-device revocation, optional idle-sleep prevention, and mirrored Bot chat, task tracking, and permission approvals over LAN or Tailscale.
 
 ## 3. Providers, Models, Skills & MCP
 

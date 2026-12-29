@@ -20,9 +20,11 @@ import type { CustomModelsApi } from './custom-models'
 import type { CustomPaletteId, CustomThemeRecord, PaletteId } from './themes'
 import type { WidgetTurnCard } from './widgets'
 import type { ExternalAgentProviderId, ExternalAgentsApi, ExternalAgentViewMode } from './external-agents'
+import type { RemoteApi } from './remote-protocol'
 import type { UpdaterApi } from './updater'
 export type * from './bot'
 export type * from './external-agents'
+export type * from './remote-protocol'
 export type * from './updater'
 export type * from './widgets'
 export type * from './kanban'
@@ -1129,6 +1131,7 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   processes: import('./processes').ProcessApi
   terminal: import('./terminal').TerminalApi
   externalAgents: ExternalAgentsApi
+  remote: RemoteApi
   updater: UpdaterApi
   listProjects: () => Promise<ProjectGroup[]>
   discoverOpenedWorktrees: () => Promise<ProjectWorktreeDiscovery[]>

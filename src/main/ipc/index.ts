@@ -16,6 +16,7 @@ import { registerSubagentIpc } from './subagents'
 import { registerBrowserIpc } from './browser'
 import { registerTerminalIpc } from './terminal'
 import { registerExternalAgentsIpc } from './external-agents'
+import { registerRemoteIpc } from './remote'
 import { registerUpdaterIpc } from './updater'
 import { getLive } from '../pi/session-registry'
 import { getRegisteredExternalAgentHost } from '../external-agents/lifecycle'
@@ -68,6 +69,7 @@ export function registerIpc(): void {
   registerWidgetHost(sessions)
   registerTerminalIpc(workspaceSessions)
   registerExternalAgentsIpc()
+  registerRemoteIpc()
   registerUpdaterIpc()
   registerBrowserIpc(workspaceSessions)
   registerProcessIpc()

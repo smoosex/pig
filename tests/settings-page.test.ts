@@ -28,7 +28,8 @@ async function fixture(): Promise<void> {
     ['ShortcutsPane', 'shortcuts.title', 'shortcuts.description'],
     ['McpPane', 'mcp.title', 'mcp.description'],
     ['SkillsPane', 'skills.title', 'skills.description'],
-    ['PermissionsPane', 'permissions.title', 'permissions.description']
+    ['PermissionsPane', 'permissions.title', 'permissions.description'],
+    ['RemotePane', 'settings.sectionRemote', 'settings.sectionRemoteDescription']
   ] as const
   for (const [name] of panes) {
     mock.module(`../src/renderer/src/components/settings/${name}`, () => ({

@@ -12,3 +12,8 @@ release
 !.pig/.gitkeep
 .electron-user-data/
 .tmp/
+apps/ios/PigCore/.build/
+apps/ios/PigCore/.swiftpm/
+apps/ios/Pig.xcodeproj/xcuserdata/
+apps/ios/Pig.xcodeproj/project.xcworkspace/xcuserdata/
+apps/ios/DerivedData/

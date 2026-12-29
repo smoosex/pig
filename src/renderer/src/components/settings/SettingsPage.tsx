@@ -15,6 +15,7 @@ import {
   Rainbow,
   Search,
   ShieldCheck,
+  Smartphone,
   Snowflake,
   Webhook
 } from 'lucide-react'
@@ -54,6 +55,7 @@ import { PersonaMemoryGuideButton } from './PersonaMemoryGuideDialog'
 import { McpPane } from './McpPane'
 import { SkillsPane } from './SkillsPane'
 import { PermissionsPane } from './PermissionsPane'
+import { RemotePane } from './RemotePane'
 import {
   resolveSearchTargetText,
   searchSettings,
@@ -135,6 +137,13 @@ const sections = [
     description: 'permissions.description',
     icon: ShieldCheck,
     component: PermissionsPane
+  },
+  {
+    id: 'remote',
+    title: 'settings.sectionRemote',
+    description: 'settings.sectionRemoteDescription',
+    icon: Smartphone,
+    component: RemotePane
   }
 ] as const
 
@@ -658,7 +667,9 @@ export function SettingsPage({
                             expandRequestedToken={searchJump?.section === 'external-agents' && searchJump.targetText ? searchJump.token : 0}
                           />
                         )
-                        : <Pane />}
+                        : id === 'remote'
+                          ? <RemotePane active={active && section === 'remote'} />
+                          : <Pane />}
                 </div>
               ) : null
             )}

@@ -93,6 +93,18 @@ const api: SessionApi = {
       return () => ipcRenderer.off('bot:event', handler)
     }
   },
+  remote: {
+    getStatus: () => ipcRenderer.invoke('remote:status'),
+    updateSettings: (patch) => ipcRenderer.invoke('remote:update-settings', patch),
+    createPairing: () => ipcRenderer.invoke('remote:create-pairing'),
+    cancelPairing: () => ipcRenderer.invoke('remote:cancel-pairing'),
+    revokeDevice: (deviceId) => ipcRenderer.invoke('remote:revoke-device', deviceId),
+    onStatusChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, status: import('../shared/remote-protocol').RemoteStatus) => listener(status)
+      ipcRenderer.on('remote:status-changed', handler)
+      return () => ipcRenderer.off('remote:status-changed', handler)
+    }
+  },
   browser: {
     create: (browserId, cwd, url) => url === undefined
       ? ipcRenderer.invoke('browser:create', browserId, cwd)

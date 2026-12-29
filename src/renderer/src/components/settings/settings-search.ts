@@ -16,6 +16,7 @@ export type SettingsSectionId =
   | 'mcp'
   | 'skills'
   | 'permissions'
+  | 'remote'
 
 export type PersonaMemoryTab = 'persona' | 'memory' | 'long-term'
 
@@ -51,7 +52,8 @@ export const SECTION_TITLE_KEYS: Record<SettingsSectionId, MessageKey> = {
   'external-agents': 'settings.sectionExternalAgents',
   mcp: 'mcp.title',
   skills: 'skills.title',
-  permissions: 'permissions.title'
+  permissions: 'permissions.title',
+  remote: 'settings.sectionRemote'
 }
 
 const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
@@ -66,6 +68,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
   { id: 'section:mcp', section: 'mcp', isSection: true, titleKey: 'mcp.title', descriptionKey: 'mcp.description', keywords: ['mcp', 'server', 'tools', 'codemode', 'market'] },
   { id: 'section:skills', section: 'skills', isSection: true, titleKey: 'skills.title', descriptionKey: 'skills.description', keywords: ['skills', 'skill', 'discover'] },
   { id: 'section:permissions', section: 'permissions', isSection: true, titleKey: 'permissions.title', descriptionKey: 'permissions.description', keywords: ['permission', 'sandbox', 'security', 'approval', 'read-only', 'full-access'] },
+  { id: 'section:remote', section: 'remote', isSection: true, titleKey: 'settings.sectionRemote', descriptionKey: 'settings.sectionRemoteDescription', keywords: ['mobile', 'ios', 'iphone', 'qr', 'remote', 'pair', 'tailscale'] },
 
   // General
   { id: 'general:language', section: 'general', titleKey: 'settings.language', descriptionKey: 'settings.languageDescription', targetKey: 'settings.language', keywords: ['locale', 'chinese', 'english', 'i18n'] },
@@ -116,7 +119,12 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
   { id: 'external:builtin-terminal', section: 'external-agents', titleKey: 'externalAgents.builtinTerminal', targetKey: 'externalAgents.builtinTerminal', keywords: ['terminal', 'pig-ctl', 'pty', 'agy', 'codex', 'claude'] },
 
   // Permissions
-  { id: 'permissions:default-mode', section: 'permissions', titleKey: 'permissions.defaultMode', descriptionKey: 'permissions.defaultModeDescription', targetKey: 'permissions.defaultMode', keywords: ['read-only', 'default', 'full-access', 'sandbox'] }
+  { id: 'permissions:default-mode', section: 'permissions', titleKey: 'permissions.defaultMode', descriptionKey: 'permissions.defaultModeDescription', targetKey: 'permissions.defaultMode', keywords: ['read-only', 'default', 'full-access', 'sandbox'] },
+
+  // Mobile / Remote
+  { id: 'remote:enabled', section: 'remote', titleKey: 'remote.enabled', descriptionKey: 'remote.enabledDescription', targetKey: 'remote.enabled', keywords: ['mobile', 'ios', 'iphone', 'remote', 'server'] },
+  { id: 'remote:pair', section: 'remote', titleKey: 'remote.pairTitle', descriptionKey: 'remote.pairDescription', targetKey: 'remote.pairTitle', keywords: ['qr', 'pair', 'scan', 'iphone'] },
+  { id: 'remote:keep-awake', section: 'remote', titleKey: 'remote.keepAwake', descriptionKey: 'remote.keepAwakeDescription', targetKey: 'remote.keepAwake', keywords: ['sleep', 'awake', 'power'] }
 ]
 
 const SHORTCUT_ENTRIES: readonly SettingsSearchEntry[] = SHORTCUT_ACTIONS.map((actionId) => ({

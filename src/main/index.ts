@@ -8,6 +8,7 @@ import { installTabCloseMenu } from './tab-close-menu'
 import { applyWindowSurfaceStyle } from './window-surface'
 import { shutdownDream } from './features/memory/dream/lifecycle'
 import { shutdownBotService } from './bot/lifecycle'
+import { initializeRemoteGateway, shutdownRemoteGateway } from './remote/gateway'
 import { exitAfterCleanup } from './shutdown'
 import { initLocale } from './i18n'
 import { loadPigSettings } from './pig-settings'
@@ -175,6 +176,7 @@ app.whenReady().then(async () => {
     .then(() => loaded.modelCatalog.startModelCatalog())
     .catch((error) => console.error('Model runtime initialization failed:', error))
   loaded.ipc.registerIpc()
+  void initializeRemoteGateway().catch((error) => console.error('Remote gateway initialization failed:', error))
   loaded.updater.startAutoUpdateChecks()
   loaded.quit.registerQuitConfirmIpc()
   forwardSessionNames()
@@ -223,6 +225,7 @@ app.on('before-quit', (event) => {
   for (const window of BrowserWindow.getAllWindows()) window.hide()
   const teardown = Promise.allSettled([
     shutdownDream(),
+    shutdownRemoteGateway(),
     shutdownBotService(),
     worktrees.shutdown(),
     flushOpenProjectSessions(),

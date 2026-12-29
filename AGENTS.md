@@ -78,6 +78,7 @@ bun run build
 | 模式、沙箱、文件／网络门控、审批和授权 | [权限](docs/permissions.md) |
 | 独立会话控制、项目移除、任务跟踪、审批委派与子 agent | [会话控制与子 agent](docs/session-control.md) |
 | 单 Bot 入口、异步任务委派、Notice 队列与 Bot 页面交互 | [Bot](docs/bot.md) |
+| 移动端远程网关、端到端加密配对协议与 iOS SwiftUI 客户端 | [移动端远程访问](docs/mobile-remote.md) |
 | 外部 CLI Agent（`agy` 等）、ACP/PTY 传输与 GUI/终端切换 | [外部 Agent](docs/external-agents.md) |
 | MCP、OAuth、Codemode | [MCP](docs/mcp.md) |
 | 网页供应商、凭据、读取回退与页面缓存 | [Web](docs/pig-web.md) |

@@ -1,0 +1,352 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000010000000000000001 /* PigApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000001 /* PigApp.swift */; };
+		B10000020000000000000002 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000020000000000000002 /* L10n.swift */; };
+		B10000030000000000000003 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000003 /* RootView.swift */; };
+		B10000040000000000000004 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000004 /* PairingView.swift */; };
+		B10000050000000000000005 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000050000000000000005 /* QRScannerView.swift */; };
+		B10000060000000000000006 /* BotChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000060000000000000006 /* BotChatView.swift */; };
+		B10000070000000000000007 /* LiveTaskStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000070000000000000007 /* LiveTaskStripView.swift */; };
+		B10000080000000000000008 /* TimelineRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000080000000000000008 /* TimelineRowView.swift */; };
+		B10000090000000000000009 /* MarkdownBlocksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000090000000000000009 /* MarkdownBlocksView.swift */; };
+		B10000100000000000000010 /* ApprovalCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000100000000000000010 /* ApprovalCardView.swift */; };
+		B10000110000000000000011 /* BotComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000110000000000000011 /* BotComposerView.swift */; };
+		B10000120000000000000012 /* ModelPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000120000000000000012 /* ModelPickerSheet.swift */; };
+		B10000130000000000000013 /* HostSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000013 /* HostSettingsSheet.swift */; };
+		B10000140000000000000014 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F10000140000000000000014 /* Assets.xcassets */; };
+		B20000010000000000000001 /* PigProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = D20000010000000000000001 /* PigProtocol */; };
+		B20000020000000000000002 /* PigCrypto in Frameworks */ = {isa = PBXBuildFile; productRef = D20000020000000000000002 /* PigCrypto */; };
+		B20000030000000000000003 /* PigTransport in Frameworks */ = {isa = PBXBuildFile; productRef = D20000030000000000000003 /* PigTransport */; };
+		B20000040000000000000004 /* PigStore in Frameworks */ = {isa = PBXBuildFile; productRef = D20000040000000000000004 /* PigStore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000010000000000000001 /* Pig.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pig.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10000010000000000000001 /* PigApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PigApp.swift; sourceTree = "<group>"; };
+		F10000020000000000000002 /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
+		F10000030000000000000003 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		F10000040000000000000004 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		F10000050000000000000005 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
+		F10000060000000000000006 /* BotChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotChatView.swift; sourceTree = "<group>"; };
+		F10000070000000000000007 /* LiveTaskStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTaskStripView.swift; sourceTree = "<group>"; };
+		F10000080000000000000008 /* TimelineRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRowView.swift; sourceTree = "<group>"; };
+		F10000090000000000000009 /* MarkdownBlocksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocksView.swift; sourceTree = "<group>"; };
+		F10000100000000000000010 /* ApprovalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCardView.swift; sourceTree = "<group>"; };
+		F10000110000000000000011 /* BotComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotComposerView.swift; sourceTree = "<group>"; };
+		F10000120000000000000012 /* ModelPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPickerSheet.swift; sourceTree = "<group>"; };
+		F10000130000000000000013 /* HostSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSettingsSheet.swift; sourceTree = "<group>"; };
+		F10000140000000000000014 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F10000150000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E10000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000010000000000000001 /* PigProtocol in Frameworks */,
+				B20000020000000000000002 /* PigCrypto in Frameworks */,
+				B20000030000000000000003 /* PigTransport in Frameworks */,
+				B20000040000000000000004 /* PigStore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		G10000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				G10000020000000000000002 /* PigApp */,
+				G10000050000000000000005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G10000020000000000000002 /* PigApp */ = {
+			isa = PBXGroup;
+			children = (
+				F10000010000000000000001 /* PigApp.swift */,
+				G10000030000000000000003 /* Support */,
+				G10000040000000000000004 /* Views */,
+				F10000140000000000000014 /* Assets.xcassets */,
+				F10000150000000000000015 /* Info.plist */,
+			);
+			path = PigApp;
+			sourceTree = "<group>";
+		};
+		G10000030000000000000003 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				F10000020000000000000002 /* L10n.swift */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		G10000040000000000000004 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F10000030000000000000003 /* RootView.swift */,
+				F10000040000000000000004 /* PairingView.swift */,
+				F10000050000000000000005 /* QRScannerView.swift */,
+				F10000060000000000000006 /* BotChatView.swift */,
+				F10000070000000000000007 /* LiveTaskStripView.swift */,
+				F10000080000000000000008 /* TimelineRowView.swift */,
+				F10000090000000000000009 /* MarkdownBlocksView.swift */,
+				F10000100000000000000010 /* ApprovalCardView.swift */,
+				F10000110000000000000011 /* BotComposerView.swift */,
+				F10000120000000000000012 /* ModelPickerSheet.swift */,
+				F10000130000000000000013 /* HostSettingsSheet.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		G10000050000000000000005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000010000000000000001 /* Pig.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T10000010000000000000001 /* Pig */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C20000010000000000000001 /* Build configuration list for PBXNativeTarget "Pig" */;
+			buildPhases = (
+				S10000010000000000000001 /* Sources */,
+				E10000010000000000000001 /* Frameworks */,
+				R10000010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Pig;
+			packageProductDependencies = (
+				D20000010000000000000001 /* PigProtocol */,
+				D20000020000000000000002 /* PigCrypto */,
+				D20000030000000000000003 /* PigTransport */,
+				D20000040000000000000004 /* PigStore */,
+			);
+			productName = Pig;
+			productReference = A10000010000000000000001 /* Pig.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P10000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = C10000010000000000000001 /* Build configuration list for PBXProject "Pig" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = G10000010000000000000001;
+			packageReferences = (
+				P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */,
+			);
+			productRefGroup = G10000050000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T10000010000000000000001 /* Pig */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R10000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000140000000000000014 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S10000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000010000000000000001 /* PigApp.swift in Sources */,
+				B10000020000000000000002 /* L10n.swift in Sources */,
+				B10000030000000000000003 /* RootView.swift in Sources */,
+				B10000040000000000000004 /* PairingView.swift in Sources */,
+				B10000050000000000000005 /* QRScannerView.swift in Sources */,
+				B10000060000000000000006 /* BotChatView.swift in Sources */,
+				B10000070000000000000007 /* LiveTaskStripView.swift in Sources */,
+				B10000080000000000000008 /* TimelineRowView.swift in Sources */,
+				B10000090000000000000009 /* MarkdownBlocksView.swift in Sources */,
+				B10000100000000000000010 /* ApprovalCardView.swift in Sources */,
+				B10000110000000000000011 /* BotComposerView.swift in Sources */,
+				B10000120000000000000012 /* ModelPickerSheet.swift in Sources */,
+				B10000130000000000000013 /* HostSettingsSheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C10000020000000000000002 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C10000030000000000000003 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C20000020000000000000002 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7D57X225K3;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PigApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.14;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pig.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C20000030000000000000003 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7D57X225K3;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PigApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.14;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pig.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C10000010000000000000001 /* Build configuration list for PBXProject "Pig" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000020000000000000002 /* Debug */,
+				C10000030000000000000003 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C20000010000000000000001 /* Build configuration list for PBXNativeTarget "Pig" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C20000020000000000000002 /* Debug */,
+				C20000030000000000000003 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = PigCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D20000010000000000000001 /* PigProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */;
+			productName = PigProtocol;
+		};
+		D20000020000000000000002 /* PigCrypto */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */;
+			productName = PigCrypto;
+		};
+		D20000030000000000000003 /* PigTransport */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */;
+			productName = PigTransport;
+		};
+		D20000040000000000000004 /* PigStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P20000010000000000000001 /* XCLocalSwiftPackageReference "PigCore" */;
+			productName = PigStore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = P10000010000000000000001 /* Project object */;
+}
