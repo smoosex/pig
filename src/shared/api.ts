@@ -22,10 +22,12 @@ import type { WidgetTurnCard } from './widgets'
 import type { ExternalAgentProviderId, ExternalAgentsApi, ExternalAgentViewMode } from './external-agents'
 import type { RemoteApi } from './remote-protocol'
 import type { UpdaterApi } from './updater'
+import type { VoiceApi } from './voice'
 export type * from './bot'
 export type * from './external-agents'
 export type * from './remote-protocol'
 export type * from './updater'
+export type * from './voice'
 export type * from './widgets'
 export type * from './kanban'
 export type * from './project-spaces'
@@ -1133,6 +1135,7 @@ export interface SessionApi extends ToolSettingsApi, SkillsApi, SessionCapabilit
   externalAgents: ExternalAgentsApi
   remote: RemoteApi
   updater: UpdaterApi
+  voice: VoiceApi
   listProjects: () => Promise<ProjectGroup[]>
   discoverOpenedWorktrees: () => Promise<ProjectWorktreeDiscovery[]>
   listWorktreeSessions: (projectCwd: string, cwd: string) => Promise<SessionMeta[]>

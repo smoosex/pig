@@ -247,6 +247,85 @@ export function useComposerSubmission({ sessionId, draftCwd, isDraftSession, doc
     if (isCurrent() && failed?.status === 'rejected') report(target, failed.reason)
   }
 
+  async function sendVoiceText(rawText: string): Promise<'send' | 'steer' | 'ignored'> {
+    const trimmed = rawText.trim()
+    if (!trimmed) return 'ignored'
+    const target = sessionId
+    if (
+      !target ||
+      bashMode ||
+      bashInFlight.current.has(target) ||
+      useSystemUIStore.getState().returningReviewSessions[target] ||
+      useSessionsStore.getState().runtime[target]?.isNavigatingBranch
+    ) {
+      return 'ignored'
+    }
+
+    if (isDraftSession) {
+      if (!draftCwd) return 'ignored'
+      try {
+        if (!(await useSessionsStore.getState().promoteDraft(draftCwd, target))) {
+          return 'ignored'
+        }
+      } catch (error) {
+        report(errorKey, error)
+        return 'ignored'
+      }
+    }
+
+    const state = useSessionsStore.getState()
+    const runtime = state.runtime[target]
+    if (!runtime || runtime.bashExecution) return 'ignored'
+    const instanceId = runtime.instanceId
+    const isCurrent = () => useSessionsStore.getState().runtime[target]?.instanceId === instanceId
+    const streaming = runtime.isStreaming
+    const streamingBehavior: PromptStreamingBehavior = streaming ? 'steer' : 'followUp'
+    const agentRunRevision = runtime.agentRunRevision
+    setErrors((current) => ({ ...current, [target]: undefined }))
+
+    const optimistic = composerUserMessage(trimmed, [], [], [], [])
+    if (!streaming) state.beginPrompt(target, optimistic)
+    state.previewSessionTitle(target, trimmed.slice(0, 500))
+
+    const startedAt = stopEpoch(target)
+    let cwd: string
+    try {
+      const prepared = await api.prepareSession(target)
+      if (!isCurrent()) return 'ignored'
+      if (stopEpoch(target) !== startedAt) {
+        if (!streaming) useSessionsStore.getState().rollbackPrompt(target, optimistic, agentRunRevision)
+        return 'ignored'
+      }
+      cwd = prepared.cwd
+      if (prepared.created) {
+        void useSessionsStore.getState().refreshCwd(cwd).catch((error) => {
+          if (isCurrent()) report(target, error)
+        })
+      }
+      await api.prompt(target, trimmed, undefined, undefined, streamingBehavior)
+    } catch (error) {
+      if (!isCurrent()) return 'ignored'
+      if (!streaming && useSessionsStore.getState().runtime[target]?.pendingUserMessage) {
+        useSessionsStore.getState().rollbackPrompt(target, optimistic, agentRunRevision)
+      }
+      report(target, error)
+      throw error
+    }
+
+    if (!isCurrent()) return streaming ? 'steer' : 'send'
+    const current = useSessionsStore.getState()
+    const consumedCommand = !streaming && current.runtime[target]?.pendingUserMessage
+    if (consumedCommand) current.rollbackPrompt(target, optimistic, agentRunRevision)
+    const results = await Promise.allSettled([
+      useSessionsStore.getState().refreshCwd(cwd),
+      useSessionsStore.getState().loadControls(target),
+      ...(consumedCommand ? [useSessionsStore.getState().hydrateTurns(target, { keepOlderTurns: true })] : [])
+    ])
+    const failed = results.find((result) => result.status === 'rejected')
+    if (isCurrent() && failed?.status === 'rejected') report(target, failed.reason)
+    return streaming ? 'steer' : 'send'
+  }
+
   async function abort(): Promise<void> {
     if (!sessionId) return
     if (useSessionsStore.getState().runtime[sessionId]?.bashExecution) {
@@ -267,6 +346,7 @@ export function useComposerSubmission({ sessionId, draftCwd, isDraftSession, doc
 
   return {
     send,
+    sendVoiceText,
     abort,
     error: errorKey ? errors[errorKey] : undefined,
     canRestore: Boolean(recoverable?.length),

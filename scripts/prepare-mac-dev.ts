@@ -41,6 +41,17 @@ if (process.platform === 'darwin') {
     bundleChanged = true
   }
 
+  const privacyDescriptions: Record<string, string> = {
+    NSMicrophoneUsageDescription: 'Pig uses the microphone for local real-time voice conversation.',
+    NSSpeechRecognitionUsageDescription: 'Pig uses on-device speech recognition for local real-time voice input.'
+  }
+  for (const [key, value] of Object.entries(privacyDescriptions)) {
+    if (plistString(infoPlist, key) !== value) {
+      execFileSync('plutil', ['-replace', key, '-string', value, infoPlist], { stdio: 'inherit' })
+      bundleChanged = true
+    }
+  }
+
   // usernoted caches notification icons per bundle ID + CFBundleVersion; encode an icon digest into
   // the fourth numeric version slot so icon updates invalidate stale dev notification caches.
   const iconHash = createHash('sha256')

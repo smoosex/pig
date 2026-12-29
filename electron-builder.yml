@@ -69,6 +69,8 @@ mac:
   icon: build/icon.icns
   extendInfo:
     CFBundleIconName: Icon
+    NSMicrophoneUsageDescription: Pig uses the microphone for local real-time voice conversation.
+    NSSpeechRecognitionUsageDescription: Pig uses on-device speech recognition for local real-time voice input.
   files:
     - out/**/*
     - package.json

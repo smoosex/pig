@@ -105,6 +105,26 @@ const api: SessionApi = {
       return () => ipcRenderer.off('remote:status-changed', handler)
     }
   },
+  voice: {
+    getStatus: () => ipcRenderer.invoke('voice:status'),
+    updateSettings: (patch) => ipcRenderer.invoke('voice:update-settings', patch),
+    requestMicPermission: () => ipcRenderer.invoke('voice:request-mic-permission'),
+    installQwen: () => ipcRenderer.invoke('voice:install-qwen'),
+    cancelInstallQwen: () => ipcRenderer.invoke('voice:cancel-install-qwen'),
+    removeQwen: () => ipcRenderer.invoke('voice:remove-qwen'),
+    warmQwen: () => ipcRenderer.invoke('voice:warm-qwen'),
+    transcribeQwen: (input) => ipcRenderer.invoke('voice:transcribe-qwen', input),
+    startApple: (input) => ipcRenderer.invoke('voice:start-apple', input),
+    stopApple: (sessionToken) => ipcRenderer.invoke('voice:stop-apple', sessionToken),
+    commitAppleNow: (sessionToken) => ipcRenderer.invoke('voice:commit-apple-now', sessionToken),
+    discardApple: (sessionToken) => ipcRenderer.invoke('voice:discard-apple', sessionToken),
+    setApplePaused: (sessionToken, paused) => ipcRenderer.invoke('voice:set-apple-paused', sessionToken, paused),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: import('../shared/voice').VoiceEvent) => listener(event)
+      ipcRenderer.on('voice:event', handler)
+      return () => ipcRenderer.off('voice:event', handler)
+    }
+  },
   browser: {
     create: (browserId, cwd, url) => url === undefined
       ? ipcRenderer.invoke('browser:create', browserId, cwd)

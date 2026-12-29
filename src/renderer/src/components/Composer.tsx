@@ -27,6 +27,8 @@ import { activeFileDrag, classifyComposerDrag, type ComposerDragKind } from './c
 import { tabMentions, type TabMention } from './composer/tab-mentions'
 import { useTabReferenceDrop } from './composer/useTabReferenceDrop'
 import { useSessionsStore } from '../stores/sessions'
+import { registerVoiceSurface, type VoiceTarget } from '../stores/voice'
+import { VoiceLiveBar } from './voice/VoiceControls'
 
 export interface ComposerProps {
   centered?: boolean
@@ -49,7 +51,14 @@ export const Composer = memo(function Composer({
   const t = useT()
   const visible = useWorkspaceVisible()
   const isActive = paneActive && visible
-  const { sessionId, isDraftSession, isStreaming, inputDisabled, bashMode, canRunBash, editor, dropExternal, insertTabReference, hasDraft, commands, mentions, attachments, send, abort, error, canRestore, restore } = useComposer(draftCwd, draftSessionId, explicitSessionId, isActive)
+  const { sessionId, isDraftSession, isStreaming, inputDisabled, bashMode, canRunBash, editor, dropExternal, insertTabReference, hasDraft, commands, mentions, attachments, send, sendVoiceText, abort, error, canRestore, restore } = useComposer(draftCwd, draftSessionId, explicitSessionId, isActive)
+  const voiceTarget = useMemo<VoiceTarget | null>(
+    () => (sessionId ? { kind: 'session', sessionId } : null),
+    [sessionId]
+  )
+  const sendVoiceTextRef = useRef(sendVoiceText)
+  sendVoiceTextRef.current = sendVoiceText
+  const handleVoiceCommit = useCallback((text: string) => sendVoiceTextRef.current(text), [])
   const mentionContext = useMemo(() => ({ cwd: mentions.cwd, sessionId: sessionId ?? null }), [mentions.cwd, sessionId])
   const boxRef = useRef<HTMLDivElement>(null)
   const reducedMotion = useReducedMotion()
@@ -89,6 +98,10 @@ export const Composer = memo(function Composer({
     if (hadApproval.current && !approval && isActive) editor?.commands.focus()
     hadApproval.current = approval !== undefined
   }, [approval, editor, isActive])
+  useEffect(() => {
+    if (!voiceTarget || !isActive || approval !== undefined || inputDisabled || bashMode) return
+    return registerVoiceSurface(voiceTarget, handleVoiceCommit)
+  }, [voiceTarget, isActive, approval, inputDisabled, bashMode, handleVoiceCommit])
   // A home draft keeps its id when it becomes a tab, so an unchanged id means the same conversation got its first
   // message. A changed id is a tab switch: the transcript appears at once, and the box must not trail behind it.
   const [renderedSessionId, setRenderedSessionId] = useState(sessionId)
@@ -112,6 +125,9 @@ export const Composer = memo(function Composer({
       <RetryNotice sessionId={sessionId} />
       <ReviewFeedback sessionId={sessionId} />
       <ApprovalPrompt sessionId={sessionId} autoFocus={isActive} />
+      {!approval && !bashMode && voiceTarget ? (
+        <VoiceLiveBar target={voiceTarget} isStreaming={isStreaming} onCommit={handleVoiceCommit} />
+      ) : null}
       </Activity>
       {/* Hidden rather than unmounted while a permission request stands in for it, keeping the draft. */}
       <Popover open={visible && !approval && !dragKind && (commands.open || mentions.open)} onOpenChange={(open) => { if (!open) { commands.dismiss(); mentions.dismiss() } }}>
@@ -166,6 +182,8 @@ export const Composer = memo(function Composer({
                   hasDraft={hasDraft}
                   isDraftSession={isDraftSession}
                   inputDisabled={inputDisabled}
+                  voiceTarget={voiceTarget}
+                  onVoiceCommit={handleVoiceCommit}
                   onSend={send}
                   onAbort={abort}
                 />

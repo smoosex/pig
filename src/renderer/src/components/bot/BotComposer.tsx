@@ -25,6 +25,8 @@ import { useKanbanStore } from '../../stores/kanban'
 import { useModelCatalogStore } from '../../stores/model-catalog'
 import { useSessionsStore } from '../../stores/sessions'
 import { useSettingsStore } from '../../stores/settings'
+import { registerVoiceSurface, type VoiceTarget } from '../../stores/voice'
+import { VoiceLiveBar, VoiceToggleButton } from '../voice/VoiceControls'
 import { ComposerDropHint } from '../composer/ComposerDropHint'
 import { ComposerImages } from '../composer/ComposerImages'
 import { ComposerControls, composerEditorClass, ComposerSurface, composerTextLayout } from '../composer/ComposerSurface'
@@ -44,6 +46,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 const BOT_DRAFT_KEY = 'bot'
+const BOT_VOICE_TARGET: VoiceTarget = { kind: 'bot' }
 const EMPTY_LEVELS: ThinkingLevel[] = ['off']
 
 type BotMentionChoice =
@@ -330,6 +333,19 @@ export const BotComposer = memo(function BotComposer({
   useLayoutEffect(() => {
     isActiveRef.current = isActive
   }, [isActive])
+
+  const handleVoiceCommit = useCallback(async (text: string): Promise<'send' | 'steer' | 'ignored'> => {
+    const trimmed = text.trim()
+    if (!trimmed) return 'ignored'
+    const wasStreaming = useBotStore.getState().streaming
+    await sendMessage({ text: trimmed })
+    return wasStreaming ? 'steer' : 'send'
+  }, [sendMessage])
+
+  useEffect(() => {
+    if (!isActive) return
+    return registerVoiceSurface(BOT_VOICE_TARGET, handleVoiceCommit)
+  }, [isActive, handleVoiceCommit])
 
   useEffect(() => {
     if (autoFocus && isActive && editor && !editor.isDestroyed) {
@@ -709,39 +725,51 @@ export const BotComposer = memo(function BotComposer({
         />
       }
       trailing={
-        streaming && !hasDraft ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <InputGroupButton
-                variant="secondary"
-                size="icon-xs"
-                aria-label={t('bot.composer.stopTurn')}
-                onClick={() => void abortCurrentTurn()}
-                className="rounded-full"
-              >
-                <span aria-hidden className="size-2.5 rounded-xs bg-destructive bg-(image:--glass-badge-sheen) shadow-glass-badge" />
-              </InputGroupButton>
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('bot.composer.stopTurn')}</TooltipContent>
-          </Tooltip>
-        ) : (
-          <InputGroupButton
-            size="icon-xs"
-            variant="default"
-            disabled={!canSend}
-            aria-label={t('bot.composer.send')}
-            onClick={() => void submit()}
-            className="rounded-full [&_svg:not([class*='size-'])]:size-3"
-          >
-            <ArrowUp />
-          </InputGroupButton>
-        )
+        <div className="flex items-center gap-1">
+          <VoiceToggleButton
+            target={BOT_VOICE_TARGET}
+            disabled={sending}
+            onCommit={handleVoiceCommit}
+          />
+          {streaming && !hasDraft ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <InputGroupButton
+                  variant="secondary"
+                  size="icon-xs"
+                  aria-label={t('bot.composer.stopTurn')}
+                  onClick={() => void abortCurrentTurn()}
+                  className="rounded-full"
+                >
+                  <span aria-hidden className="size-2.5 rounded-xs bg-destructive bg-(image:--glass-badge-sheen) shadow-glass-badge" />
+                </InputGroupButton>
+              </TooltipTrigger>
+              <TooltipContent side="top">{t('bot.composer.stopTurn')}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <InputGroupButton
+              size="icon-xs"
+              variant="default"
+              disabled={!canSend}
+              aria-label={t('bot.composer.send')}
+              onClick={() => void submit()}
+              className="rounded-full [&_svg:not([class*='size-'])]:size-3"
+            >
+              <ArrowUp />
+            </InputGroupButton>
+          )}
+        </div>
       }
     />
   )
 
   return (
     <>
+      <VoiceLiveBar
+        target={BOT_VOICE_TARGET}
+        isStreaming={streaming}
+        onCommit={handleVoiceCommit}
+      />
       <Popover open={mentionOpen} onOpenChange={(open) => { if (!open) setPicker(null) }}>
         <PopoverAnchor asChild>
           <ComposerSurface

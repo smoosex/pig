@@ -34,6 +34,7 @@ import { SubagentSettings } from './SubagentSettings'
 import { WebSearchSettings } from './WebSearchSettings'
 import { BrowserCacheCard } from './BrowserCacheCard'
 import { UpdateSettingsCard } from './UpdateSettingsCard'
+import { VoiceSettingsCard } from './VoiceSettingsCard'
 import { SettingsCard, SettingsRow } from './SettingsFields'
 
 const FEATURE_NAMES: Record<WidgetSettingsSubtarget, string> = {
@@ -340,6 +341,7 @@ export function GeneralPane() {
           ) : null}
         </SettingsCard>
       </div>
+      <VoiceSettingsCard />
       <BrowserCacheCard />
       <UpdateSettingsCard />
 

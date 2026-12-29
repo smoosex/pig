@@ -20,6 +20,8 @@ import { ReviewStatus } from './ReviewStatus'
 import { SubagentStatus } from './SubagentStatus'
 import { ModelThinkingPicker } from '../ModelThinkingPicker'
 import { useModelControls } from './useModelControls'
+import { VoiceToggleButton } from '../voice/VoiceControls'
+import type { VoiceCommitHandler, VoiceTarget } from '../../stores/voice'
 
 const EMPTY_LEVELS: ThinkingLevel[] = ['off']
 function SessionContextUsage({ sessionId }: { sessionId: string | null }) {
@@ -81,6 +83,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   hasDraft,
   isDraftSession,
   inputDisabled,
+  voiceTarget,
+  onVoiceCommit,
   onSend,
   onAbort
 }: {
@@ -91,6 +95,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   hasDraft: boolean
   isDraftSession: boolean
   inputDisabled: boolean
+  voiceTarget?: VoiceTarget | null
+  onVoiceCommit?: VoiceCommitHandler
   onSend: () => Promise<void>
   onAbort: () => Promise<void>
 }) {
@@ -171,6 +177,13 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         <SubagentStatus sessionId={sessionId} />
         <ReviewStatus key={sessionId ?? 'none'} sessionId={sessionId} />
         {!bashMode ? <SessionContextUsage sessionId={sessionId} /> : null}
+        {!bashMode && voiceTarget && onVoiceCommit ? (
+          <VoiceToggleButton
+            target={voiceTarget}
+            disabled={!sessionId || inputDisabled || bashRunning}
+            onCommit={onVoiceCommit}
+          />
+        ) : null}
         {bashRunning || (isStreaming && (!hasDraft || bashMode)) ? (
           <InputGroupButton
             size="icon-xs"

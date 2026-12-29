@@ -9,6 +9,7 @@ import { applyWindowSurfaceStyle } from './window-surface'
 import { shutdownDream } from './features/memory/dream/lifecycle'
 import { shutdownBotService } from './bot/lifecycle'
 import { initializeRemoteGateway, shutdownRemoteGateway } from './remote/gateway'
+import { shutdownVoiceService, voiceService } from './voice/service'
 import { exitAfterCleanup } from './shutdown'
 import { initLocale } from './i18n'
 import { loadPigSettings } from './pig-settings'
@@ -117,6 +118,11 @@ app.whenReady().then(async () => {
   electronApp.setAppUserModelId('dev.pig.desktop')
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    window.on('closed', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        void voiceService().stopApple().catch(() => {})
+      }
+    })
     // Off macOS the last window's close is the quit, and by before-quit it is already gone.
     window.on('close', (event) => {
       if (process.platform === 'darwin' || isDisposing || BrowserWindow.getAllWindows().length > 1) return
@@ -226,6 +232,7 @@ app.on('before-quit', (event) => {
   const teardown = Promise.allSettled([
     shutdownDream(),
     shutdownRemoteGateway(),
+    shutdownVoiceService(),
     shutdownBotService(),
     worktrees.shutdown(),
     flushOpenProjectSessions(),
