@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.0.15] - 2026-12-29
+
+### 新增
+- **macOS 实时本地语音对话**：在 Bot 与项目工作区原生输入框中一键开启持续本地语音识别，提供 16 柱实时流动音波动画、说话停顿自动发送，以及回复期间继续监听并在停顿时自动以 **Steer** 插话的能力；支持 Apple Silicon 上由 Pig 独立管理的 **Qwen3-ASR 0.6B（本地 MLX）**（隔离存储在 `$PIG_DIR/voice/`）和免下载的 **Apple 原生离线语音识别**，可在 `设置 → 通用设置 → 实时语音输入` 快速配置。
+- **桌面远程网关与 iOS SwiftUI 伴侣应用**：新增可选开启的本地加密远程网关（`设置 → 移动设备`），支持单次二维码扫码配对、X25519 + AES-256-GCM 端到端加密、局域网与 Tailscale 连接、已配对设备管理及可选阻止空闲休眠；同步推出原生 iOS 17+ SwiftUI Bot 伴侣应用（`apps/ios/`），支持实时对话、图片与动图内联展示、任务进度跟踪、权限审批、带常用范围筛选与搜索的模型选择器、触感思考强度滑条以及浅色／深色／着色多模式应用图标。
+
 ## [0.0.14] - 2026-12-29
 
 ### 优化
@@ -174,7 +180,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.14...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.15...HEAD
+[0.0.15]: https://github.com/smoosex/pig/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12

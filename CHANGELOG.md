@@ -6,6 +6,12 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.15] - 2026-12-29
+
+### Added
+- **Real-time local voice input (macOS)**: Toggle continuous local speech recognition from Bot or any workspace composer with live 16-bar audio waveform feedback, automatic pause-to-send, and automatic **Steer** follow-ups while the assistant is replying. Supports Pig-managed **Qwen3-ASR 0.6B (MLX)** on Apple Silicon (isolated inside `$PIG_DIR/voice/`) and zero-download **Apple Native on-device speech**, configured under `Settings → General → Real-time Voice Input`.
+- **Desktop Remote Gateway & iOS SwiftUI companion**: Added an opt-in encrypted local Remote Gateway (`Settings → Mobile`) with single-use QR pairing, X25519 + AES-256-GCM end-to-end encryption, LAN and Tailscale connectivity, paired-device management, and optional idle-sleep prevention, alongside the native iOS 17+ SwiftUI Bot companion app (`apps/ios/`) supporting real-time chat, inline images/GIFs, task tracking, permission approvals, a searchable scoped model picker with tactile thinking-effort slider, and Light/Dark/Tinted app icons.
+
 ## [0.0.14] - 2026-12-29
 
 ### Improved
@@ -174,7 +180,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.14...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.15...HEAD
+[0.0.15]: https://github.com/smoosex/pig/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/smoosex/pig/compare/v0.0.11...v0.0.12
