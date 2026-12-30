@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-30
+
+### 修复
+- **实时语音采集稳定性与音波渲染**：将 `AudioWorklet` 音频采样合并并下沉至音频线程做 16kHz 降采样与 Transferable 零拷贝传输（跨线程频率从每秒 375 次降至约 10 次），将 16 柱音波迁移至独立 2D Canvas 绘制并移出 React `Activity` 容器以消除 20fps React 重渲染与布局崩溃，同时限制长句实时预览窗口并在 Qwen3-ASR 最终转录后清理 MLX 缓存。
+- **关闭窗口与崩溃后的会话恢复**：窗口关闭或渲染进程意外崩溃时自动释放绑定到该窗口的会话（重开已有会话时也会自动清理已销毁窗口的残留归属），彻底修复 macOS 下关窗重开提示 `Session belongs to another window` 的问题；并增加限频自动重载，避免渲染进程异常后窗口停留在全透明或全白空壳状态。
+- **macOS 语音权限一键直达**：当系统麦克风或语音识别权限被拒绝时，语音条现提供「打开系统设置」按钮，一键跳转至对应的 macOS 隐私与安全性面板。
+
 ## [0.0.15] - 2026-12-29
 
 ### 新增
@@ -180,7 +187,8 @@
 ### 新增
 - **首个发布版本**：基于 Pi SDK 构建的个人 Agent 桌面应用，提供可回溯会话树、多 Worktree 工作区、Bot 模式、人格与心情、双层长期记忆、看板、Interactive UI、权限沙箱以及 Agent 可交互的内置终端与浏览器。
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.15...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.16...HEAD
+[0.0.16]: https://github.com/smoosex/pig/compare/v0.0.15...v0.0.16
 [0.0.15]: https://github.com/smoosex/pig/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13

@@ -6,6 +6,13 @@ All notable user-facing changes to Pig are documented in this file.
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-30
+
+### Fixed
+- **Voice capture stability & waveform rendering**: Batched and downsampled `AudioWorklet` capture off the main thread via zero-copy transferable buffers (~10 messages/sec instead of 375/sec), moved the 16-bar waveform to a dedicated 2D canvas without 20fps React re-renders or React `Activity` layout conflicts, bounded long-utterance preview windows, and cleared MLX cache after final Qwen3-ASR transcriptions to prevent renderer crashes during continuous recording.
+- **Window close & crash session recovery**: Released window-owned sessions on window close or renderer crash (and reclaimed stale destroyed-window sessions on reopen), fixing `Session belongs to another window` errors after closing and reopening Pig on macOS, and added rate-limited automatic window reload so renderer crashes never leave an empty transparent or blank window.
+- **macOS voice permission shortcut**: Added a one-click **Open System Settings** button on the voice bar that jumps straight to macOS Microphone or Speech Recognition privacy settings when permission is denied.
+
 ## [0.0.15] - 2026-12-29
 
 ### Added
@@ -180,7 +187,8 @@ All notable user-facing changes to Pig are documented in this file.
 ### Added
 - **Initial Release**: Personal agent desktop app built on the Pi SDK featuring traversable session trees, multi-worktree workspaces, Bot mode, persona & mood, two-layer long-term memory, Kanban board, Interactive UI widgets, permission sandboxing, and agent-controllable built-in terminal and browser.
 
-[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.15...HEAD
+[Unreleased]: https://github.com/smoosex/pig/compare/v0.0.16...HEAD
+[0.0.16]: https://github.com/smoosex/pig/compare/v0.0.15...v0.0.16
 [0.0.15]: https://github.com/smoosex/pig/compare/v0.0.14...v0.0.15
 [0.0.14]: https://github.com/smoosex/pig/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/smoosex/pig/compare/v0.0.12...v0.0.13
