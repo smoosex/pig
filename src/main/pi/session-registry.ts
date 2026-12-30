@@ -561,7 +561,10 @@ function previewForLive(ls: LiveSession): OpenSessionPreview {
 }
 
 function hasDestroyedWindow(win: BrowserWindow | undefined): boolean {
-  return Boolean(win && (win.isDestroyed() || win.webContents.isDestroyed()))
+  if (!win) return false
+  if (typeof win.isDestroyed === 'function' && win.isDestroyed()) return true
+  const wc = win.webContents
+  return Boolean(wc && typeof wc.isDestroyed === 'function' && wc.isDestroyed())
 }
 
 /**
