@@ -100,10 +100,13 @@ export type VoiceEvent =
   | { kind: 'apple-error'; sessionToken: string; code: VoiceAppleErrorCode; message: string }
   | { kind: 'apple-stopped'; sessionToken: string }
 
+export type VoicePrivacyPane = 'microphone' | 'speech'
+
 export interface VoiceApi {
   getStatus: () => Promise<VoiceStatus>
   updateSettings: (patch: VoiceSettingsPatch) => Promise<VoiceStatus>
   requestMicPermission: () => Promise<{ granted: boolean; status: VoiceMicPermission }>
+  openPrivacySettings: (pane?: VoicePrivacyPane) => Promise<void>
   installQwen: () => Promise<VoiceStatus>
   cancelInstallQwen: () => Promise<VoiceStatus>
   removeQwen: () => Promise<VoiceStatus>

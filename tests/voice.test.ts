@@ -12,6 +12,7 @@ import {
 import {
   AdaptiveVoiceVad,
   VOICE_SAMPLE_RATE,
+  concatInt16Tail,
   downsampleTo16kPcm16,
   pcm16ToBase64
 } from '../src/renderer/src/lib/voice-audio'
@@ -132,6 +133,21 @@ describe('voice DSP and AdaptiveVoiceVad', () => {
     vad.discard()
     expect(vad.isSpeaking).toBe(false)
     expect(vad.flushNow()).toBeNull()
+  })
+
+  test('concatInt16Tail and bounded getCurrentSpeechPcm cap preview length without dropping full utterance', () => {
+    const tail = concatInt16Tail([new Int16Array([1, 2, 3]), new Int16Array([4, 5, 6, 7])], 5)
+    expect(Array.from(tail)).toEqual([3, 4, 5, 6, 7])
+
+    const vad = new AdaptiveVoiceVad({ pauseMs: 2000, preRollMs: 0, minSpeechMs: 200 })
+    const frameSize = 1600 // 100ms
+    for (let i = 0; i < 10; i++) vad.process(toneFrame(frameSize, 0.25)) // 1000ms speech
+    const bounded = vad.getCurrentSpeechPcm(400)
+    expect(bounded).not.toBeNull()
+    expect(bounded!.length).toBe(6400) // 400ms at 16kHz
+    const full = vad.flushNow()
+    expect(full).not.toBeNull()
+    expect(full!.length).toBe(16000) // full 1000ms preserved on final commit
   })
 })
 

@@ -72,6 +72,15 @@ export function registerVoiceIpc(): void {
     return voiceService().requestMicPermission()
   })
 
+  ipcMain.handle('voice:open-privacy-settings', async (event, rawPane: unknown) => {
+    assertUiMainFrame(event)
+    ensureSubscribed()
+    if (rawPane !== undefined && rawPane !== 'microphone' && rawPane !== 'speech') {
+      throw new Error('Invalid voice privacy pane')
+    }
+    await voiceService().openPrivacySettings(rawPane)
+  })
+
   ipcMain.handle('voice:install-qwen', async (event) => {
     assertUiMainFrame(event)
     ensureSubscribed()

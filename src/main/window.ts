@@ -73,8 +73,38 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
   mainWindow.on('responsive', () => {
     console.info('[Pig] Main window renderer became responsive again')
   })
+  const loadApp = () => {
+    if (devServer) {
+      void mainWindow.loadURL(devServer)
+    } else {
+      void mainWindow.loadFile(rendererHtml)
+    }
+  }
+
+  // Auto-recover from unexpected renderer crashes so macOS Glass/Solid windows never stay stuck
+  // as an empty transparent or blank shell; rate-limit retries to avoid crash loops.
+  let recoveryTimestamps: number[] = []
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     console.error(`[Pig] Main window renderer process gone (${details.reason}, exitCode=${details.exitCode})`)
+    void import('./voice/service')
+      .then((m) => m.voiceService().stopApple())
+      .catch(() => {})
+    const cleanup = import('./pi/session-registry')
+      .then((m) => m.closeSessionsForWindow(mainWindow))
+      .catch(() => {})
+    if (details.reason === 'clean-exit' || mainWindow.isDestroyed()) return
+    const now = Date.now()
+    recoveryTimestamps = recoveryTimestamps.filter((ts) => now - ts < 30_000)
+    if (recoveryTimestamps.length >= 2) {
+      console.error('[Pig] Skipping automatic renderer reload after repeated crashes within 30s')
+      return
+    }
+    recoveryTimestamps.push(now)
+    void cleanup.finally(() => {
+      if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        loadApp()
+      }
+    })
   })
 
   // The preload bridge is attached to whatever document this window shows, so navigation is limited
@@ -85,14 +115,6 @@ export function createStartupMainWindow(): { window: BrowserWindow; loadApp: () 
     if (EXTERNAL_PROTOCOLS.includes(new URL(details.url).protocol)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
-
-  const loadApp = () => {
-    if (devServer) {
-      void mainWindow.loadURL(devServer)
-    } else {
-      void mainWindow.loadFile(rendererHtml)
-    }
-  }
 
   return { window: mainWindow, loadApp }
 }

@@ -109,6 +109,7 @@ const api: SessionApi = {
     getStatus: () => ipcRenderer.invoke('voice:status'),
     updateSettings: (patch) => ipcRenderer.invoke('voice:update-settings', patch),
     requestMicPermission: () => ipcRenderer.invoke('voice:request-mic-permission'),
+    openPrivacySettings: (pane) => ipcRenderer.invoke('voice:open-privacy-settings', pane),
     installQwen: () => ipcRenderer.invoke('voice:install-qwen'),
     cancelInstallQwen: () => ipcRenderer.invoke('voice:cancel-install-qwen'),
     removeQwen: () => ipcRenderer.invoke('voice:remove-qwen'),

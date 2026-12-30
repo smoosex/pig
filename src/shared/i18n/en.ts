@@ -2255,6 +2255,7 @@ export const en: Messages = {
     removeQwen: 'Remove model',
     qwenRemoved: 'Removed Qwen3-ASR model and environment',
     useAppleNow: 'Use Apple Native',
+    openSystemSettings: 'Open System Settings',
     languageTitle: 'Recognition language',
     languageDescription: 'Choosing Chinese improves Chinese and mixed ZH/EN accuracy',
     langZh: 'Chinese (ZH / mixed EN)',

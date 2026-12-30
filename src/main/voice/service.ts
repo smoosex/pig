@@ -6,6 +6,7 @@ import type {
   VoiceAppleStartRequest,
   VoiceEvent,
   VoiceMicPermission,
+  VoicePrivacyPane,
   VoiceSettingsPatch,
   VoiceStatus,
   VoiceTranscribeRequest,
@@ -105,6 +106,20 @@ export class VoiceService {
     const status = await this.getMicPermission()
     this.scheduleStatusBroadcast()
     return { granted, status }
+  }
+
+  async openPrivacySettings(pane: VoicePrivacyPane = 'microphone'): Promise<void> {
+    if (process.platform !== 'darwin') return
+    const target =
+      pane === 'speech'
+        ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition'
+        : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+    try {
+      const mod = await import('electron')
+      await mod.shell.openExternal(target)
+    } catch {
+      // Ignore in non-Electron environments.
+    }
   }
 
   async getStatus(): Promise<VoiceStatus> {

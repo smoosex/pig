@@ -135,7 +135,7 @@ async function fixture(mode: string): Promise<void> {
     'i18n': { initLocale: asyncNoop },
     'pig-settings': { loadPigSettings: async () => { events.push('settings'); return { shortcuts: {} } } },
     'session-names': { forwardSessionNames: noop },
-    'pi/session-registry': { closeSessionsForCwd: asyncNoop, disposeAll: asyncNoop },
+    'pi/session-registry': { closeSessionsForCwd: asyncNoop, closeSessionsForWindow: asyncNoop, disposeAll: asyncNoop },
     'pi/session-removal': { removeProjectSessions: asyncNoop },
     'pi/model-settings': { startModelRuntime: asyncNoop },
     'pi/model-catalog': { startModelCatalog: noop },

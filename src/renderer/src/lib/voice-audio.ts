@@ -71,6 +71,29 @@ export function concatInt16(chunks: readonly Int16Array[], maxSamples?: number):
   return out
 }
 
+/** Concatenates the trailing `maxSamples` across chunks so long previews stay bounded in cost. */
+export function concatInt16Tail(chunks: readonly Int16Array[], maxSamples: number): Int16Array {
+  let total = 0
+  for (const chunk of chunks) total += chunk.length
+  if (total <= maxSamples) return concatInt16(chunks)
+  let skip = total - maxSamples
+  const out = new Int16Array(maxSamples)
+  let offset = 0
+  for (const chunk of chunks) {
+    if (skip >= chunk.length) {
+      skip -= chunk.length
+      continue
+    }
+    const slice = skip > 0 ? chunk.subarray(skip) : chunk
+    skip = 0
+    const copyLen = Math.min(slice.length, maxSamples - offset)
+    out.set(slice.subarray(0, copyLen), offset)
+    offset += copyLen
+    if (offset >= maxSamples) break
+  }
+  return out
+}
+
 export interface AdaptiveVadOptions {
   sampleRate?: number
   pauseMs?: number
@@ -139,9 +162,13 @@ export class AdaptiveVoiceVad {
     return this.speechTotalSamples
   }
 
-  /** Returns the current in-progress utterance PCM (for periodic interim transcription previews). */
-  getCurrentSpeechPcm(): Int16Array | null {
+  /** Returns the current in-progress utterance PCM (optionally capped to the trailing window for fast previews). */
+  getCurrentSpeechPcm(maxTailMs?: number): Int16Array | null {
     if (!this.inSpeech || this.speechTotalSamples < this.minSpeechSamples) return null
+    if (maxTailMs !== undefined && maxTailMs > 0) {
+      const maxSamples = Math.round((maxTailMs / 1000) * this.sampleRate)
+      return concatInt16Tail(this.speechChunks, maxSamples)
+    }
     return concatInt16(this.speechChunks)
   }
 

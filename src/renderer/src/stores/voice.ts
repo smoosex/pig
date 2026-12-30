@@ -3,8 +3,10 @@
  *
  * Guarantees:
  * - At most one active listening target globally (Bot or one workspace session).
- * - Full-duplex pipeline: utterances are transcribed and dispatched asynchronously while
- *   listening continues uninterrupted; commits arriving during streaming automatically steer.
+ * - AudioWorklet batches ~100ms chunks and downsamples to 16kHz PCM16 off the main thread,
+ *   handing buffers across via Transferable ArrayBuffers (zero-copy, ~10 msgs/sec vs 375/sec).
+ * - High-frequency waveform & pause-progress meters stream over a lightweight non-React channel
+ *   so canvas/DOM meters update smoothly without triggering 20fps React re-renders.
  * - Stale interim previews or late transcription results from a stopped/switched session
  *   are discarded via monotonic `sessionToken` and `utteranceSeq` checks.
  */
@@ -20,7 +22,12 @@ import {
 import { api } from '../ipc/api'
 import { failureMessage } from '../lib/ipc-error'
 import { t } from '../lib/i18n'
-import { AdaptiveVoiceVad, downsampleTo16kPcm16, pcm16ToBase64 } from '../lib/voice-audio'
+import {
+  AdaptiveVoiceVad,
+  VOICE_SAMPLE_RATE,
+  downsampleTo16kPcm16,
+  pcm16ToBase64
+} from '../lib/voice-audio'
 
 export type VoiceTarget =
   | { kind: 'bot' }
@@ -28,17 +35,51 @@ export type VoiceTarget =
 
 export type VoiceCommitOutcome = 'send' | 'steer' | 'ignored' | void
 export type VoiceCommitHandler = (text: string) => Promise<VoiceCommitOutcome> | VoiceCommitOutcome
-
-export type VoiceErrorAction = 'install-qwen' | 'switch-apple' | 'open-settings' | null
+export type VoiceErrorAction = 'install-qwen' | 'switch-apple' | 'open-mic-settings' | 'open-speech-settings' | null
 
 export const VOICE_WAVE_BAR_COUNT = 16
-const EMPTY_WAVE_BARS: readonly number[] = Array.from({ length: VOICE_WAVE_BAR_COUNT }, () => 0)
 
-function pushWaveBar(bars: readonly number[], level: number): readonly number[] {
+export interface VoiceMeterSnapshot {
+  level: number
+  bars: Float32Array
+  pauseProgress: number
+  speaking: boolean
+}
+
+const meterBars = new Float32Array(VOICE_WAVE_BAR_COUNT)
+const meterState: VoiceMeterSnapshot = {
+  level: 0,
+  bars: meterBars,
+  pauseProgress: 0,
+  speaking: false
+}
+const meterListeners = new Set<(snapshot: VoiceMeterSnapshot) => void>()
+
+function emitMeter(level: number, pauseProgress: number, speaking: boolean): void {
   const clamped = Math.min(1, Math.max(0, level))
-  const next = bars.slice(1)
-  next.push(clamped)
-  return next
+  meterBars.copyWithin(0, 1)
+  meterBars[VOICE_WAVE_BAR_COUNT - 1] = clamped
+  meterState.level = clamped
+  meterState.pauseProgress = Math.min(1, Math.max(0, pauseProgress))
+  meterState.speaking = speaking
+  for (const listener of meterListeners) listener(meterState)
+}
+
+function resetMeter(): void {
+  meterBars.fill(0)
+  meterState.level = 0
+  meterState.pauseProgress = 0
+  meterState.speaking = false
+  for (const listener of meterListeners) listener(meterState)
+}
+
+/** Subscribes a canvas/ref meter to live audio levels without triggering React state updates. */
+export function subscribeVoiceMeter(listener: (snapshot: VoiceMeterSnapshot) => void): () => void {
+  meterListeners.add(listener)
+  listener(meterState)
+  return () => {
+    meterListeners.delete(listener)
+  }
 }
 
 export interface VoiceState {
@@ -48,10 +89,7 @@ export interface VoiceState {
   phase: 'idle' | 'starting' | 'listening' | 'transcribing'
   paused: boolean
   speaking: boolean
-  level: number
-  waveBars: readonly number[]
   deviceName: string | null
-  pauseProgress: number
   partialText: string
   lastSentText: string | null
   lastSentMode: 'send' | 'steer' | null
@@ -75,6 +113,7 @@ export interface VoiceState {
   setPaused: (paused: boolean) => void
   commitNow: () => void
   discardCurrent: () => void
+  openPrivacySettings: (pane?: 'microphone' | 'speech') => Promise<void>
   clearError: () => void
 }
 
@@ -85,17 +124,68 @@ export function sameVoiceTarget(a: VoiceTarget | null, b: VoiceTarget | null): b
   return a.sessionId === (b as { kind: 'session'; sessionId: string }).sessionId
 }
 
-const PREVIEW_INTERVAL_MS = 1100
+const PREVIEW_FAST_INTERVAL_MS = 1200
+const PREVIEW_LONG_INTERVAL_MS = 2500
+const PREVIEW_LONG_THRESHOLD_SAMPLES = 12 * VOICE_SAMPLE_RATE
+const PREVIEW_MAX_TAIL_MS = 15_000
 const PREVIEW_MIN_GROWTH_SAMPLES = 6400
 
+// Batches ~100ms of audio and downsamples to 16kHz Int16 PCM inside the audio thread,
+// transferring the buffer without cloning (~10 messages/sec instead of 375/sec).
 const WORKLET_CODE = `
 class PigVoiceCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.targetRate = 16000;
+    this.batchFrames = Math.max(1024, Math.round(sampleRate * 0.1));
+    this.buf = new Float32Array(this.batchFrames);
+    this.pos = 0;
+  }
   process(inputs) {
     const channel = inputs[0] && inputs[0][0];
-    if (channel && channel.length > 0) {
-      this.port.postMessage(channel.slice());
+    if (!channel || channel.length === 0) return true;
+    let offset = 0;
+    while (offset < channel.length) {
+      const take = Math.min(channel.length - offset, this.batchFrames - this.pos);
+      this.buf.set(channel.subarray(offset, offset + take), this.pos);
+      this.pos += take;
+      offset += take;
+      if (this.pos >= this.batchFrames) {
+        this.flush();
+      }
     }
     return true;
+  }
+  flush() {
+    const len = this.pos;
+    this.pos = 0;
+    if (len === 0) return;
+    let pcm;
+    if (Math.abs(sampleRate - this.targetRate) < 1) {
+      pcm = new Int16Array(len);
+      for (let i = 0; i < len; i++) {
+        const s = Math.max(-1, Math.min(1, this.buf[i]));
+        pcm[i] = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+      }
+    } else {
+      const ratio = sampleRate / this.targetRate;
+      const outLen = Math.max(1, Math.floor(len / ratio));
+      pcm = new Int16Array(outLen);
+      let start = 0;
+      for (let i = 0; i < outLen; i++) {
+        const end = Math.min(len, Math.round((i + 1) * ratio));
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+          sum += this.buf[j];
+          count++;
+        }
+        start = end;
+        const s = Math.max(-1, Math.min(1, count > 0 ? sum / count : 0));
+        pcm[i] = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+      }
+    }
+    this.port.postMessage(pcm, [pcm.buffer]);
   }
 }
 registerProcessor('pig-voice-capture', PigVoiceCaptureProcessor);
@@ -117,7 +207,7 @@ interface ActiveCapture {
   workletNode: AudioWorkletNode | null
   scriptNode: ScriptProcessorNode | null
   workletUrl: string | null
-  lastUiFrameAt: number
+  lastSpeaking: boolean
 }
 
 let activeCapture: ActiveCapture | null = null
@@ -165,7 +255,6 @@ export function registerVoiceSurface(
 
   return () => {
     activeSurfaces.delete(id)
-    // Check if another active instance for the same target is still mounted.
     for (const entry of activeSurfaces.values()) {
       if (sameVoiceTarget(entry.target, target)) {
         if (activeCapture && sameVoiceTarget(activeCapture.target, target)) {
@@ -199,13 +288,19 @@ function clearLastSentLater(set: (partial: Partial<VoiceState>) => void): void {
 
 function cleanupWebAudio(capture: ActiveCapture): void {
   try {
-    capture.workletNode?.port.close()
-    capture.workletNode?.disconnect()
+    if (capture.workletNode) {
+      capture.workletNode.port.onmessage = null
+      capture.workletNode.port.close()
+      capture.workletNode.disconnect()
+    }
   } catch {
     // Already disconnected.
   }
   try {
-    capture.scriptNode?.disconnect()
+    if (capture.scriptNode) {
+      capture.scriptNode.onaudioprocess = null
+      capture.scriptNode.disconnect()
+    }
   } catch {
     // Already disconnected.
   }
@@ -218,7 +313,7 @@ function cleanupWebAudio(capture: ActiveCapture): void {
       }
     }
   }
-  if (capture.audioContext) {
+  if (capture.audioContext && capture.audioContext.state !== 'closed') {
     void capture.audioContext.close().catch(() => {})
   }
   if (capture.workletUrl) {
@@ -257,33 +352,34 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       } else if (event.kind === 'apple-partial') {
         set({ partialText: event.text, phase: 'listening' })
       } else if (event.kind === 'apple-level') {
-        set((state) => ({
-          level: event.level,
-          waveBars: pushWaveBar(state.waveBars, event.level),
-          speaking: event.speaking,
-          pauseProgress: event.pauseProgress
-        }))
+        emitMeter(event.level, event.pauseProgress, event.speaking)
+        if (capture.lastSpeaking !== event.speaking) {
+          capture.lastSpeaking = event.speaking
+          set({ speaking: event.speaking })
+        }
       } else if (event.kind === 'apple-commit') {
-        set({ partialText: '', pauseProgress: 0 })
+        emitMeter(meterState.level, 0, false)
+        capture.lastSpeaking = false
+        set({ partialText: '', speaking: false })
         void dispatchCommittedText(capture, event.text)
       } else if (event.kind === 'apple-error') {
         activeCapture = null
+        resetMeter()
         const appleSilicon = get().status?.appleSilicon ?? false
         const action: VoiceErrorAction =
           event.code === 'on-device-unavailable' || (event.code === 'helper-error' && appleSilicon)
             ? 'install-qwen'
-            : event.code === 'mic-denied' || event.code === 'speech-denied'
-              ? 'open-settings'
-              : null
+            : event.code === 'mic-denied'
+              ? 'open-mic-settings'
+              : event.code === 'speech-denied'
+                ? 'open-speech-settings'
+                : null
         pendingSetupCommit = { target: capture.target, onCommit: capture.onCommit }
         set({
           target: null,
           phase: 'idle',
           speaking: false,
-          level: 0,
-          waveBars: EMPTY_WAVE_BARS,
           deviceName: null,
-          pauseProgress: 0,
           partialText: '',
           error: event.message,
           errorAction: action,
@@ -292,15 +388,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       } else if (event.kind === 'apple-stopped') {
         if (activeCapture === capture) {
           activeCapture = null
+          resetMeter()
           set({
             target: null,
             phase: 'idle',
             paused: false,
             speaking: false,
-            level: 0,
-            waveBars: EMPTY_WAVE_BARS,
             deviceName: null,
-            pauseProgress: 0,
             partialText: ''
           })
         }
@@ -338,7 +432,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     capture.utteranceSeq += 1
     capture.lastPreviewSamples = 0
     capture.inFlightCommits += 1
-    set({ phase: 'transcribing', partialText: '', pauseProgress: 0 })
+    capture.lastSpeaking = false
+    emitMeter(0, 0, false)
+    set({ phase: 'transcribing', partialText: '', speaking: false })
 
     const pcm16Base64 = pcm16ToBase64(pcm16)
     void api.voice
@@ -364,11 +460,15 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
   function maybePreviewQwen(capture: ActiveCapture, language: VoiceLanguage): void {
     if (!capture.vad || capture.previewInFlight || capture.inFlightCommits > 0) return
-    const now = performance.now()
-    if (now - capture.lastPreviewAt < PREVIEW_INTERVAL_MS) return
     const sampleCount = capture.vad.speechSamplesCount
+    const interval =
+      sampleCount >= PREVIEW_LONG_THRESHOLD_SAMPLES
+        ? PREVIEW_LONG_INTERVAL_MS
+        : PREVIEW_FAST_INTERVAL_MS
+    const now = performance.now()
+    if (now - capture.lastPreviewAt < interval) return
     if (sampleCount - capture.lastPreviewSamples < PREVIEW_MIN_GROWTH_SAMPLES) return
-    const pcm16 = capture.vad.getCurrentSpeechPcm()
+    const pcm16 = capture.vad.getCurrentSpeechPcm(PREVIEW_MAX_TAIL_MS)
     if (!pcm16) return
 
     const seq = capture.utteranceSeq
@@ -382,7 +482,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       .then((result) => {
         if (activeCapture !== capture || capture.utteranceSeq !== seq) return
         if (result.text) {
-          set({ partialText: result.text })
+          const prefix = sampleCount >= PREVIEW_LONG_THRESHOLD_SAMPLES ? '…' : ''
+          set({ partialText: `${prefix}${result.text}` })
         }
       })
       .catch(() => {
@@ -406,7 +507,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       throw new Error(t('voice.errorMicDenied'))
     }
 
-    // Warm the MLX worker in parallel with opening the microphone stream.
     const warmPromise = api.voice.warmQwen()
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -438,17 +538,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const vad = new AdaptiveVoiceVad({ pauseMs })
     capture.vad = vad
 
-    const handleFrame = (floatFrame: Float32Array) => {
+    const handlePcm16 = (pcm16: Int16Array) => {
       if (activeCapture !== capture) return
       if (get().paused) {
-        const now = performance.now()
-        if (now - capture.lastUiFrameAt >= 100) {
-          capture.lastUiFrameAt = now
-          set({ level: 0, waveBars: EMPTY_WAVE_BARS, speaking: false, pauseProgress: 0 })
+        emitMeter(0, 0, false)
+        if (capture.lastSpeaking) {
+          capture.lastSpeaking = false
+          set({ speaking: false })
         }
         return
       }
-      const pcm16 = downsampleTo16kPcm16(floatFrame, audioContext.sampleRate)
       const step = vad.process(pcm16)
       if (step.startedSpeech) {
         capture.utteranceSeq += 1
@@ -464,15 +563,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         const lang = get().status?.settings.language ?? language
         maybePreviewQwen(capture, lang)
       }
-      const now = performance.now()
-      if (now - capture.lastUiFrameAt >= 50) {
-        capture.lastUiFrameAt = now
-        set((state) => ({
-          level: step.level,
-          waveBars: pushWaveBar(state.waveBars, step.level),
-          speaking: step.speaking,
-          pauseProgress: step.pauseProgress
-        }))
+      emitMeter(step.level, step.pauseProgress, step.speaking)
+      if (capture.lastSpeaking !== step.speaking) {
+        capture.lastSpeaking = step.speaking
+        set({ speaking: step.speaking })
       }
     }
 
@@ -485,8 +579,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         if (activeCapture !== capture) return
         const node = new AudioWorkletNode(audioContext, 'pig-voice-capture')
         capture.workletNode = node
-        node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-          if (event.data instanceof Float32Array) handleFrame(event.data)
+        node.port.onmessage = (event: MessageEvent<Int16Array>) => {
+          if (event.data instanceof Int16Array) handlePcm16(event.data)
         }
         source.connect(node)
         node.connect(silentSink)
@@ -496,11 +590,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     }
 
     if (!capture.workletNode) {
-      const processor = audioContext.createScriptProcessor(2048, 1, 1)
+      const processor = audioContext.createScriptProcessor(4096, 1, 1)
       capture.scriptNode = processor
       processor.onaudioprocess = (event) => {
         const data = event.inputBuffer.getChannelData(0)
-        if (data.length > 0) handleFrame(data)
+        if (data.length > 0) handlePcm16(downsampleTo16kPcm16(data, audioContext.sampleRate))
       }
       source.connect(processor)
       processor.connect(silentSink)
@@ -518,10 +612,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     phase: 'idle',
     paused: false,
     speaking: false,
-    level: 0,
-    waveBars: EMPTY_WAVE_BARS,
     deviceName: null,
-    pauseProgress: 0,
     partialText: '',
     lastSentText: null,
     lastSentMode: null,
@@ -573,7 +664,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       try {
         const status = await api.voice.installQwen()
         set({ status, statusLoaded: true })
-        // If the user triggered installation directly from a composer bar, auto-start listening once ready.
         const resume = pendingSetupCommit
         if (resume && status.qwen.installed && !activeCapture) {
           pendingSetupCommit = null
@@ -653,6 +743,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
 
       pendingSetupCommit = null
+      resetMeter()
       const token = makeToken()
       const capture: ActiveCapture = {
         token,
@@ -670,7 +761,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         workletNode: null,
         scriptNode: null,
         workletUrl: null,
-        lastUiFrameAt: 0
+        lastSpeaking: false
       }
       activeCapture = capture
       set({
@@ -678,10 +769,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         phase: 'starting',
         paused: false,
         speaking: false,
-        level: 0,
-        waveBars: EMPTY_WAVE_BARS,
         deviceName: null,
-        pauseProgress: 0,
         partialText: '',
         error: null,
         errorAction: null,
@@ -705,6 +793,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         if (activeCapture === capture) {
           cleanupWebAudio(capture)
           activeCapture = null
+          resetMeter()
           const message = failureMessage(error)
           const micDenied =
             message === t('voice.errorMicDenied') || /mic|microphone|permission/i.test(message)
@@ -713,13 +802,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             phase: 'idle',
             paused: false,
             speaking: false,
-            level: 0,
-            waveBars: EMPTY_WAVE_BARS,
             deviceName: null,
-            pauseProgress: 0,
             partialText: '',
             error: message,
-            errorAction: micDenied ? 'open-settings' : engine === 'qwen3-asr' ? 'switch-apple' : null,
+            errorAction: micDenied ? 'open-mic-settings' : engine === 'qwen3-asr' ? 'switch-apple' : null,
             pendingSetupTarget: target
           })
         }
@@ -730,6 +816,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const capture = activeCapture
       activeCapture = null
       pendingSetupCommit = null
+      resetMeter()
       if (capture) {
         cleanupWebAudio(capture)
         if (capture.engine === 'apple-native') {
@@ -741,10 +828,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         phase: 'idle',
         paused: false,
         speaking: false,
-        level: 0,
-        waveBars: EMPTY_WAVE_BARS,
         deviceName: null,
-        pauseProgress: 0,
         partialText: '',
         pendingSetupTarget: null
       })
@@ -753,7 +837,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     setPaused: (paused) => {
       const capture = activeCapture
       if (!capture) return
-      set({ paused, speaking: false, level: 0, waveBars: EMPTY_WAVE_BARS, pauseProgress: 0, partialText: '' })
+      capture.lastSpeaking = false
+      resetMeter()
+      set({ paused, speaking: false, partialText: '' })
       if (capture.engine === 'qwen3-asr') {
         capture.vad?.discard()
         capture.utteranceSeq += 1
@@ -779,13 +865,19 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     discardCurrent: () => {
       const capture = activeCapture
       if (!capture) return
-      set({ partialText: '', pauseProgress: 0, speaking: false })
+      capture.lastSpeaking = false
+      resetMeter()
+      set({ partialText: '', speaking: false })
       if (capture.engine === 'qwen3-asr') {
         capture.vad?.discard()
         capture.utteranceSeq += 1
       } else {
         void api?.voice?.discardApple?.(capture.token).catch(() => {})
       }
+    },
+
+    openPrivacySettings: async (pane = 'microphone') => {
+      await api?.voice?.openPrivacySettings?.(pane).catch(() => {})
     },
 
     clearError: () => {

@@ -2252,6 +2252,7 @@ export const zh = {
     removeQwen: '删除模型',
     qwenRemoved: '已删除 Qwen3-ASR 本地模型与运行环境',
     useAppleNow: '先用 Apple 原生',
+    openSystemSettings: '打开系统设置',
     languageTitle: '主要识别语言',
     languageDescription: '设为中文可提升中文及中英混合识别准确率',
     langZh: '中文（中英混合）',

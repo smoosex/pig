@@ -36,6 +36,7 @@ import base64
 import json
 import sys
 import time
+import mlx.core as mx
 import numpy as np
 from qwen3_asr_mlx import Qwen3ASR
 
@@ -77,6 +78,11 @@ def main():
             started = time.monotonic()
             result = model.transcribe(samples, language=lang_hint)
             elapsed_ms = int((time.monotonic() - started) * 1000)
+            if not req.get("preview"):
+                try:
+                    mx.clear_cache()
+                except Exception:
+                    pass
             emit({
                 "id": req_id,
                 "text": result.text or "",
@@ -562,7 +568,8 @@ export class QwenVoiceEngine {
     const payload = {
       id: next.id,
       pcm16Base64: next.request.pcm16Base64,
-      language: next.request.language as VoiceLanguage
+      language: next.request.language as VoiceLanguage,
+      preview: Boolean(next.request.preview)
     }
     try {
       this.worker.stdin.write(`${JSON.stringify(payload)}\n`)

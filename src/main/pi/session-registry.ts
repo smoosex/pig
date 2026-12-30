@@ -560,6 +560,10 @@ function previewForLive(ls: LiveSession): OpenSessionPreview {
   }
 }
 
+function hasDestroyedWindow(win: BrowserWindow | undefined): boolean {
+  return Boolean(win && (win.isDestroyed() || win.webContents.isDestroyed()))
+}
+
 /**
  * Opening only indexes the JSONL and reads the current branch, so the SDK build still waits for the
  * first interaction. A file this reader cannot vouch for falls back to the SDK's own parse.
@@ -569,6 +573,10 @@ export async function openSession(path: string, win: BrowserWindow): Promise<Ope
   for (const ls of live.values()) {
     if (ls.agentSession.sessionFile && resolve(ls.agentSession.sessionFile) === target) {
       if (closing.has(ls.sessionId)) throw new Error(`Session is closing: ${ls.sessionId}`)
+      if (hasDestroyedWindow(ls.win)) {
+        await closeSession(ls.sessionId)
+        break
+      }
       worktrees.assertAvailable(ls.cwd)
       return previewForLive(ls)
     }
@@ -589,7 +597,13 @@ export async function openSession(path: string, win: BrowserWindow): Promise<Ope
     worktrees.assertAvailable(cwd)
     if (closing.has(sessionId)) throw new Error(`Session is closing: ${sessionId}`)
     const opened = live.get(sessionId) ?? pending.get(sessionId)
-    if (opened) return 'agentSession' in opened ? previewForLive(opened) : previewFor(await sourceFor(opened), cwd)
+    if (opened) {
+      if (hasDestroyedWindow(opened.win)) {
+        await closeSession(sessionId)
+      } else {
+        return 'agentSession' in opened ? previewForLive(opened) : previewFor(await sourceFor(opened), cwd)
+      }
+    }
     const session: PendingSession = {
       kind: 'memory',
       sessionId,
@@ -608,12 +622,16 @@ export async function openSession(path: string, win: BrowserWindow): Promise<Ope
 
   const opened = live.get(sessionId) ?? pending.get(sessionId)
   if (opened) {
-    if ('agentSession' in opened) return previewForLive(opened)
-    // A file whose index is still building answers with its tail rather than waiting for the index.
-    if ('path' in opened && !opened.index) {
-      return openFilePreview(opened)
+    if (hasDestroyedWindow(opened.win)) {
+      await closeSession(sessionId)
+    } else {
+      if ('agentSession' in opened) return previewForLive(opened)
+      // A file whose index is still building answers with its tail rather than waiting for the index.
+      if ('path' in opened && !opened.index) {
+        return openFilePreview(opened)
+      }
+      return previewFor(await sourceFor(opened), cwd)
     }
-    return previewFor(await sourceFor(opened), cwd)
   }
 
   const session: SessionFileSession = {
@@ -1240,6 +1258,17 @@ export async function closeSessionsForCwd(cwd: string, origin: SessionStopOrigin
   const sessionIds = new Set<string>()
   for (const [id, session] of [...pending, ...live, ...preparing, ...closing]) {
     if (resolve(session.cwd) === target) sessionIds.add(id)
+  }
+  await Promise.all([...sessionIds].map((sessionId) =>
+    drafts.has(sessionId) ? discardDraftSession(sessionId) : closeSession(sessionId, origin)
+  ))
+}
+
+/** Releases sessions bound to a closed or crashed window so reopened windows never hit stale ownership. */
+export async function closeSessionsForWindow(win: BrowserWindow, origin: SessionStopOrigin = 'session_closed'): Promise<void> {
+  const sessionIds = new Set<string>()
+  for (const [id, session] of [...pending, ...live]) {
+    if (session.win === win) sessionIds.add(id)
   }
   await Promise.all([...sessionIds].map((sessionId) =>
     drafts.has(sessionId) ? discardDraftSession(sessionId) : closeSession(sessionId, origin)

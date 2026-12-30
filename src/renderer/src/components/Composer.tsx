@@ -125,10 +125,10 @@ export const Composer = memo(function Composer({
       <RetryNotice sessionId={sessionId} />
       <ReviewFeedback sessionId={sessionId} />
       <ApprovalPrompt sessionId={sessionId} autoFocus={isActive} />
-      {!approval && !bashMode && voiceTarget ? (
+      </Activity>
+      {visible && !approval && !bashMode && voiceTarget ? (
         <VoiceLiveBar target={voiceTarget} isStreaming={isStreaming} onCommit={handleVoiceCommit} />
       ) : null}
-      </Activity>
       {/* Hidden rather than unmounted while a permission request stands in for it, keeping the draft. */}
       <Popover open={visible && !approval && !dragKind && (commands.open || mentions.open)} onOpenChange={(open) => { if (!open) { commands.dismiss(); mentions.dismiss() } }}>
         <PopoverAnchor asChild>

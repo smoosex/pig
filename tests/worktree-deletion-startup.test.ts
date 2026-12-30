@@ -69,7 +69,7 @@ async function fixture(failure: Failure): Promise<void> {
       return { locale: 'en', appearance: 'dark', surfaceStyle: 'solid', shortcuts: {} }
     } },
     'session-names': { forwardSessionNames: noop },
-    'pi/session-registry': { closeSessionsForCwd: asyncNoop, disposeAll: asyncNoop },
+    'pi/session-registry': { closeSessionsForCwd: asyncNoop, closeSessionsForWindow: asyncNoop, disposeAll: asyncNoop },
     'pi/session-removal': { removeProjectSessions: asyncNoop },
     'pi/model-settings': { startModelRuntime: asyncNoop },
     'pi/model-catalog': { startModelCatalog: noop },

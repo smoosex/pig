@@ -119,6 +119,7 @@ app.whenReady().then(async () => {
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
     window.on('closed', () => {
+      void services?.registry.closeSessionsForWindow(window).catch(() => {})
       if (BrowserWindow.getAllWindows().length === 0) {
         void voiceService().stopApple().catch(() => {})
       }
